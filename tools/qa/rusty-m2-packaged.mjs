@@ -298,7 +298,7 @@ async function compareChecks() {
   evidence.checks.compare = combined;
 }
 
-const mapSelector = '[data-flight-map] [data-flight-map]';
+const mapSelector = '.flight-map[data-flight-map]';
 const timeline = '[data-map-time]';
 const markerSelect = (index) => `[data-map-marker][aria-label="Marker value ${index}"]`;
 
@@ -421,11 +421,10 @@ async function flightMapChecks() {
   }
   await button('Measure');
   for (const [x, y] of ground) await clickGround(x, y);
-  const distance = await waitFor(async () => {
-    const actual = await dom(() => document.querySelector('[data-map-measurement]')?.innerText);
-    const meters = actual?.match(/([\d.]+)\s*m\b/)?.[1];
-    return Number(meters) > 100 ? Number(meters) : null;
-  }, 'three-point ground distance');
+  const distance = await waitFor(() => dom(() => {
+    const measurement = document.querySelector('[data-map-measurement]');
+    return Number(measurement.dataset.pointCount) === 3 ? Number(measurement.dataset.meters) : null;
+  }), 'three-point ground distance');
   sameNumber(distance, reference.map.runtime.measurement.meters, 'Matching ground measurement (includes pointer rounding)', 1.0);
   await screenshot('ground-measurement');
   await button('Undo', `${mapSelector} button`);
