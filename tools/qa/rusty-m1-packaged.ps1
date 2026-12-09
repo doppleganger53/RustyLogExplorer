@@ -95,6 +95,20 @@ function Get-Picker {
     if ($dialog -and $dialog.Current.ProcessId -eq $script:app.Id) { return $dialog }
 }
 
+function Submit-PickerWithKeyboard([string]$Path) {
+    $handle = [IntPtr]$script:picker.Current.NativeWindowHandle
+    if ($handle -eq [IntPtr]::Zero) { throw 'The native file dialog did not expose a window handle' }
+    [void][WindowsQa.PickerWindow]::SetForegroundWindow($handle)
+    $null = Wait-For 'native picker to own the foreground' {
+        [WindowsQa.PickerWindow]::GetForegroundWindow() -eq $handle
+    } 5
+    $keys = [regex]::Replace($Path, '[+^%~(){}\[\]]', { param($match) '{' + $match.Value + '}' })
+    [System.Windows.Forms.SendKeys]::SendWait('%n')
+    [System.Windows.Forms.SendKeys]::SendWait('^a')
+    [System.Windows.Forms.SendKeys]::SendWait($keys)
+    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+}
+
 function Open-Recording([string]$File) {
     $path = (Resolve-Path -LiteralPath $File).Path
     $name = [IO.Path]::GetFileName($path)
@@ -112,23 +126,27 @@ function Open-Recording([string]$File) {
     $editType = [System.Windows.Automation.PropertyCondition]::new(
         [System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit
     )
-    $fileEdit = Wait-For 'native filename edit control' {
-        $script:picker.FindFirst(
-            [System.Windows.Automation.TreeScope]::Descendants,
-            [System.Windows.Automation.AndCondition]::new($fileId, $editType)
+    $scope = [System.Windows.Automation.TreeScope]::Descendants
+    $null = Wait-For 'native filename control' { $script:picker.FindFirst($scope, $fileId) }
+    $fileEdit = $script:picker.FindFirst($scope, [System.Windows.Automation.AndCondition]::new($fileId, $editType))
+    $value = $null
+    if ($fileEdit -and $fileEdit.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$value)) {
+        $value.SetValue($path)
+        $openId = [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::AutomationIdProperty, '1'
         )
-    }
-    $fileEdit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($path)
-    $openId = [System.Windows.Automation.PropertyCondition]::new(
-        [System.Windows.Automation.AutomationElement]::AutomationIdProperty, '1'
-    )
-    $submit = $script:picker.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $openId)
-    $invoke = $null
-    if ($submit -and $submit.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$invoke)) {
-        $invoke.Invoke()
+        $submit = $script:picker.FindFirst($scope, $openId)
+        $invoke = $null
+        if ($submit -and $submit.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$invoke)) {
+            $invoke.Invoke()
+        } else {
+            $fileEdit.SetFocus()
+            [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+        }
     } else {
-        $fileEdit.SetFocus()
-        [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+        # Hosted Windows Server exposes the shell's filename controls as panes.
+        Write-Evidence 'Native filename UIA value unavailable; using dialog keyboard input.'
+        Submit-PickerWithKeyboard $path
     }
     $null = Wait-For "native picker closing and '$name' chart ready" {
         if (Get-Picker) { return $false }
@@ -277,6 +295,13 @@ function Save-Diagnostics {
 
 try {
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
+    Add-Type -Name PickerWindow -Namespace WindowsQa -MemberDefinition @'
+[DllImport("user32.dll")]
+public static extern IntPtr GetForegroundWindow();
+
+[DllImport("user32.dll")]
+public static extern bool SetForegroundWindow(IntPtr window);
+'@
     $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
     Write-Evidence "Windows $([Environment]::OSVersion.Version), PowerShell $($PSVersionTable.PSVersion), session $session, interactive=$([Environment]::UserInteractive)"
     if (!$session -or ![Environment]::UserInteractive) { throw 'A logged-in Windows desktop session is required' }
