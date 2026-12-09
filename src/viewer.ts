@@ -1,5 +1,6 @@
 import { inspectSample, plotChannels } from "./flight-api";
 import type { Channel, FlightLog, PlotData, Sample } from "./flight-api";
+import { createGroupingOverrides, groupChannels, resetGrouping, resolveChannelGroups, ungroupChannels } from "./channel-grouping";
 import { exactNumber, formatAxisPosition, formatCount, TelemetryChart } from "./telemetry-chart";
 import type { TrackStyle } from "./telemetry-chart";
 import { describeError, icon, required } from "./ui";
@@ -8,8 +9,9 @@ const channelColors = ["#65dfca", "#f4bc72", "#91b8ff", "#f595a9", "#b3dc7c", "#
 
 interface ChannelRow {
   channel: Channel;
-  element: HTMLLabelElement;
+  element: HTMLDivElement;
   input: HTMLInputElement;
+  groupingInput: HTMLInputElement;
   searchable: string;
 }
 
@@ -38,6 +40,14 @@ export class Viewer {
   private readonly channelCount: HTMLElement;
   private readonly clearButton: HTMLButtonElement;
   private readonly sidebarMessage: HTMLElement;
+  private readonly layout: HTMLSelectElement;
+  private readonly editGroups: HTMLButtonElement;
+  private readonly groupingTools: HTMLElement;
+  private readonly groupingCount: HTMLElement;
+  private readonly groupingStatus: HTMLElement;
+  private readonly groupButton: HTMLButtonElement;
+  private readonly ungroupButton: HTMLButtonElement;
+  private readonly resetGroupsButton: HTMLButtonElement;
   private readonly chartButtons: HTMLButtonElement[];
   private readonly range: HTMLElement;
   private readonly inspectorStatus: HTMLElement;
@@ -54,6 +64,9 @@ export class Viewer {
   private channelRows: ChannelRow[] = [];
   private renderedSelection: number[] = [];
   private selected = new Set<number>();
+  private readonly grouping = createGroupingOverrides();
+  private readonly groupSelection = new Set<number>();
+  private editingGroups = false;
   private cursorIndex: number | null = null;
   private plotRevision = 0;
   private sampleRevision = 0;
@@ -83,6 +96,19 @@ export class Viewer {
         <aside class="channel-panel" aria-label="Channels">
           <div class="channel-heading"><h2>${icon("layers")} Channels</h2><span data-channel-count>0</span></div>
           <label class="channel-filter">${icon("search")}<input type="search" aria-label="Filter channels" placeholder="Filter channels" disabled /></label>
+          <div class="grouping-toolbar" hidden>
+            <button type="button" class="group-edit" data-edit-groups aria-controls="axis-group-tools" aria-expanded="false">Edit groups</button>
+            <span data-group-count hidden></span>
+          </div>
+          <div class="grouping-panel" id="axis-group-tools" hidden>
+            <p>Use the right-hand boxes to choose channels for a shared axis in Overlay.</p>
+            <div class="grouping-actions" role="group" aria-label="Edit axis groups">
+              <button type="button" class="group-action primary" data-group>Group</button>
+              <button type="button" class="group-action" data-ungroup>Ungroup</button>
+              <button type="button" class="group-action" data-group-reset>Reset</button>
+            </div>
+            <p class="visually-hidden" role="status" data-group-status></p>
+          </div>
           <div class="channel-list" data-channel-list></div>
           <p class="sidebar-message" data-sidebar-message>Available channels appear here after you open a log.</p>
           <div class="channel-footer" hidden><button type="button" class="text-button" data-clear>Clear selection</button></div>
@@ -92,6 +118,11 @@ export class Viewer {
             <div class="panel-heading timeline-heading">
               <div class="timeline-heading-label"><h2 id="timeline-title">Timeline</h2><span data-range hidden></span></div>
               <div class="chart-controls" role="group" aria-label="Timeline controls">
+                <select class="chart-layout" aria-label="Chart layout" disabled>
+                  <option value="overlay">Overlay</option>
+                  <option value="tracks">Tracks</option>
+                </select>
+                <span class="toolbar-rule" aria-hidden="true"></span>
                 <button class="tool-button" type="button" data-chart-action="left" title="Pan left" aria-label="Pan left" disabled>${icon("chevronLeft")}</button>
                 <button class="tool-button" type="button" data-chart-action="right" title="Pan right" aria-label="Pan right" disabled>${icon("chevronRight")}</button>
                 <span class="toolbar-rule" aria-hidden="true"></span>
@@ -143,6 +174,14 @@ export class Viewer {
     this.channelCount = required(host, "[data-channel-count]");
     this.clearButton = required(host, "[data-clear]");
     this.sidebarMessage = required(host, "[data-sidebar-message]");
+    this.layout = required(host, ".chart-layout");
+    this.editGroups = required(host, "[data-edit-groups]");
+    this.groupingTools = required(host, "#axis-group-tools");
+    this.groupingCount = required(host, "[data-group-count]");
+    this.groupingStatus = required(host, "[data-group-status]");
+    this.groupButton = required(host, "[data-group]");
+    this.ungroupButton = required(host, "[data-ungroup]");
+    this.resetGroupsButton = required(host, "[data-group-reset]");
     this.chartButtons = [...host.querySelectorAll<HTMLButtonElement>("[data-chart-action]")];
     this.range = required(host, "[data-range]");
     this.inspectorStatus = required(host, "[data-inspector-status]");
@@ -159,6 +198,11 @@ export class Viewer {
       this.selected.clear();
       this.selectionChanged();
     });
+    this.layout.addEventListener("change", () => this.redrawChart());
+    this.editGroups.addEventListener("click", () => this.setEditingGroups(!this.editingGroups));
+    this.groupButton.addEventListener("click", () => this.editGrouping("group"));
+    this.ungroupButton.addEventListener("click", () => this.editGrouping("ungroup"));
+    this.resetGroupsButton.addEventListener("click", () => this.editGrouping("reset"));
     for (const button of this.chartButtons) {
       button.addEventListener("click", () => {
         switch (button.dataset.chartAction) {
@@ -193,6 +237,8 @@ export class Viewer {
     this.fileInfo.hidden = false;
     this.filter.disabled = log.channels.length === 0;
     this.filter.value = "";
+    this.editGroups.parentElement!.hidden = log.channels.length === 0;
+    this.setEditingGroups(false);
     this.renderedSelection = [];
     this.selected = new Set(log.channels.slice(0, 2).map((channel) => channel.id));
     this.buildChannelList(log.channels);
@@ -213,15 +259,18 @@ export class Viewer {
       const duplicate = label && (duplicates.get(label.toLowerCase()) ?? 0) > 1;
       const name = duplicate ? `${label} · ${column}` : label || column;
       const unit = channel.unit?.trim() || null;
-      const color = channelColors[index % channelColors.length];
+      const color = channelColors[index] ?? `hsl(${(index * 137.508) % 360} 65% ${[67, 80, 58][index % 3]}%)`;
       this.channelStyles.set(channel.id, { label: name, unit, color });
 
-      const row = document.createElement("label");
+      const row = document.createElement("div");
       row.className = "channel-row";
       row.style.setProperty("--channel-color", color);
       row.title = duplicate ? name : channel.label || name;
+      const visibility = document.createElement("label");
+      visibility.className = "channel-visibility";
       const input = document.createElement("input");
       input.type = "checkbox";
+      input.setAttribute("aria-label", `Show ${name}${unit ? ` (${unit})` : ""}`);
       input.addEventListener("change", () => {
         if (input.checked) this.selected.add(channel.id);
         else this.selected.delete(channel.id);
@@ -238,14 +287,27 @@ export class Viewer {
         qualifier.textContent = column;
         detail.append(qualifier);
       }
-      row.append(input, swatch, detail);
+      visibility.append(input, swatch, detail);
       if (unit) {
         const unitLabel = document.createElement("small");
         unitLabel.className = "channel-unit";
         unitLabel.textContent = unit;
-        row.append(unitLabel);
+        visibility.append(unitLabel);
       }
-      return { channel, element: row, input, searchable: `${name} ${channel.label} ${unit ?? ""}`.toLowerCase() };
+      const membership = document.createElement("label");
+      membership.className = "channel-membership";
+      membership.hidden = !this.editingGroups;
+      const groupingInput = document.createElement("input");
+      groupingInput.type = "checkbox";
+      groupingInput.setAttribute("aria-label", `Choose ${name}${unit ? ` (${unit})` : ""} for axis grouping`);
+      groupingInput.addEventListener("change", () => {
+        if (groupingInput.checked) this.groupSelection.add(channel.id);
+        else this.groupSelection.delete(channel.id);
+        this.syncGrouping();
+      });
+      membership.append(groupingInput);
+      row.append(visibility, membership);
+      return { channel, element: row, input, groupingInput, searchable: `${name} ${channel.label} ${unit ?? ""}`.toLowerCase() };
     });
     this.channelList.replaceChildren(...this.channelRows.map(({ element }) => element));
     this.filterChannels();
@@ -269,6 +331,56 @@ export class Viewer {
     this.channelCount.title = "Selected channels / available channels";
     this.clearButton.parentElement!.hidden = this.channelRows.length === 0;
     this.clearButton.disabled = this.selected.size === 0;
+  }
+
+  private setEditingGroups(editing: boolean): void {
+    this.editingGroups = editing;
+    this.editGroups.textContent = editing ? "Done" : "Edit groups";
+    this.editGroups.setAttribute("aria-expanded", String(editing));
+    this.groupingTools.hidden = !editing;
+    this.groupingCount.hidden = !editing;
+    if (!editing) {
+      this.groupSelection.clear();
+      this.groupingStatus.textContent = "";
+    }
+    for (const { groupingInput } of this.channelRows) {
+      groupingInput.parentElement!.hidden = !editing;
+      groupingInput.checked = false;
+    }
+    this.syncGrouping();
+  }
+
+  private syncGrouping(): void {
+    const count = this.groupSelection.size;
+    this.groupingCount.textContent = `${formatCount(count)} chosen`;
+    this.groupButton.disabled = count < 2;
+    this.ungroupButton.disabled = count === 0;
+    this.resetGroupsButton.disabled = this.grouping.manualGroups.length === 0 && this.grouping.separate.size === 0;
+  }
+
+  private editGrouping(action: "group" | "ungroup" | "reset"): void {
+    const channels = this.channelRows.filter(({ channel }) => this.groupSelection.has(channel.id)).map(({ channel }) => channel);
+    switch (action) {
+      case "group":
+        groupChannels(this.grouping, channels);
+        this.groupingStatus.textContent = `Axis group saved for ${formatCount(channels.length)} channels.`;
+        break;
+      case "ungroup":
+        ungroupChannels(this.grouping, channels);
+        this.groupingStatus.textContent = `Separate axes set for ${formatCount(channels.length)} channels.`;
+        break;
+      case "reset":
+        resetGrouping(this.grouping);
+        this.groupingStatus.textContent = "Automatic axis grouping restored.";
+        break;
+    }
+    this.syncGrouping();
+    this.redrawChart();
+  }
+
+  private redrawChart(): void {
+    if (!this.data || this.chartArea.inert) return;
+    this.renderChart(this.data, this.renderedSelection);
   }
 
   private selectionChanged(immediate = false): void {
@@ -299,29 +411,13 @@ export class Viewer {
     try {
       const data = await plotChannels(log.logId, selected);
       if (revision !== this.plotRevision) return;
-      const position = this.chart?.window ?? null;
-      const pinned = this.chart?.isPinned ?? false;
-      const row = this.cursorIndex === null ? null : this.data?.sourceRows[this.cursorIndex];
-      this.disposeChart();
-      this.renderedSelection = selected;
-
       if (data.x.length === 0 || data.series.length === 0) {
+        this.disposeChart();
+        this.renderedSelection = selected;
         this.showPrompt("No samples to plot", "The selected channels have no plottable records.");
         return;
       }
-
-      this.data = data;
-      this.buildInspector(data, selected);
-      this.prompt.hidden = true;
-      this.chartArea.hidden = false;
-      this.chart = new TelemetryChart(
-        this.chartArea, data, log.axisKind, this.channelStyles,
-        (index, isPinned) => this.selectSample(index, isPinned),
-        ({ min, max }, full) => this.updateRange(min, max, full),
-        position,
-      );
-      const restore = row === null || row === undefined ? -1 : data.sourceRows.indexOf(row);
-      if (restore >= 0) this.chart.setSample(restore, pinned);
+      this.renderChart(data, selected);
     } catch (error) {
       if (revision !== this.plotRevision) return;
       this.onError(`Could not plot channels. ${describeError(error)}`);
@@ -332,6 +428,42 @@ export class Viewer {
     } finally {
       if (revision === this.plotRevision) this.setPlotBusy(false);
     }
+  }
+
+  private renderChart(data: PlotData, selected: number[]): void {
+    const log = this.log;
+    if (!log) return;
+    const position = this.chart?.window ?? null;
+    const pinned = this.chart?.isPinned ?? false;
+    const row = this.cursorIndex === null ? undefined : this.data?.sourceRows[this.cursorIndex];
+    const refreshData = this.data !== data;
+    const focusChart = this.chartArea.contains(document.activeElement);
+    const channelIds = new Set(selected);
+    const channels = log.channels.filter(({ id }) => channelIds.has(id));
+    const groups = this.layout.value === "overlay" ? resolveChannelGroups(channels, data.series, this.grouping) : null;
+
+    this.chart?.destroy();
+    this.chart = null;
+    if (refreshData) {
+      this.lastSample = null;
+      this.data = data;
+      this.renderedSelection = selected;
+      this.buildInspector(data, selected);
+    }
+    this.prompt.hidden = true;
+    this.chartArea.hidden = false;
+    this.chartArea.scrollLeft = 0;
+    this.chartArea.scrollTop = 0;
+    this.chart = new TelemetryChart(
+      this.chartArea, data, log.axisKind, this.channelStyles, groups,
+      (index, isPinned) => this.selectSample(index, isPinned),
+      ({ min, max }, full) => this.updateRange(min, max, full),
+      position,
+    );
+    const restore = row === undefined ? -1 : data.sourceRows.indexOf(row);
+    if (restore >= 0) this.chart.setSample(restore, pinned);
+    else this.selectSample(null, false);
+    if (focusChart && !this.chartArea.inert) this.chartArea.focus({ preventScroll: true });
   }
 
   private disposeChart(): void {
@@ -349,6 +481,7 @@ export class Viewer {
     this.chartArea.inert = busy;
     this.chartStatus.hidden = !busy;
     this.chartArea.setAttribute("aria-busy", String(busy));
+    this.layout.disabled = busy || !this.chart;
     for (const button of this.chartButtons) button.disabled = busy || !this.chart;
     this.syncSampleButtons();
   }

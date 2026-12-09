@@ -8,12 +8,29 @@ GitHub issues carry the current status, verification and next task for each mile
 
 | Milestone | Working result and verification |
 |---|---|
-| [1. Inspect one flight](https://github.com/doppleganger53/RustyLogExplorer/issues/1) | Establish the standalone repository, build and test instructions, and Windows packaging. Open a log, plot selected channels and inspect an exact sample. Check the existing fixtures, collect first timings and exercise the early MapLibre example. |
+| [1. Inspect one flight](https://github.com/doppleganger53/RustyLogExplorer/issues/1) | Open a recording, plot channels together with automatic and manual Y-axis grouping, separate or reset groups, and inspect an exact sample. Verify the Windows package against SloppyLogExplorer, record initial timings and exercise the early MapLibre example. |
 | [2. Browse, compare and replay](https://github.com/doppleganger53/RustyLogExplorer/issues/2) | Decide the legacy database import scope at kickoff. Open a large library, find recordings by aircraft, compare matching channels and replay a recorded GPS path. Verify alignment, playback, measurements and camera behavior against reference cases. |
 | [3. Site heatmaps and reception history](https://github.com/doppleganger53/RustyLogExplorer/issues/3) | Index the library, combine flights, switch 2D and 3D views and scrub reception history. Match grid results and map controls, then record scan, refresh and generation times. |
 | [4. Flight logbooks and non-flight archives](https://github.com/doppleganger53/RustyLogExplorer/issues/4) | Independently test detection, pilot review, append, notes, rebuild review, CSV export and file moves on disposable copies. |
 | [5. Voice packs](https://github.com/doppleganger53/RustyLogExplorer/issues/5) | Load and save a voice-pack CSV and generate playable WAV files on Windows. This work can proceed independently once packaging exists. |
 | [6. Performance tuning](https://github.com/doppleganger53/RustyLogExplorer/issues/6) | Compare correct workflows with the reference app, prioritize measured slow operations and verify identical outputs after each change. |
+
+## Like-for-like milestone acceptance
+
+For every milestone, independent QA inventories the SloppyLogExplorer controls, defaults and edge cases for the retained workflow. Run the same user actions against the same files and starting state in both apps. Use disposable copies for writes. For performance comparisons also match hardware, viewport, build mode, cache state and start/stop points.
+
+Record both revisions/builds, repeatable inputs and settings, and paired observations (`Sloppy | Rusty | difference`) in the tracking issue or PR. Check visible behavior as well as numerical and file outputs. Mark mismatched measurements and untested cases explicitly. Fix and rerun unintended differences in retained behavior, or obtain an explicit decision to accept or defer them before closing the milestone.
+
+**Ask the user when the acceptance verdict is ambiguous.** If two interpretations are plausible, the reference behavior conflicts with another requirement, or the evidence disagrees, pause the affected check and ask the user to review it. Show the fixture, actions, observed behavior in both apps, alternatives and their practical impact. Keep the check pending until the user answers. Continue independent work, record the decision in the issue and rerun the affected comparison.
+
+| Milestone | Matched comparison |
+|---|---|
+| [1](https://github.com/doppleganger53/RustyLogExplorer/issues/1) | Use the same loose CSV and text LOG in both viewers. Compare available/plotted channels, duplicate labels, original sample identity, timestamps and gaps, visible axes and trace membership, automatic groups, manual mixed-unit grouping, ungroup/reset, zoom and stepping. Compare the bounded map behaviors against the same controlled track/cells where applicable. |
+| [2](https://github.com/doppleganger53/RustyLogExplorer/issues/2) | Use identical aircraft folders and recordings, clock/elapsed alignment, channels, cursor times, path controls and measurement points. Compare browsing counts, paired values/deltas and replay positions, altitude, camera and measured distance. |
+| [3](https://github.com/doppleganger53/RustyLogExplorer/issues/3) | Use the same recording set, site, dates, grid, channel, normalization, height source and cache conditions. Compare indexed/skipped inputs, 2D cell and 3D cube positions/values, history periods, revisit/pin behavior and refresh results. |
+| [4](https://github.com/doppleganger53/RustyLogExplorer/issues/4) | Run both apps against separate copies of the same starting library and maintained logbook. Apply the same review, append, note edit, rebuild and archive decisions. Compare intervals, rows, notes, schema, CSV and moved/retained files. |
+| [5](https://github.com/doppleganger53/RustyLogExplorer/issues/5) | Use the same voice-pack CSV, text, voice, rate and output options. Compare entries after editing, output names and counts, playable WAV format and spoken prompts. Record engine/version and any engine-dependent differences. |
+| [6](https://github.com/doppleganger53/RustyLogExplorer/issues/6) | Time the same user workflows on the same machine, recordings, channel selection, viewport, build class, cache state and timing boundaries. Compare visible results and data correctness as well as timings; mark mismatched probes separately. |
 
 ## First runnable milestone
 
@@ -21,6 +38,7 @@ Open one loose ETHOS/OpenTX CSV or text LOG file in the packaged Windows app, ch
 
 - A time-only log that crosses midnight retains its fractional seconds. At 1.5 seconds the example reads 16.7 V and at 2 seconds it reads 16.6 V.
 - Duplicate sensor names remain individually selectable. Missing data, a voltage dip and a current spike remain visible and traceable to the correct source rows.
+- Automatically share a Y axis for channels with the same unit and compatible ranges. Check two temperatures, cell and pack voltage, a manual mixed-unit group, forced separation and reset. Compare actual trace membership, scales and cursor readings in both viewers using the same file.
 - Exercise MapLibre in WebView2 with standalone fixture data: a sensor-colored elevated track, playback, and two cells at different heights over the same location. Check camera and overlays across basemap switches, and persistence of previously cached raster imagery when offline. Full library-backed heatmaps belong to milestone 3.
 - Record the packaged checks, initial timings and repeatable workload in the implementation PR and [milestone issue](https://github.com/doppleganger53/RustyLogExplorer/issues/1).
 
@@ -28,7 +46,7 @@ Open one loose ETHOS/OpenTX CSV or text LOG file in the packaged Windows app, ch
 
 - **1.** **Open and browse logs** — Open an ETHOS/OpenTX CSV or text `.log` and browse a local library grouped by aircraft.
 
-- **2.** **Inspect telemetry** — Plot selected channels, zoom, read values at the cursor, inspect raw samples and see summary statistics.
+- **2.** **Inspect telemetry** — Plot selected channels on automatic or user-selected shared axes, zoom, read values at the cursor, inspect raw samples and see summary statistics.
 
 - **3.** **Compare two flights** — Overlay matching channels, align by clock or elapsed time, and read the difference at the cursor.
 

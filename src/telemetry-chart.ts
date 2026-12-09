@@ -1,4 +1,5 @@
 import uPlot from "uplot";
+import type { ChannelGroup } from "./channel-grouping";
 import type { FlightLog, PlotData } from "./flight-api";
 import "uplot/dist/uPlot.min.css";
 
@@ -17,6 +18,21 @@ interface PlotTrack {
   chart: uPlot;
   line: HTMLDivElement;
   gesture: HTMLDivElement;
+  heading: HTMLElement;
+  minimumWidth: number;
+  overlay: boolean;
+}
+
+interface PlotSeries extends TrackStyle {
+  values: PlotData["series"][number]["values"];
+  stats: ReturnType<typeof describeValues>;
+}
+
+interface AxisGroup {
+  key: string;
+  label: string;
+  kind: ChannelGroup["kind"];
+  series: PlotSeries[];
 }
 
 interface ChartGesture {
@@ -28,6 +44,8 @@ interface ChartGesture {
 }
 
 const trackHeight = 160;
+const axisWidth = 66;
+const axisLabelWidth = 18;
 const axisFont = '11px "Cascadia Mono", Consolas, monospace';
 const grid = { show: true, stroke: "#26353e", width: 1 };
 const countFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
@@ -122,6 +140,7 @@ export class TelemetryChart {
     data: PlotData,
     axisKind: FlightLog["axisKind"],
     channelStyles: Map<number, TrackStyle>,
+    overlayGroups: readonly ChannelGroup[] | null,
     private readonly onSample: (index: number | null, pinned: boolean) => void,
     private readonly onView: (current: WindowBounds, full: boolean) => void,
     previousView: WindowBounds | null,
@@ -135,17 +154,42 @@ export class TelemetryChart {
     this.minimumSpan = span > 0 ? Math.min(span, axisKind === "elapsedSeconds" ? 0.02 : 1) : 1;
     this.view = this.extent;
 
-    for (const series of data.series) {
-      const style = channelStyles.get(series.channelId);
-      if (style) this.addTrack(style, axisKind, series.values);
+    const channelSeries = new Map<number, PlotSeries>();
+    for (const { channelId, values } of data.series) {
+      const style = channelStyles.get(channelId);
+      if (style) channelSeries.set(channelId, { ...style, values, stats: describeValues(values) });
+    }
+    if (overlayGroups) {
+      const axes = overlayGroups.flatMap((group, index) => {
+        const series = group.channelIds.flatMap((id) => channelSeries.get(id) ?? []);
+        if (!series.length) return [];
+        const label = group.kind === "single" ? series[0].label : group.title;
+        return { key: `group${index}`, label, kind: group.kind, series };
+      });
+      const labelCounts = new Map<string, number>();
+      for (const axis of axes) labelCounts.set(axis.label, (labelCounts.get(axis.label) ?? 0) + 1);
+      const numbered = new Map<string, number>();
+      for (const axis of axes) {
+        if (labelCounts.get(axis.label) === 1) continue;
+        const sequence = (numbered.get(axis.label) ?? 0) + 1;
+        numbered.set(axis.label, sequence);
+        axis.label = `${axis.label} ${sequence}`;
+      }
+      if (axes.length) this.addPlot(axes, axisKind, true);
+    } else {
+      for (const series of channelSeries.values()) {
+        this.addPlot([{ key: "y", label: series.label, kind: "single", series: [series] }], axisKind, false);
+      }
     }
 
     this.setWindow(previousView ?? this.extent, true);
-    this.resize = new ResizeObserver(([entry]) => {
-      const width = Math.floor(entry.contentRect.width);
+    this.resize = new ResizeObserver(() => {
+      const width = container.clientWidth;
       if (width < 160) return;
-      for (const { chart } of this.tracks) {
-        if (chart.width !== width) chart.setSize({ width, height: trackHeight });
+      for (const { chart, heading, minimumWidth, overlay } of this.tracks) {
+        const plotWidth = Math.max(width, minimumWidth);
+        const height = this.plotHeight(heading, overlay);
+        if (chart.width !== plotWidth || chart.height !== height) chart.setSize({ width: plotWidth, height });
       }
     });
     this.resize.observe(container);
@@ -227,23 +271,21 @@ export class TelemetryChart {
     }
   }
 
-  private addTrack(style: TrackStyle, axisKind: FlightLog["axisKind"], values: (number | null)[]): void {
-    const section = document.createElement("section");
-    section.className = "chart-track";
-    section.style.setProperty("--track-color", style.color);
+  private seriesHeading(series: PlotSeries): HTMLElement {
+    const { label, unit, color, stats } = series;
     const head = document.createElement("div");
     head.className = "track-header";
+    head.style.setProperty("--track-color", color);
     const name = document.createElement("h3");
-    name.textContent = style.label;
-    name.title = style.label;
+    name.textContent = label;
+    name.title = label;
     head.append(name);
-    if (style.unit) {
-      const unit = document.createElement("span");
-      unit.className = "track-unit";
-      unit.textContent = style.unit;
-      head.append(unit);
+    if (unit) {
+      const unitLabel = document.createElement("span");
+      unitLabel.className = "track-unit";
+      unitLabel.textContent = unit;
+      head.append(unitLabel);
     }
-    const stats = describeValues(values);
     const metrics = document.createElement("div");
     metrics.className = "track-metrics";
     if (stats.min !== null && stats.max !== null) {
@@ -255,17 +297,70 @@ export class TelemetryChart {
       metrics.append(gaps);
     }
     head.append(metrics);
+    return head;
+  }
+
+  private overlayHeading(groups: AxisGroup[]): HTMLElement {
+    const heading = document.createElement("div");
+    heading.className = "overlay-legend";
+    heading.setAttribute("aria-label", "Chart axes and channels");
+    for (const group of groups) {
+      const entry = document.createElement("div");
+      entry.className = "overlay-axis";
+      entry.dataset.groupKind = group.kind;
+      entry.dataset.channelCount = String(group.series.length);
+      entry.style.setProperty("--axis-color", group.series[0].color);
+      const label = document.createElement("span");
+      label.className = "overlay-axis-label";
+      label.textContent = group.label;
+      label.title = group.label;
+      entry.append(label, ...group.series.map((series) => this.seriesHeading(series)));
+      heading.append(entry);
+    }
+    return heading;
+  }
+
+  private plotHeight(heading: HTMLElement, overlay: boolean): number {
+    return overlay ? Math.max(210, this.container.clientHeight - heading.offsetHeight) : trackHeight;
+  }
+
+  private addPlot(groups: AxisGroup[], axisKind: FlightLog["axisKind"], overlay: boolean): void {
+    const allSeries = groups.flatMap(({ series }) => series);
+    const section = document.createElement("section");
+    section.className = overlay ? "chart-track overlay-track" : "chart-track";
+    const heading = overlay ? this.overlayHeading(groups) : this.seriesHeading(allSeries[0]);
     const body = document.createElement("div");
     body.className = "track-plot";
     body.setAttribute("aria-hidden", "true");
-    section.append(head, body);
+    section.append(heading, body);
     this.container.append(section);
 
+    const minimumWidth = overlay ? 220 + groups.length * (axisWidth + axisLabelWidth) : 160;
+    const scales: uPlot.Scales = { x: { time: false } };
+    const axes = groups.map(({ key, label, series }, index): uPlot.Axis => {
+      scales[key] = { auto: true };
+      const color = overlay ? series[0].color : "#91a5b0";
+      return {
+        scale: key,
+        side: index === 0 ? 3 : 1,
+        label: overlay ? (label.length > 28 ? `${label.slice(0, 27)}…` : label) : undefined,
+        labelFont: axisFont,
+        labelSize: axisLabelWidth,
+        labelGap: 2,
+        stroke: color,
+        font: axisFont,
+        grid: index === 0 ? grid : { show: false },
+        size: overlay ? axisWidth : 71,
+        space: 33,
+        ticks: { show: true, stroke: overlay ? color : "#354a56", size: 4 },
+        values: (_chart, splits) => splits.map((value) => axisNumber.format(value)),
+      };
+    });
     const chart = new uPlot({
-      width: Math.max(160, this.container.clientWidth),
-      height: trackHeight,
+      width: Math.max(minimumWidth, this.container.clientWidth),
+      height: this.plotHeight(heading, overlay),
       padding: [9, 19, 0, 0],
-      scales: { x: { time: false }, y: { auto: true } },
+      scales,
       cursor: { show: false },
       legend: { show: false },
       axes: [{
@@ -279,29 +374,22 @@ export class TelemetryChart {
           if (value < 0 || (axisKind === "sampleIndex" && !Number.isInteger(value))) return "";
           return formatAxisPosition(value, axisKind);
         }),
-      }, {
-        stroke: "#91a5b0",
-        font: axisFont,
-        grid,
-        size: 71,
-        space: 33,
-        ticks: { show: true, stroke: "#354a56", size: 4 },
-        values: (_chart, splits) => splits.map((value) => axisNumber.format(value)),
-      }],
-      series: [{}, {
-        stroke: style.color,
+      }, ...axes],
+      series: [{}, ...groups.flatMap(({ key, series }) => series.map(({ color, stats }): uPlot.Series => ({
+        scale: key,
+        stroke: color,
         width: 1.55,
         spanGaps: false,
         points: {
           show: false,
           size: 4.5,
-          fill: style.color,
-          filter: (_chart, _series, _show, _gaps) => stats.isolated,
+          fill: color,
+          filter: () => stats.isolated.length ? stats.isolated : null,
         },
-      }],
-    }, [this.x, values], body);
+      })))],
+    }, [this.x, ...allSeries.map(({ values }) => values)], body);
 
-    if (stats.min === null) {
+    if (allSeries.every(({ stats }) => stats.min === null)) {
       const missing = document.createElement("div");
       missing.className = "track-no-values";
       missing.textContent = "No numeric values";
@@ -315,7 +403,7 @@ export class TelemetryChart {
     gesture.className = "track-gesture";
     gesture.hidden = true;
     chart.over.append(line, gesture);
-    const track = { chart, line, gesture };
+    const track = { chart, line, gesture, heading, minimumWidth, overlay };
     this.tracks.push(track);
     this.bindPointer(track);
   }

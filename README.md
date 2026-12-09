@@ -19,25 +19,30 @@ npm ci
 npm run tauri -- dev
 ```
 
-Use **Open log** to choose a local UTF-8 ETHOS/OpenTX CSV or text LOG recording. Select channels to plot on synchronized tracks. Hover for the recorded sample, click to pin, and use the arrow keys to step through source rows. Drag across a range to zoom or Shift-drag to pan. `fixtures/midnight.csv` is a small synthetic recording with duplicate sensor names and a missing value. The separate map check uses controlled fixture data; real-flight map replay is tracked in [milestone 2](https://github.com/doppleganger53/RustyLogExplorer/issues/2).
+Use **Open log** to choose a local UTF-8 ETHOS/OpenTX CSV or text LOG recording. **Overlay** shows the selected channels together. Channels with the same trailing parenthesized unit and compatible ranges share a Y axis. **Edit groups** lets you choose channels separately from their visibility checkboxes, put them on one axis with **Group**, force independent axes with **Ungroup**, or restore automatic grouping with **Reset**. Choose **Tracks** for one panel per channel. Hover for the recorded sample, click to pin, and use the arrow keys to step through source rows. Drag across a range to zoom or Shift-drag to pan.
+
+`fixtures/midnight.csv` has duplicate sensor names and a missing value. `fixtures/grouping.csv` has two temperatures, cell and pack voltage, and two currents. The map check uses controlled fixture data. Real-flight map replay is tracked in [milestone 2](https://github.com/doppleganger53/RustyLogExplorer/issues/2).
 
 ## Test and package
 
 ```powershell
 cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
-npm run build
-cargo test --locked --manifest-path src-tauri/Cargo.toml
+npm test
 npm run tauri -- build --ci --bundles nsis -- --locked
+cargo test --release --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol
 ```
 
 The NSIS installer is under `src-tauri/target/release/bundle/nsis/`. The same release build produces `src-tauri/target/release/rusty-log-explorer.exe`. Windows CI builds both and saves them as a workflow artifact. [Windows workflow](.github/workflows/windows.yml)
 
 ### Packaged acceptance checks
 
+Run the matched SloppyLogExplorer and RustyLogExplorer cases from the [milestone acceptance procedure](ROADMAP.md#like-for-like-milestone-acceptance). Record both builds and outcomes. Refer conflicting evidence or ambiguous expectations to the user before judging the case.
+
 1. Open `fixtures/midnight.csv` via the native picker. Inspect both voltage channels. The second sample is 1.5 s, 16.7 V and 11.3 V, with missing current. The next sample is 2 s, 16.6 V and 11.2 V.
 2. Generate a larger fixture at a new path with `node tools/make-qa-log.mjs dense.csv`. Inspect zero-based rows 12001, 12002 and 12003 for a 4.2 V dip, a missing voltage reading and a 130 A current spike. Supply a larger row count as the second argument for repeatable timing runs.
 3. Open the map check, play the elevated sensor-colored path, and rotate or pitch the map to pick each of the two vertically stacked reception cells. Switch basemaps and confirm the camera and overlays persist. Warm the synthetic imagery tile, enable offline mode, restart the app and return to the map. Verify a persistent cache hit with zero provider requests.
 4. Time opening a recording through its first inspectable chart. For pan and zoom record the revision, release profile, viewport, channels, row count and method. Browser animation callback intervals are a proxy for presented frames. Report measurements and limitations with the milestone issue.
+5. Open `fixtures/grouping.csv` in both apps and select all six sensors. Confirm two shared Y axes (temperature and current) and independent cell/pack voltage axes. Manually group pack voltage and motor current, ungroup motor current, then reset. Compare axis membership, scale and each sensor's reading at 1.5 s throughout. Check another filename with the same headers for session override behavior.
 
 ## License
 
