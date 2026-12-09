@@ -99,49 +99,64 @@ function Get-Picker {
     if ($dialog -and $dialog.Current.ProcessId -eq $script:app.Id) { return $dialog }
 }
 
-function Set-VerifiedPickerPath([string]$Path, $ValuePattern) {
+function Focus-PickerAddress($Handle) {
+    [System.Windows.Forms.SendKeys]::SendWait('%d')
+    Wait-For 'native picker address edit to have keyboard focus' {
+        $focus = [WindowsQa.PickerWindow]::GetKeyboardFocus($Handle)
+        if ([WindowsQa.PickerWindow]::GetForegroundWindow() -eq $Handle -and
+            [WindowsQa.PickerWindow]::IsPickerAddressEdit($Handle, $focus)) { $focus }
+    } 3
+}
+
+function Find-PickerFile([string]$Name, [string]$DisplayName) {
+    $items = Find-Name $script:picker 'Items View'
+    $type = [System.Windows.Automation.ControlType]::ListItem
+    $item = Find-Name $items $Name $type
+    if ($item) { return $item }
+    if ($DisplayName) { Find-Name $items $DisplayName $type }
+}
+
+function Select-VerifiedPickerFile([string]$Path) {
     $handle = [IntPtr]$script:picker.Current.NativeWindowHandle
     if ($handle -eq [IntPtr]::Zero) { throw 'The native file dialog did not expose a window handle' }
     [void][WindowsQa.PickerWindow]::SetForegroundWindow($handle)
     $null = Wait-For 'native picker to own the foreground' {
         [WindowsQa.PickerWindow]::GetForegroundWindow() -eq $handle
     } 5
-    if (!$ValuePattern) {
-        # Windows Server exposes the shell's filename combo and edit as UIA panes.
-        $nativeEdit = Wait-For 'Win32 Edit within the filename control (ID 1148)' {
-            $edit = [WindowsQa.PickerWindow]::FindFilenameEdit($handle)
-            if ($edit -ne [IntPtr]::Zero) { $edit }
-        } 5
+    $directory = Split-Path -Parent $Path
+    $name = Split-Path -Leaf $Path
+    $stem = [IO.Path]::GetFileNameWithoutExtension($name)
+    # Explorer can omit extensions from display names. A stem is equivalent only
+    # when it identifies one physical file in the verified directory.
+    $sameStem = @(Get-ChildItem -LiteralPath $directory -File | Where-Object { $_.BaseName -eq $stem })
+    $display = if ($sameStem.Count -eq 1 -and $sameStem[0].Name -ceq $name) { $stem }
+
+    $address = Focus-PickerAddress $handle
+    $actual = [WindowsQa.PickerWindow]::ReadEditText($address, $directory.Length)
+    if ($actual -ine $directory) {
+        [System.Windows.Forms.Clipboard]::SetText($directory)
+        [System.Windows.Forms.SendKeys]::SendWait('^a')
+        [System.Windows.Forms.SendKeys]::SendWait('^v')
+        $null = Wait-For "exact directory text '$directory' before navigation" {
+            [WindowsQa.PickerWindow]::GetKeyboardFocus($handle) -eq $address -and
+                [WindowsQa.PickerWindow]::ReadEditText($address, $directory.Length) -ceq $directory
+        } 3
+        [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+        $null = Wait-For "navigation to the folder containing '$name'" { Find-PickerFile $name $display } 8
+        $address = Focus-PickerAddress $handle
+        $actual = [WindowsQa.PickerWindow]::ReadEditText($address, $directory.Length)
     }
-    for ($attempt = 1; $attempt -le 3; $attempt++) {
-        if ([WindowsQa.PickerWindow]::GetForegroundWindow() -ne $handle) {
-            throw 'Native picker lost the foreground before filename verification'
-        }
-        if ($ValuePattern) {
-            $ValuePattern.SetValue($Path)
-            $actual = $ValuePattern.Current.Value
-        } else {
-            if ([WindowsQa.PickerWindow]::GetKeyboardFocus($handle) -ne $nativeEdit) {
-                [System.Windows.Forms.SendKeys]::SendWait('%n')
-            }
-            $null = Wait-For 'native filename edit to have keyboard focus' {
-                [WindowsQa.PickerWindow]::GetForegroundWindow() -eq $handle -and
-                    [WindowsQa.PickerWindow]::GetKeyboardFocus($handle) -eq $nativeEdit
-            } 3
-            [System.Windows.Forms.Clipboard]::SetText($Path)
-            [System.Windows.Forms.SendKeys]::SendWait('^a')
-            [System.Windows.Forms.SendKeys]::SendWait('^v')
-            $actual = [WindowsQa.PickerWindow]::ReadFilename($nativeEdit, $Path.Length)
-        }
-        if ($actual -ceq $Path -and ($ValuePattern -or [WindowsQa.PickerWindow]::GetKeyboardFocus($handle) -eq $nativeEdit)) {
-            $method = if ($ValuePattern) { 'UI Automation' } else { 'native edit paste' }
-            Write-Evidence "Verified exact native picker path via ${method}: $Path"
-            return
-        }
-        Write-Evidence "Native picker path or focus unverified on attempt ${attempt}: expected <$Path>, read <$actual>"
-        Start-Sleep -Milliseconds 100
-    }
-    throw 'Native picker filename did not match after three writes'
+    if ($actual -ine $directory) { throw "Native picker directory mismatch: expected <$directory>, read <$actual>" }
+    # Escape exits address editing only while the address edit still owns focus.
+    if ([WindowsQa.PickerWindow]::GetKeyboardFocus($handle) -ne $address) { throw 'Native picker address lost focus' }
+    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+
+    $item = Wait-For "native picker file list item '$name'" { Find-PickerFile $name $display } 5
+    $selection = $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
+    $selection.Select()
+    $null = Wait-For "native picker selection of '$name'" { $selection.Current.IsSelected } 5
+    Write-Evidence "Verified exact native picker selection: $Path"
+    Invoke-Control $item
 }
 
 function Open-Recording([string]$File) {
@@ -155,34 +170,7 @@ function Open-Recording([string]$File) {
     }
     Invoke-Control $open
     $script:picker = Wait-For 'owned native Windows Open telemetry log dialog' { Get-Picker }
-    $fileId = [System.Windows.Automation.PropertyCondition]::new(
-        [System.Windows.Automation.AutomationElement]::AutomationIdProperty, '1148'
-    )
-    $editType = [System.Windows.Automation.PropertyCondition]::new(
-        [System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit
-    )
-    $scope = [System.Windows.Automation.TreeScope]::Descendants
-    $null = Wait-For 'native filename control' { $script:picker.FindFirst($scope, $fileId) }
-    $fileEdit = $script:picker.FindFirst($scope, [System.Windows.Automation.AndCondition]::new($fileId, $editType))
-    $value = $null
-    if ($fileEdit) {
-        [void]$fileEdit.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$value)
-    }
-    Set-VerifiedPickerPath $path $value
-    $openId = [System.Windows.Automation.PropertyCondition]::new(
-        [System.Windows.Automation.AutomationElement]::AutomationIdProperty, '1'
-    )
-    $submit = $script:picker.FindFirst($scope, $openId)
-    $invoke = $null
-    if ($submit -and $submit.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$invoke)) {
-        $invoke.Invoke()
-    } else {
-        if ($value) { $fileEdit.SetFocus() }
-        if ([WindowsQa.PickerWindow]::GetForegroundWindow() -ne [IntPtr]$script:picker.Current.NativeWindowHandle) {
-            throw 'Native picker lost the foreground before submission'
-        }
-        [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
-    }
+    Select-VerifiedPickerFile $path
     $null = Wait-For "native picker closing and '$name' chart ready" {
         if (Get-Picker) { return $false }
         $next = Find-Name $script:window 'Next sample' ([System.Windows.Automation.ControlType]::Button)
@@ -494,10 +482,8 @@ public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")]
 public static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extraInfo);
 
-private delegate bool ChildVisitor(IntPtr window, IntPtr state);
-
 [DllImport("user32.dll")]
-private static extern bool EnumChildWindows(IntPtr parent, ChildVisitor visitor, IntPtr state);
+private static extern bool IsChild(IntPtr parent, IntPtr window);
 
 [DllImport("user32.dll")]
 private static extern IntPtr GetParent(IntPtr window);
@@ -533,29 +519,24 @@ private static extern int GetClassName(IntPtr window, System.Text.StringBuilder 
 private static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr argument,
     System.Text.StringBuilder text, uint flags, uint milliseconds, out UIntPtr result);
 
-public static IntPtr FindFilenameEdit(IntPtr dialog)
+public static bool IsPickerAddressEdit(IntPtr dialog, IntPtr edit)
 {
-    IntPtr edit = IntPtr.Zero;
-    EnumChildWindows(dialog, delegate(IntPtr child, IntPtr state) {
-        var name = new System.Text.StringBuilder(32);
-        GetClassName(child, name, name.Capacity);
-        if (name.ToString() != "Edit") return true;
-        for (IntPtr node = child; node != IntPtr.Zero && node != dialog; node = GetParent(node)) {
-            if (GetDlgCtrlID(node) != 1148) continue;
-            edit = child;
-            return false;
-        }
-        return true;
-    }, IntPtr.Zero);
-    return edit;
+    if (edit == IntPtr.Zero || !IsChild(dialog, edit)) return false;
+    var name = new System.Text.StringBuilder(32);
+    GetClassName(edit, name, name.Capacity);
+    if (name.ToString() != "Edit") return false;
+    for (IntPtr node = edit; node != IntPtr.Zero && node != dialog; node = GetParent(node)) {
+        if (GetDlgCtrlID(node) == 1148) return false; // Exclude the filename edit.
+    }
+    return true;
 }
 
-public static string ReadFilename(IntPtr edit, int expectedLength)
+public static string ReadEditText(IntPtr edit, int expectedLength)
 {
     var text = new System.Text.StringBuilder(expectedLength + 2);
     UIntPtr result;
     if (SendMessageTimeout(edit, 0x000D, (UIntPtr)text.Capacity, text, 2, 1000, out result) == IntPtr.Zero)
-        throw new TimeoutException("Could not read the native picker filename");
+        throw new TimeoutException("Could not read the native picker address");
     return text.ToString();
 }
 '@
@@ -567,16 +548,26 @@ public static string ReadFilename(IntPtr edit, int expectedLength)
     $all = @($reference.automatic.PSObject.Properties.Name)
     $pair = @('Pack(V)', 'Motor Current(A)')
     $degree = [string][char]0x00B0 + 'C'
-    $grouping = Join-Path $fixtures 'grouping.csv'
-    $partial = Join-Path $fixtures 'selection-partial.csv'
-    $midnight = Join-Path $fixtures 'midnight.csv'
+    # Each file is copied byte-for-byte. One dedicated folder gives the native
+    # picker exact, unambiguous shell items irrespective of its initial directory.
+    $pickerFixtures = (New-Item -ItemType Directory -Path "$profile-fixtures").FullName
+    foreach ($leaf in @('grouping.csv', 'selection-partial.csv', 'midnight.csv')) {
+        Copy-Item -LiteralPath (Join-Path $fixtures $leaf) -Destination $pickerFixtures
+    }
+    if ($Dense) {
+        Copy-Item -LiteralPath $Dense -Destination (Join-Path $pickerFixtures 'dense.csv')
+        $Dense = Join-Path $pickerFixtures 'dense.csv'
+    }
+    $grouping = Join-Path $pickerFixtures 'grouping.csv'
+    $partial = Join-Path $pickerFixtures 'selection-partial.csv'
+    $midnight = Join-Path $pickerFixtures 'midnight.csv'
     $partialHeaders = @((Import-Csv -LiteralPath $partial | Select-Object -First 1).PSObject.Properties.Name | Where-Object { $_ -ne 'Time' })
-    $second = Join-Path $OutputDirectory 'grouping-second.csv'
+    $second = Join-Path $pickerFixtures 'grouping-second.csv'
     Copy-Item -LiteralPath $grouping -Destination $second -Force
 
     Start-Viewer
-    # Exercise repeat picker submissions, including switching out of the fixture directory,
-    # before any chart interaction. Opening files alone does not save a selection.
+    # Exercise repeat native picker submissions before chart interaction.
+    # Opening files alone does not save a selection.
     Open-Recording $grouping
     Open-Recording $second
     Open-Recording $partial
