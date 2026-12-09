@@ -1,0 +1,495 @@
+{
+  "revision": "ba1659f4bf4568e3ec1cee118451005618ed55dc",
+  "tree": "ca34b48d7a48b1423240c1c5fac604c552d87852",
+  "library": {
+    "initial_sort": [
+      "Latest",
+      "DescendingOrder"
+    ],
+    "initial": [
+      {
+        "aircraft": "Beacon Trainer",
+        "count": 601,
+        "expanded": false,
+        "first_files": [
+          "no-gps.csv",
+          "flight-0000.csv",
+          "flight-0001.csv",
+          "flight-0002.csv"
+        ]
+      },
+      {
+        "aircraft": "Aether Glider",
+        "count": 3,
+        "expanded": false,
+        "first_files": [
+          "primary.csv",
+          "comparison.log",
+          "no-gps.csv"
+        ]
+      },
+      {
+        "aircraft": "Scout",
+        "count": 1,
+        "expanded": false,
+        "first_files": [
+          "Scout-2026-01-12.CSV"
+        ]
+      }
+    ],
+    "model_sort": [
+      {
+        "aircraft": "Aether Glider",
+        "count": 3,
+        "expanded": false,
+        "first_files": [
+          "comparison.log",
+          "no-gps.csv",
+          "primary.csv"
+        ]
+      },
+      {
+        "aircraft": "Beacon Trainer",
+        "count": 601,
+        "expanded": false,
+        "first_files": [
+          "flight-0000.csv",
+          "flight-0001.csv",
+          "flight-0002.csv",
+          "flight-0003.csv"
+        ]
+      },
+      {
+        "aircraft": "Scout",
+        "count": 1,
+        "expanded": false,
+        "first_files": [
+          "Scout-2026-01-12.CSV"
+        ]
+      }
+    ],
+    "total": 605,
+    "open_to_list_ms_single_run": 214.69
+  },
+  "compare": {
+    "default": {
+      "enabled": false,
+      "alignment": "Absolute"
+    },
+    "Absolute": {
+      "readings": {
+        "1": {
+          "Voltage(V)": [
+            17.0,
+            null,
+            null
+          ],
+          "Current(A)": [
+            5.0,
+            null,
+            null
+          ],
+          "RSSI(dB)": [
+            92.0,
+            null,
+            null
+          ],
+          "Primary Only": [
+            1.0,
+            null,
+            null
+          ]
+        },
+        "3": {
+          "Voltage(V)": [
+            16.6,
+            18.0,
+            -1.3999999999999986
+          ],
+          "Current(A)": [
+            12.0,
+            2.0,
+            10.0
+          ],
+          "RSSI(dB)": [
+            75.0,
+            89.0,
+            -14.0
+          ],
+          "Primary Only": [
+            3.0,
+            null,
+            null
+          ]
+        },
+        "4": {
+          "Voltage(V)": [
+            16.4,
+            14.0,
+            2.3999999999999986
+          ],
+          "Current(A)": [
+            null,
+            7.0,
+            null
+          ],
+          "RSSI(dB)": [
+            68.0,
+            67.0,
+            1.0
+          ],
+          "Primary Only": [
+            4.0,
+            null,
+            null
+          ]
+        },
+        "5": {
+          "Voltage(V)": [
+            16.1,
+            15.0,
+            1.1000000000000014
+          ],
+          "Current(A)": [
+            17.0,
+            null,
+            null
+          ],
+          "RSSI(dB)": [
+            55.0,
+            52.0,
+            3.0
+          ],
+          "Primary Only": [
+            5.0,
+            null,
+            null
+          ]
+        },
+        "6": {
+          "Voltage(V)": [
+            15.9,
+            null,
+            null
+          ],
+          "Current(A)": [
+            22.0,
+            null,
+            null
+          ],
+          "RSSI(dB)": [
+            47.0,
+            null,
+            null
+          ],
+          "Primary Only": [
+            6.0,
+            null,
+            null
+          ]
+        }
+      },
+      "trace_names": [
+        "Voltage(V)",
+        "Voltage(V) compare",
+        "Current(A)",
+        "Current(A) compare",
+        "RSSI(dB)",
+        "RSSI(dB) compare",
+        "Primary Only"
+      ]
+    },
+    "Relative": {
+      "readings": {
+        "1": {
+          "Voltage(V)": [
+            17.0,
+            18.0,
+            -1.0
+          ],
+          "Current(A)": [
+            5.0,
+            2.0,
+            3.0
+          ],
+          "RSSI(dB)": [
+            92.0,
+            89.0,
+            3.0
+          ],
+          "Primary Only": [
+            1.0,
+            null,
+            null
+          ]
+        },
+        "3": {
+          "Voltage(V)": [
+            16.6,
+            14.0,
+            2.6000000000000014
+          ],
+          "Current(A)": [
+            12.0,
+            7.0,
+            5.0
+          ],
+          "RSSI(dB)": [
+            75.0,
+            67.0,
+            8.0
+          ],
+          "Primary Only": [
+            3.0,
+            null,
+            null
+          ]
+        },
+        "4": {
+          "Voltage(V)": [
+            16.4,
+            15.0,
+            1.3999999999999986
+          ],
+          "Current(A)": [
+            null,
+            null,
+            null
+          ],
+          "RSSI(dB)": [
+            68.0,
+            52.0,
+            16.0
+          ],
+          "Primary Only": [
+            4.0,
+            null,
+            null
+          ]
+        },
+        "5": {
+          "Voltage(V)": [
+            16.1,
+            13.0,
+            3.1000000000000014
+          ],
+          "Current(A)": [
+            17.0,
+            20.0,
+            -3.0
+          ],
+          "RSSI(dB)": [
+            55.0,
+            40.0,
+            15.0
+          ],
+          "Primary Only": [
+            5.0,
+            null,
+            null
+          ]
+        },
+        "6": {
+          "Voltage(V)": [
+            15.9,
+            null,
+            null
+          ],
+          "Current(A)": [
+            22.0,
+            null,
+            null
+          ],
+          "RSSI(dB)": [
+            47.0,
+            null,
+            null
+          ],
+          "Primary Only": [
+            6.0,
+            null,
+            null
+          ]
+        }
+      },
+      "trace_names": [
+        "Voltage(V)",
+        "Voltage(V) compare",
+        "Current(A)",
+        "Current(A) compare",
+        "RSSI(dB)",
+        "RSSI(dB) compare",
+        "Primary Only"
+      ]
+    }
+  },
+  "map": {
+    "default": {
+      "color": "(none)",
+      "auto_range": true,
+      "reverse": false,
+      "midpoint": false,
+      "marker_values": [
+        "(none)",
+        "(none)",
+        "(none)"
+      ],
+      "basemap": "OpenStreetMap",
+      "opacity": 100
+    },
+    "points": [
+      {
+        "lat": 0.125,
+        "lon": -140.25,
+        "alt": 100.0,
+        "row": 1,
+        "elapsedSeconds": 0.0,
+        "value": 92.0
+      },
+      {
+        "lat": 0.1252,
+        "lon": -140.2498,
+        "alt": 108.0,
+        "row": 2,
+        "elapsedSeconds": 1.0,
+        "value": 84.0
+      },
+      {
+        "lat": 0.1254,
+        "lon": -140.2496,
+        "alt": 130.0,
+        "row": 3,
+        "elapsedSeconds": 2.0,
+        "value": 75.0
+      },
+      {
+        "lat": 0.1256,
+        "lon": -140.2492,
+        "alt": 125.0,
+        "row": 5,
+        "elapsedSeconds": 4.0,
+        "value": 55.0
+      },
+      {
+        "lat": 0.126,
+        "lon": -140.249,
+        "alt": 105.0,
+        "row": 6,
+        "elapsedSeconds": 6.0,
+        "value": 47.0
+      }
+    ],
+    "timeline": {
+      "enabled": true,
+      "durationSeconds": 6.0,
+      "startElapsedSeconds": 0.0,
+      "endElapsedSeconds": 6.0,
+      "rows": 5
+    },
+    "legend": {
+      "enabled": true,
+      "label": "RSSI(dB)",
+      "minimum": 47.0,
+      "maximum": 92.0,
+      "midpoint": null,
+      "minLabel": "47",
+      "maxLabel": "92",
+      "midLabel": "",
+      "lowColor": "#2f80ed",
+      "highColor": "#eb5757"
+    },
+    "altitude": {
+      "label": "GPS Alt(m)",
+      "minimum": 100.0,
+      "maximum": 130.0,
+      "baseMeters": 100.0
+    },
+    "altitude_scale": 5.0,
+    "altitude_floor": 12.0,
+    "feet": {
+      "label": "GPS Alt(ft)",
+      "points": [
+        330.0,
+        340.0,
+        335.0
+      ],
+      "base_meters": 330.0,
+      "exaggerated10ft_rise_render_meters": 50.0
+    },
+    "no_gps": "No GPS latitude/longitude columns detected.",
+    "runtime": {
+      "points": 5,
+      "segments": 4,
+      "webgl_path_ready": true,
+      "initial_camera": "orbit",
+      "initial_playback_speed": 1,
+      "cameras": {
+        "top": {
+          "pitch": 0,
+          "bearing": 0
+        },
+        "ground": {
+          "pitch": 89.9,
+          "bearing": 44.99993018254918
+        },
+        "orbit": {
+          "pitch": 54,
+          "bearing": 44.99993018254918
+        }
+      },
+      "exaggerated_altitude": {
+        "baseMeters": 100,
+        "floorMeters": 12,
+        "label": "GPS Alt(m)",
+        "maximum": 130,
+        "minimum": 100,
+        "scale": 5
+      },
+      "true_altitude": {
+        "baseMeters": 100,
+        "floorMeters": 12,
+        "label": "GPS Alt(m)",
+        "maximum": 130,
+        "minimum": 100,
+        "scale": 1
+      },
+      "cursor": {
+        "durationSeconds": 6,
+        "elapsedSeconds": 2,
+        "index": 2,
+        "row": 3,
+        "scopeEndSeconds": 6,
+        "scopeStartSeconds": 0,
+        "values": 3
+      },
+      "readout": "0:02 | Row 3\nRSSI(dB)\n75\nVoltage(V)\n16.6\nGPS Alt(m)\n130",
+      "final_row": 5,
+      "measurement": {
+        "input": [
+          [
+            -140.25,
+            0.125
+          ],
+          [
+            -140.2496,
+            0.1254
+          ],
+          [
+            -140.2492,
+            0.1256
+          ]
+        ],
+        "meters": 112.62921732612443,
+        "display": "112.6 m / 369.5 ft"
+      },
+      "basemap_switch": {
+        "before": "osm",
+        "after": "gibs"
+      },
+      "chart_scope": [
+        1.5,
+        4.5
+      ]
+    }
+  }
+}
