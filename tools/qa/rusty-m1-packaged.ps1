@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Executable,
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
     [string]$ReferenceJson = (Join-Path $PSScriptRoot 'sloppy-m1-reference.json'),
+    [string]$ZoomReferenceJson = (Join-Path $PSScriptRoot 'sloppy-m1-box-zoom.json'),
     [string]$Dense
 )
 
@@ -15,6 +16,7 @@ $fixtures = (Resolve-Path (Join-Path $PSScriptRoot '../../fixtures')).Path
 $OutputDirectory = (New-Item -ItemType Directory -Force -Path $OutputDirectory).FullName
 $evidence = Join-Path $OutputDirectory 'packaged-m1.log'
 $reference = Get-Content -LiteralPath $ReferenceJson -Raw -Encoding UTF8 | ConvertFrom-Json
+$zoomReference = Get-Content -LiteralPath $ZoomReferenceJson -Raw -Encoding UTF8 | ConvertFrom-Json
 $profile = Join-Path ([System.IO.Path]::GetTempPath()) ('rle-webview-' + [Guid]::NewGuid().ToString('N'))
 $previousProfile = $env:WEBVIEW2_USER_DATA_FOLDER
 $previousArguments = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
@@ -265,6 +267,139 @@ function Assert-Row([int]$Index, [string]$Elapsed, [string[]]$Readings) {
     Write-Evidence "$source / ${Elapsed}s: $($Readings -join ', ')"
 }
 
+function Read-AxisRanges([string[]]$Axes) {
+    $disclosure = Wait-For 'Axis ranges disclosure' { Find-Name $script:window 'Axis ranges' }
+    Invoke-Control $disclosure
+    try {
+        Wait-For ('visible axis ranges: ' + ($Axes -join ', ')) {
+            $panel = Find-Name $script:window 'Current axis ranges'
+            if (!$panel) { return $false }
+            $ranges = @{}
+            $parts = $panel.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+            foreach ($part in $parts) {
+                if ($part.Current.Name -cmatch '^(.*): ([^ ]+) to ([^ ]+)$') {
+                    $axis = $Matches[1]
+                    $culture = [Globalization.CultureInfo]::InvariantCulture
+                    $ranges[$axis] = @([double]::Parse($Matches[2], $culture), [double]::Parse($Matches[3], $culture))
+                }
+            }
+            if ($ranges.Count -eq $Axes.Count -and !($Axes | Where-Object { !$ranges.ContainsKey($_) })) {
+                $ranges
+            }
+        }
+    } finally {
+        Invoke-Control (Find-Name $script:window 'Axis ranges')
+        $null = Wait-For 'Axis ranges disclosure to close' { !(Find-Name $script:window 'Current axis ranges') }
+    }
+}
+
+function Invoke-PlotDrag($Rect, $Gesture) {
+    $handle = $script:app.MainWindowHandle
+    [void][WindowsQa.PickerWindow]::SetForegroundWindow($handle)
+    $null = Wait-For 'viewer to own the foreground for the plot drag' {
+        [WindowsQa.PickerWindow]::GetForegroundWindow() -eq $handle
+    } 5
+    $startX = [int][Math]::Round($Rect.Left + $Rect.Width * $Gesture.start[0])
+    $startY = [int][Math]::Round($Rect.Top + $Rect.Height * $Gesture.start[1])
+    $endX = [int][Math]::Round($Rect.Left + $Rect.Width * $Gesture.end[0] + $Gesture.end_offset_px[0])
+    $endY = [int][Math]::Round($Rect.Top + $Rect.Height * $Gesture.end[1] + $Gesture.end_offset_px[1])
+    $workingArea = [System.Windows.Forms.Screen]::FromHandle($handle).WorkingArea
+    if (!$workingArea.Contains($startX, $startY) -or !$workingArea.Contains($endX, $endY)) {
+        throw "Plot drag (${startX},${startY})->(${endX},${endY}) would leave the visible desktop."
+    }
+    if (![WindowsQa.PickerWindow]::SetCursorPos($startX, $startY)) { throw 'Could not move to drag start' }
+    [WindowsQa.PickerWindow]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+    try {
+        foreach ($step in 1..8) {
+            $x = [int][Math]::Round($startX + ($endX - $startX) * $step / 8)
+            $y = [int][Math]::Round($startY + ($endY - $startY) * $step / 8)
+            if (![WindowsQa.PickerWindow]::SetCursorPos($x, $y)) { throw 'Could not move the plot drag' }
+            Start-Sleep -Milliseconds 25
+        }
+    } finally {
+        [WindowsQa.PickerWindow]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+    }
+}
+
+function Save-ScreenRectangle([Drawing.Rectangle]$Bounds, [string]$Name) {
+    $bitmap = [Drawing.Bitmap]::new($Bounds.Width, $Bounds.Height)
+    try {
+        $graphics = [Drawing.Graphics]::FromImage($bitmap)
+        try {
+            $graphics.CopyFromScreen($Bounds.X, $Bounds.Y, 0, 0, $Bounds.Size)
+            $bitmap.Save((Join-Path $OutputDirectory $Name), [Drawing.Imaging.ImageFormat]::Png)
+        } finally { $graphics.Dispose() }
+    } finally { $bitmap.Dispose() }
+}
+
+function Assert-BoxZoom {
+    if ($zoomReference.tree -cne $reference.tree) { throw 'Chart and zoom reference trees disagree' }
+    $names = @{}
+    foreach ($axis in $zoomReference.axis_titles.PSObject.Properties) {
+        $names[$axis.Name] = if ($axis.Name -eq 'xaxis') { 'Elapsed time (s)' } else { Format-Channel $axis.Value }
+    }
+    $full = Read-AxisRanges @($names.Values)
+    Write-Evidence ('Rusty full axis ranges: ' + ($full | ConvertTo-Json -Compress))
+    $prior = $full
+    foreach ($action in $zoomReference.ranges.PSObject.Properties) {
+        $plot = Wait-For 'visible Telemetry plot area' {
+            $area = Find-Name $script:window 'Telemetry plot area' ([System.Windows.Automation.ControlType]::Image)
+            if ($area -and !$area.Current.IsOffscreen) { $area }
+        }
+        $rect = $plot.Current.BoundingRectangle
+        Write-Evidence "Box zoom '$($action.Name)' on $([math]::Round($rect.Width))x$([math]::Round($rect.Height)) plot"
+        Invoke-PlotDrag $rect $action.Value
+        $after = Read-AxisRanges @($names.Values)
+        $normalized = @{}
+        foreach ($axis in $action.Value.normalized.PSObject.Properties) {
+            $name = $names[$axis.Name]
+            $low, $high = $prior[$name]
+            $span = $high - $low
+            if ($span -le 0) { throw "Invalid prior $name range" }
+            $limits = @(($after[$name][0] - $low) / $span; ($after[$name][1] - $low) / $span)
+            $normalized[$name] = $limits
+            $expected = $axis.Value
+            if ($expected[0] -eq 0 -and $expected[1] -eq 1) {
+                if ($after[$name][0] -ne $low -or $after[$name][1] -ne $high) {
+                    throw "'$($action.Name)' changed $name from $low to $high to $($after[$name] -join ' to '); expected unchanged bounds"
+                }
+            } else {
+                # The engines have different plot dimensions and initial padding.
+                # Allow two pixels' worth of rounding from each normalized viewport.
+                $dimension = if ($axis.Name -eq 'xaxis') { $rect.Width } else { $rect.Height }
+                $referencePixels = if ($axis.Name -eq 'xaxis') { $zoomReference.plot_pixels[0] } else { $zoomReference.plot_pixels[1] }
+                $tolerance = 2 / $dimension + 2 / $referencePixels
+                for ($index = 0; $index -lt 2; $index++) {
+                    if ([math]::Abs($limits[$index] - $expected[$index]) -gt $tolerance) {
+                        throw "'$($action.Name)' normalized $name [$($limits -join ', ')] differs from Sloppy [$($expected -join ', ')]"
+                    }
+                }
+            }
+        }
+        Write-Evidence ('Matched normalized ranges: ' + ($normalized | ConvertTo-Json -Compress))
+        Assert-Row 4 '2' @('3.98 V', '32.5 A')
+        if ($action.Name -eq 'tall') {
+            $windowBounds = $script:window.Current.BoundingRectangle
+            $appRect = [Drawing.Rectangle]::new([int]$windowBounds.X, [int]$windowBounds.Y, [int]$windowBounds.Width, [int]$windowBounds.Height)
+            $workingArea = [System.Windows.Forms.Screen]::FromHandle($script:app.MainWindowHandle).WorkingArea
+            $visible = [Drawing.Rectangle]::Intersect($workingArea, $appRect)
+            Save-ScreenRectangle $visible 'packaged-box-zoom.png'
+            $prior = $after
+            continue
+        }
+        Invoke-Button 'Reset view'
+        $reset = Read-AxisRanges @($names.Values)
+        foreach ($name in $names.Values) {
+            if ($reset[$name][0] -ne $full[$name][0] -or $reset[$name][1] -ne $full[$name][1]) {
+                throw "Reset view did not restore the original $name bounds"
+            }
+        }
+        $prior = $reset
+        Write-Evidence 'Reset view restored exact original X and all four Y bounds.'
+        Assert-Row 4 '2' @('3.98 V', '32.5 A')
+    }
+}
+
 function Save-Diagnostics {
     foreach ($pair in @(@('window', $script:window), @('picker', $script:picker))) {
         if (!$pair[1]) { continue }
@@ -279,15 +414,7 @@ function Save-Diagnostics {
         }
     }
     try {
-        $bounds = [System.Windows.Forms.SystemInformation]::VirtualScreen
-        $bitmap = [Drawing.Bitmap]::new($bounds.Width, $bounds.Height)
-        try {
-            $graphics = [Drawing.Graphics]::FromImage($bitmap)
-            try {
-                $graphics.CopyFromScreen($bounds.X, $bounds.Y, 0, 0, $bounds.Size)
-                $bitmap.Save((Join-Path $OutputDirectory 'failure.png'), [Drawing.Imaging.ImageFormat]::Png)
-            } finally { $graphics.Dispose() }
-        } finally { $bitmap.Dispose() }
+        Save-ScreenRectangle ([System.Windows.Forms.SystemInformation]::VirtualScreen) 'failure.png'
     } catch {
         Write-Evidence "Desktop capture unavailable: $_"
     }
@@ -301,6 +428,12 @@ public static extern IntPtr GetForegroundWindow();
 
 [DllImport("user32.dll")]
 public static extern bool SetForegroundWindow(IntPtr window);
+
+[DllImport("user32.dll")]
+public static extern bool SetCursorPos(int x, int y);
+
+[DllImport("user32.dll")]
+public static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extraInfo);
 '@
     $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
     Write-Evidence "Windows $([Environment]::OSVersion.Version), PowerShell $($PSVersionTable.PSVersion), session $session, interactive=$([Environment]::UserInteractive)"
@@ -332,6 +465,7 @@ public static extern bool SetForegroundWindow(IntPtr window);
     Assert-Row 3 '1.5' @("44.5 $degree", 'Missing', '4.08 V', '16.34 V', '14 A', '15.25 A')
     Invoke-Button 'Next sample'
     Assert-Row 4 '2' @('3.98 V', '32.5 A')
+    Assert-BoxZoom
 
     Invoke-Button 'Edit groups'
     Set-Check 'Choose Pack (V) for axis grouping' $true
@@ -396,7 +530,7 @@ public static extern bool SetForegroundWindow(IntPtr window);
         Assert-Row 12003 '600.15' @('16.443 V', '130 A')
     }
     Stop-Viewer
-    Write-Evidence 'PASS: installed-payload chart grouping, original rows, and selection match the pinned reference.'
+    Write-Evidence 'PASS: installed-payload chart grouping, box zoom, original rows, and selection match the pinned reference.'
 } catch {
     Write-Evidence "FAIL: $_"
     Write-Evidence $_.ScriptStackTrace

@@ -388,6 +388,28 @@ kbd {
   font-size: 11px;
 }
 .timeline-help > span { white-space: nowrap; }
+.axis-ranges { position: relative; margin-left: auto; }
+.axis-ranges summary { cursor: pointer; padding: 2px 3px; color: #b4c6ce; white-space: nowrap; }
+.axis-ranges summary:hover, .axis-ranges[open] summary { color: var(--accent); }
+.axis-ranges summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.axis-range-panel {
+  position: absolute;
+  bottom: calc(100% + 7px);
+  right: 0;
+  z-index: 3;
+  width: max-content;
+  max-width: min(350px, 75vw);
+  max-height: 220px;
+  overflow: auto;
+  padding: 5px 8px;
+  border: 1px solid #3b525c;
+  border-radius: 6px;
+  background: #16232a;
+  box-shadow: 0 5px 14px #0008;
+}
+.axis-range-item { display: grid; grid-template-columns: auto 1fr; gap: 13px; padding: 5px 2px; }
+.axis-range-item + .axis-range-item { border-top: 1px solid var(--border); }
+.axis-range-item > span:last-child { color: var(--ink); font: 11px var(--mono); text-align: right; }
 .tracks { min-width: 0; min-height: 0; overflow: auto; scrollbar-color: #3a525c transparent; }
 .tracks:focus-visible { outline-offset: -2px; }
 .chart-track + .chart-track { border-top: 1px solid var(--border); }
@@ -438,7 +460,9 @@ kbd {
 .track-no-values { position: absolute; inset: 20% 0 auto; color: var(--muted); font-size: 12px; text-align: center; pointer-events: none; }
 .track-cursor { position: absolute; top: 0; bottom: 0; border-left: 1px dashed #a1c4c5; pointer-events: none; }
 .track-cursor.is-pinned { border-left: 1px solid #b2f5e2; }
-.track-gesture { position: absolute; top: 0; bottom: 0; border-inline: 1px solid #80e0cd; background: #63c7b83b; pointer-events: none; }
+.track-gesture { position: absolute; border: 1px solid #80e0cd; background: #63c7b83b; pointer-events: none; }
+.track-gesture[data-mode="x"] { border-block: 0; }
+.track-gesture[data-mode="y"] { border-inline: 0; }
 
 .inspector-panel { overflow: hidden; }
 .inspector-heading { min-height: 43px; border-bottom: 1px solid var(--border); }

@@ -1,4 +1,6 @@
 import uPlot from "uplot";
+import { selectionBox } from "./box-zoom";
+import type { PlotPoint, ZoomBox } from "./box-zoom";
 import type { ChannelGroup } from "./channel-grouping";
 import type { FlightLog, PlotData } from "./flight-api";
 import "uplot/dist/uPlot.min.css";
@@ -14,6 +16,15 @@ interface WindowBounds {
   max: number;
 }
 
+interface ChartViewState {
+  x: WindowBounds;
+  y: ReadonlyMap<string, WindowBounds>;
+}
+
+export interface AxisRange extends WindowBounds {
+  name: string;
+}
+
 interface PlotTrack {
   chart: uPlot;
   line: HTMLDivElement;
@@ -21,6 +32,7 @@ interface PlotTrack {
   heading: HTMLElement;
   minimumWidth: number;
   overlay: boolean;
+  axes: AxisGroup[];
 }
 
 interface PlotSeries extends TrackStyle {
@@ -30,6 +42,7 @@ interface PlotSeries extends TrackStyle {
 
 interface AxisGroup {
   key: string;
+  identity: string;
   label: string;
   kind: ChannelGroup["kind"];
   series: PlotSeries[];
@@ -37,7 +50,8 @@ interface AxisGroup {
 
 interface ChartGesture {
   pointerId: number;
-  startX: number;
+  bounds: DOMRect;
+  start: PlotPoint;
   startView: WindowBounds;
   mode: "zoom" | "pan";
   moved: boolean;
@@ -97,6 +111,12 @@ function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
+function scaleBounds(scale: uPlot.Scale): WindowBounds | null {
+  const { min, max } = scale;
+  if (typeof min !== "number" || typeof max !== "number" || !Number.isFinite(min) || !Number.isFinite(max) || min >= max) return null;
+  return { min, max };
+}
+
 function describeValues(values: (number | null)[]) {
   let min: number | null = null;
   let max: number | null = null;
@@ -128,6 +148,8 @@ function describeValues(values: (number | null)[]) {
 export class TelemetryChart {
   private readonly tracks: PlotTrack[] = [];
   private readonly resize: ResizeObserver;
+  private readonly pointerEvents = new AbortController();
+  private readonly fixedY = new Map<string, WindowBounds>();
   private readonly x: number[];
   private readonly extent: WindowBounds;
   private readonly minimumSpan: number;
@@ -138,12 +160,13 @@ export class TelemetryChart {
   constructor(
     private readonly container: HTMLElement,
     data: PlotData,
-    axisKind: FlightLog["axisKind"],
+    private readonly axisKind: FlightLog["axisKind"],
     channelStyles: Map<number, TrackStyle>,
     overlayGroups: readonly ChannelGroup[] | null,
     private readonly onSample: (index: number | null, pinned: boolean) => void,
     private readonly onView: (current: WindowBounds, full: boolean) => void,
-    previousView: WindowBounds | null,
+    previousView: ChartViewState | null,
+    private readonly onRangesChanged: () => void,
   ) {
     this.x = data.x;
     const first = this.x[0];
@@ -164,7 +187,7 @@ export class TelemetryChart {
         const series = group.channelIds.flatMap((id) => channelSeries.get(id) ?? []);
         if (!series.length) return [];
         const label = group.kind === "single" ? series[0].label : group.title;
-        return { key: `group${index}`, label, kind: group.kind, series };
+        return { key: `group${index}`, identity: `overlay:${group.id}`, label, kind: group.kind, series };
       });
       const labelCounts = new Map<string, number>();
       for (const axis of axes) labelCounts.set(axis.label, (labelCounts.get(axis.label) ?? 0) + 1);
@@ -175,14 +198,14 @@ export class TelemetryChart {
         numbered.set(axis.label, sequence);
         axis.label = `${axis.label} ${sequence}`;
       }
-      if (axes.length) this.addPlot(axes, axisKind, true);
+      if (axes.length) this.addPlot(axes, true, previousView?.y);
     } else {
-      for (const series of channelSeries.values()) {
-        this.addPlot([{ key: "y", label: series.label, kind: "single", series: [series] }], axisKind, false);
+      for (const [id, series] of channelSeries) {
+        this.addPlot([{ key: "y", identity: `track:${id}`, label: series.label, kind: "single", series: [series] }], false, previousView?.y);
       }
     }
 
-    this.setWindow(previousView ?? this.extent, true);
+    this.setWindow(previousView?.x ?? this.extent, true);
     this.resize = new ResizeObserver(() => {
       const width = container.clientWidth;
       if (width < 160) return;
@@ -196,13 +219,29 @@ export class TelemetryChart {
   }
 
   destroy(): void {
+    this.pointerEvents.abort();
     this.resize.disconnect();
     for (const { chart } of this.tracks) chart.destroy();
     this.container.replaceChildren();
   }
 
-  get window(): WindowBounds {
-    return this.view;
+  get viewState(): ChartViewState {
+    return { x: this.view, y: new Map(this.fixedY) };
+  }
+
+  get axisRanges(): AxisRange[] {
+    const [first] = this.tracks;
+    if (!first) return [];
+    const ranges: AxisRange[] = [];
+    const x = scaleBounds(first.chart.scales.x);
+    if (x) ranges.push({ name: this.axisKind === "elapsedSeconds" ? "Elapsed time (s)" : "Sample index", ...x });
+    for (const { chart, axes } of this.tracks) {
+      for (const { key, label } of axes) {
+        const bounds = scaleBounds(chart.scales[key]);
+        if (bounds) ranges.push({ name: label, ...bounds });
+      }
+    }
+    return ranges;
   }
 
   get isPinned(): boolean {
@@ -246,7 +285,37 @@ export class TelemetryChart {
   }
 
   reset(): void {
-    this.setWindow(this.extent);
+    this.fixedY.clear();
+    // A Y-only zoom leaves X at the full extent, so force a re-range on reset.
+    this.setWindow(this.extent, true);
+  }
+
+  private applyBox(track: PlotTrack, box: ZoomBox, gesture: ChartGesture): void {
+    if (box.mode !== "y") {
+      for (const { chart, axes } of this.tracks) {
+        for (const { key, identity } of axes) {
+          const bounds = scaleBounds(chart.scales[key]);
+          if (bounds) this.fixedY.set(identity, bounds);
+        }
+      }
+    }
+
+    if (box.mode !== "x") {
+      for (const { key, identity } of track.axes) {
+        const a = track.chart.posToVal(box.top, key);
+        const b = track.chart.posToVal(box.bottom, key);
+        if (!Number.isFinite(a) || !Number.isFinite(b) || a === b) continue;
+        const bounds = { min: Math.min(a, b), max: Math.max(a, b) };
+        this.fixedY.set(identity, bounds);
+        track.chart.setScale(key, { ...bounds });
+      }
+    }
+
+    if (box.mode !== "y") {
+      const { min, max } = gesture.startView;
+      const step = (max - min) / gesture.bounds.width;
+      this.setWindow({ min: min + box.left * step, max: min + box.right * step });
+    }
   }
 
   private setWindow(window: WindowBounds, initialize = false): void {
@@ -330,21 +399,22 @@ export class TelemetryChart {
     return overlay ? Math.max(210, this.container.clientHeight - heading.offsetHeight) : trackHeight;
   }
 
-  private addPlot(groups: AxisGroup[], axisKind: FlightLog["axisKind"], overlay: boolean): void {
+  private addPlot(groups: AxisGroup[], overlay: boolean, previousY?: ReadonlyMap<string, WindowBounds>): void {
     const allSeries = groups.flatMap(({ series }) => series);
     const section = document.createElement("section");
     section.className = overlay ? "chart-track overlay-track" : "chart-track";
     const heading = overlay ? this.overlayHeading(groups) : this.seriesHeading(allSeries[0]);
     const body = document.createElement("div");
     body.className = "track-plot";
-    body.setAttribute("aria-hidden", "true");
     section.append(heading, body);
     this.container.append(section);
 
     const minimumWidth = overlay ? 220 + groups.length * (axisWidth + axisLabelWidth) : 160;
     const scales: uPlot.Scales = { x: { time: false } };
-    const axes = groups.map(({ key, label, series }, index): uPlot.Axis => {
-      scales[key] = { auto: true };
+    const axes = groups.map(({ key, identity, label, series }, index): uPlot.Axis => {
+      const savedY = previousY?.get(identity);
+      if (savedY) this.fixedY.set(identity, savedY);
+      scales[key] = { ...savedY, auto: () => !this.fixedY.has(identity) };
       const color = overlay ? series[0].color : "#91a5b0";
       return {
         scale: key,
@@ -369,6 +439,7 @@ export class TelemetryChart {
       scales,
       cursor: { show: false },
       legend: { show: false },
+      hooks: { draw: [this.onRangesChanged] },
       axes: [{
         stroke: "#91a5b0",
         font: axisFont,
@@ -377,8 +448,8 @@ export class TelemetryChart {
         space: 85,
         size: 27,
         values: (_chart, splits) => splits.map((value) => {
-          if (value < 0 || (axisKind === "sampleIndex" && !Number.isInteger(value))) return "";
-          return formatAxisPosition(value, axisKind);
+          if (value < 0 || (this.axisKind === "sampleIndex" && !Number.isInteger(value))) return "";
+          return formatAxisPosition(value, this.axisKind);
         }),
       }, ...axes],
       series: [{}, ...groups.flatMap(({ key, series }) => series.map(({ color, stats }): uPlot.Series => ({
@@ -408,8 +479,10 @@ export class TelemetryChart {
     const gesture = document.createElement("div");
     gesture.className = "track-gesture";
     gesture.hidden = true;
+    chart.over.setAttribute("role", "img");
+    chart.over.setAttribute("aria-label", overlay ? "Telemetry plot area" : `${allSeries[0].label} plot area`);
     chart.over.append(line, gesture);
-    const track = { chart, line, gesture, heading, minimumWidth, overlay };
+    const track = { chart, line, gesture, heading, minimumWidth, overlay, axes: groups };
     this.tracks.push(track);
     this.bindPointer(track);
   }
@@ -424,75 +497,95 @@ export class TelemetryChart {
     return button;
   }
 
-  private bindPointer({ chart, gesture: brush }: PlotTrack): void {
+  private bindPointer(track: PlotTrack): void {
+    const { chart, gesture: brush } = track;
     const over = chart.over;
+    const { signal } = this.pointerEvents;
     let gesture: ChartGesture | null = null;
-    const position = (event: MouseEvent) => {
-      const rect = over.getBoundingClientRect();
-      return clamp((event.clientX - rect.left) / rect.width, 0, 1);
+    const point = (event: MouseEvent, bounds: DOMRect): PlotPoint => ({
+      x: event.clientX - bounds.left,
+      y: event.clientY - bounds.top,
+    });
+    const xAt = (event: MouseEvent) => {
+      const bounds = over.getBoundingClientRect();
+      const fraction = clamp(point(event, bounds).x / bounds.width, 0, 1);
+      return this.view.min + fraction * (this.view.max - this.view.min);
     };
-    const xAt = (fraction: number, view = this.view) => view.min + fraction * (view.max - view.min);
+    const finish = () => {
+      gesture = null;
+      brush.hidden = true;
+    };
+    const panDrag = (drag: ChartGesture, end: PlotPoint) => {
+      const delta = drag.start.x - clamp(end.x, 0, drag.bounds.width);
+      if (!drag.moved && Math.abs(delta) < 5) return;
+      drag.moved = true;
+      const { min, max } = drag.startView;
+      const shift = (max - min) * delta / drag.bounds.width;
+      this.setWindow({ min: min + shift, max: max + shift });
+    };
 
     over.addEventListener("pointerdown", (event) => {
-      if (event.button !== 0) return;
+      if (event.button !== 0 || gesture) return;
+      const bounds = over.getBoundingClientRect();
       this.container.focus({ preventScroll: true });
       gesture = {
         pointerId: event.pointerId,
-        startX: position(event),
+        bounds,
+        start: point(event, bounds),
         startView: this.view,
-        mode: event.shiftKey ? "pan" : "zoom",
+        mode: event.shiftKey || event.ctrlKey ? "pan" : "zoom",
         moved: false,
       };
       over.setPointerCapture(event.pointerId);
-    });
+    }, { signal });
 
     over.addEventListener("pointermove", (event) => {
-      const fraction = position(event);
       if (!gesture) {
-        if (!this.pinned) this.setSample(nearestIndex(this.x, xAt(fraction)));
+        if (!this.pinned) this.setSample(nearestIndex(this.x, xAt(event)));
         return;
       }
+      if (gesture.pointerId !== event.pointerId) return;
 
-      const delta = gesture.startX - fraction;
-      if (!gesture.moved && Math.abs(delta) * over.clientWidth < 5) return;
-      gesture.moved = true;
+      const { width, height } = gesture.bounds;
+      const end = point(event, gesture.bounds);
       if (gesture.mode === "pan") {
-        const { startView } = gesture;
-        const shift = (startView.max - startView.min) * delta;
-        this.setWindow({ min: startView.min + shift, max: startView.max + shift });
+        panDrag(gesture, end);
         return;
       }
 
-      brush.hidden = false;
-      brush.style.left = `${100 * Math.min(gesture.startX, fraction)}%`;
-      brush.style.width = `${100 * Math.abs(delta)}%`;
-    });
+      const box = selectionBox(gesture.start, end, width, height);
+      brush.hidden = box === null;
+      if (!box) return;
+      gesture.moved = true;
+      brush.dataset.mode = box.mode;
+      brush.style.left = `${100 * box.left / width}%`;
+      brush.style.top = `${100 * box.top / height}%`;
+      brush.style.width = `${100 * (box.right - box.left) / width}%`;
+      brush.style.height = `${100 * (box.bottom - box.top) / height}%`;
+    }, { signal });
 
     over.addEventListener("pointerup", (event) => {
       if (!gesture || gesture.pointerId !== event.pointerId) return;
-      const fraction = position(event);
-      if (gesture.moved && gesture.mode === "zoom") {
-        this.setWindow({
-          min: xAt(Math.min(gesture.startX, fraction), gesture.startView),
-          max: xAt(Math.max(gesture.startX, fraction), gesture.startView),
-        });
-      } else if (!gesture.moved) {
-        const index = nearestIndex(this.x, xAt(fraction));
+      const { width, height } = gesture.bounds;
+      const end = point(event, gesture.bounds);
+      if (gesture.mode === "pan") panDrag(gesture, end);
+      const box = gesture.mode === "zoom" ? selectionBox(gesture.start, end, width, height) : null;
+      if (box) this.applyBox(track, box, gesture);
+      else if (!gesture.moved) {
+        const index = nearestIndex(this.x, xAt(event));
         this.setSample(index, !(this.pinned && index === this.sampleIndex));
       }
-      gesture = null;
-      brush.hidden = true;
-    });
+      finish();
+    }, { signal });
 
-    over.addEventListener("lostpointercapture", () => {
-      gesture = null;
-      brush.hidden = true;
-    });
+    over.addEventListener("pointercancel", finish, { signal });
+    over.addEventListener("lostpointercapture", finish, { signal });
+    window.addEventListener("blur", finish, { signal });
 
     over.addEventListener("wheel", (event) => {
       if (!event.ctrlKey) return;
       event.preventDefault();
-      this.zoom(event.deltaY < 0 ? 0.79 : 1.26, xAt(position(event)));
-    }, { passive: false });
+      if (!gesture) this.zoom(event.deltaY < 0 ? 0.79 : 1.26, xAt(event));
+    }, { passive: false, signal });
   }
 }
