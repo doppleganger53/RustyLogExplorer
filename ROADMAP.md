@@ -15,6 +15,16 @@ GitHub issues carry the current status, verification and next task for each mile
 | [5. Voice packs](https://github.com/doppleganger53/RustyLogExplorer/issues/5) | Load and save a voice-pack CSV and generate playable WAV files on Windows. This work can proceed independently once packaging exists. |
 | [6. Performance tuning](https://github.com/doppleganger53/RustyLogExplorer/issues/6) | Compare correct workflows with the reference app, prioritize measured slow operations and verify identical outputs after each change. |
 
+## Parallel implementation from milestone 2
+
+At kickoff, record the dependency order, workstream owners, shared interfaces and acceptance cases in the milestone issue. Run independent work together when it shortens delivery. One agent owns each shared contract. QA can establish Sloppy’s behavior and fixtures during implementation, then test the combined Rust build. Keep the model and reasoning assignments in [AGENTS.md](AGENTS.md).
+
+- **Milestone 2.** Run library browsing, recording comparison/alignment and GPS replay as separate implementation workstreams once the shared recording/selection contracts are clear. The migration decision gates persistence work; independent replay or fixture work can proceed.
+- **Milestone 3.** Separate index and site discovery, heatmap aggregation and rendering/history controls once the index and grid payloads are agreed. Integrate indexing and aggregation changes in dependency order.
+- **Milestone 4.** Separate flight detection and review, logbook persistence/export and archive handling after agreeing on stable flight and recording identifiers. Give each writer its own disposable test library, then verify combined file effects.
+- **Milestone 5.** CSV editing and Windows speech synthesis can proceed separately against the same entry schema. Keep this as one implementation task if splitting a small change would cost more time.
+- **Milestone 6.** Profile correct workflows, then assign distinct measured bottlenecks to separate owners. Run matched timing experiments on the same reference machine sequentially so the measurements do not compete for resources.
+
 ## Like-for-like milestone acceptance
 
 For every milestone, independent QA inventories the SloppyLogExplorer controls, defaults and edge cases for the retained workflow. Run the same user actions against the same files and starting state in both apps. Use disposable copies for writes. For performance comparisons also match hardware, viewport, build mode, cache state and start/stop points.

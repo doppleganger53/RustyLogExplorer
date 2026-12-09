@@ -17,6 +17,7 @@ Use the exact model and reasoning effort in this table. Preserve the table verba
 
 ## GitHub workflow
 
+- From milestone 2 onward, plan independent workstreams at kickoff. Record owners, dependencies, shared contracts and acceptance cases in the milestone issue. Dispatch work concurrently where it saves time. Keep one owner for a shared interface and integrate dependent changes in order. Independent QA can capture the Sloppy baseline while implementation proceeds, then test the combined Rust build.
 - Each roadmap milestone has one tracking issue. Keep acceptance checks, linked PRs, blockers and the next task there. Use a separate linked issue for a defect or follow-up that needs an independent fix or outlives the milestone.
 - Use a short-lived branch and a linked draft PR for each reviewable change. Summarize behavior, tests, known gaps and the last verified commit.
 - Run the same build and automated tests from the README on Windows CI for PRs and default-branch pushes. Use synthetic or generated fixtures in Git and CI. Keep personal telemetry, coordinates, local paths and credentials off GitHub.
