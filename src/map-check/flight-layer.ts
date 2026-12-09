@@ -97,7 +97,7 @@ function compile(gl: WebGL2RenderingContext, type: number, source: string) {
   return shader;
 }
 
-export function makeFlightLayer(cursor: () => FlightSample): CustomLayerInterface {
+export function makeFlightLayer(cursor: () => FlightSample, altitudeScale: () => number): CustomLayerInterface {
   const geometry = flightVertices();
   const matrix = new Float32Array(16);
   let program: WebGLProgram;
@@ -144,6 +144,7 @@ export function makeFlightLayer(cursor: () => FlightSample): CustomLayerInterfac
       matrix.set(worldMatrix);
       for (let row = 0; row < 4; row += 1) {
         matrix[12 + row] = worldMatrix[12 + row] + worldMatrix[row] * origin.x + worldMatrix[4 + row] * origin.y;
+        matrix[8 + row] = worldMatrix[8 + row] * altitudeScale();
       }
       const sample = cursor();
       if (lastCursor !== sample) {

@@ -69,6 +69,7 @@ export function mountMapCheck(container: HTMLElement): () => void {
         </select>
       </label>
       <label class="map-check-offline"><input type="checkbox" data-map-offline disabled> Simulate provider offline</label>
+      <label class="map-check-offline"><input type="checkbox" data-altitude-scale disabled> Exaggerate altitude (5×)</label>
       <button type="button" data-map-reset disabled>Reset view</button>
     </div>
     <div class="map-check-stage">
@@ -92,6 +93,8 @@ export function mountMapCheck(container: HTMLElement): () => void {
   const target = section.querySelector<HTMLElement>(".map-check-viewport")!;
   const basemap = section.querySelector<HTMLSelectElement>("[data-map-basemap]")!;
   const offline = section.querySelector<HTMLInputElement>("[data-map-offline]")!;
+  const exaggerate = section.querySelector<HTMLInputElement>("[data-altitude-scale]")!;
+  const altitudeScale = () => exaggerate.checked ? 5 : 1;
   const reset = section.querySelector<HTMLButtonElement>("[data-map-reset]")!;
   const play = section.querySelector<HTMLButtonElement>("[data-map-play]")!;
   const time = section.querySelector<HTMLInputElement>("[data-map-time]")!;
@@ -157,8 +160,8 @@ export function mountMapCheck(container: HTMLElement): () => void {
   updatePlayback(0);
   map.once("load", () => {
     try {
-      map.addLayer(makeFlightLayer(() => cursor));
-      for (const control of [basemap, offline, reset, play, time]) control.disabled = false;
+      map.addLayer(makeFlightLayer(() => cursor, altitudeScale));
+      for (const control of [basemap, offline, exaggerate, reset, play, time]) control.disabled = false;
     } catch (cause) {
       showError(cause instanceof Error ? cause.message : String(cause));
     }
@@ -176,6 +179,11 @@ export function mountMapCheck(container: HTMLElement): () => void {
     map.refreshTiles(rasterId);
   });
   reset.addEventListener("click", () => map.jumpTo(initialCamera));
+  exaggerate.addEventListener("change", () => {
+    map.setPaintProperty(cellId, "fill-extrusion-base", ["*", ["get", "base"], altitudeScale()]);
+    map.setPaintProperty(cellId, "fill-extrusion-height", ["*", ["get", "top"], altitudeScale()]);
+    map.triggerRepaint();
+  });
 
   map.on("click", cellId, event => {
     const picked = event.features?.[0]?.properties.id;
