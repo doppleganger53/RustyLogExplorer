@@ -51,6 +51,8 @@ export class Viewer {
   private readonly resetGroupsButton: HTMLButtonElement;
   private readonly chartButtons: HTMLButtonElement[];
   private readonly range: HTMLElement;
+  private readonly axisRanges: HTMLDetailsElement;
+  private readonly axisRangeItems: HTMLElement;
   private readonly inspectorStatus: HTMLElement;
   private readonly inspectorRow: HTMLElement;
   private readonly inspectorTime: HTMLElement;
@@ -146,7 +148,11 @@ export class Viewer {
               <div class="chart-status" data-chart-status role="status" hidden>Loading channels…</div>
             </div>
             <div class="timeline-help" id="timeline-help">
-              <span>Drag to zoom</span><span><kbd>Shift</kbd> + drag to pan</span><span><kbd>←</kbd> <kbd>→</kbd> to step</span>
+              <span title="A shallow drag zooms time. A taller box zooms time and values.">Drag to zoom</span><span><kbd>Shift</kbd> + drag to pan</span><span><kbd>←</kbd> <kbd>→</kbd> to step</span>
+              <details class="axis-ranges" data-axis-ranges hidden>
+                <summary>Axis ranges</summary>
+                <div class="axis-range-panel" role="group" aria-label="Current axis ranges" data-axis-range-items></div>
+              </details>
             </div>
           </section>
           <section class="inspector-panel" aria-labelledby="inspector-title">
@@ -186,6 +192,8 @@ export class Viewer {
     this.resetGroupsButton = required(host, "[data-group-reset]");
     this.chartButtons = [...host.querySelectorAll<HTMLButtonElement>("[data-chart-action]")];
     this.range = required(host, "[data-range]");
+    this.axisRanges = required(host, "[data-axis-ranges]");
+    this.axisRangeItems = required(this.axisRanges, "[data-axis-range-items]");
     this.inspectorStatus = required(host, "[data-inspector-status]");
     this.inspectorRow = required(host, "[data-inspector-row]");
     this.inspectorTime = required(host, "[data-inspector-time]");
@@ -201,6 +209,10 @@ export class Viewer {
       this.commitSelection();
     });
     this.layout.addEventListener("change", () => this.redrawChart());
+    required(this.axisRanges, "summary").addEventListener("click", () => {
+      if (!this.axisRanges.open) this.renderAxisRanges(true);
+    });
+    this.axisRanges.addEventListener("toggle", () => this.renderAxisRanges());
     this.editGroups.addEventListener("click", () => this.setEditingGroups(!this.editingGroups));
     this.groupButton.addEventListener("click", () => this.editGrouping("group"));
     this.ungroupButton.addEventListener("click", () => this.editGrouping("ungroup"));
@@ -440,7 +452,7 @@ export class Viewer {
   private renderChart(data: PlotData, selected: number[]): void {
     const log = this.log;
     if (!log) return;
-    const position = this.chart?.window ?? null;
+    const position = this.chart?.viewState ?? null;
     const pinned = this.chart?.isPinned ?? false;
     const row = this.cursorIndex === null ? undefined : this.data?.sourceRows[this.cursorIndex];
     const refreshData = this.data !== data;
@@ -466,7 +478,10 @@ export class Viewer {
       (index, isPinned) => this.selectSample(index, isPinned),
       ({ min, max }, full) => this.updateRange(min, max, full),
       position,
+      () => this.renderAxisRanges(),
     );
+    this.axisRanges.hidden = false;
+    this.renderAxisRanges();
     const restore = row === undefined ? -1 : data.sourceRows.indexOf(row);
     if (restore >= 0) this.chart.setSample(restore, pinned);
     else this.selectSample(null, false);
@@ -479,6 +494,8 @@ export class Viewer {
     this.data = null;
     this.chartArea.hidden = true;
     this.range.hidden = true;
+    this.axisRanges.hidden = true;
+    this.axisRanges.open = false;
     this.readingCells = [];
     this.inspectorValues.replaceChildren();
     this.selectSample(null, false);
@@ -514,6 +531,23 @@ export class Viewer {
     const end = formatAxisPosition(Math.min(max, data.x[data.x.length - 1]), log.axisKind);
     this.range.textContent = `${start} – ${end} ${log.axisKind === "elapsedSeconds" ? "elapsed" : "index"}`;
     this.range.classList.toggle("is-zoomed", !full);
+  }
+
+  private renderAxisRanges(opening = false): void {
+    if ((!this.axisRanges.open && !opening) || !this.chart) return;
+    const ranges = this.chart.axisRanges.map(({ name, min, max }) => {
+      const item = document.createElement("div");
+      item.className = "axis-range-item";
+      item.setAttribute("role", "group");
+      item.setAttribute("aria-label", `${name}: ${min} to ${max}`);
+      const label = document.createElement("span");
+      label.textContent = name;
+      const bounds = document.createElement("span");
+      bounds.textContent = `${Number(min.toPrecision(8))} to ${Number(max.toPrecision(8))}`;
+      item.append(label, bounds);
+      return item;
+    });
+    this.axisRangeItems.replaceChildren(...ranges);
   }
 
   private onChartKey(event: KeyboardEvent): void {

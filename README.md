@@ -19,7 +19,7 @@ npm ci
 npm run tauri -- dev
 ```
 
-Use **Open log** to choose a local UTF-8 ETHOS/OpenTX CSV or text LOG recording. **Overlay** shows the selected channels together. Channels with the same trailing parenthesized unit and compatible ranges share a Y axis. **Edit groups** lets you choose channels separately from their visibility checkboxes, put them on one axis with **Group**, force independent axes with **Ungroup**, or restore automatic grouping with **Reset**. Choose **Tracks** for one panel per channel. Hover for the recorded sample, click to pin, and use the arrow keys to step through source rows. Drag across a range to zoom or Shift-drag to pan.
+Use **Open log** to choose a local UTF-8 ETHOS/OpenTX CSV or text LOG recording. **Overlay** shows the selected channels together. Channels with the same trailing parenthesized unit and compatible ranges share a Y axis. **Edit groups** lets you choose channels separately from their visibility checkboxes, put them on one axis with **Group**, force independent axes with **Ungroup**, or restore automatic grouping with **Reset**. Choose **Tracks** for one panel per channel. Hover for the recorded sample, click to pin, and use the arrow keys to step through source rows. Drag a shallow box to zoom time while keeping the current Y scales. Drag a taller box to zoom time and values together, or a narrow vertical box to zoom only the value scales. Shift-drag pans time. **Reset view** restores the full recording and automatic Y ranges.
 
 `fixtures/midnight.csv` has duplicate sensor names and a missing value. `fixtures/grouping.csv` has two temperatures, cell and pack voltage, and two currents. The map check uses controlled fixture data. Real-flight map replay is tracked in [milestone 2](https://github.com/doppleganger53/RustyLogExplorer/issues/2).
 
@@ -40,7 +40,7 @@ The NSIS installer is under `src-tauri/target/release/bundle/nsis/`. The same re
 
 Run the matched SloppyLogExplorer and RustyLogExplorer cases from the [milestone acceptance procedure](ROADMAP.md#like-for-like-milestone-acceptance). Record both builds and outcomes. Refer conflicting evidence or ambiguous expectations to the user before judging the case.
 
-For a repeatable reference baseline, run `tools/qa/sloppy-m1-reference.py <SloppyLogExplorer-checkout> --dense <generated-dense.csv>` using that checkout’s Python environment. The script opens the shared fixtures in disposable reference app state and reports the revision and observations. Use the same fixtures in the packaged Rust app. Attach the paired observations to the milestone issue.
+For a repeatable reference baseline, run `tools/qa/sloppy-m1-reference.py <SloppyLogExplorer-checkout> --dense <generated-dense.csv>` using that checkout’s Python environment. To measure zoom behavior, run `tools/qa/sloppy-m1-box-zoom.py <SloppyLogExplorer-checkout>` in the same environment. These helpers use the shared fixtures and disposable reference app state. They report the reference revision, chart behavior and measured bounds. Attach the paired observations from the packaged Rust app to the milestone issue.
 
 The Windows **Packaged chart comparison** job launches the executable extracted from the NSIS installer on an isolated runner. It exercises the file picker and grouping controls against the recorded [Sloppy reference observations](tools/qa/sloppy-m1-reference.json). The workflow uploads its comparison evidence. Refresh the reference file by running the reference helper and reviewing any changed expectation before replacing it.
 
@@ -49,6 +49,7 @@ The Windows **Packaged chart comparison** job launches the executable extracted 
 3. Open the map check, play the elevated sensor-colored path, and rotate or pitch the map to pick each of the two vertically stacked reception cells. Switch basemaps and confirm the camera and overlays persist. Warm the synthetic imagery tile, enable offline mode, restart the app and return to the map. Verify a persistent cache hit with zero provider requests.
 4. Time opening a recording through its first inspectable chart. For pan and zoom record the revision, release profile, viewport, channels, row count and method. Browser animation callback intervals are a proxy for presented frames. Report measurements and limitations with the milestone issue.
 5. Open `fixtures/grouping.csv` in both apps and select all six sensors. Confirm two shared Y axes (temperature and current) and independent cell/pack voltage axes. Manually group pack voltage and motor current, ungroup motor current, then reset. Compare axis membership, scale and each sensor's reading at 1.5 s throughout. Check another filename with the same headers for session override behavior.
+6. On those same four axes, compare a shallow horizontal drag, a taller rectangle in both directions, and a vertical drag. Check the time scale and each value scale against its previous range. Verify a shallow drag after a taller box keeps the narrowed value ranges, and **Reset view** restores every scale.
 
 ## License
 
