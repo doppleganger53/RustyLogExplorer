@@ -40,7 +40,7 @@ The NSIS installer is under `src-tauri/target/release/bundle/nsis/`. The same re
 
 Run the matched SloppyLogExplorer and RustyLogExplorer cases from the [milestone acceptance procedure](ROADMAP.md#like-for-like-milestone-acceptance). Record both builds and outcomes. Refer conflicting evidence or ambiguous expectations to the user before judging the case.
 
-For a repeatable reference baseline, run `tools/qa/sloppy-m1-reference.py <SloppyLogExplorer-checkout> --dense <generated-dense.csv>` using that checkout’s Python environment. The script opens the shared fixtures in disposable reference app state and reports the revision and observations. Use the same fixtures in the packaged Rust app. Attach the paired observations to the milestone issue.
+For a repeatable reference baseline, run `tools/qa/sloppy-m1-reference.py <SloppyLogExplorer-checkout> --dense <generated-dense.csv>` using that checkout’s Python environment. To measure zoom behavior, run `tools/qa/sloppy-m1-box-zoom.py <SloppyLogExplorer-checkout>` in the same environment. These helpers use the shared fixtures and disposable reference app state. They report the reference revision, chart behavior and measured bounds. Attach the paired observations from the packaged Rust app to the milestone issue.
 
 The Windows **Packaged chart comparison** job launches the executable extracted from the NSIS installer on an isolated runner. It exercises the file picker and grouping controls against the recorded [Sloppy reference observations](tools/qa/sloppy-m1-reference.json). The workflow uploads its comparison evidence. Refresh the reference file by running the reference helper and reviewing any changed expectation before replacing it.
 

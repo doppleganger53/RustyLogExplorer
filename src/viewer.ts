@@ -209,6 +209,9 @@ export class Viewer {
       this.commitSelection();
     });
     this.layout.addEventListener("change", () => this.redrawChart());
+    required(this.axisRanges, "summary").addEventListener("click", () => {
+      if (!this.axisRanges.open) this.renderAxisRanges(true);
+    });
     this.axisRanges.addEventListener("toggle", () => this.renderAxisRanges());
     this.editGroups.addEventListener("click", () => this.setEditingGroups(!this.editingGroups));
     this.groupButton.addEventListener("click", () => this.editGrouping("group"));
@@ -530,8 +533,8 @@ export class Viewer {
     this.range.classList.toggle("is-zoomed", !full);
   }
 
-  private renderAxisRanges(): void {
-    if (!this.axisRanges.open || !this.chart) return;
+  private renderAxisRanges(opening = false): void {
+    if ((!this.axisRanges.open && !opening) || !this.chart) return;
     const ranges = this.chart.axisRanges.map(({ name, min, max }) => {
       const item = document.createElement("div");
       item.className = "axis-range-item";
