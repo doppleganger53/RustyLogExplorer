@@ -140,7 +140,7 @@ export class TelemetryChart {
       if (style) this.addTrack(style, axisKind, series.values);
     }
 
-    this.setWindow(previousView ?? this.extent);
+    this.setWindow(previousView ?? this.extent, true);
     this.resize = new ResizeObserver(([entry]) => {
       const width = Math.floor(entry.contentRect.width);
       if (width < 160) return;
@@ -205,11 +205,13 @@ export class TelemetryChart {
     this.setWindow(this.extent);
   }
 
-  private setWindow(window: WindowBounds): void {
+  private setWindow(window: WindowBounds, initialize = false): void {
     const fullSpan = this.extent.max - this.extent.min;
     const span = clamp(window.max - window.min, this.minimumSpan, fullSpan);
     const min = clamp((window.min + window.max - span) / 2, this.extent.min, this.extent.max - span);
-    this.view = span === fullSpan ? this.extent : { min, max: min + span };
+    const next = span === fullSpan ? this.extent : { min, max: min + span };
+    if (!initialize && next.min === this.view.min && next.max === this.view.max) return;
+    this.view = next;
     for (const { chart } of this.tracks) chart.setScale("x", { ...this.view });
     this.renderCursor();
     this.onView(this.view, span === fullSpan);

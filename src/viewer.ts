@@ -13,6 +13,19 @@ interface ChannelRow {
   searchable: string;
 }
 
+interface ReadingCell {
+  element: HTMLElement;
+  unit: string | null;
+  values: PlotData["series"][number]["values"];
+}
+
+function channelName(channel: Channel): string {
+  const label = channel.label.trim();
+  const parts = label.match(/^(.*?)(?:\(([^()]+)\)|\[([^\[\]]+)\])(\.\d+)?$/);
+  if (!parts || (parts[2] ?? parts[3]).trim() !== channel.unit?.trim()) return label;
+  return `${parts[1].trim()}${parts[4] ?? ""}`;
+}
+
 export class Viewer {
   private readonly fileTitle: HTMLElement;
   private readonly sourceState: HTMLElement;
@@ -47,6 +60,7 @@ export class Viewer {
   private sampleTimer = 0;
   private plotTimer = 0;
   private lastSample: Sample | null = null;
+  private readingCells: ReadingCell[] = [];
 
   constructor(
     host: HTMLElement,
@@ -187,14 +201,14 @@ export class Viewer {
 
   private buildChannelList(channels: Channel[]): void {
     const duplicates = new Map<string, number>();
-    for (const { label } of channels) {
-      const key = label.trim().toLowerCase();
+    for (const channel of channels) {
+      const key = channelName(channel).toLowerCase();
       duplicates.set(key, (duplicates.get(key) ?? 0) + 1);
     }
 
     this.channelStyles.clear();
     this.channelRows = channels.map((channel, index) => {
-      const label = channel.label.trim();
+      const label = channelName(channel);
       const column = `Column ${channel.id + 1}`;
       const duplicate = label && (duplicates.get(label.toLowerCase()) ?? 0) > 1;
       const name = duplicate ? `${label} · ${column}` : label || column;
@@ -205,7 +219,7 @@ export class Viewer {
       const row = document.createElement("label");
       row.className = "channel-row";
       row.style.setProperty("--channel-color", color);
-      row.title = unit ? `${name} (${unit})` : name;
+      row.title = duplicate ? name : channel.label || name;
       const input = document.createElement("input");
       input.type = "checkbox";
       input.addEventListener("change", () => {
@@ -231,7 +245,7 @@ export class Viewer {
         unitLabel.textContent = unit;
         row.append(unitLabel);
       }
-      return { channel, element: row, input, searchable: `${name} ${unit ?? ""}`.toLowerCase() };
+      return { channel, element: row, input, searchable: `${name} ${channel.label} ${unit ?? ""}`.toLowerCase() };
     });
     this.channelList.replaceChildren(...this.channelRows.map(({ element }) => element));
     this.filterChannels();
@@ -297,6 +311,7 @@ export class Viewer {
       }
 
       this.data = data;
+      this.buildInspector(data, selected);
       this.prompt.hidden = true;
       this.chartArea.hidden = false;
       this.chart = new TelemetryChart(
@@ -313,6 +328,7 @@ export class Viewer {
       this.selected = new Set(this.renderedSelection);
       this.syncSelection();
       if (!this.chart) this.showPrompt("Could not plot channels", "Select a channel to retry.");
+      else this.selectSample(this.cursorIndex, this.chart.isPinned);
     } finally {
       if (revision === this.plotRevision) this.setPlotBusy(false);
     }
@@ -324,6 +340,8 @@ export class Viewer {
     this.data = null;
     this.chartArea.hidden = true;
     this.range.hidden = true;
+    this.readingCells = [];
+    this.inspectorValues.replaceChildren();
     this.selectSample(null, false);
   }
 
@@ -389,10 +407,10 @@ export class Viewer {
     if (index === null || !log || !data) {
       this.lastSample = null;
       this.inspectorStatus.textContent = "";
+      this.inspectorStatus.removeAttribute("title");
       this.inspectorRow.textContent = "Move over the timeline to inspect a sample.";
       this.inspectorTime.textContent = "";
       this.inspectorValues.hidden = true;
-      this.inspectorValues.replaceChildren();
       return;
     }
 
@@ -400,35 +418,29 @@ export class Viewer {
     const channelIds = this.renderedSelection;
     this.inspectorStatus.textContent = pinned ? "Pinned" : "Following cursor";
     this.inspectorStatus.classList.toggle("is-pinned", pinned);
+    this.inspectorStatus.removeAttribute("title");
     this.inspectorRow.textContent = `Source row ${formatCount(sourceRow)}`;
-    const x = data.x[index];
-    this.inspectorTime.textContent = log.axisKind === "elapsedSeconds" ? `${exactNumber(x)} s elapsed` : `Index ${exactNumber(x)}`;
+    const cached = this.lastSample?.sourceRow === sourceRow ? this.lastSample : null;
+    this.renderSample(index, log.axisKind, cached);
+    if (cached) return;
 
-    if (this.lastSample?.sourceRow === sourceRow) {
-      this.renderSample(this.lastSample, channelIds, log.axisKind);
-      return;
-    }
-
-    this.inspectorValues.hidden = true;
     this.sampleTimer = window.setTimeout(async () => {
       try {
         const sample = await inspectSample(log.logId, sourceRow, channelIds);
         if (revision !== this.sampleRevision) return;
         this.lastSample = sample;
-        this.renderSample(sample, channelIds, log.axisKind);
+        this.renderSample(index, log.axisKind, sample);
       } catch (error) {
         if (revision !== this.sampleRevision) return;
-        this.inspectorStatus.textContent = "Sample unavailable";
+        this.inspectorStatus.textContent = "Readback unavailable";
         this.inspectorStatus.title = describeError(error);
       }
     }, pinned ? 0 : 60);
   }
 
-  private renderSample(sample: Sample, channelIds: number[], axisKind: FlightLog["axisKind"]): void {
-    this.inspectorStatus.removeAttribute("title");
-    const x = axisKind === "elapsedSeconds" ? `${exactNumber(sample.x)} s elapsed` : `Index ${exactNumber(sample.x)}`;
-    this.inspectorTime.textContent = sample.timestamp ? `${sample.timestamp} · ${x}` : x;
-    const values = channelIds.map((channelId, index) => {
+  private buildInspector(data: PlotData, channelIds: number[]): void {
+    const series = new Map(data.series.map(({ channelId, values }) => [channelId, values]));
+    const slots = channelIds.map((channelId) => {
       const style = this.channelStyles.get(channelId)!;
       const item = document.createElement("div");
       item.className = "sample-value";
@@ -437,13 +449,24 @@ export class Viewer {
       label.textContent = style.label;
       label.title = style.label;
       const value = document.createElement("dd");
-      const reading = sample.values[index];
-      value.classList.toggle("missing", reading == null);
-      value.textContent = reading == null ? "Missing" : `${exactNumber(reading)}${style.unit ? ` ${style.unit}` : ""}`;
       item.append(label, value);
-      return item;
+      return { item, cell: { element: value, unit: style.unit, values: series.get(channelId) ?? [] } };
     });
-    this.inspectorValues.replaceChildren(...values);
+    this.readingCells = slots.map(({ cell }) => cell);
+    this.inspectorValues.replaceChildren(...slots.map(({ item }) => item));
+  }
+
+  private renderSample(index: number, axisKind: FlightLog["axisKind"], sample: Sample | null): void {
+    if (!this.data) return;
+    const x = exactNumber(sample?.x ?? this.data.x[index]);
+    const position = axisKind === "elapsedSeconds" ? `${x} s elapsed` : `Index ${x}`;
+    this.inspectorTime.textContent = sample?.timestamp ? `${sample.timestamp} · ${position}` : position;
+    this.readingCells.forEach(({ element, unit, values }, order) => {
+      const reading = sample ? sample.values[order] : values[index];
+      element.classList.toggle("missing", reading == null);
+      const text = reading == null ? "Missing" : `${exactNumber(reading)}${unit ? ` ${unit}` : ""}`;
+      if (element.textContent !== text) element.textContent = text;
+    });
     this.inspectorValues.hidden = false;
   }
 }
