@@ -122,10 +122,11 @@ function Set-VerifiedPickerPath([string]$Path, $ValuePattern) {
             $ValuePattern.SetValue($Path)
             $actual = $ValuePattern.Current.Value
         } else {
-            $actual = [WindowsQa.PickerWindow]::WriteAndReadFilename($nativeEdit, $Path)
+            [System.Windows.Forms.Clipboard]::SetText($Path)
+            $actual = [WindowsQa.PickerWindow]::PasteAndReadFilename($nativeEdit, $Path.Length)
         }
         if ($actual -ceq $Path) {
-            $method = if ($ValuePattern) { 'UI Automation' } else { 'Win32 Edit' }
+            $method = if ($ValuePattern) { 'UI Automation' } else { 'native edit paste' }
             Write-Evidence "Verified exact native picker path via ${method}: $Path"
             return
         }
@@ -168,11 +169,11 @@ function Open-Recording([string]$File) {
     if ($submit -and $submit.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$invoke)) {
         $invoke.Invoke()
     } else {
-        if ($value) { $fileEdit.SetFocus() }
         if ([WindowsQa.PickerWindow]::GetForegroundWindow() -ne [IntPtr]$script:picker.Current.NativeWindowHandle) {
             throw 'Native picker lost the foreground before submission'
         }
-        [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+        if (!$submit -or !$submit.Current.NativeWindowHandle) { throw 'Native Open button has no Win32 handle' }
+        [WindowsQa.PickerWindow]::ClickButton([IntPtr]$submit.Current.NativeWindowHandle)
     }
     $null = Wait-For "native picker closing and '$name' chart ready" {
         if (Get-Picker) { return $false }
@@ -475,7 +476,7 @@ private static extern int GetClassName(IntPtr window, System.Text.StringBuilder 
 
 [DllImport("user32.dll", CharSet = CharSet.Unicode)]
 private static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr argument,
-    string text, uint flags, uint milliseconds, out UIntPtr result);
+    IntPtr data, uint flags, uint milliseconds, out UIntPtr result);
 
 [DllImport("user32.dll", CharSet = CharSet.Unicode)]
 private static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr argument,
@@ -498,16 +499,27 @@ public static IntPtr FindFilenameEdit(IntPtr dialog)
     return edit;
 }
 
-public static string WriteAndReadFilename(IntPtr edit, string path)
+private static void EditAction(IntPtr window, uint message, IntPtr data)
 {
-    const uint AbortIfHung = 2;
     UIntPtr result;
-    if (SendMessageTimeout(edit, 0x000C, UIntPtr.Zero, path, AbortIfHung, 1000, out result) == IntPtr.Zero)
-        throw new TimeoutException("Could not write the native picker filename");
-    var text = new System.Text.StringBuilder(path.Length + 2);
-    if (SendMessageTimeout(edit, 0x000D, (UIntPtr)text.Capacity, text, AbortIfHung, 1000, out result) == IntPtr.Zero)
+    if (SendMessageTimeout(window, message, UIntPtr.Zero, data, 2, 1000, out result) == IntPtr.Zero)
+        throw new TimeoutException("Native file dialog did not handle message " + message);
+}
+
+public static string PasteAndReadFilename(IntPtr edit, int expectedLength)
+{
+    EditAction(edit, 0x00B1, new IntPtr(-1)); // EM_SETSEL: select the entire filename.
+    EditAction(edit, 0x0302, IntPtr.Zero);    // WM_PASTE: update the filename via the edit control.
+    var text = new System.Text.StringBuilder(expectedLength + 2);
+    UIntPtr result;
+    if (SendMessageTimeout(edit, 0x000D, (UIntPtr)text.Capacity, text, 2, 1000, out result) == IntPtr.Zero)
         throw new TimeoutException("Could not read the native picker filename");
     return text.ToString();
+}
+
+public static void ClickButton(IntPtr button)
+{
+    EditAction(button, 0x00F5, IntPtr.Zero); // BM_CLICK
 }
 '@
     $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
