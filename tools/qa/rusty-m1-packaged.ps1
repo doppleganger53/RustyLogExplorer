@@ -292,11 +292,34 @@ function Assert-Row([int]$Index, [string]$Elapsed, [string[]]$Readings) {
     Write-Evidence "$source / ${Elapsed}s: $($Readings -join ', ')"
 }
 
+function Test-AxisRangesOpen {
+    [bool](Find-Name $script:window 'Current axis ranges' ([System.Windows.Automation.ControlType]::Group))
+}
+
+function Set-AxisRangesOpen([bool]$Open) {
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        if ((Test-AxisRangesOpen) -eq $Open) { return }
+        $disclosure = Wait-For 'Axis ranges button' {
+            Find-Name $script:window 'Axis ranges' ([System.Windows.Automation.ControlType]::Button)
+        } 3
+        $pattern = $null
+        if ($disclosure.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$pattern)) {
+            if ($Open) { $pattern.Expand() } else { $pattern.Collapse() }
+        } else {
+            Invoke-Control $disclosure
+        }
+        foreach ($poll in 1..10) {
+            if ((Test-AxisRangesOpen) -eq $Open) { return }
+            Start-Sleep -Milliseconds 100
+        }
+    }
+    throw "Axis ranges disclosure did not reach open=$Open after three attempts"
+}
+
 function Read-AxisRanges([string[]]$Axes) {
-    $disclosure = Wait-For 'Axis ranges disclosure' { Find-Name $script:window 'Axis ranges' }
-    Invoke-Control $disclosure
+    Set-AxisRangesOpen $true
     try {
-        Wait-For ('visible axis ranges: ' + ($Axes -join ', ')) {
+        $result = Wait-For ('visible axis ranges: ' + ($Axes -join ', ')) {
             $panel = Find-Name $script:window 'Current axis ranges'
             if (!$panel) { return $false }
             $ranges = @{}
@@ -312,10 +335,13 @@ function Read-AxisRanges([string[]]$Axes) {
                 $ranges
             }
         }
-    } finally {
-        Invoke-Control (Find-Name $script:window 'Axis ranges')
-        $null = Wait-For 'Axis ranges disclosure to close' { !(Find-Name $script:window 'Current axis ranges') }
+    } catch {
+        $readingError = $_
+        try { Set-AxisRangesOpen $false } catch { Write-Evidence "Could not close Axis ranges after read failure: $_" }
+        throw $readingError
     }
+    Set-AxisRangesOpen $false
+    $result
 }
 
 function Invoke-PlotDrag($Rect, $Gesture) {
@@ -538,7 +564,13 @@ public static void ClickButton(IntPtr button)
     Copy-Item -LiteralPath $grouping -Destination $second -Force
 
     Start-Viewer
+    # Exercise repeat picker submissions, including switching out of the fixture directory,
+    # before any chart interaction. Opening files alone does not save a selection.
     Open-Recording $grouping
+    Open-Recording $second
+    Open-Recording $partial
+    Open-Recording $grouping
+    Write-Evidence 'Repeated native picker openings verified.'
     Assert-Selection $all $reference.initial_channels
     Set-Check 'Show Motor Current (A)' $true
     Assert-Selection $all $all
