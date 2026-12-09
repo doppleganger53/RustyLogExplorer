@@ -99,18 +99,40 @@ function Get-Picker {
     if ($dialog -and $dialog.Current.ProcessId -eq $script:app.Id) { return $dialog }
 }
 
-function Submit-PickerWithKeyboard([string]$Path) {
+function Set-VerifiedPickerPath([string]$Path, $ValuePattern) {
     $handle = [IntPtr]$script:picker.Current.NativeWindowHandle
     if ($handle -eq [IntPtr]::Zero) { throw 'The native file dialog did not expose a window handle' }
     [void][WindowsQa.PickerWindow]::SetForegroundWindow($handle)
     $null = Wait-For 'native picker to own the foreground' {
         [WindowsQa.PickerWindow]::GetForegroundWindow() -eq $handle
     } 5
-    $keys = [regex]::Replace($Path, '[+^%~(){}\[\]]', { param($match) '{' + $match.Value + '}' })
-    [System.Windows.Forms.SendKeys]::SendWait('%n')
-    [System.Windows.Forms.SendKeys]::SendWait('^a')
-    [System.Windows.Forms.SendKeys]::SendWait($keys)
-    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    if (!$ValuePattern) {
+        # Windows Server exposes the shell's filename combo and edit as UIA panes.
+        $nativeEdit = Wait-For 'Win32 Edit within the filename control (ID 1148)' {
+            $edit = [WindowsQa.PickerWindow]::FindFilenameEdit($handle)
+            if ($edit -ne [IntPtr]::Zero) { $edit }
+        } 5
+        [System.Windows.Forms.SendKeys]::SendWait('%n')
+    }
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        if ([WindowsQa.PickerWindow]::GetForegroundWindow() -ne $handle) {
+            throw 'Native picker lost the foreground before filename verification'
+        }
+        if ($ValuePattern) {
+            $ValuePattern.SetValue($Path)
+            $actual = $ValuePattern.Current.Value
+        } else {
+            $actual = [WindowsQa.PickerWindow]::WriteAndReadFilename($nativeEdit, $Path)
+        }
+        if ($actual -ceq $Path) {
+            $method = if ($ValuePattern) { 'UI Automation' } else { 'Win32 Edit' }
+            Write-Evidence "Verified exact native picker path via ${method}: $Path"
+            return
+        }
+        Write-Evidence "Native picker readback mismatch on attempt ${attempt}: expected <$Path>, got <$actual>"
+        Start-Sleep -Milliseconds 100
+    }
+    throw 'Native picker filename did not match after three writes'
 }
 
 function Open-Recording([string]$File) {
@@ -134,23 +156,23 @@ function Open-Recording([string]$File) {
     $null = Wait-For 'native filename control' { $script:picker.FindFirst($scope, $fileId) }
     $fileEdit = $script:picker.FindFirst($scope, [System.Windows.Automation.AndCondition]::new($fileId, $editType))
     $value = $null
-    if ($fileEdit -and $fileEdit.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$value)) {
-        $value.SetValue($path)
-        $openId = [System.Windows.Automation.PropertyCondition]::new(
-            [System.Windows.Automation.AutomationElement]::AutomationIdProperty, '1'
-        )
-        $submit = $script:picker.FindFirst($scope, $openId)
-        $invoke = $null
-        if ($submit -and $submit.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$invoke)) {
-            $invoke.Invoke()
-        } else {
-            $fileEdit.SetFocus()
-            [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
-        }
+    if ($fileEdit) {
+        [void]$fileEdit.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$value)
+    }
+    Set-VerifiedPickerPath $path $value
+    $openId = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::AutomationIdProperty, '1'
+    )
+    $submit = $script:picker.FindFirst($scope, $openId)
+    $invoke = $null
+    if ($submit -and $submit.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$invoke)) {
+        $invoke.Invoke()
     } else {
-        # Hosted Windows Server exposes the shell's filename controls as panes.
-        Write-Evidence 'Native filename UIA value unavailable; using dialog keyboard input.'
-        Submit-PickerWithKeyboard $path
+        if ($value) { $fileEdit.SetFocus() }
+        if ([WindowsQa.PickerWindow]::GetForegroundWindow() -ne [IntPtr]$script:picker.Current.NativeWindowHandle) {
+            throw 'Native picker lost the foreground before submission'
+        }
+        [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
     }
     $null = Wait-For "native picker closing and '$name' chart ready" {
         if (Get-Picker) { return $false }
@@ -436,6 +458,57 @@ public static extern bool SetCursorPos(int x, int y);
 
 [DllImport("user32.dll")]
 public static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extraInfo);
+
+private delegate bool ChildVisitor(IntPtr window, IntPtr state);
+
+[DllImport("user32.dll")]
+private static extern bool EnumChildWindows(IntPtr parent, ChildVisitor visitor, IntPtr state);
+
+[DllImport("user32.dll")]
+private static extern IntPtr GetParent(IntPtr window);
+
+[DllImport("user32.dll")]
+private static extern int GetDlgCtrlID(IntPtr window);
+
+[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+private static extern int GetClassName(IntPtr window, System.Text.StringBuilder name, int capacity);
+
+[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+private static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr argument,
+    string text, uint flags, uint milliseconds, out UIntPtr result);
+
+[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+private static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr argument,
+    System.Text.StringBuilder text, uint flags, uint milliseconds, out UIntPtr result);
+
+public static IntPtr FindFilenameEdit(IntPtr dialog)
+{
+    IntPtr edit = IntPtr.Zero;
+    EnumChildWindows(dialog, delegate(IntPtr child, IntPtr state) {
+        var name = new System.Text.StringBuilder(32);
+        GetClassName(child, name, name.Capacity);
+        if (name.ToString() != "Edit") return true;
+        for (IntPtr node = child; node != IntPtr.Zero && node != dialog; node = GetParent(node)) {
+            if (GetDlgCtrlID(node) != 1148) continue;
+            edit = child;
+            return false;
+        }
+        return true;
+    }, IntPtr.Zero);
+    return edit;
+}
+
+public static string WriteAndReadFilename(IntPtr edit, string path)
+{
+    const uint AbortIfHung = 2;
+    UIntPtr result;
+    if (SendMessageTimeout(edit, 0x000C, UIntPtr.Zero, path, AbortIfHung, 1000, out result) == IntPtr.Zero)
+        throw new TimeoutException("Could not write the native picker filename");
+    var text = new System.Text.StringBuilder(path.Length + 2);
+    if (SendMessageTimeout(edit, 0x000D, (UIntPtr)text.Capacity, text, AbortIfHung, 1000, out result) == IntPtr.Zero)
+        throw new TimeoutException("Could not read the native picker filename");
+    return text.ToString();
+}
 '@
     $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
     Write-Evidence "Windows $([Environment]::OSVersion.Version), PowerShell $($PSVersionTable.PSVersion), session $session, interactive=$([Environment]::UserInteractive)"
