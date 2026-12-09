@@ -38,8 +38,9 @@ Open one loose ETHOS/OpenTX CSV or text LOG file in the packaged Windows app, ch
 
 - A time-only log that crosses midnight retains its fractional seconds. At 1.5 seconds the example reads 16.7 V and at 2 seconds it reads 16.6 V.
 - Duplicate sensor names remain individually selectable. Missing data, a voltage dip and a current spike remain visible and traceable to the correct source rows.
+- On opening a file, reuse the previously selected channel labels present in it. If none match, choose up to five using SloppyLogExplorer’s preferred channels followed by source order. Compare clean, partial-match and no-match cases.
 - Automatically share a Y axis for channels with the same unit and compatible ranges. Check two temperatures, cell and pack voltage, a manual mixed-unit group, forced separation and reset. Compare actual trace membership, scales and cursor readings in both viewers using the same file.
-- Exercise MapLibre in WebView2 with standalone fixture data: a sensor-colored elevated track, playback, and two cells at different heights over the same location. Check camera and overlays across basemap switches, and persistence of previously cached raster imagery when offline. Full library-backed heatmaps belong to milestone 3.
+- Exercise MapLibre in WebView2 with the same standalone track and cells as the reference comparison. Check elevated track and playback, two cells at different heights, camera and overlays across basemap switches, and persistence of previously cached raster imagery when offline. The user chose shared map behaviors for milestone 1. Match the full Flight Map view and altitude presentation in milestone 2 and the heatmap views and altitude presentation in milestone 3.
 - Record the packaged checks, initial timings and repeatable workload in the implementation PR and [milestone issue](https://github.com/doppleganger53/RustyLogExplorer/issues/1).
 
 ## Retained features

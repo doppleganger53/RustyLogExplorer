@@ -1,6 +1,7 @@
 import { inspectSample, plotChannels } from "./flight-api";
 import type { Channel, FlightLog, PlotData, Sample } from "./flight-api";
 import { createGroupingOverrides, groupChannels, resetGrouping, resolveChannelGroups, ungroupChannels } from "./channel-grouping";
+import { ChannelSelection } from "./channel-selection";
 import { exactNumber, formatAxisPosition, formatCount, TelemetryChart } from "./telemetry-chart";
 import type { TrackStyle } from "./telemetry-chart";
 import { describeError, icon, required } from "./ui";
@@ -64,6 +65,7 @@ export class Viewer {
   private channelRows: ChannelRow[] = [];
   private renderedSelection: number[] = [];
   private selected = new Set<number>();
+  private readonly channelSelection = new ChannelSelection();
   private readonly grouping = createGroupingOverrides();
   private readonly groupSelection = new Set<number>();
   private editingGroups = false;
@@ -196,7 +198,7 @@ export class Viewer {
     this.filter.addEventListener("input", () => this.filterChannels());
     this.clearButton.addEventListener("click", () => {
       this.selected.clear();
-      this.selectionChanged();
+      this.commitSelection();
     });
     this.layout.addEventListener("change", () => this.redrawChart());
     this.editGroups.addEventListener("click", () => this.setEditingGroups(!this.editingGroups));
@@ -240,7 +242,7 @@ export class Viewer {
     this.editGroups.parentElement!.hidden = log.channels.length === 0;
     this.setEditingGroups(false);
     this.renderedSelection = [];
-    this.selected = new Set(log.channels.slice(0, 2).map((channel) => channel.id));
+    this.selected = this.channelSelection.initialChannels(log.channels);
     this.buildChannelList(log.channels);
     this.selectionChanged(true);
   }
@@ -274,7 +276,7 @@ export class Viewer {
       input.addEventListener("change", () => {
         if (input.checked) this.selected.add(channel.id);
         else this.selected.delete(channel.id);
-        this.selectionChanged();
+        this.commitSelection();
       });
       const swatch = document.createElement("span");
       swatch.className = "channel-swatch";
@@ -381,6 +383,11 @@ export class Viewer {
   private redrawChart(): void {
     if (!this.data || this.chartArea.inert) return;
     this.renderChart(this.data, this.renderedSelection);
+  }
+
+  private commitSelection(): void {
+    if (this.log) this.channelSelection.remember(this.log.channels, this.selected);
+    this.selectionChanged();
   }
 
   private selectionChanged(immediate = false): void {

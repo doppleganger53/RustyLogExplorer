@@ -23,6 +23,8 @@ Use **Open log** to choose a local UTF-8 ETHOS/OpenTX CSV or text LOG recording.
 
 `fixtures/midnight.csv` has duplicate sensor names and a missing value. `fixtures/grouping.csv` has two temperatures, cell and pack voltage, and two currents. The map check uses controlled fixture data. Real-flight map replay is tracked in [milestone 2](https://github.com/doppleganger53/RustyLogExplorer/issues/2).
 
+The viewer remembers explicit channel selections locally. When a new file contains any of those labels, it plots the matches. Otherwise it suggests up to five channels using the same priorities as SloppyLogExplorer. Suggestions leave the saved choices intact until you change them.
+
 ## Test and package
 
 ```powershell
@@ -37,6 +39,8 @@ The NSIS installer is under `src-tauri/target/release/bundle/nsis/`. The same re
 ### Packaged acceptance checks
 
 Run the matched SloppyLogExplorer and RustyLogExplorer cases from the [milestone acceptance procedure](ROADMAP.md#like-for-like-milestone-acceptance). Record both builds and outcomes. Refer conflicting evidence or ambiguous expectations to the user before judging the case.
+
+For a repeatable reference baseline, run `tools/qa/sloppy-m1-reference.py <SloppyLogExplorer-checkout> --dense <generated-dense.csv>` using that checkout’s Python environment. The script opens the shared fixtures in disposable reference app state and reports the revision and observations. Use the same fixtures in the packaged Rust app. Attach the paired observations to the milestone issue.
 
 1. Open `fixtures/midnight.csv` via the native picker. Inspect both voltage channels. The second sample is 1.5 s, 16.7 V and 11.3 V, with missing current. The next sample is 2 s, 16.6 V and 11.2 V.
 2. Generate a larger fixture at a new path with `node tools/make-qa-log.mjs dense.csv`. Inspect zero-based rows 12001, 12002 and 12003 for a 4.2 V dip, a missing voltage reading and a 130 A current spike. Supply a larger row count as the second argument for repeatable timing runs.

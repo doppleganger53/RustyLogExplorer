@@ -303,6 +303,7 @@ export class TelemetryChart {
   private overlayHeading(groups: AxisGroup[]): HTMLElement {
     const heading = document.createElement("div");
     heading.className = "overlay-legend";
+    heading.setAttribute("role", "group");
     heading.setAttribute("aria-label", "Chart axes and channels");
     for (const group of groups) {
       const entry = document.createElement("div");
@@ -310,11 +311,16 @@ export class TelemetryChart {
       entry.dataset.groupKind = group.kind;
       entry.dataset.channelCount = String(group.series.length);
       entry.style.setProperty("--axis-color", group.series[0].color);
-      const label = document.createElement("span");
-      label.className = "overlay-axis-label";
-      label.textContent = group.label;
-      label.title = group.label;
-      entry.append(label, ...group.series.map((series) => this.seriesHeading(series)));
+      entry.setAttribute("role", "group");
+      entry.setAttribute("aria-label", group.label);
+      if (group.kind !== "single") {
+        const label = document.createElement("span");
+        label.className = "overlay-axis-label";
+        label.textContent = group.label;
+        label.title = group.label;
+        entry.append(label);
+      }
+      entry.append(...group.series.map((series) => this.seriesHeading(series)));
       heading.append(entry);
     }
     return heading;

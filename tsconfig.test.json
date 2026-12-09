@@ -5,5 +5,5 @@
     "rootDir": "src",
     "outDir": "test-results/js"
   },
-  "include": ["src/channel-grouping.ts"]
+  "include": ["src/channel-grouping.ts", "src/channel-selection.ts"]
 }
