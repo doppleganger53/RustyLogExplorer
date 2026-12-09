@@ -344,7 +344,10 @@ export async function mountFlightMap(
       readout.hidden = true;
       return;
     }
-    const rows = textPair("Altitude", `${displayedNumber(cursor.altitude)} m`);
+    const rows = textPair("Source row", selected.toLocaleString());
+    const recordedTime = track.elapsedSeconds[selected];
+    if (recordedTime != null) rows.push(...textPair("Elapsed", `${displayedNumber(recordedTime)} s`));
+    rows.push(...textPair("Altitude", `${displayedNumber(cursor.altitude)} m`));
     for (const id of markerValues) {
       const value = values.get(id)?.[selected];
       rows.push(...textPair(channels.get(id)!.label, value == null ? "—" : displayedNumber(value)));
