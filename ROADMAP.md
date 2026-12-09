@@ -98,6 +98,6 @@ For the three workflows, seek repeatable improvement over SloppyLogExplorer. Use
 
 Profile a repeatable miss after functional parity. If the chart or its data transfer is still responsible after a focused fix, compare egui using the same Rust reader and recordings. Keep MapLibre for both designs.
 
-## Deferred decision
+## Legacy database import scope
 
-At the start of milestone 2, decide whether to import user-entered data from SloppyLogExplorer's database, including site names, site notes and remembered flight-review decisions. Record the decision here. Existing recordings and maintained Markdown logbooks with pilot notes are in scope for their respective milestones.
+At milestone 2 kickoff the user chose to import SloppyLogExplorer site names, site notes and remembered flight-review decisions. Preserve the site and review identities needed to use them in milestones 3 and 4. Existing recordings and maintained Markdown logbooks with pilot notes remain in scope for their respective milestones.
