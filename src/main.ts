@@ -1,5 +1,7 @@
 import { isTauri } from "@tauri-apps/api/core";
-import { pickLog } from "./flight-api";
+import { openLogPath, pickLog, type FlightLog } from "./flight-api";
+import { mountLibrary } from "./library";
+import { mountLegacyImport } from "./legacy-import";
 import { describeError, icon, required } from "./ui";
 import { Viewer } from "./viewer";
 import "./style.css";
@@ -9,7 +11,9 @@ app.innerHTML = `
   <header class="app-bar">
     <div class="product"><span class="product-mark">${icon("activity")}</span><span>Rusty Log Explorer</span></div>
     <nav class="app-nav" aria-label="Views">
+      <a href="#library" data-nav="library">${icon("folder")} Library</a>
       <a href="#telemetry" data-nav="telemetry">${icon("activity")} Telemetry</a>
+      <a href="#flight-map" data-nav="flight-map">${icon("map")} Flight Map</a>
       <a href="#map-check" data-nav="map-check">${icon("map")} Map check</a>
     </nav>
     <div class="app-actions">
@@ -20,11 +24,15 @@ app.innerHTML = `
   </header>
   <div class="error-banner" hidden><p role="alert" data-error></p><button type="button" class="tool-button" aria-label="Dismiss error">${icon("close")}</button></div>
   <main class="app-main">
+    <section class="library-page" aria-label="Library" data-library hidden><div data-library-content></div><div data-import></div></section>
     <section class="telemetry-page" data-telemetry></section>
+    <section class="map-page" aria-label="Recorded flight" data-flight-page hidden></section>
     <section class="map-page" aria-label="Map check" data-map hidden></section>
   </main>`;
 
 const telemetryPage = required<HTMLElement>(app, "[data-telemetry]");
+const libraryPage = required<HTMLElement>(app, "[data-library]");
+const flightPage = required<HTMLElement>(app, "[data-flight-page]");
 const mapPage = required<HTMLElement>(app, "[data-map]");
 const errorBanner = required<HTMLElement>(app, ".error-banner");
 const errorText = required<HTMLElement>(errorBanner, "[data-error]");
@@ -34,8 +42,20 @@ const navigation = app.querySelectorAll<HTMLAnchorElement>("[data-nav]");
 let browsing = false;
 let routeRevision = 0;
 let exitMap: (() => void) | null = null;
+let currentLog: FlightLog | null = null;
+let mountedFlight: { log: FlightLog; host: HTMLElement; dispose?: () => void } | null = null;
 
 const viewer = new Viewer(telemetryPage, () => void browse(), showError);
+mountLibrary(required(libraryPage, "[data-library-content]"), async (path, role) => {
+  const log = await openLogPath(path, role);
+  if (role === "compare") {
+    viewer.setComparison(log);
+    location.hash = "telemetry";
+  } else {
+    showRecording(log);
+  }
+}, showError);
+mountLegacyImport(required(libraryPage, "[data-import]"), showError);
 openButton.addEventListener("click", () => void browse());
 required(errorBanner, "button").addEventListener("click", clearError);
 window.addEventListener("hashchange", () => void setRoute());
@@ -55,6 +75,47 @@ function clearError(): void {
   errorText.textContent = "";
 }
 
+function showRecording(log: FlightLog): void {
+  mountedFlight?.dispose?.();
+  mountedFlight = null;
+  flightPage.replaceChildren();
+  currentLog = log;
+  viewer.setLog(log);
+  if (location.hash === "#flight-map") void setRoute();
+  else location.hash = "telemetry";
+}
+
+async function showFlightMap(): Promise<void> {
+  const log = currentLog;
+  if (!log) {
+    flightPage.textContent = "Open a recording to view its GPS path.";
+    return;
+  }
+  const module = await import("./flight-map");
+  if (currentLog !== log || flightPage.hidden) return;
+  const { range, sourceRow } = viewer.mapSelection();
+  if (mountedFlight?.log === log) {
+    module.updateFlightMap(mountedFlight.host, range, sourceRow);
+    return;
+  }
+  const host = document.createElement("div");
+  host.className = "flight-map-host";
+  flightPage.replaceChildren(host);
+  const instance: NonNullable<typeof mountedFlight> = { log, host };
+  mountedFlight = instance;
+  try {
+    const dispose = await module.mountFlightMap(host, log, range, sourceRow, (row) => {
+      if (currentLog === log) viewer.selectSourceRow(row);
+    });
+    if (mountedFlight === instance) instance.dispose = dispose;
+    else dispose();
+  } catch (error) {
+    if (mountedFlight !== instance) return;
+    mountedFlight = null;
+    throw error;
+  }
+}
+
 async function browse(): Promise<void> {
   if (browsing) return;
   if (!isTauri()) {
@@ -70,8 +131,7 @@ async function browse(): Promise<void> {
   try {
     const log = await pickLog();
     if (!log) return;
-    if (location.hash === "#map-check") location.hash = "telemetry";
-    viewer.setLog(log);
+    showRecording(log);
   } catch (error) {
     showError(`Could not open log. ${describeError(error)}`);
   } finally {
@@ -84,19 +144,25 @@ async function browse(): Promise<void> {
 
 async function setRoute(): Promise<void> {
   const revision = ++routeRevision;
-  const route = location.hash === "#map-check" ? "map-check" : "telemetry";
+  const route = location.hash.slice(1) || "telemetry";
 
   for (const link of navigation) {
     if (link.dataset.nav === route) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
 
-  telemetryPage.hidden = route !== "telemetry";
+  libraryPage.hidden = route !== "library";
+  flightPage.hidden = route !== "flight-map";
+  telemetryPage.hidden = ["library", "flight-map", "map-check"].includes(route);
   mapPage.hidden = route !== "map-check";
   if (route !== "map-check") {
     exitMap?.();
     exitMap = null;
     mapPage.replaceChildren();
+    if (route === "flight-map") {
+      try { await showFlightMap(); }
+      catch (error) { if (revision === routeRevision) showError(`Could not open Flight Map. ${describeError(error)}`); }
+    }
     return;
   }
 

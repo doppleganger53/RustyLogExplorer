@@ -29,8 +29,9 @@ impl Fix {
 
 pub(crate) struct GpsReader {
     packed: Option<usize>,
+    packed_meters_per_unit: f64,
     split: Option<(usize, usize)>,
-    altitude: Option<usize>,
+    altitude: Option<(usize, f64)>,
     packed_fixes: Vec<Option<Fix>>,
     split_fixes: Vec<Option<Fix>>,
     altitudes: Vec<Option<f64>>,
@@ -64,9 +65,13 @@ impl GpsReader {
                 names
                     .iter()
                     .position(|name| matches!(name.as_str(), "gps z" | "gpsz"))
-            });
+            })
+            .map(|index| (index, altitude_scale(&names[index]).unwrap_or(1.0)));
         Self {
             packed,
+            packed_meters_per_unit: packed
+                .and_then(|index| altitude_scale(&names[index]))
+                .unwrap_or(1.0),
             split,
             altitude,
             packed_fixes: Vec::new(),
@@ -77,9 +82,12 @@ impl GpsReader {
 
     pub(crate) fn push(&mut self, row: &StringRecord) {
         let field = |index| row.get(index).unwrap_or_default();
-        let altitude = self.altitude.and_then(|index| numeric(field(index)));
+        let altitude = self
+            .altitude
+            .and_then(|(index, scale)| numeric(field(index)).map(|value| value * scale));
         if let Some(index) = self.packed {
-            self.packed_fixes.push(parse_packed(field(index)));
+            self.packed_fixes
+                .push(parse_packed(field(index), self.packed_meters_per_unit));
             self.altitudes.push(altitude);
         }
         if let Some((latitude, longitude)) = self.split {
@@ -155,7 +163,16 @@ fn coordinate(text: &str, axis: Hemisphere) -> Option<f64> {
         .then_some(value)
 }
 
-fn parse_packed(text: &str) -> Option<Fix> {
+fn altitude_scale(text: &str) -> Option<f64> {
+    text.split(|c: char| !c.is_ascii_alphabetic())
+        .find_map(|word| match word.to_ascii_lowercase().as_str() {
+            "ft" | "feet" | "foot" => Some(0.3048),
+            "m" | "meter" | "meters" | "metre" | "metres" => Some(1.0),
+            _ => None,
+        })
+}
+
+fn parse_packed(text: &str, meters_per_unit: f64) -> Option<Fix> {
     let cleaned = text
         .trim()
         .trim_matches(|c| "()[]{}".contains(c))
@@ -164,10 +181,7 @@ fn parse_packed(text: &str) -> Option<Fix> {
     let mut prefix = None;
     for part in cleaned.split(|c: char| c.is_whitespace() || ",;|/".contains(c)) {
         if part.is_empty()
-            || matches!(
-                part.to_ascii_lowercase().as_str(),
-                "m" | "ft" | "feet" | "meters" | "metres"
-            )
+            || altitude_scale(part).is_some() && part.chars().all(char::is_alphabetic)
         {
             continue;
         }
@@ -197,8 +211,8 @@ fn parse_packed(text: &str) -> Option<Fix> {
     };
     let altitude = parts.get(2).and_then(|value| {
         let value = value.trim_matches(|c| "()[]{}".contains(c));
-        // The reference uses the logged altitude scalar for display elevation.
-        numeric(value.trim_end_matches(|c: char| c.is_ascii_alphabetic()))
+        let amount = numeric(value.trim_end_matches(|c: char| c.is_ascii_alphabetic()))?;
+        Some(amount * altitude_scale(&cleaned).unwrap_or(meters_per_unit))
     });
     Fix::new(latitude, longitude, altitude)
 }
@@ -262,15 +276,15 @@ mod tests {
 
     #[test]
     fn parses_packed_signed_and_hemisphere_coordinates() {
-        let signed = parse_packed("(-140.25,0.125,100)").unwrap();
-        let hemi = parse_packed("140.25 W 0.125 N 100 m").unwrap();
+        let signed = parse_packed("(-140.25,0.125,100)", 1.0).unwrap();
+        let hemi = parse_packed("140.25 W 0.125 N 328.084 ft", 1.0).unwrap();
         for fix in [signed, hemi] {
             assert_eq!(fix.latitude, 0.125);
             assert_eq!(fix.longitude, -140.25);
             assert!((fix.altitude_meters.unwrap() - 100.0).abs() < 1e-4);
         }
-        assert!(parse_packed("0,0").is_none());
-        assert!(parse_packed("45N, 181E").is_none());
+        assert!(parse_packed("0,0", 1.0).is_none());
+        assert!(parse_packed("45N, 181E", 1.0).is_none());
     }
 
     #[test]
@@ -286,6 +300,26 @@ mod tests {
         assert!(rows[0].is_none());
         let fix = rows[1].unwrap();
         assert_eq!(fix.longitude, -140.25);
-        assert_eq!(fix.altitude_meters, Some(100.0));
+        assert_eq!(fix.altitude_meters, Some(30.48));
+    }
+
+    #[test]
+    fn converts_split_feet_to_meters() {
+        let mut reader = GpsReader::new(&StringRecord::from(vec![
+            "Time",
+            "Latitude",
+            "Longitude",
+            "GPS Alt (ft)",
+        ]));
+        reader.push(&StringRecord::from(vec![
+            "00:00:00", "0.125", "-140.25", "330",
+        ]));
+        reader.push(&StringRecord::from(vec![
+            "00:00:01", "0.126", "-140.25", "340",
+        ]));
+        let rows = reader.finish();
+        let rise =
+            rows[1].unwrap().altitude_meters.unwrap() - rows[0].unwrap().altitude_meters.unwrap();
+        assert!((rise - 3.048).abs() < 1e-9);
     }
 }

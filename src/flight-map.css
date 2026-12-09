@@ -1,0 +1,164 @@
+.flight-map {
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+  color: var(--ink);
+}
+
+.flight-map h2 {
+  font-size: 15px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.flight-map-settings {
+  display: grid;
+  gap: 7px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.flight-map-row,
+.flight-map-row label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.flight-map label { font-size: 13px; }
+.flight-map label input { margin: 0; }
+.flight-map select,
+.flight-map button,
+.flight-map input[type="number"] {
+  min-height: 29px;
+  padding: 3px 7px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink);
+  background: var(--surface);
+}
+.flight-map select:disabled,
+.flight-map button:disabled,
+.flight-map input:disabled { opacity: .55; }
+.flight-map button[aria-pressed="true"] {
+  border-color: #76e1ca;
+  color: #96efdb;
+  background: #1b3938;
+}
+.flight-map button:hover:not(:disabled) { border-color: var(--accent); }
+.flight-map input[type="range"] { accent-color: var(--accent); }
+.flight-map input[type="number"] { width: 88px; }
+.flight-map input[type="color"] {
+  width: 30px;
+  height: 24px;
+  padding: 0 2px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+}
+.flight-map [data-map-color],
+.flight-map [data-map-marker] { max-width: min(190px, 36vw); }
+.flight-map [data-map-marker] { width: 135px; }
+.flight-map [data-map-opacity] { width: 88px; }
+.flight-map [data-map-opacity-value] { font-size: 13px; min-width: 34px; }
+
+.flight-map-stage {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  min-height: 290px;
+  height: calc(100dvh - 304px);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #263848;
+}
+
+.flight-map-viewport { position: absolute; inset: 0; }
+.flight-map-overlay,
+.flight-map-readout {
+  position: absolute;
+  z-index: 2;
+  padding: 7px;
+  border: 1px solid #536972;
+  border-radius: 7px;
+  background: #111c24ec;
+  box-shadow: 0 2px 6px #0006;
+}
+.flight-map-camera { top: 10px; right: 48px; }
+.flight-map-camera label { display: flex; gap: 5px; align-items: center; margin-top: 6px; }
+.flight-map-measure { top: 10px; left: 10px; display: grid; gap: 4px; }
+.flight-map-measure small { color: #c2d0d7; max-width: 180px; }
+.flight-map-legend { right: 10px; bottom: 10px; width: min(230px, 40%); display: grid; gap: 5px; font-size: 12px; }
+.flight-map-legend i { height: 7px; border-radius: 3px; }
+.flight-map-legend > div { display: flex; justify-content: space-between; }
+.flight-map-warning { top: 26%; left: 50%; translate: -50% 0; max-width: min(420px, 75%); font-size: 13px; pointer-events: none; }
+.flight-map-readout {
+  top: 0;
+  left: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  width: max-content;
+  max-width: 240px;
+  gap: 3px 12px;
+  pointer-events: none;
+  font-size: 12px;
+}
+.flight-map-readout dt { overflow-wrap: anywhere; }
+.flight-map-readout dd { text-align: right; font-variant-numeric: tabular-nums; }
+
+.flight-map-point,
+.flight-map-endpoint {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+.flight-map-point::before {
+  content: "";
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  left: -8px;
+  top: -8px;
+  border: 3px solid #f5fafc;
+  box-shadow: 0 0 0 2px #0c1823, 0 0 5px #0c1823;
+  border-radius: 50%;
+  background: #203744;
+}
+.flight-map-endpoint {
+  translate: -50% calc(-100% - 11px);
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: #111c24ec;
+  color: #edf4f8;
+  font-size: 11px;
+}
+.flight-map-endpoint.is-start { border-left: 3px solid #55d977; }
+.flight-map-endpoint.is-end { border-left: 3px solid #eb5757; }
+.flight-map .flight-map-measure-point {
+  min-width: 25px;
+  min-height: 25px;
+  padding: 0 4px;
+  border-radius: 50%;
+  border: 2px solid #111827;
+  color: #111827;
+  background: #fbbf24;
+  font-weight: 700;
+}
+
+.flight-map-playback {
+  display: grid;
+  grid-template-columns: max-content max-content minmax(100px, 1fr) max-content max-content;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px;
+}
+.flight-map-playback output { font-variant-numeric: tabular-nums; }
+.flight-map-attribution { justify-self: end; font-size: 11px; color: var(--muted); }
+.flight-map-empty { color: var(--muted); padding: 25px 0; }

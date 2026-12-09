@@ -332,6 +332,9 @@ export class Viewer {
     }
 
     const elapsed = data.elapsedSeconds;
+    if (axis === "sampleIndex" && !elapsed?.some(time => time != null)) {
+      return { range: { min: Math.max(0, min), max: Math.min(x.length - 1, max) }, sourceRow };
+    }
     if (!elapsed) return { range: null, sourceRow };
     let start = Infinity;
     let end = -Infinity;

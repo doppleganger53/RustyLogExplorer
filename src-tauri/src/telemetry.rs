@@ -648,6 +648,18 @@ mod tests {
         .unwrap();
         let plot = log.plot(&[1, 2]).unwrap();
         assert_eq!(plot.x, [0.0, 0.0, 1.375, 1.375, 1.375, 1.875]);
+        assert_eq!(
+            plot.clock_seconds,
+            [
+                None,
+                Some(86399.125),
+                Some(86400.5),
+                None,
+                Some(86400.5),
+                Some(86401.0)
+            ]
+        );
+        assert_eq!(plot.elapsed_seconds[3], None);
         assert_eq!(plot.source_rows, [0, 1, 2, 3, 4, 5]);
         assert_eq!(
             plot.series[0].values,
@@ -707,6 +719,10 @@ mod tests {
             AxisKind::SampleIndex
         );
         assert_eq!(unordered.plot(&[1]).unwrap().x, [0.0, 1.0, 2.0]);
+        assert_eq!(
+            unordered.plot(&[1]).unwrap().elapsed_seconds,
+            [Some(0.0), Some(5.0), Some(4.0)]
+        );
         assert_eq!(
             unordered.sample(2, &[1]).unwrap().timestamp.as_deref(),
             Some("12:00:04")

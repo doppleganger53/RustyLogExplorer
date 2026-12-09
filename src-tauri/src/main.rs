@@ -2,6 +2,7 @@
 
 mod gps;
 mod legacy;
+mod library;
 mod telemetry;
 
 use std::path::PathBuf;
@@ -123,6 +124,7 @@ fn main() {
             plot_channels,
             inspect_sample,
             gps::flight_map_track,
+            library::scan_library,
             legacy::import_legacy
         ])
         .run(tauri::generate_context!())

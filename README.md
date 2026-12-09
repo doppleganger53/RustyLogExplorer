@@ -1,6 +1,6 @@
 # RustyLogExplorer
 
-A Windows x64 desktop viewer for RC flight telemetry, built with Rust, Tauri and MapLibre. The first milestone opens ETHOS/OpenTX CSV and text log recordings so a pilot can select sensors and inspect recorded samples.
+A Windows x64 desktop viewer for RC flight telemetry, built with Rust, Tauri and MapLibre. Browse aircraft recordings, compare telemetry channels and replay recorded GPS paths.
 
 [Roadmap and all six milestones](ROADMAP.md) · [Open milestone issues](https://github.com/doppleganger53/RustyLogExplorer/issues?q=is%3Aissue+is%3Aopen+Milestone+in%3Atitle) · [Contributor and agent workflow](AGENTS.md)
 
@@ -21,7 +21,14 @@ npm run tauri -- dev
 
 Use **Open log** to choose a local UTF-8 ETHOS/OpenTX CSV or text LOG recording. **Overlay** shows the selected channels together. Channels with the same trailing parenthesized unit and compatible ranges share a Y axis. **Edit groups** lets you choose channels separately from their visibility checkboxes, put them on one axis with **Group**, force independent axes with **Ungroup**, or restore automatic grouping with **Reset**. Choose **Tracks** for one panel per channel. Hover for the recorded sample, click to pin, and use the arrow keys to step through source rows. Drag a shallow box to zoom time while keeping the current Y scales. Drag a taller box to zoom time and values together, or a narrow vertical box to zoom only the value scales. Shift-drag pans time. **Reset view** restores the full recording and automatic Y ranges.
 
-`fixtures/midnight.csv` has duplicate sensor names and a missing value. `fixtures/grouping.csv` has two temperatures, cell and pack voltage, and two currents. The map check uses controlled fixture data. Real-flight map replay is tracked in [milestone 2](https://github.com/doppleganger53/RustyLogExplorer/issues/2).
+`fixtures/midnight.csv` has duplicate sensor names and a missing value. `fixtures/grouping.csv` has two temperatures, cell and pack voltage, and two currents.
+
+### Browse, compare and replay
+
+- In **Library**, choose **Open library**, expand an aircraft, then open a recording. The table shows recording counts, latest modification time and size. It starts sorted by latest modification. Select a column heading to change the sort.
+- In **Telemetry**, choose **Load Compare** to overlay matching channels. **Absolute** aligns full timestamps, including the date. **Relative** aligns the starts of the two recordings. The cursor reports the primary reading minus the nearest comparison reading. With timed recordings, a cursor outside the comparison interval has no counterpart.
+- Open **Flight Map** with a GPS recording loaded. Zoom the telemetry chart to limit the replay interval. Choose a sensor to color the path, scrub or play the recording, switch camera presets, or use the measurement tool to add ground points. **Map check** opens the separate synthetic example.
+- In **Library**, choose **Import Sloppy database** and select the old `state.sqlite3` (normally in `%APPDATA%\SloppyLogExplorer`). Rusty copies site names, notes and remembered review decisions into its own app data. Repeat imports keep already-saved entries. The site and logbook workflows in milestones 3 and 4 will use those records.
 
 The viewer remembers explicit channel selections locally. When a new file contains any of those labels, it plots the matches. Otherwise it suggests up to five channels using the same priorities as SloppyLogExplorer. Suggestions leave the saved choices intact until you change them.
 
@@ -39,6 +46,8 @@ The NSIS installer is under `src-tauri/target/release/bundle/nsis/`. The same re
 ### Packaged acceptance checks
 
 Run the matched SloppyLogExplorer and RustyLogExplorer cases from the [milestone acceptance procedure](ROADMAP.md#like-for-like-milestone-acceptance). Record both builds and outcomes. Refer conflicting evidence or ambiguous expectations to the user before judging the case.
+
+The [browse, compare and replay checks](tools/qa/milestone-2.md) describe the 605-recording library, the reference capture and the isolated Windows package run. The feet-labeled fixture checks that changing vertical exaggeration changes the 3D path height while preserving the original sensor readout.
 
 For a repeatable reference baseline, run `tools/qa/sloppy-m1-reference.py <SloppyLogExplorer-checkout> --dense <generated-dense.csv>` using that checkout’s Python environment. To measure zoom behavior, run `tools/qa/sloppy-m1-box-zoom.py <SloppyLogExplorer-checkout>` in the same environment. These helpers use the shared fixtures and disposable reference app state. They report the reference revision, chart behavior and measured bounds. Attach the paired observations from the packaged Rust app to the milestone issue.
 

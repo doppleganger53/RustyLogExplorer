@@ -11,7 +11,7 @@
   },
   "app": {
     "windows": [{ "label": "main", "title": "RustyLogExplorer", "width": 1320, "height": 820, "minWidth": 760, "minHeight": 530 }],
-    "security": { "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self' ipc: http://ipc.localhost blob:; font-src 'self' data:" }
+    "security": { "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self' ipc: http://ipc.localhost blob: https://tile.openstreetmap.org https://imagery.nationalmap.gov https://gibs.earthdata.nasa.gov; font-src 'self' data:" }
   },
   "bundle": {
     "active": true,
