@@ -1,0 +1,693 @@
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::Path;
+
+use chrono::{DateTime, NaiveDate, NaiveTime, Timelike};
+use csv::{Reader, ReaderBuilder, StringRecord, Trim};
+use serde::Serialize;
+
+const NANOS_PER_SECOND: i128 = 1_000_000_000;
+const NANOS_PER_DAY: i128 = 86_400 * NANOS_PER_SECOND;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum AxisKind {
+    ElapsedSeconds,
+    SampleIndex,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct ChannelInfo {
+    pub(crate) id: usize,
+    pub(crate) label: String,
+    pub(crate) unit: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LogInfo {
+    pub(crate) log_id: String,
+    pub(crate) file_name: String,
+    pub(crate) sample_count: usize,
+    pub(crate) axis_kind: AxisKind,
+    pub(crate) channels: Vec<ChannelInfo>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SeriesData {
+    pub(crate) channel_id: usize,
+    pub(crate) values: Vec<Option<f64>>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PlotData {
+    pub(crate) x: Vec<f64>,
+    pub(crate) source_rows: Vec<usize>,
+    pub(crate) series: Vec<SeriesData>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SampleData {
+    pub(crate) source_row: usize,
+    pub(crate) x: f64,
+    pub(crate) timestamp: Option<String>,
+    pub(crate) values: Vec<Option<f64>>,
+}
+
+struct Channel {
+    info: ChannelInfo,
+    // Non-finite input and missing fields both use NaN internally. IPC exposes null.
+    values: Vec<f64>,
+}
+
+pub(crate) struct Recording {
+    axis_kind: AxisKind,
+    x: Vec<f64>,
+    timestamps: Vec<Option<String>>,
+    channels: Vec<Option<Channel>>,
+}
+
+impl Recording {
+    pub(crate) fn open(path: &Path) -> Result<Self, String> {
+        let supported = path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| {
+                extension.eq_ignore_ascii_case("csv") || extension.eq_ignore_ascii_case("log")
+            });
+        if !supported {
+            return Err("Choose a .csv or text .log telemetry recording.".into());
+        }
+        let text = fs::read_to_string(path)
+            .map_err(|error| format!("Could not read the telemetry text: {error}"))?;
+        Self::parse(&text)
+    }
+
+    fn parse(text: &str) -> Result<Self, String> {
+        let (header, mut reader) = open_table(text.as_bytes())?;
+        let labels = unique_labels(&header);
+        let mut columns: Vec<_> = header
+            .iter()
+            .zip(labels)
+            .enumerate()
+            .map(|(id, (name, label))| InputColumn {
+                channel: Channel {
+                    info: ChannelInfo {
+                        id,
+                        label,
+                        unit: header_unit(name).map(str::to_owned),
+                    },
+                    values: Vec::new(),
+                },
+                time: TimeRole::from_header(name).map(|role| TimeField {
+                    role,
+                    cells: Vec::new(),
+                }),
+            })
+            .collect();
+
+        let mut row_count = 0;
+        let mut row = StringRecord::new();
+        while reader.read_record(&mut row).map_err(csv_error)? {
+            for column in &mut columns {
+                if column.channel.info.label.is_empty() {
+                    continue;
+                }
+                let field = row.get(column.channel.info.id).unwrap_or_default();
+                column
+                    .channel
+                    .values
+                    .push(number(field).unwrap_or(f64::NAN));
+                if let Some(time) = &mut column.time {
+                    time.cells.push(field.to_owned());
+                }
+            }
+            row_count += 1;
+        }
+        if row_count == 0 {
+            return Err("The telemetry header has no samples below it.".into());
+        }
+
+        let timeline = detect_timeline(&columns, row_count);
+        let channels: Vec<_> = columns
+            .into_iter()
+            .map(|column| {
+                let channel = column.channel;
+                let is_timeline = timeline
+                    .as_ref()
+                    .is_some_and(|time| time.columns.contains(&channel.info.id));
+                (!is_timeline && channel.values.iter().any(|value| value.is_finite()))
+                    .then_some(channel)
+            })
+            .collect();
+        if channels.iter().all(Option::is_none) {
+            return Err("The recording has no usable numeric telemetry channels.".into());
+        }
+
+        let (axis_kind, x, timestamps) = match timeline {
+            Some(timeline) => timeline.axes(),
+            None => (
+                AxisKind::SampleIndex,
+                sample_indices(row_count),
+                vec![None; row_count],
+            ),
+        };
+        Ok(Self {
+            axis_kind,
+            x,
+            timestamps,
+            channels,
+        })
+    }
+
+    pub(crate) fn info(&self, log_id: &str, file_name: &str) -> LogInfo {
+        LogInfo {
+            log_id: log_id.to_owned(),
+            file_name: file_name.to_owned(),
+            sample_count: self.x.len(),
+            axis_kind: self.axis_kind,
+            channels: self
+                .channels
+                .iter()
+                .flatten()
+                .map(|channel| channel.info.clone())
+                .collect(),
+        }
+    }
+
+    pub(crate) fn plot(&self, channel_ids: &[usize]) -> Result<PlotData, String> {
+        let series = self
+            .selected_channels(channel_ids)?
+            .into_iter()
+            .map(|channel| SeriesData {
+                channel_id: channel.info.id,
+                values: channel.values.iter().copied().map(finite).collect(),
+            })
+            .collect();
+        Ok(PlotData {
+            x: self.x.clone(),
+            source_rows: (0..self.x.len()).collect(),
+            series,
+        })
+    }
+
+    pub(crate) fn sample(
+        &self,
+        source_row: usize,
+        channel_ids: &[usize],
+    ) -> Result<SampleData, String> {
+        let &x = self
+            .x
+            .get(source_row)
+            .ok_or_else(|| format!("Sample row {source_row} is outside the recording."))?;
+        let values = self
+            .selected_channels(channel_ids)?
+            .into_iter()
+            .map(|channel| finite(channel.values[source_row]))
+            .collect();
+        Ok(SampleData {
+            source_row,
+            x,
+            timestamp: self.timestamps[source_row].clone(),
+            values,
+        })
+    }
+
+    fn selected_channels(&self, channel_ids: &[usize]) -> Result<Vec<&Channel>, String> {
+        channel_ids
+            .iter()
+            .map(|&id| {
+                self.channels
+                    .get(id)
+                    .and_then(Option::as_ref)
+                    .ok_or_else(|| format!("Unknown numeric telemetry channel {id}."))
+            })
+            .collect()
+    }
+}
+
+fn csv_error(error: csv::Error) -> String {
+    format!("Could not parse the telemetry table: {error}")
+}
+
+fn open_table(bytes: &[u8]) -> Result<(StringRecord, Reader<&[u8]>), String> {
+    let mut best: Option<(StringRecord, Reader<&[u8]>)> = None;
+    for delimiter in [b',', b';', b'\t'] {
+        let mut reader = ReaderBuilder::new()
+            .delimiter(delimiter)
+            .has_headers(false)
+            .flexible(true)
+            .trim(Trim::All)
+            .from_reader(bytes);
+        let mut header = StringRecord::new();
+        while reader.read_record(&mut header).map_err(csv_error)? {
+            if header.iter().any(|cell| !cell.is_empty()) {
+                break;
+            }
+        }
+        if header.iter().any(is_header_name)
+            && best
+                .as_ref()
+                .is_none_or(|(other, _)| header.len() > other.len())
+        {
+            best = Some((header, reader));
+        }
+    }
+    best.ok_or_else(|| "The recording is empty or has no usable delimited telemetry header.".into())
+}
+
+fn is_header_name(value: &str) -> bool {
+    value.chars().any(char::is_alphabetic)
+        && value.parse::<f64>().is_err()
+        && parse_dated(value).is_none()
+}
+
+fn unique_labels(header: &StringRecord) -> Vec<String> {
+    let reserved: HashSet<_> = header.iter().collect();
+    let mut used = HashSet::new();
+    let mut next_suffix = HashMap::new();
+    header
+        .iter()
+        .map(|name| {
+            if name.is_empty() || used.insert(name.to_owned()) {
+                return name.to_owned();
+            }
+            let suffix = next_suffix.entry(name).or_insert(1);
+            loop {
+                let label = format!("{name}.{suffix}");
+                *suffix += 1;
+                if !reserved.contains(label.as_str()) && used.insert(label.clone()) {
+                    return label;
+                }
+            }
+        })
+        .collect()
+}
+
+fn header_unit(header: &str) -> Option<&str> {
+    let (name, unit) = header
+        .strip_suffix(')')
+        .and_then(|header| header.rsplit_once('('))
+        .or_else(|| {
+            header
+                .strip_suffix(']')
+                .and_then(|header| header.rsplit_once('['))
+        })?;
+    let unit = unit.trim();
+    (!name.trim().is_empty() && !unit.is_empty()).then_some(unit)
+}
+
+fn finite(value: f64) -> Option<f64> {
+    value.is_finite().then_some(value)
+}
+
+fn number(text: &str) -> Option<f64> {
+    finite(text.parse().ok()?)
+}
+
+fn sample_indices(row_count: usize) -> Vec<f64> {
+    (0..row_count).map(|row| row as f64).collect()
+}
+
+struct InputColumn {
+    channel: Channel,
+    time: Option<TimeField>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TimeRole {
+    Date,
+    Time,
+    Timestamp,
+}
+
+impl TimeRole {
+    fn from_header(header: &str) -> Option<Self> {
+        let name = header.to_ascii_lowercase();
+        let has_word = |word| {
+            name.split(|ch: char| !ch.is_ascii_alphanumeric())
+                .any(|part| part == word)
+        };
+        if name.contains("datetime")
+            || name.contains("timestamp")
+            || (has_word("date") && has_word("time"))
+        {
+            Some(Self::Timestamp)
+        } else if has_word("time") || has_word("elapsed") {
+            Some(Self::Time)
+        } else if has_word("date") {
+            Some(Self::Date)
+        } else {
+            None
+        }
+    }
+}
+
+struct TimeField {
+    role: TimeRole,
+    cells: Vec<String>,
+}
+
+struct Timeline {
+    columns: Vec<usize>,
+    samples: Vec<Option<(i64, String)>>,
+    clock_only: bool,
+}
+
+impl Timeline {
+    fn axes(self) -> (AxisKind, Vec<f64>, Vec<Option<String>>) {
+        let row_count = self.samples.len();
+        let mut timestamps = Vec::with_capacity(row_count);
+        let mut x = Vec::with_capacity(row_count);
+        let mut day_offset = 0;
+        let mut previous_clock_value = None;
+        let mut start = None;
+        let mut last_x = 0.0;
+        let mut nondecreasing = true;
+        for sample in self.samples {
+            let Some((nanos, timestamp)) = sample else {
+                x.push(last_x);
+                timestamps.push(None);
+                continue;
+            };
+            let nanos = i128::from(nanos);
+            if self.clock_only
+                && previous_clock_value.is_some_and(|previous| previous - nanos > NANOS_PER_DAY / 2)
+            {
+                day_offset += NANOS_PER_DAY;
+            }
+            previous_clock_value = Some(nanos);
+            let absolute_nanos = nanos + day_offset;
+            let elapsed = (absolute_nanos - *start.get_or_insert(absolute_nanos)) as f64
+                / NANOS_PER_SECOND as f64;
+            nondecreasing &= elapsed >= last_x;
+            last_x = elapsed;
+            x.push(elapsed);
+            timestamps.push(Some(timestamp));
+        }
+        // Plots need sorted x coordinates. Keep recorded row order and timestamps.
+        if nondecreasing {
+            (AxisKind::ElapsedSeconds, x, timestamps)
+        } else {
+            (AxisKind::SampleIndex, sample_indices(row_count), timestamps)
+        }
+    }
+}
+
+fn detect_timeline(columns: &[InputColumn], row_count: usize) -> Option<Timeline> {
+    let fields: Vec<_> = columns
+        .iter()
+        .filter_map(|column| {
+            column
+                .time
+                .as_ref()
+                .map(|field| (column.channel.info.id, field))
+        })
+        .collect();
+    let minimum = (row_count / 3).max(1);
+
+    let date = fields
+        .iter()
+        .find(|(_, field)| field.role == TimeRole::Date);
+    let time = fields
+        .iter()
+        .find(|(_, field)| field.role == TimeRole::Time);
+    if let (Some((date_id, dates)), Some((time_id, times))) = (date, time) {
+        let samples: Vec<_> = dates
+            .cells
+            .iter()
+            .zip(&times.cells)
+            .map(|(date, time)| {
+                let nanos = parse_date(date)?
+                    .and_time(parse_clock(time)?)
+                    .and_utc()
+                    .timestamp_nanos_opt()?;
+                Some((nanos, format!("{date} {time}")))
+            })
+            .collect();
+        if samples.iter().flatten().count() >= minimum {
+            return Some(Timeline {
+                columns: vec![*date_id, *time_id],
+                samples,
+                clock_only: false,
+            });
+        }
+    }
+
+    for role in [TimeRole::Timestamp, TimeRole::Time, TimeRole::Date] {
+        for &(id, field) in fields.iter().filter(|(_, field)| field.role == role) {
+            if let Some(timeline) = single_field_timeline(id, field, minimum) {
+                return Some(timeline);
+            }
+        }
+    }
+    None
+}
+
+type TimestampParser = fn(&str) -> Option<i64>;
+
+fn single_field_timeline(id: usize, field: &TimeField, minimum: usize) -> Option<Timeline> {
+    let parsers: [(TimestampParser, bool); 3] = [
+        (parse_dated, false),
+        (parse_clock_nanos, true),
+        (parse_numeric_seconds, false),
+    ];
+    let allowed = if field.role == TimeRole::Date {
+        &parsers[..1]
+    } else {
+        &parsers[..]
+    };
+    let mut best = None;
+    let mut best_count = minimum - 1;
+    for &(parse, clock_only) in allowed {
+        let nanos: Vec<_> = field.cells.iter().map(|cell| parse(cell)).collect();
+        let count = nanos.iter().flatten().count();
+        if count > best_count {
+            best = Some((nanos, clock_only));
+            best_count = count;
+        }
+    }
+    let (nanos, clock_only) = best?;
+    let samples = nanos
+        .into_iter()
+        .zip(&field.cells)
+        .map(|(nanos, cell)| nanos.map(|nanos| (nanos, cell.clone())))
+        .collect();
+    Some(Timeline {
+        columns: vec![id],
+        samples,
+        clock_only,
+    })
+}
+
+fn parse_date(value: &str) -> Option<NaiveDate> {
+    let formats = ["%Y-%m-%d", "%Y/%m/%d", "%Y.%m.%d"];
+    formats
+        .iter()
+        .find_map(|format| NaiveDate::parse_from_str(value, format).ok())
+}
+
+fn parse_clock(value: &str) -> Option<NaiveTime> {
+    NaiveTime::parse_from_str(value, "%H:%M:%S%.f").ok()
+}
+
+fn parse_clock_nanos(value: &str) -> Option<i64> {
+    let time = parse_clock(value)?;
+    Some(
+        i64::from(time.num_seconds_from_midnight()) * NANOS_PER_SECOND as i64
+            + i64::from(time.nanosecond()),
+    )
+}
+
+fn parse_dated(value: &str) -> Option<i64> {
+    if let Ok(datetime) = DateTime::parse_from_rfc3339(value) {
+        return datetime.timestamp_nanos_opt();
+    }
+    let datetime = if let Some((date, time)) = value.split_once(['T', ' ']) {
+        parse_date(date)?.and_time(parse_clock(time.trim())?)
+    } else {
+        parse_date(value)?.and_hms_opt(0, 0, 0)?
+    };
+    datetime.and_utc().timestamp_nanos_opt()
+}
+
+fn parse_numeric_seconds(value: &str) -> Option<i64> {
+    let seconds = number(value)?;
+    let nanos = (seconds * NANOS_PER_SECOND as f64).round();
+    (nanos >= i64::MIN as f64 && nanos < i64::MAX as f64).then_some(nanos as i64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opens_a_loose_text_log() {
+        let fixture = Path::new(file!())
+            .parent()
+            .unwrap()
+            .join("../tests/fixtures/opentx-synthetic.log");
+        let log = Recording::open(&fixture).unwrap();
+        let info = log.info("flight1", "opentx-synthetic.log");
+        assert_eq!(info.sample_count, 3);
+        let plot = log.plot(&[3, 2]).unwrap();
+        assert_eq!(plot.x, [0.0, 0.5, 1.0]);
+        assert_eq!(plot.series[0].values, [Some(-405.0), None, Some(183.0)]);
+        assert_eq!(log.sample(1, &[2, 3]).unwrap().values, [Some(17.17), None]);
+    }
+
+    #[test]
+    fn parses_split_radio_time_and_keeps_original_channel_ids() {
+        let log = Recording::parse(concat!(
+            "\u{feff}Date,Time,VFAS(V),GPS, Temp(°C),Current(A),Current(A),Current(A).1,\r\n",
+            "2025-06-15,23:59:59.875,16.80,\"39.10,-75.10\",40.5,4,5,6,\r\n",
+            "2025-06-16,00:00:00.125,16.71,\"39.11,-75.11\",40.75,7,8,9,,\r\n",
+            "2025-06-16,00:00:00.5,16.7,,41,-1.125\r\n",
+        ))
+        .unwrap();
+        let info = log.info("flight1", "flight.csv");
+        assert_eq!(info.sample_count, 3);
+        assert_eq!(info.axis_kind, AxisKind::ElapsedSeconds);
+        assert_eq!(
+            info.channels
+                .iter()
+                .map(|channel| (channel.id, channel.label.as_str(), channel.unit.as_deref()))
+                .collect::<Vec<_>>(),
+            [
+                (2, "VFAS(V)", Some("V")),
+                (4, "Temp(°C)", Some("°C")),
+                (5, "Current(A)", Some("A")),
+                (6, "Current(A).2", Some("A")),
+                (7, "Current(A).1", None),
+            ],
+        );
+        let plot = log.plot(&[6, 2, 5]).unwrap();
+        assert_eq!(plot.x, [0.0, 0.25, 0.625]);
+        assert_eq!(plot.source_rows, [0, 1, 2]);
+        assert_eq!(plot.series[0].channel_id, 6);
+        assert_eq!(plot.series[0].values, [Some(5.0), Some(8.0), None]);
+        let sample = log.sample(2, &[6, 2, 5]).unwrap();
+        assert_eq!(sample.source_row, 2);
+        assert_eq!(sample.x, 0.625);
+        assert_eq!(sample.timestamp.as_deref(), Some("2025-06-16 00:00:00.5"));
+        assert_eq!(sample.values, [None, Some(16.7), Some(-1.125)]);
+    }
+
+    #[test]
+    fn handles_quoted_fields_in_semicolon_and_tab_recordings() {
+        for delimiter in [";", "\t"] {
+            let input = [
+                ["Time", "\"Aux, sensor [V]\"", "State"].join(delimiter),
+                ["1", "16.787\u{a0}", r#""two ""quotes"", and; delimiters""#].join(delimiter),
+                ["2", "16.741", "Armed", ""].join(delimiter),
+            ]
+            .join("\n");
+            let log = Recording::parse(&input).unwrap();
+            let info = log.info("id", "flight.log");
+            assert_eq!(info.channels.len(), 1);
+            assert_eq!(info.channels[0].label, "Aux, sensor [V]");
+            assert_eq!(info.channels[0].unit.as_deref(), Some("V"));
+            let plot = log.plot(&[1]).unwrap();
+            assert_eq!(plot.x, [0.0, 1.0]);
+            assert_eq!(plot.series[0].values, [Some(16.787), Some(16.741)]);
+        }
+    }
+
+    #[test]
+    fn midnight_and_time_holes_keep_duplicate_source_rows_accessible() {
+        let log = Recording::parse(concat!(
+            "Time,VFAS(V),Rx RSSI\n",
+            ",16.85,81\n",
+            "23:59:59.125,16.80,80\n",
+            "00:00:00.500,16.7,\n",
+            "broken,16.55,inf\n",
+            "00:00:00.500,NaN,75\n",
+            "00:00:01,-inf,72\n",
+        ))
+        .unwrap();
+        let plot = log.plot(&[1, 2]).unwrap();
+        assert_eq!(plot.x, [0.0, 0.0, 1.375, 1.375, 1.375, 1.875]);
+        assert_eq!(plot.source_rows, [0, 1, 2, 3, 4, 5]);
+        assert_eq!(
+            plot.series[0].values,
+            [Some(16.85), Some(16.8), Some(16.7), Some(16.55), None, None]
+        );
+        assert_eq!(
+            plot.series[1].values,
+            [Some(81.0), Some(80.0), None, None, Some(75.0), Some(72.0)]
+        );
+        assert_eq!(log.sample(3, &[2, 1]).unwrap().values, [None, Some(16.55)]);
+        assert_eq!(log.sample(3, &[2, 1]).unwrap().timestamp, None);
+        assert_eq!(
+            log.sample(4, &[2, 1]).unwrap().timestamp.as_deref(),
+            Some("00:00:00.500")
+        );
+    }
+
+    #[test]
+    fn aligns_offset_aware_and_naive_timestamps_and_keeps_raw_text() {
+        let log = Recording::parse(concat!(
+            "Timestamp,Voltage\n",
+            "2025-12-31T19:00:00-05:00,12.8\n",
+            "2026-01-01T00:00:00.025,12.7\n",
+            "2026-01-01T00:00:01.5Z,12.6\n",
+        ))
+        .unwrap();
+        assert_eq!(log.plot(&[1]).unwrap().x, [0.0, 0.025, 1.5]);
+        assert_eq!(
+            log.sample(0, &[1]).unwrap().timestamp.as_deref(),
+            Some("2025-12-31T19:00:00-05:00")
+        );
+    }
+
+    #[test]
+    fn ignores_overflowing_timestamps_without_discarding_telemetry() {
+        let log = Recording::parse("Time,Rx RSSI\n100,50\n101.25,55\n1e100,60\n102,45\n").unwrap();
+        assert_eq!(log.plot(&[1]).unwrap().x, [0.0, 1.25, 1.25, 2.0]);
+        let sample = log.sample(2, &[1]).unwrap();
+        assert_eq!(sample.timestamp, None);
+        assert_eq!(sample.values, [Some(60.0)]);
+    }
+
+    #[test]
+    fn uses_sample_indices_for_unavailable_or_out_of_order_time() {
+        let untimed = Recording::parse("Alt(m),Mode\n5,A\n,B\n9,C\n").unwrap();
+        assert_eq!(
+            untimed.info("id", "recording.log").axis_kind,
+            AxisKind::SampleIndex
+        );
+        assert_eq!(untimed.plot(&[0]).unwrap().x, [0.0, 1.0, 2.0]);
+        assert_eq!(untimed.sample(1, &[0]).unwrap().values, [None]);
+
+        let unordered =
+            Recording::parse("Time,Alt(m)\n12:00:00,5\n12:00:05,7\n12:00:04,9\n").unwrap();
+        assert_eq!(
+            unordered.info("id", "recording.log").axis_kind,
+            AxisKind::SampleIndex
+        );
+        assert_eq!(unordered.plot(&[1]).unwrap().x, [0.0, 1.0, 2.0]);
+        assert_eq!(
+            unordered.sample(2, &[1]).unwrap().timestamp.as_deref(),
+            Some("12:00:04")
+        );
+    }
+
+    #[test]
+    fn rejects_unusable_recordings_and_invalid_cursor_requests() {
+        for input in [
+            "",
+            "Date,Time\n",
+            "Time,Mode\n0,Armed\n",
+            "0,16.8\n1,16.7\n",
+            "NaN,inf\n1,16.7\n",
+        ] {
+            assert!(Recording::parse(input).is_err(), "parsed {input:?}");
+        }
+        let log = Recording::parse("Time,Voltage\n0,16.8\n1,16.7\n").unwrap();
+        assert!(log.plot(&[0]).is_err());
+        assert!(log.sample(2, &[1]).is_err());
+    }
+}

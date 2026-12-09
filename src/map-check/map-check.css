@@ -1,0 +1,74 @@
+.map-check {
+  display: grid;
+  grid-template-rows: auto minmax(23rem, 1fr) auto auto;
+  gap: 0.7rem;
+  min-height: 100%;
+  width: 100%;
+  padding: 18px var(--app-gutter, 18px);
+  box-sizing: border-box;
+  color: #dbe8f3;
+}
+
+.map-check-toolbar,
+.map-check-playback,
+.map-check-details {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.65rem 1rem;
+}
+
+.map-check-title { margin-right: auto; }
+.map-check-title h2 { margin: 0; font-size: 1.05rem; }
+.map-check-title p { margin: 0.22rem 0 0; color: #9db1c3; font-size: 0.77rem; }
+.map-check-toolbar label { font-size: 0.83rem; }
+.map-check-toolbar select { margin-left: 0.35rem; }
+.map-check-offline { display: flex; align-items: center; gap: 0.35rem; }
+.map-check label input { margin: 0; }
+
+.map-check-toolbar button,
+.map-check-toolbar select,
+.map-check-playback button {
+  padding: 0.35rem 0.55rem;
+  border: 1px solid #435a6c;
+  border-radius: 4px;
+  background: #203346;
+  color: #e3edf6;
+  font: inherit;
+  font-size: 0.82rem;
+}
+
+.map-check-playback button { min-width: 4.2rem; }
+.map-check-playback input { flex: 1; min-width: 9rem; accent-color: #56cebb; }
+.map-check-playback output { min-width: 13rem; text-align: right; font-variant-numeric: tabular-nums; }
+.map-check-details { justify-content: space-between; color: #a8bbcc; }
+.map-check-playback output,
+.map-check-details output { font-size: 0.83rem; }
+.map-check-details output:first-child { color: #e3edf6; }
+
+.map-check-stage {
+  position: relative;
+  min-width: 0;
+  min-height: 23rem;
+  overflow: hidden;
+  border: 1px solid #354b5e;
+  border-radius: 7px;
+  background: #182837;
+}
+
+.map-check-viewport { position: absolute; inset: 0; }
+.map-check-legend,
+.map-check-error {
+  position: absolute;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid #536a78;
+  border-radius: 5px;
+  background: #142432eb;
+  color: #e3edf6;
+  font-size: 0.73rem;
+}
+
+.map-check-error { top: 0.5rem; left: 0.5rem; margin: 0; }
+.map-check-legend { right: 0.55rem; bottom: 0.55rem; display: flex; align-items: center; gap: 0.45rem; pointer-events: none; }
+.map-check-legend span:first-child { margin-right: 0.2rem; font-weight: 600; }
+.map-check-legend i { width: 4rem; height: 0.35rem; border-radius: 2px; background: linear-gradient(to right, #ff5747, #ffc254, #45e8bf); }
