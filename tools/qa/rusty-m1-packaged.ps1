@@ -1,0 +1,411 @@
+# Runs on a disposable Windows desktop runner. Use Windows PowerShell 5.1 -Sta.
+# Point -Executable at the application extracted from the NSIS installer.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory = $true)][string]$Executable,
+    [Parameter(Mandatory = $true)][string]$OutputDirectory,
+    [string]$ReferenceJson = (Join-Path $PSScriptRoot 'sloppy-m1-reference.json'),
+    [string]$Dense
+)
+
+$ErrorActionPreference = 'Stop'
+$Executable = (Resolve-Path -LiteralPath $Executable).Path
+$ReferenceJson = (Resolve-Path -LiteralPath $ReferenceJson).Path
+$fixtures = (Resolve-Path (Join-Path $PSScriptRoot '../../fixtures')).Path
+$OutputDirectory = (New-Item -ItemType Directory -Force -Path $OutputDirectory).FullName
+$evidence = Join-Path $OutputDirectory 'packaged-m1.log'
+$reference = Get-Content -LiteralPath $ReferenceJson -Raw -Encoding UTF8 | ConvertFrom-Json
+$profile = Join-Path ([System.IO.Path]::GetTempPath()) ('rle-webview-' + [Guid]::NewGuid().ToString('N'))
+$previousProfile = $env:WEBVIEW2_USER_DATA_FOLDER
+$previousArguments = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+$env:WEBVIEW2_USER_DATA_FOLDER = $profile
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--force-renderer-accessibility'
+$script:app = $null
+$script:window = $null
+$script:picker = $null
+
+function Write-Evidence([string]$Text) {
+    Add-Content -LiteralPath $evidence -Value $Text -Encoding UTF8
+    Write-Host $Text
+}
+
+function Wait-For([string]$Description, [scriptblock]$Probe, [int]$Seconds = 25) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        try {
+            $result = & $Probe
+            if ($result) { return $result }
+        } catch [System.Windows.Automation.ElementNotAvailableException] {
+            # Chromium can replace the accessibility subtree between queries.
+        }
+        Start-Sleep -Milliseconds 150
+    } while ($clock.Elapsed.TotalSeconds -lt $Seconds)
+    throw "Timed out after ${Seconds}s waiting for $Description"
+}
+
+function Find-Name($Root, [string]$Name, $Type = $null, $Scope = [System.Windows.Automation.TreeScope]::Descendants) {
+    if (!$Root) { return $null }
+    $condition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::NameProperty, $Name
+    )
+    if ($Type) {
+        $condition = [System.Windows.Automation.AndCondition]::new(
+            $condition,
+            [System.Windows.Automation.PropertyCondition]::new(
+                [System.Windows.Automation.AutomationElement]::ControlTypeProperty, $Type
+            )
+        )
+    }
+    $Root.FindFirst($Scope, $condition)
+}
+
+function Invoke-Control($Control) {
+    $pattern = $null
+    if ($Control.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+        $pattern.Invoke()
+    } else {
+        $Control.SetFocus()
+        [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    }
+}
+
+function Invoke-Button([string]$Name, $Root = $script:window) {
+    $button = Wait-For "enabled button '$Name'" {
+        $control = Find-Name $Root $Name ([System.Windows.Automation.ControlType]::Button)
+        if ($control -and $control.Current.IsEnabled) { $control }
+    }
+    Invoke-Control $button
+}
+
+function Assert-Names($Root, [string[]]$Names) {
+    $null = Wait-For ("accessibility names: " + ($Names -join ', ')) {
+        foreach ($name in $Names) {
+            if (!(Find-Name $Root $name)) { return $false }
+        }
+        $true
+    }
+}
+
+function Get-Picker {
+    $root = [System.Windows.Automation.AutomationElement]::RootElement
+    $dialog = Find-Name $root 'Open telemetry log' ([System.Windows.Automation.ControlType]::Window) ([System.Windows.Automation.TreeScope]::Children)
+    if (!$dialog) {
+        $dialog = Find-Name $script:window 'Open telemetry log' ([System.Windows.Automation.ControlType]::Window)
+    }
+    if ($dialog -and $dialog.Current.ProcessId -eq $script:app.Id) { return $dialog }
+}
+
+function Submit-PickerWithKeyboard([string]$Path) {
+    $handle = [IntPtr]$script:picker.Current.NativeWindowHandle
+    if ($handle -eq [IntPtr]::Zero) { throw 'The native file dialog did not expose a window handle' }
+    [void][WindowsQa.PickerWindow]::SetForegroundWindow($handle)
+    $null = Wait-For 'native picker to own the foreground' {
+        [WindowsQa.PickerWindow]::GetForegroundWindow() -eq $handle
+    } 5
+    $keys = [regex]::Replace($Path, '[+^%~(){}\[\]]', { param($match) '{' + $match.Value + '}' })
+    [System.Windows.Forms.SendKeys]::SendWait('%n')
+    [System.Windows.Forms.SendKeys]::SendWait('^a')
+    [System.Windows.Forms.SendKeys]::SendWait($keys)
+    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+}
+
+function Open-Recording([string]$File) {
+    $path = (Resolve-Path -LiteralPath $File).Path
+    $name = [IO.Path]::GetFileName($path)
+    Write-Evidence "Opening through native picker: $name"
+    $open = Wait-For 'Open log control' {
+        $button = Find-Name $script:window 'Open log Ctrl O' ([System.Windows.Automation.ControlType]::Button)
+        if (!$button) { $button = Find-Name $script:window 'Open log' ([System.Windows.Automation.ControlType]::Button) }
+        if ($button -and $button.Current.IsEnabled) { $button }
+    }
+    Invoke-Control $open
+    $script:picker = Wait-For 'owned native Windows Open telemetry log dialog' { Get-Picker }
+    $fileId = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::AutomationIdProperty, '1148'
+    )
+    $editType = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit
+    )
+    $scope = [System.Windows.Automation.TreeScope]::Descendants
+    $null = Wait-For 'native filename control' { $script:picker.FindFirst($scope, $fileId) }
+    $fileEdit = $script:picker.FindFirst($scope, [System.Windows.Automation.AndCondition]::new($fileId, $editType))
+    $value = $null
+    if ($fileEdit -and $fileEdit.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$value)) {
+        $value.SetValue($path)
+        $openId = [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::AutomationIdProperty, '1'
+        )
+        $submit = $script:picker.FindFirst($scope, $openId)
+        $invoke = $null
+        if ($submit -and $submit.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$invoke)) {
+            $invoke.Invoke()
+        } else {
+            $fileEdit.SetFocus()
+            [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+        }
+    } else {
+        # Hosted Windows Server exposes the shell's filename controls as panes.
+        Write-Evidence 'Native filename UIA value unavailable; using dialog keyboard input.'
+        Submit-PickerWithKeyboard $path
+    }
+    $null = Wait-For "native picker closing and '$name' chart ready" {
+        if (Get-Picker) { return $false }
+        $next = Find-Name $script:window 'Next sample' ([System.Windows.Automation.ControlType]::Button)
+        (Find-Name $script:window $name) -and $next -and $next.Current.IsEnabled
+    }
+    $script:picker = $null
+}
+
+function Start-Viewer {
+    $script:app = Start-Process -FilePath $Executable -WorkingDirectory (Split-Path -Parent $Executable) -PassThru
+    $script:window = Wait-For 'RustyLogExplorer window' {
+        $script:app.Refresh()
+        if ($script:app.HasExited) { throw "Viewer exited at startup with code $($script:app.ExitCode)" }
+        if ($script:app.MainWindowHandle -ne [IntPtr]::Zero) {
+            [System.Windows.Automation.AutomationElement]::FromHandle($script:app.MainWindowHandle)
+        }
+    }
+    Assert-Names $script:window @('Flight telemetry')
+    Write-Evidence "Viewer PID $($script:app.Id), session $($script:app.SessionId)"
+}
+
+function Stop-Viewer {
+    if (!$script:app -or $script:app.HasExited) { return }
+    if (!$script:app.CloseMainWindow() -or !$script:app.WaitForExit(10000)) {
+        throw 'Viewer did not close gracefully'
+    }
+    $script:window = $null
+}
+
+function Format-Channel([string]$Header, [switch]$WithUnit) {
+    if ($Header -cmatch '^(.*?)\(([^()]+)\)(\.\d+)?$') {
+        $display = $Matches[1].Trim() + $Matches[3]
+        if ($WithUnit) { return "$display ($($Matches[2]))" }
+        return $display
+    }
+    $Header
+}
+
+function Set-Check([string]$Name, [bool]$Checked) {
+    $control = Wait-For "checkbox '$Name'" {
+        Find-Name $script:window $Name ([System.Windows.Automation.ControlType]::CheckBox)
+    }
+    $toggle = $control.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+    if (($toggle.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On) -ne $Checked) {
+        $toggle.Toggle()
+    }
+    $null = Wait-For "checkbox '$Name' checked=$Checked" {
+        ($toggle.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On) -eq $Checked
+    }
+}
+
+function Assert-Selection([string[]]$Available, [string[]]$Selected) {
+    $null = Wait-For ('selected channels: ' + ($Selected -join ', ')) {
+        foreach ($header in $Available) {
+            $name = 'Show ' + (Format-Channel $header -WithUnit)
+            $control = Find-Name $script:window $name ([System.Windows.Automation.ControlType]::CheckBox)
+            if (!$control) { return $false }
+            $toggle = $control.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+            $checked = $toggle.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On
+            if ($checked -ne ($Selected -ccontains $header)) { return $false }
+        }
+        $true
+    }
+    Write-Evidence ("Selected: " + ($Selected -join ', '))
+}
+
+function Assert-Axes($Expected) {
+    $groups = @($Expected.PSObject.Properties | Group-Object Value)
+    $null = Wait-For ('overlay axis groups: ' + (($groups | ForEach-Object { $_.Group.Name -join '+' }) -join ' | ')) {
+        $legend = Find-Name $script:window 'Chart axes and channels'
+        if (!$legend) { return $false }
+        $axisType = [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Group
+        )
+        $axes = $legend.FindAll([System.Windows.Automation.TreeScope]::Children, $axisType)
+        if ($axes.Count -ne $groups.Count) { return $false }
+        $matched = @()
+        foreach ($group in $groups) {
+            $found = $false
+            for ($index = 0; $index -lt $axes.Count; $index++) {
+                if ($matched -contains $index) { continue }
+                $missing = @($group.Group | Where-Object {
+                    !(Find-Name $axes[$index] (Format-Channel $_.Name))
+                })
+                if ($missing.Count -eq 0) {
+                    $matched += $index
+                    $found = $true
+                    break
+                }
+            }
+            if (!$found) { return $false }
+        }
+        $true
+    }
+    Write-Evidence ('Overlay: ' + (($groups | ForEach-Object { $_.Group.Name -join '+' }) -join ' | '))
+}
+
+function Assert-Row([int]$Index, [string]$Elapsed, [string[]]$Readings) {
+    $inspector = Find-Name $script:window 'Sample inspector' ([System.Windows.Automation.ControlType]::Group)
+    if (!$inspector) { $inspector = $script:window }
+    $source = "Source row $($Index.ToString('N0', [Globalization.CultureInfo]::GetCultureInfo('en-US')))"
+    $null = Wait-For "$source and exact readings" {
+        if (!(Find-Name $inspector $source)) { return $false }
+        $text = $inspector.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+        $time = $false
+        foreach ($element in $text) {
+            if ($element.Current.Name.EndsWith("$Elapsed s elapsed")) { $time = $true; break }
+        }
+        if (!$time) { return $false }
+        foreach ($reading in $Readings) {
+            if (!(Find-Name $inspector $reading)) { return $false }
+        }
+        $true
+    }
+    Write-Evidence "$source / ${Elapsed}s: $($Readings -join ', ')"
+}
+
+function Save-Diagnostics {
+    foreach ($pair in @(@('window', $script:window), @('picker', $script:picker))) {
+        if (!$pair[1]) { continue }
+        try {
+            $elements = $pair[1].FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+            $elements | ForEach-Object {
+                $item = $_.Current
+                "$($item.ControlType.ProgrammaticName) | $($item.Name) | ID=$($item.AutomationId) | enabled=$($item.IsEnabled)"
+            } | Set-Content -LiteralPath (Join-Path $OutputDirectory "$($pair[0])-uia.txt") -Encoding UTF8
+        } catch {
+            Write-Evidence "UIA diagnostic unavailable: $_"
+        }
+    }
+    try {
+        $bounds = [System.Windows.Forms.SystemInformation]::VirtualScreen
+        $bitmap = [Drawing.Bitmap]::new($bounds.Width, $bounds.Height)
+        try {
+            $graphics = [Drawing.Graphics]::FromImage($bitmap)
+            try {
+                $graphics.CopyFromScreen($bounds.X, $bounds.Y, 0, 0, $bounds.Size)
+                $bitmap.Save((Join-Path $OutputDirectory 'failure.png'), [Drawing.Imaging.ImageFormat]::Png)
+            } finally { $graphics.Dispose() }
+        } finally { $bitmap.Dispose() }
+    } catch {
+        Write-Evidence "Desktop capture unavailable: $_"
+    }
+}
+
+try {
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
+    Add-Type -Name PickerWindow -Namespace WindowsQa -MemberDefinition @'
+[DllImport("user32.dll")]
+public static extern IntPtr GetForegroundWindow();
+
+[DllImport("user32.dll")]
+public static extern bool SetForegroundWindow(IntPtr window);
+'@
+    $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+    Write-Evidence "Windows $([Environment]::OSVersion.Version), PowerShell $($PSVersionTable.PSVersion), session $session, interactive=$([Environment]::UserInteractive)"
+    if (!$session -or ![Environment]::UserInteractive) { throw 'A logged-in Windows desktop session is required' }
+    Write-Evidence "Executable SHA256: $((Get-FileHash -LiteralPath $Executable).Hash)"
+    Write-Evidence "Sloppy reference: $($reference.revision), tree $($reference.tree)"
+    $all = @($reference.automatic.PSObject.Properties.Name)
+    $pair = @('Pack(V)', 'Motor Current(A)')
+    $degree = [string][char]0x00B0 + 'C'
+    $grouping = Join-Path $fixtures 'grouping.csv'
+    $partial = Join-Path $fixtures 'selection-partial.csv'
+    $midnight = Join-Path $fixtures 'midnight.csv'
+    $partialHeaders = @((Import-Csv -LiteralPath $partial | Select-Object -First 1).PSObject.Properties.Name | Where-Object { $_ -ne 'Time' })
+    $second = Join-Path $OutputDirectory 'grouping-second.csv'
+    Copy-Item -LiteralPath $grouping -Destination $second -Force
+
+    Start-Viewer
+    Open-Recording $grouping
+    Assert-Selection $all $reference.initial_channels
+    Set-Check 'Show Motor Current (A)' $true
+    Assert-Selection $all $all
+    Assert-Axes $reference.automatic
+    $legend = Find-Name $script:window 'Chart axes and channels'
+    Assert-Names $legend @('1 missing')
+    foreach ($step in 0..3) {
+        Invoke-Button 'Next sample'
+        Assert-Names $script:window @("Source row $step")
+    }
+    Assert-Row 3 '1.5' @("44.5 $degree", 'Missing', '4.08 V', '16.34 V', '14 A', '15.25 A')
+    Invoke-Button 'Next sample'
+    Assert-Row 4 '2' @('3.98 V', '32.5 A')
+
+    Invoke-Button 'Edit groups'
+    Set-Check 'Choose Pack (V) for axis grouping' $true
+    Set-Check 'Choose Motor Current (A) for axis grouping' $true
+    Invoke-Button 'Group'
+    Assert-Axes $reference.mixed
+    Assert-Row 4 '2' @('3.98 V', '32.5 A')
+    Invoke-Button 'Ungroup'
+    Assert-Axes $reference.force_ungrouped
+    Open-Recording $second
+    Assert-Axes $reference.force_ungrouped
+    Assert-Names $script:window @('Move over the timeline to inspect a sample.')
+    Write-Evidence 'Force separation survived opening an identically headed second file.'
+    Invoke-Button 'Edit groups'
+    Invoke-Button 'Reset'
+    Assert-Axes $reference.automatic
+    Invoke-Button 'Done'
+
+    Invoke-Button 'Clear selection'
+    Set-Check 'Show Pack (V)' $true
+    Set-Check 'Show Motor Current (A)' $true
+    Assert-Selection $all $pair
+    Open-Recording $partial
+    Assert-Selection $partialHeaders $reference.partial_and_fresh_window
+    Open-Recording $midnight
+    Assert-Selection $reference.disjoint_fallback $reference.disjoint_fallback
+    Invoke-Button 'Next sample'
+    Assert-Names $script:window @('Source row 0')
+    Invoke-Button 'Next sample'
+    Assert-Row 1 '1.5' @('16.7 V', '11.3 V', 'Missing')
+    Invoke-Button 'Next sample'
+    Assert-Row 2 '2' @('16.6 V', '11.2 V', '2.5 A')
+    Open-Recording $grouping
+    Assert-Selection $all $pair
+    Invoke-Button 'Edit groups'
+    Set-Check 'Choose Pack (V) for axis grouping' $true
+    Set-Check 'Choose Motor Current (A) for axis grouping' $true
+    Invoke-Button 'Group'
+    $mixedPair = [PSCustomObject]@{'Pack(V)' = 'y'; 'Motor Current(A)' = 'y'}
+    Assert-Axes $mixedPair
+    Stop-Viewer
+
+    Start-Viewer
+    Open-Recording $grouping
+    Assert-Selection $all $pair
+    $separatePair = [PSCustomObject]@{'Pack(V)' = 'y'; 'Motor Current(A)' = 'y2'}
+    Assert-Axes $separatePair
+    Open-Recording $partial
+    Assert-Selection $partialHeaders $reference.partial_and_fresh_window
+    Invoke-Button 'Clear selection'
+    Open-Recording $partial
+    Assert-Selection $partialHeaders $reference.preferred_fallback
+
+    if ($Dense) {
+        Invoke-Button 'Clear selection'
+        Open-Recording $Dense
+        Invoke-Button 'Min 4.2'
+        Assert-Row 12001 '600.05' @('4.2 V', '8.103 A')
+        Invoke-Button 'Next sample'
+        Assert-Row 12002 '600.1' @('Missing', '8.249 A')
+        Invoke-Button 'Next sample'
+        Assert-Row 12003 '600.15' @('16.443 V', '130 A')
+    }
+    Stop-Viewer
+    Write-Evidence 'PASS: installed-payload chart grouping, original rows, and selection match the pinned reference.'
+} catch {
+    Write-Evidence "FAIL: $_"
+    Write-Evidence $_.ScriptStackTrace
+    Save-Diagnostics
+    throw
+} finally {
+    if ($script:app -and !$script:app.HasExited) {
+        try { Stop-Viewer } catch { Stop-Process -Id $script:app.Id -ErrorAction SilentlyContinue }
+    }
+    $env:WEBVIEW2_USER_DATA_FOLDER = $previousProfile
+    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $previousArguments
+}

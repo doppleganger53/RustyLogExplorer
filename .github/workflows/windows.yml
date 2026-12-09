@@ -21,12 +21,12 @@ jobs:
         run: npm ci
       - name: Verify Rust formatting
         run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
-      - name: Build web assets
-        run: npm run build
-      - name: Test Rust reader and desktop commands
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Test telemetry chart behavior
+        run: npm test
       - name: Package Windows x64 application
         run: npm run tauri -- build --ci --bundles nsis -- --locked
+      - name: Test Rust reader and desktop commands
+        run: cargo test --release --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol
       - name: Save Windows installer and executable
         uses: actions/upload-artifact@v4
         with:
@@ -35,3 +35,35 @@ jobs:
             src-tauri/target/release/bundle/nsis/*.exe
             src-tauri/target/release/rusty-log-explorer.exe
           if-no-files-found: error
+
+  packaged-acceptance:
+    name: Packaged chart comparison
+    needs: desktop
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: RustyLogExplorer-Windows-x64
+          path: ${{ runner.temp }}/rusty-build
+      - name: Compare the installed viewer with the Sloppy reference
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem "$env:RUNNER_TEMP/rusty-build/bundle/nsis/*.exe")
+          if ($installers.Count -ne 1) { throw "Expected a single NSIS installer" }
+          $appDir = Join-Path $env:RUNNER_TEMP 'rusty-extracted'
+          & "$env:ProgramFiles/7-Zip/7z.exe" x -y "-o$appDir" $installers[0].FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dense = Join-Path $env:RUNNER_TEMP 'dense.csv'
+          node tools/make-qa-log.mjs $dense
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell.exe -NoProfile -Sta -File tools/qa/rusty-m1-packaged.ps1 -Executable "$appDir/rusty-log-explorer.exe" -ReferenceJson tools/qa/sloppy-m1-reference.json -OutputDirectory "$env:RUNNER_TEMP/rusty-acceptance" -Dense $dense
+          exit $LASTEXITCODE
+      - name: Save comparison results and failure diagnostics
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: RustyLogExplorer-chart-comparison
+          path: ${{ runner.temp }}/rusty-acceptance/
+          if-no-files-found: ignore

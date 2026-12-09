@@ -1,0 +1,54 @@
+{
+  "revision": "f6e0f0f5a1a7cb477f4464cac534fa49d49b9808",
+  "tree": "ca34b48d7a48b1423240c1c5fac604c552d87852",
+  "automatic": {
+    "Motor Temp(\u00b0C)": "y",
+    "ESC Temp(\u00b0C)": "y",
+    "Cell(V)": "y2",
+    "Pack(V)": "y3",
+    "RX Current(A)": "y4",
+    "Motor Current(A)": "y4"
+  },
+  "mixed": {
+    "Motor Temp(\u00b0C)": "y",
+    "ESC Temp(\u00b0C)": "y",
+    "Cell(V)": "y2",
+    "Pack(V)": "y3",
+    "RX Current(A)": "y4",
+    "Motor Current(A)": "y3"
+  },
+  "force_ungrouped": {
+    "Motor Temp(\u00b0C)": "y",
+    "ESC Temp(\u00b0C)": "y",
+    "Cell(V)": "y2",
+    "Pack(V)": "y3",
+    "RX Current(A)": "y4",
+    "Motor Current(A)": "y5"
+  },
+  "same_process_reopen": "retained",
+  "new_top_level_window": "defaults",
+  "midnight": "passed",
+  "dense": "passed",
+  "initial_channels": [
+    "Motor Temp(\u00b0C)",
+    "ESC Temp(\u00b0C)",
+    "Cell(V)",
+    "Pack(V)",
+    "RX Current(A)"
+  ],
+  "partial_and_fresh_window": [
+    "Pack(V)"
+  ],
+  "disjoint_fallback": [
+    "Voltage(V)",
+    "Voltage(V).1",
+    "Current(A)"
+  ],
+  "preferred_fallback": [
+    "Aux 1",
+    "Aux 2",
+    "Aux 3",
+    "VFAS(V)",
+    "Current(A)"
+  ]
+}

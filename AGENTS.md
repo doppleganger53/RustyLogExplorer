@@ -17,9 +17,12 @@ Use the exact model and reasoning effort in this table. Preserve the table verba
 
 ## GitHub workflow
 
+- From milestone 2 onward, plan independent workstreams at kickoff. Record owners, dependencies, shared contracts and acceptance cases in the milestone issue. Dispatch work concurrently where it saves time. Keep one owner for a shared interface and integrate dependent changes in order. Independent QA can capture the Sloppy baseline while implementation proceeds, then test the combined Rust build.
 - Each roadmap milestone has one tracking issue. Keep acceptance checks, linked PRs, blockers and the next task there. Use a separate linked issue for a defect or follow-up that needs an independent fix or outlives the milestone.
 - Use a short-lived branch and a linked draft PR for each reviewable change. Summarize behavior, tests, known gaps and the last verified commit.
 - Run the same build and automated tests from the README on Windows CI for PRs and default-branch pushes. Use synthetic or generated fixtures in Git and CI. Keep personal telemetry, coordinates, local paths and credentials off GitHub.
 - For a packaged desktop change, exercise the user workflow in the actual app. Distinguish parser, browser, packaged and performance evidence. Document enough in the PR for someone else to reproduce each result.
+- Every milestone requires a direct SloppyLogExplorer-to-RustyLogExplorer comparison. Independent QA first inventories the reference workflow's controls and defaults. Follow the [milestone acceptance procedure](ROADMAP.md#like-for-like-milestone-acceptance) and record evidence in its issue or PR before closing it.
+- When an acceptance criterion has plausible competing interpretations or conflicting evidence, ask the user to review the specific case and wait for their decision on that check. Record their resolution and retest. Unrelated work may continue.
 - At handoff, update the active issue with the branch or PR, verified revision, results, blockers and next task. Close the milestone once acceptance passes and its changes have merged. Update the roadmap for scope decisions.
 - Check notices before adapting reference code or assets. Preserve required licenses and attribution. Keep the repo buildable without Codex, a sibling checkout or private fixtures.
