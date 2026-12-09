@@ -141,8 +141,23 @@ function Select-VerifiedPickerFile([string]$Path) {
             [WindowsQa.PickerWindow]::GetKeyboardFocus($handle) -eq $address -and
                 [WindowsQa.PickerWindow]::ReadEditText($address, $directory.Length) -ceq $directory
         } 3
-        [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
-        $null = Wait-For "navigation to the folder containing '$name'" { Find-PickerFile $name $display } 8
+        $listedFile = $null
+        for ($attempt = 1; $attempt -le 3 -and !$listedFile; $attempt++) {
+            # If Enter did not leave the address edit, retry only while the same
+            # dialog and exact verified directory still own keyboard focus.
+            if ([WindowsQa.PickerWindow]::GetForegroundWindow() -eq $handle -and
+                [WindowsQa.PickerWindow]::GetKeyboardFocus($handle) -eq $address -and
+                [WindowsQa.PickerWindow]::ReadEditText($address, $directory.Length) -ceq $directory) {
+                if ($attempt -gt 1) { Write-Evidence "Retrying the verified native picker directory on attempt $attempt" }
+                [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+            }
+            foreach ($poll in 1..20) {
+                $listedFile = Find-PickerFile $name $display
+                if ($listedFile) { break }
+                Start-Sleep -Milliseconds 100
+            }
+        }
+        if (!$listedFile) { throw "Native picker navigation did not show '$name' in '$directory' after three attempts" }
         $address = Focus-PickerAddress $handle
         $actual = [WindowsQa.PickerWindow]::ReadEditText($address, $directory.Length)
     }
