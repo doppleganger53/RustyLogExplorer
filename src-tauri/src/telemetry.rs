@@ -6,6 +6,8 @@ use chrono::{DateTime, NaiveDate, NaiveTime, Timelike};
 use csv::{Reader, ReaderBuilder, StringRecord, Trim};
 use serde::Serialize;
 
+use crate::gps::{Fix, GpsReader};
+
 const NANOS_PER_SECOND: i128 = 1_000_000_000;
 const NANOS_PER_DAY: i128 = 86_400 * NANOS_PER_SECOND;
 
@@ -44,6 +46,8 @@ pub(crate) struct SeriesData {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PlotData {
     pub(crate) x: Vec<f64>,
+    pub(crate) clock_seconds: Vec<Option<f64>>,
+    pub(crate) elapsed_seconds: Vec<Option<f64>>,
     pub(crate) source_rows: Vec<usize>,
     pub(crate) series: Vec<SeriesData>,
 }
@@ -65,9 +69,12 @@ struct Channel {
 
 pub(crate) struct Recording {
     axis_kind: AxisKind,
-    x: Vec<f64>,
+    pub(crate) x: Vec<f64>,
     timestamps: Vec<Option<String>>,
+    clock_seconds: Vec<Option<f64>>,
+    pub(crate) elapsed_seconds: Vec<Option<f64>>,
     channels: Vec<Option<Channel>>,
+    pub(crate) gps_fixes: Vec<Option<Fix>>,
 }
 
 impl Recording {
@@ -109,9 +116,11 @@ impl Recording {
             })
             .collect();
 
+        let mut gps = GpsReader::new(&header);
         let mut row_count = 0;
         let mut row = StringRecord::new();
         while reader.read_record(&mut row).map_err(csv_error)? {
+            gps.push(&row);
             for column in &mut columns {
                 if column.channel.info.label.is_empty() {
                     continue;
@@ -143,23 +152,29 @@ impl Recording {
                     .then_some(channel)
             })
             .collect();
-        if channels.iter().all(Option::is_none) {
+        let gps_fixes = gps.finish();
+        if channels.iter().all(Option::is_none) && gps_fixes.iter().all(Option::is_none) {
             return Err("The recording has no usable numeric telemetry channels.".into());
         }
 
-        let (axis_kind, x, timestamps) = match timeline {
+        let axes = match timeline {
             Some(timeline) => timeline.axes(),
-            None => (
-                AxisKind::SampleIndex,
-                sample_indices(row_count),
-                vec![None; row_count],
-            ),
+            None => TimeAxes {
+                kind: AxisKind::SampleIndex,
+                x: sample_indices(row_count),
+                timestamps: vec![None; row_count],
+                clock: vec![None; row_count],
+                elapsed: vec![None; row_count],
+            },
         };
         Ok(Self {
-            axis_kind,
-            x,
-            timestamps,
+            axis_kind: axes.kind,
+            x: axes.x,
+            timestamps: axes.timestamps,
+            clock_seconds: axes.clock,
+            elapsed_seconds: axes.elapsed,
             channels,
+            gps_fixes,
         })
     }
 
@@ -189,6 +204,8 @@ impl Recording {
             .collect();
         Ok(PlotData {
             x: self.x.clone(),
+            clock_seconds: self.clock_seconds.clone(),
+            elapsed_seconds: self.elapsed_seconds.clone(),
             source_rows: (0..self.x.len()).collect(),
             series,
         })
@@ -357,11 +374,21 @@ struct Timeline {
     clock_only: bool,
 }
 
+struct TimeAxes {
+    kind: AxisKind,
+    x: Vec<f64>,
+    timestamps: Vec<Option<String>>,
+    clock: Vec<Option<f64>>,
+    elapsed: Vec<Option<f64>>,
+}
+
 impl Timeline {
-    fn axes(self) -> (AxisKind, Vec<f64>, Vec<Option<String>>) {
+    fn axes(self) -> TimeAxes {
         let row_count = self.samples.len();
         let mut timestamps = Vec::with_capacity(row_count);
         let mut x = Vec::with_capacity(row_count);
+        let mut clock = Vec::with_capacity(row_count);
+        let mut elapsed_rows = Vec::with_capacity(row_count);
         let mut day_offset = 0;
         let mut previous_clock_value = None;
         let mut start = None;
@@ -371,6 +398,8 @@ impl Timeline {
             let Some((nanos, timestamp)) = sample else {
                 x.push(last_x);
                 timestamps.push(None);
+                clock.push(None);
+                elapsed_rows.push(None);
                 continue;
             };
             let nanos = i128::from(nanos);
@@ -383,16 +412,25 @@ impl Timeline {
             let absolute_nanos = nanos + day_offset;
             let elapsed = (absolute_nanos - *start.get_or_insert(absolute_nanos)) as f64
                 / NANOS_PER_SECOND as f64;
+            clock.push(Some(absolute_nanos as f64 / NANOS_PER_SECOND as f64));
+            elapsed_rows.push(Some(elapsed));
             nondecreasing &= elapsed >= last_x;
             last_x = elapsed;
             x.push(elapsed);
             timestamps.push(Some(timestamp));
         }
         // Plots need sorted x coordinates. Keep recorded row order and timestamps.
-        if nondecreasing {
-            (AxisKind::ElapsedSeconds, x, timestamps)
+        let (kind, x) = if nondecreasing {
+            (AxisKind::ElapsedSeconds, x)
         } else {
-            (AxisKind::SampleIndex, sample_indices(row_count), timestamps)
+            (AxisKind::SampleIndex, sample_indices(row_count))
+        };
+        TimeAxes {
+            kind,
+            x,
+            timestamps,
+            clock,
+            elapsed: elapsed_rows,
         }
     }
 }

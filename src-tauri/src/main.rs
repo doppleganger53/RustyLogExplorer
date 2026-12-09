@@ -1,24 +1,52 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod gps;
+mod legacy;
 mod telemetry;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::State;
 use telemetry::{LogInfo, PlotData, Recording, SampleData};
 
 #[derive(Default)]
+struct Slot {
+    generation: u64,
+    open: Option<(String, Arc<Recording>)>,
+}
+
+#[derive(Default)]
 struct Session {
-    sequence: AtomicU64,
-    open: Mutex<Option<(String, Arc<Recording>)>>,
+    primary: Mutex<Slot>,
+    compare: Mutex<Slot>,
+}
+
+#[derive(Clone, Copy, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Role {
+    #[default]
+    Primary,
+    Compare,
 }
 
 impl Session {
+    fn slot(&self, role: Role) -> &Mutex<Slot> {
+        match role {
+            Role::Primary => &self.primary,
+            Role::Compare => &self.compare,
+        }
+    }
+
     fn recording(&self, id: &str) -> Result<Arc<Recording>, String> {
-        self.open
+        let role = if id.starts_with("compare-") {
+            Role::Compare
+        } else {
+            Role::Primary
+        };
+        self.slot(role)
             .lock()
             .map_err(|_| "Cannot access the open recording")?
+            .open
             .as_ref()
             .filter(|(current, _)| current == id)
             .map(|(_, recording)| Arc::clone(recording))
@@ -27,8 +55,20 @@ impl Session {
 }
 
 #[tauri::command]
-async fn open_log(path: PathBuf, state: State<'_, Session>) -> Result<LogInfo, String> {
-    let request = state.sequence.fetch_add(1, Ordering::Relaxed) + 1;
+async fn open_log(
+    path: PathBuf,
+    role: Option<Role>,
+    state: State<'_, Session>,
+) -> Result<LogInfo, String> {
+    let role = role.unwrap_or_default();
+    let slot = state.slot(role);
+    let request = {
+        let mut current = slot
+            .lock()
+            .map_err(|_| "Cannot access the open recording")?;
+        current.generation += 1;
+        current.generation
+    };
     let file_name = path
         .file_name()
         .ok_or("Choose a telemetry file")?
@@ -37,16 +77,18 @@ async fn open_log(path: PathBuf, state: State<'_, Session>) -> Result<LogInfo, S
     let recording = tauri::async_runtime::spawn_blocking(move || Recording::open(&path))
         .await
         .map_err(|error| format!("Log reader stopped: {error}"))??;
-    let id = request.to_string();
+    let id = match role {
+        Role::Primary => format!("primary-{request}"),
+        Role::Compare => format!("compare-{request}"),
+    };
     let info = recording.info(&id, &file_name);
-    let mut current = state
-        .open
+    let mut current = slot
         .lock()
         .map_err(|_| "Cannot replace the open recording")?;
-    if request != state.sequence.load(Ordering::Relaxed) {
+    if request != current.generation {
         return Err("A newer open request replaced this one".into());
     }
-    *current = Some((id, Arc::new(recording)));
+    current.open = Some((id, Arc::new(recording)));
     Ok(info)
 }
 
@@ -79,7 +121,9 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             open_log,
             plot_channels,
-            inspect_sample
+            inspect_sample,
+            gps::flight_map_track,
+            legacy::import_legacy
         ])
         .run(tauri::generate_context!())
         .expect("RustyLogExplorer could not start");
