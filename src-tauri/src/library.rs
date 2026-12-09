@@ -36,31 +36,39 @@ pub(crate) async fn scan_library(path: PathBuf) -> Result<Vec<LibraryGroup>, Str
 }
 
 fn scan(root: &Path) -> io::Result<Vec<LibraryGroup>> {
-    let mut pending = vec![fs::read_dir(root)?];
+    let mut pending = vec![root.to_owned()];
     let mut groups = BTreeMap::<String, LibraryGroup>::new();
-    while let Some(entries) = pending.pop() {
+    while let Some(directory) = pending.pop() {
+        let entries = match fs::read_dir(&directory) {
+            Ok(entries) => entries,
+            Err(error) if directory == root => return Err(error),
+            Err(_) => continue,
+        };
         for entry in entries.flatten() {
             let Ok(kind) = entry.file_type() else {
                 continue;
             };
-            // Directory links and junctions can leave the library or cycle back
-            // into it. A link explicitly chosen as the root is browsable.
-            if kind.is_symlink() {
-                continue;
-            }
-            if kind.is_dir() {
-                if !entry.file_name().eq_ignore_ascii_case(ARCHIVE_DIRECTORY) {
-                    pending.extend(fs::read_dir(entry.path()));
+            let path = entry.path();
+            if kind.is_dir() || follow_junction(&path, root, kind) {
+                if !is_archive_name(&entry.file_name()) {
+                    pending.push(path);
                 }
                 continue;
             }
-            let path = entry.path();
-            if !kind.is_file() || !supported_extension(&path) {
+            if !supported_extension(&path) {
                 continue;
             }
-            let Ok(metadata) = entry.metadata() else {
+            let metadata = if kind.is_symlink() {
+                fs::metadata(&path)
+            } else {
+                entry.metadata()
+            };
+            let Ok(metadata) = metadata else {
                 continue;
             };
+            if !metadata.is_file() {
+                continue;
+            }
             let Some(file_path) = path.to_str() else {
                 continue;
             };
@@ -85,6 +93,79 @@ fn scan(root: &Path) -> io::Result<Vec<LibraryGroup>> {
         }
     }
     Ok(groups.into_values().collect())
+}
+
+fn is_archive_name(name: &OsStr) -> bool {
+    name.eq_ignore_ascii_case(ARCHIVE_DIRECTORY)
+}
+
+#[cfg(windows)]
+fn follow_junction(path: &Path, root: &Path, kind: fs::FileType) -> bool {
+    use std::os::windows::fs::FileTypeExt;
+
+    // Only resolve actual junctions. Ordinary folders and cloud placeholders
+    // are scanned with directory enumeration and file metadata.
+    if !kind.is_symlink_dir() || !is_junction(path) || path.file_name().is_some_and(is_archive_name)
+    {
+        return false;
+    }
+    let Ok(target) = path.canonicalize() else {
+        return false;
+    };
+    if target.iter().any(is_archive_name) {
+        return false;
+    }
+
+    // Compare just this lineage so two sibling mounts of the same recordings
+    // remain independently browsable.
+    for parent in path.ancestors().skip(1) {
+        let Ok(resolved) = parent.canonicalize() else {
+            return false;
+        };
+        if target == resolved {
+            return false;
+        }
+        if parent == root {
+            break;
+        }
+    }
+    true
+}
+
+#[cfg(windows)]
+fn is_junction(path: &Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileAttributeTagInfo, GetFileInformationByHandleEx, FILE_ATTRIBUTE_TAG_INFO,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+    };
+    use windows_sys::Win32::System::SystemServices::IO_REPARSE_TAG_MOUNT_POINT;
+
+    let Ok(handle) = fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+    else {
+        return false;
+    };
+    let mut info = FILE_ATTRIBUTE_TAG_INFO::default();
+    // The handle remains valid and the output buffer matches FileAttributeTagInfo.
+    let success = unsafe {
+        GetFileInformationByHandleEx(
+            handle.as_raw_handle(),
+            FileAttributeTagInfo,
+            (&mut info as *mut FILE_ATTRIBUTE_TAG_INFO).cast(),
+            size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
+        )
+    };
+    success != 0 && info.ReparseTag == IO_REPARSE_TAG_MOUNT_POINT
+}
+
+#[cfg(not(windows))]
+fn follow_junction(_: &Path, _: &Path, _: fs::FileType) -> bool {
+    false
 }
 
 fn supported_extension(path: &Path) -> bool {
@@ -207,5 +288,65 @@ mod tests {
         folder.write("log.csv", b"", 1000);
         assert!(scan(&folder.0.join("log.csv")).is_err());
         assert!(scan(&folder.0.join("missing")).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn traverses_windows_junction_aliases_without_revisiting_ancestors_or_archives() {
+        fn junction(path: &Path, target: &Path) {
+            let output = std::process::Command::new("cmd.exe")
+                .args(["/d", "/c", "mklink", "/j"])
+                .arg(path)
+                .arg(target)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "Could not create test junction: {}",
+                String::from_utf8_lossy(&output.stderr),
+            );
+        }
+
+        let folder = TestDirectory::new();
+        let root = folder.0.join("Library");
+        let archive = folder.0.join(ARCHIVE_DIRECTORY);
+        let recordings = folder.0.join("Recordings");
+        fs::create_dir(&root).unwrap();
+        folder.write("Recordings/flight.csv", b"x", 1000);
+        folder.write("non-flight telemetry/model/idle.csv", b"x", 2000);
+        junction(&root.join("Model 2"), &recordings);
+        junction(&root.join("Model 10"), &recordings);
+        junction(&recordings.join("Loop"), &recordings);
+        junction(&root.join("Archived logs"), &archive);
+
+        let groups = scan(&root).unwrap();
+        assert_eq!(groups.len(), 2);
+        for group in groups {
+            assert_eq!(group.files.len(), 1);
+            assert_eq!(
+                Path::new(&group.files[0].path),
+                root.join(group.model).join("flight.csv"),
+            );
+        }
+        let archived = scan(&root.join("Archived logs")).unwrap();
+        assert_eq!(archived[0].files[0].name, "idle.csv");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scans_loose_file_links_but_skips_directory_symlinks() {
+        let folder = TestDirectory::new();
+        folder.write("Model/flight.csv", b"flight", 1000);
+        std::os::unix::fs::symlink("Model/flight.csv", folder.0.join("Copy.CSV")).unwrap();
+        std::os::unix::fs::symlink("Model", folder.0.join("Duplicate model")).unwrap();
+        std::os::unix::fs::symlink("..", folder.0.join("Model/Loop")).unwrap();
+
+        let groups = scan(&folder.0).unwrap();
+        assert_eq!(groups.len(), 2);
+        let copy = &groups[0];
+        assert_eq!(copy.model, "Copy");
+        assert_eq!(copy.files[0].name, "Copy.CSV");
+        assert_eq!(copy.files[0].size_bytes, 6);
+        assert_eq!(copy.files[0].modified_ms, Some(1000.0));
     }
 }

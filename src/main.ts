@@ -47,6 +47,8 @@ let mountedFlight: { log: FlightLog; host: HTMLElement; dispose?: () => void } |
 
 const viewer = new Viewer(telemetryPage, () => void browse(), showError);
 mountLibrary(required(libraryPage, "[data-library-content]"), async (path, role) => {
+  clearError();
+  if (role === "compare" && !currentLog) throw new Error("Open the primary recording first.");
   const log = await openLogPath(path, role);
   if (role === "compare") {
     viewer.setComparison(log);

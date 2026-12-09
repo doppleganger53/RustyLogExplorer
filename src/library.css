@@ -62,6 +62,11 @@
 .library-file-row { background: var(--surface); }
 .library-file-row td:first-child { padding-left: 32px; }
 .library-file-row button svg { width: 14px; height: 14px; color: var(--muted); }
+.library-file-row .library-compare {
+  margin-left: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
 .library-relative-path {
   display: block;
   margin: 0 0 4px 27px;

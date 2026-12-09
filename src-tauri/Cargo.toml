@@ -18,5 +18,8 @@ serde_json = "1.0.157"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem", "Win32_System_SystemServices"] }
+
 [features]
 custom-protocol = ["tauri/custom-protocol"]

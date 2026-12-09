@@ -52,7 +52,7 @@ export function mountLibrary(
     <div class="library-table" hidden>
       <table aria-label="Library recordings">
         <thead><tr>${headings.map(([column, label]) =>
-          `<th scope="col" data-sort="${column}"><button type="button">${label}<span aria-hidden="true"></span></button></th>`,
+          `<th scope="col" data-sort="${column}"><button type="button" aria-label="${label}">${label}<span aria-hidden="true"></span></button></th>`,
         ).join("")}</tr></thead>
         <tbody></tbody>
       </table>
@@ -116,15 +116,24 @@ export function mountLibrary(
       for (const file of orderedFiles) {
         const fileRow = appendRow(fragment, "library-file-row");
         const fileButton = addRowButton(fileRow, file.name, "file");
+        const compareButton = document.createElement("button");
+        compareButton.type = "button";
+        compareButton.className = "library-compare";
+        compareButton.textContent = "Compare";
+        compareButton.setAttribute("aria-label", `Compare ${file.name}`);
+        fileButton.parentElement?.append(compareButton);
         fileButton.title = file.path;
         if (duplicates.has(file.name) && root) {
           const parent = file.path.slice(root.length).replace(/^[/\\]+/, "").split(/[/\\]/).slice(0, -1);
           const label = document.createElement("span");
           label.className = "library-relative-path";
           label.textContent = parent.join(" / ") || "Library folder";
+          fileButton.setAttribute("aria-description", label.textContent);
+          compareButton.setAttribute("aria-description", label.textContent);
           fileButton.parentElement?.append(label);
         }
-        fileButton.addEventListener("click", () => void openRecording(file, fileButton));
+        fileButton.addEventListener("click", () => void openRecording(file, "primary", fileButton));
+        compareButton.addEventListener("click", () => void openRecording(file, "compare", compareButton));
         appendCell(fileRow, "");
         appendCell(fileRow, formatDate(file.modifiedMs));
         appendSize(fileRow, file.sizeBytes);
@@ -134,12 +143,12 @@ export function mountLibrary(
     focusButton?.focus({ preventScroll: true });
   }
 
-  async function openRecording(file: LibraryFile, button: HTMLButtonElement): Promise<void> {
+  async function openRecording(file: LibraryFile, role: LogRole, button: HTMLButtonElement): Promise<void> {
     if (opening) return;
     opening = true;
     button.disabled = true;
     try {
-      await onOpen(file.path, "primary");
+      await onOpen(file.path, role);
     } catch (error) {
       onError(`Could not open ${file.name}. ${describeError(error)}`);
     } finally {
