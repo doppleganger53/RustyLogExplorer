@@ -122,7 +122,7 @@ fn follow_junction(path: &Path, root: &Path, kind: fs::FileType) -> bool {
         let Ok(resolved) = parent.canonicalize() else {
             return false;
         };
-        if target == resolved {
+        if resolved.starts_with(&target) {
             return false;
         }
         if parent == root {
@@ -317,6 +317,7 @@ mod tests {
         junction(&root.join("Model 2"), &recordings);
         junction(&root.join("Model 10"), &recordings);
         junction(&recordings.join("Loop"), &recordings);
+        junction(&root.join("Parent loop"), &folder.0);
         junction(&root.join("Archived logs"), &archive);
 
         let groups = scan(&root).unwrap();

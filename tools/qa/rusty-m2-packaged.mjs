@@ -9,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
+import { appearanceChecks } from './rusty-m2-appearance.mjs';
 
 const [executableArg, inputsArg, outputArg, revision] = process.argv.slice(2);
 assert(executableArg && inputsArg && outputArg && revision, 'Usage: rusty-m2-packaged.mjs EXE INPUTS OUTPUT REVISION');
@@ -227,6 +228,10 @@ const numberFrom = (value) => {
   return match ? Number(match[0]) : null;
 };
 
+async function inspectedSourceRow() {
+  return numberFrom(await dom(() => document.querySelector('[data-inspector-row]')?.textContent));
+}
+
 async function compareChecks() {
   await ensurePrimary();
   const first = await dom(() => ({
@@ -245,16 +250,18 @@ async function compareChecks() {
       if (wanted.has(name.split('(')[0].trim()) !== input.checked) input.click();
     }
   });
-  const rowNumber = async () => numberFrom(await dom(() => document.querySelector('[data-inspector-row]')?.textContent));
-  async function goToRow(desired) {
-    let row = (await rowNumber()) ?? 0;
+  async function goToRow(referenceRow) {
+    // Sloppy numbers the first recording row 1. Rusty displays its source ID 0.
+    const desired = referenceRow - 1;
+    let row = await inspectedSourceRow();
     while (row !== desired) {
       const previous = row;
-      await click(row < desired ? '[data-next]' : '[data-prev]');
+      await click(row === null || row < desired ? '[data-next]' : '[data-prev]');
       row = await waitFor(async () => {
-        const next = await rowNumber();
-        return next !== null && next !== previous ? next : null;
-      }, `moving sample selection from row ${previous}`);
+        const next = await inspectedSourceRow();
+        // Return an object so source row 0 satisfies the wait as well.
+        return next !== null && next !== previous ? { next } : null;
+      }, `moving sample selection from source row ${previous ?? 'unselected'}`).then(({ next }) => next);
     }
   }
 
@@ -403,7 +410,9 @@ async function flightMapChecks() {
   await screenshot('flight-map-3d');
 
   await button('Telemetry');
-  await waitFor(() => dom(() => document.querySelector('[data-inspector-row]')?.textContent.includes('Source row 3')), 'map scrub synchronizing telemetry row 3');
+  const expectedSourceRow = reference.map.runtime.cursor.row - 1;
+  await waitFor(async () => await inspectedSourceRow() === expectedSourceRow,
+    `map scrub synchronizing telemetry source row ${expectedSourceRow}`);
   await button('Flight Map');
   await select(speed, '10');
   await click('[data-map-play]');
@@ -525,7 +534,8 @@ try {
   await connect();
   evidence.errors = {};
   const cases = { library: libraryChecks, compare: compareChecks, flightMap: flightMapChecks,
-    feetAndEmptyMap: feetAndEmptyMapChecks, migration: migrationChecks };
+    feetAndEmptyMap: feetAndEmptyMapChecks, migration: migrationChecks,
+    appearance: () => appearanceChecks({ cdp, dom, button, waitFor, screenshot, evidence }) };
   for (const [name, check] of Object.entries(cases)) {
     try {
       await check();
