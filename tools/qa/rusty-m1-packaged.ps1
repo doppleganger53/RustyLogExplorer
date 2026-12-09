@@ -4,12 +4,14 @@
 param(
     [Parameter(Mandatory = $true)][string]$Executable,
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
-    [string]$ReferenceJson = (Join-Path $PSScriptRoot 'sloppy-m1-reference.json'),
-    [string]$ZoomReferenceJson = (Join-Path $PSScriptRoot 'sloppy-m1-box-zoom.json'),
+    [string]$ReferenceJson,
+    [string]$ZoomReferenceJson,
     [string]$Dense
 )
 
 $ErrorActionPreference = 'Stop'
+if (!$ReferenceJson) { $ReferenceJson = Join-Path $PSScriptRoot 'sloppy-m1-reference.json' }
+if (!$ZoomReferenceJson) { $ZoomReferenceJson = Join-Path $PSScriptRoot 'sloppy-m1-box-zoom.json' }
 $Executable = (Resolve-Path -LiteralPath $Executable).Path
 $ReferenceJson = (Resolve-Path -LiteralPath $ReferenceJson).Path
 $fixtures = (Resolve-Path (Join-Path $PSScriptRoot '../../fixtures')).Path
