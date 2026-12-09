@@ -2,9 +2,13 @@
 
 A Windows x64 desktop viewer for RC flight telemetry, built with Rust, Tauri and MapLibre. The first milestone opens ETHOS/OpenTX CSV and text log recordings so a pilot can select sensors and inspect recorded samples.
 
-[Roadmap and all six milestones](ROADMAP.md) · [Active milestone](https://github.com/doppleganger53/RustyLogExplorer/issues/1) · [Contributor and agent workflow](AGENTS.md)
+[Roadmap and all six milestones](ROADMAP.md) · [Open milestone issues](https://github.com/doppleganger53/RustyLogExplorer/issues?q=is%3Aissue+is%3Aopen+Milestone+in%3Atitle) · [Contributor and agent workflow](AGENTS.md)
 
 ## Run on Windows x64
+
+To try a built copy, open a [successful Windows build on main](https://github.com/doppleganger53/RustyLogExplorer/actions/workflows/windows.yml?query=branch%3Amain). Download and extract the `RustyLogExplorer-Windows-x64` artifact. Run the executable directly or use the installer in `bundle/nsis/`. Both use the shared Windows WebView2 runtime.
+
+### Build from source
 
 Install Node.js 22.12 or newer with npm, stable Rust for `x86_64-pc-windows-msvc`, Microsoft C++ Build Tools with the Desktop development with C++ workload, and the Evergreen WebView2 runtime. Most current Windows installations already have WebView2. [Tauri Windows prerequisites](https://v2.tauri.app/start/prerequisites/#windows)
 
