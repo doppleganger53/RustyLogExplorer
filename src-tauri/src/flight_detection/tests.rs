@@ -236,9 +236,8 @@ fn reopens_the_detected_source_rows_with_lossy_text_and_reserved_channel_names()
         .and_hms_milli_opt(13, 0, 0, 250)
         .unwrap();
     for (row, line) in lines.enumerate() {
-        let split = if row == 0 {
-            // The detector falls back to Timestamp. The viewer starts its split
-            // timeline at the next row, one second after the detector's origin.
+        let split = if row == 0 || (30..=110).contains(&row) {
+            // Only the combined Timestamp is present throughout the flight.
             ";;".to_owned()
         } else {
             let stamp = origin + Duration::seconds(row as i64);
@@ -280,11 +279,14 @@ fn reopens_the_detected_source_rows_with_lossy_text_and_reserved_channel_names()
         .sample(flight.start_source_row + 1, &[17, 18, 19])
         .unwrap();
     assert_eq!(start.source_row, 30);
-    assert_eq!(start.x, 29.0);
-    assert_eq!(start.timestamp.as_deref(), Some("20260801 130030,250+0317"));
+    assert_eq!(start.x, 30.0);
+    assert_eq!(
+        start.timestamp.as_deref(),
+        Some("2026-08-01T13:00:30.250+03:17")
+    );
     assert_eq!(start.values, [Some(81.0), Some(51.0), Some(21.0)]);
     assert_eq!(next.source_row, 31);
-    assert_eq!(next.x, 30.0);
+    assert_eq!(next.x, 31.0);
     assert_eq!(next.values, [Some(81.0), None, Some(21.0)]);
-    assert_eq!(log.x[flight.end_source_row], 109.0);
+    assert_eq!(log.x[flight.end_source_row], 110.0);
 }

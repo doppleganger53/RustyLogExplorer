@@ -497,18 +497,39 @@ fn detect_timeline(columns: &[InputColumn], row_count: usize) -> Option<Timeline
         .iter()
         .find(|(_, field)| field.role == TimeRole::Time);
     if let (Some((date_id, dates)), Some((time_id, times))) = (date, time) {
+        let combined = fields
+            .iter()
+            .find(|(_, field)| field.role == TimeRole::Timestamp);
+        let mut used_split = false;
+        let mut used_combined = None;
         let samples: Vec<_> = dates
             .cells
             .iter()
             .zip(&times.cells)
-            .map(|(date, time)| {
-                let nanos = parse_split_timestamp(date, time)?.utc_nanos()?;
-                Some((nanos, format!("{date} {time}")))
+            .enumerate()
+            .map(|(row, (date, time))| {
+                if let Some(nanos) =
+                    parse_split_timestamp(date, time).and_then(|stamp| stamp.utc_nanos())
+                {
+                    used_split = true;
+                    return Some((nanos, format!("{date} {time}")));
+                }
+                let (id, field) = combined?;
+                let value = &field.cells[row];
+                // A number is elapsed time and cannot fill a missing calendar time.
+                if number(value).is_some() {
+                    return None;
+                }
+                let nanos = parse_dated(value)?;
+                used_combined = Some(*id);
+                Some((nanos, value.clone()))
             })
             .collect();
-        if samples.iter().flatten().count() >= minimum {
+        if used_split && samples.iter().flatten().count() >= minimum {
+            let mut columns = vec![*date_id, *time_id];
+            columns.extend(used_combined);
             return Some(Timeline {
-                columns: vec![*date_id, *time_id],
+                columns,
                 samples,
                 clock_only: false,
             });
@@ -808,6 +829,16 @@ mod tests {
         assert_eq!(timed.plot(&[1]).unwrap().x, [0.0, 70.0]);
         let dated = Recording::parse("Date,RSSI\n20260831,51\n20260901,50\n").unwrap();
         assert_eq!(dated.plot(&[1]).unwrap().x, [0.0, 86_400.0]);
+
+        let split = Recording::parse(concat!(
+            "Date,Time,Timestamp,RSSI\n",
+            "2026-08-31,09:00:00,20260831,51\n",
+            ",,20260901,50\n",
+            "2026-08-31,09:00:02,20260902,49\n",
+        ))
+        .unwrap();
+        assert_eq!(split.plot(&[2]).unwrap().x, [0.0, 0.0, 2.0]);
+        assert_eq!(split.sample(1, &[2]).unwrap().values, [Some(20260901.0)]);
     }
 
     #[test]

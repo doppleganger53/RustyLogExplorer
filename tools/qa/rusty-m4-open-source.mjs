@@ -19,10 +19,10 @@ async function createFixture(directory) {
     const active = row >= 60 && row <= 180;
     const minute = String(Math.floor(row / 60)).padStart(2, '0');
     const second = String(row % 60).padStart(2, '0');
-    // The detector can use the combined timestamp for row zero. The viewer's
-    // split-field timeline begins at row one, so its elapsed bounds differ.
-    const stamp = row === 0
-      ? ['', '', '2026-07-19T09:00:00.250+05:30']
+    // The flight falls entirely in a block of combined timestamps. The
+    // surrounding recording uses compact split dates and times instead.
+    const stamp = row === 0 || active
+      ? ['', '', '2026-07-19T09:' + minute + ':' + second + '.250+05:30']
       : ['20260719', '09' + minute + second + ',250+0530', ''];
     const phase = row % 20;
     rows.push([...stamp,
@@ -123,7 +123,7 @@ export async function verifyOpenSource({ browser, waitUi, directory }) {
   }
   const range = await waitUi('source interval on the displayed elapsed axis', () =>
     document.querySelector('[data-axis-range-items] [aria-label^="Elapsed time (s):"]')?.getAttribute('aria-label'));
-  assert.equal(range, 'Elapsed time (s): 59 to 179');
+  assert.equal(range, 'Elapsed time (s): 60 to 180');
   await browser.click('[data-axis-ranges] summary');
 
   const position = await waitUi('left edge of the reopened flight plot', () => {
@@ -131,10 +131,10 @@ export async function verifyOpenSource({ browser, waitUi, directory }) {
     return rect?.width && rect.height ? { x: rect.left + 1, y: rect.top + rect.height / 2 } : null;
   });
   await browser.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', ...position });
-  const start = await readSample(waitUi, 60, '20260719 090100,250+0530 · 59 s elapsed');
+  const start = await readSample(waitUi, 60, '2026-07-19T09:01:00.250+05:30 · 60 s elapsed');
   assert.deepEqual(start.channels, { 'RSSI.2': '51', 'RSSI.1': '21' });
   await browser.click('[data-next]');
-  const next = await readSample(waitUi, 61, '20260719 090101,250+0530 · 60 s elapsed');
+  const next = await readSample(waitUi, 61, '2026-07-19T09:01:01.250+05:30 · 61 s elapsed');
   assert.deepEqual(next.channels, { 'RSSI.2': 'Missing', 'RSSI.1': '21' });
   await browser.screenshot('rusty-m4-open-source-compatible');
   return { source: basename(source), range, channels, start, next };
