@@ -19,6 +19,14 @@
 
 .voice-pack-heading h1 { font-size: 25px; }
 .voice-pack-tools { padding: 0; margin: 0; border: 0; min-width: 0; }
+.voice-pack-feedback {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 9px;
+}
+
+.voice-pack-feedback button { flex: none; }
 .voice-pack-status {
   min-height: 37px;
   padding: 8px 0;

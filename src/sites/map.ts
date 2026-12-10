@@ -1,26 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { Map as MapLibreMap, MercatorCoordinate, NavigationControl, ScaleControl, setWorkerUrl } from "maplibre-gl";
-import type { CameraOptions, RasterLayerSpecification } from "maplibre-gl";
+import { Map as MapLibreMap, NavigationControl, ScaleControl, setWorkerUrl } from "maplibre-gl";
+import type { CameraOptions } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { creditBasemap, flightMapStyle, registerFlightImagery } from "../flight-map-basemaps";
+import { creditBasemap, flightMapStyle, registerFlightImagery, setRasterBasemap } from "../flight-map-basemaps";
+import type { Basemap } from "../flight-map-basemaps";
 import { combinedCamera, groundDistance, historyCamera, maxCombinedZoom } from "./camera";
 import type { Bounds, CombinedGround, LngLat } from "./data";
 import { ReceptionCubeLayer } from "./reception-cubes.js";
 import type { CubeFrame } from "./reception-cubes.js";
 
-export type Basemap = "osm" | "imagery" | "offline";
+export type { Basemap } from "../flight-map-basemaps";
 export type Dimension = "2d" | "3d";
 type Fit = { kind: "combined"; result?: CombinedGround } | { kind: "history"; bounds: Bounds };
-
-const background = "flight-map-background";
-const imagery = ["nasa-gibs", "usgs-naip"];
 
 export class SiteMap {
   private map;
   private layer;
   private styleReady = false;
-  private style = flightMapStyle();
   private cameras = new Map<string, CameraOptions>();
   private frame?: CubeFrame;
   private focus?: { key: string; origin: LngLat; fit: Fit; dimension: Dimension };
@@ -34,16 +31,13 @@ export class SiteMap {
     registerFlightImagery();
     this.map = new MapLibreMap({
       container,
-      style: {
-        version: 8, projection: { type: "mercator" }, sources: {},
-        layers: [{ id: background, type: "background", paint: { "background-color": "#263848" } }],
-      },
+      style: flightMapStyle(),
       attributionControl: false,
       maxZoom: 22,
       maxPitch: 0,
       renderWorldCopies: true,
     });
-    this.layer = new ReceptionCubeLayer(this.map, { MercatorCoordinate });
+    this.layer = new ReceptionCubeLayer(this.map);
     this.map.getCanvas().setAttribute("aria-label", "Site map. Drag to pan and scroll to zoom. Click a cell to inspect it.");
     this.map.addControl(new NavigationControl({ showCompass: false }), "top-right");
     this.map.addControl(new ScaleControl({ unit: "metric" }), "bottom-left");
@@ -143,25 +137,9 @@ export class SiteMap {
   }
 
   private syncBasemap() {
-    const raster = this.basemap === "offline" ? [] : this.basemap === "osm" ? ["osm"] : ["osm", ...imagery];
-    for (const layer of [...this.style.layers].reverse()) {
-      if (layer.type !== "raster" || raster.includes(layer.source)) continue;
-      if (this.map.getLayer(layer.id)) this.map.removeLayer(layer.id);
-      if (this.map.getSource(layer.source)) this.map.removeSource(layer.source);
-    }
-    for (const layer of this.style.layers) {
-      if (layer.type !== "raster" || !raster.includes(layer.source)) continue;
-      const paint = { ...layer.paint, "raster-opacity": layer.source === "osm" ? 1 : this.opacity };
-      if (!this.map.getLayer(layer.id)) {
-        this.map.addSource(layer.source, this.style.sources[layer.source]);
-        const rasterLayer: RasterLayerSpecification = { ...layer, layout: { visibility: "visible" }, paint };
-        this.map.addLayer(rasterLayer, this.map.getLayer(this.layer.id) ? this.layer.id : undefined);
-      } else {
-        this.map.setPaintProperty(layer.id, "raster-opacity", paint["raster-opacity"]);
-      }
-    }
-    if (this.basemap === "offline") this.credits.textContent = "Offline grid";
-    else creditBasemap(this.credits, this.basemap === "imagery");
+    const beforeId = this.map.getLayer(this.layer.id) ? this.layer.id : undefined;
+    setRasterBasemap(this.map, this.basemap, this.opacity, beforeId);
+    creditBasemap(this.credits, this.basemap);
   }
 
   render(frame: CubeFrame) {
@@ -178,13 +156,10 @@ export class SiteMap {
 
   diagnostics() {
     const tileSources = this.styleReady ? Object.keys(this.map.getStyle().sources) : [];
-    const renderedTiles = imagery.reduce((count, id) =>
-      count + (this.map.style?.tileManagers?.[id]?.getRenderableIds().length ?? 0), 0);
     return {
       ready: this.styleReady && this.layer.getState().ready,
       camera: this.camera(),
       tileSources,
-      imagery: { renderedTiles },
     };
   }
 

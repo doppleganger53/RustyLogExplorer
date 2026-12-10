@@ -30,5 +30,7 @@
 .logbook-dialog::backdrop { background: #06090ccc; }
 .logbook-dialog [data-logbook-dialog-body] { overflow: auto; max-height: 59vh; }
 .logbook-dialog .logbook-aircraft { margin-top: 12px; }
+.logbook-dialog [data-archive-excluded] { margin-top: 12px; overflow-wrap: anywhere; }
+.logbook-dialog [data-archive-excluded] ul { margin: 6px 0 0; }
 .logbook-dialog .logbook-tools { justify-content: end; }
 @media (max-width: 700px) { .logbook-workspace { grid-template-columns: minmax(0, 1fr); } }

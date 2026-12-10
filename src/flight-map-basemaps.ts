@@ -2,14 +2,16 @@
 // Raster providers, layer order, and imagery cache follow SloppyLogExplorer's
 // map_basemaps.py and imagery_tiles.py at ba1659f.
 import { addProtocol } from "maplibre-gl";
-import type { Map as MapLibreMap, StyleSpecification } from "maplibre-gl";
+import type { Map as MapLibreMap, RasterSourceSpecification, StyleSpecification } from "maplibre-gl";
 
 const protocol = "flight-imagery";
+// OSM uses WebView2’s HTTP cache and conditional requests. Flight imagery uses its own protocol.
 const osm = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 const naip = "https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer";
 const gibs = "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/BlueMarble_ShadedRelief_Bathymetry/default/default/GoogleMapsCompatible_Level8";
 const bounds: [number, number, number, number] = [-124.831355, 24.485906, -66.851641, 49.571293];
-const providers = ["nasa-gibs", "usgs-naip"] as const;
+const providers = ["osm", "nasa-gibs", "usgs-naip"] as const;
+export type Basemap = "osm" | "imagery" | "offline";
 const tileStore = "raster";
 const oldest = "storedAt";
 const maxTiles = 512;
@@ -105,51 +107,55 @@ export function registerFlightImagery() {
   registered = true;
 }
 
+const rasterSources: Record<typeof providers[number], RasterSourceSpecification> = {
+  osm: { type: "raster", tileSize: 256, maxzoom: 19, tiles: [osm] },
+  "nasa-gibs": {
+    type: "raster", tileSize: 256, maxzoom: 8,
+    tiles: [`${protocol}://gibs/{z}/{y}/{x}`],
+  },
+  "usgs-naip": {
+    type: "raster", tileSize: 256, maxzoom: 19, bounds,
+    tiles: [`${protocol}://naip/?bbox={bbox-epsg-3857}`],
+  },
+};
+
 export function flightMapStyle(): StyleSpecification {
   return {
     version: 8,
     projection: { type: "mercator" },
-    sources: {
-      osm: { type: "raster", tileSize: 256, maxzoom: 19, tiles: [osm] },
-      "nasa-gibs": {
-        type: "raster", tileSize: 256, maxzoom: 8,
-        tiles: [`${protocol}://gibs/{z}/{y}/{x}`],
-      },
-      "usgs-naip": {
-        type: "raster", tileSize: 256, maxzoom: 19, bounds,
-        tiles: [`${protocol}://naip/?bbox={bbox-epsg-3857}`],
-      },
-    },
-    layers: [
-      { id: "flight-map-background", type: "background", paint: { "background-color": "#263848" } },
-      { id: "osm-raster", type: "raster", source: "osm", paint: { "raster-fade-duration": 0 } },
-      ...providers.map(id => ({
-        id: `${id}-raster`,
-        type: "raster" as const,
-        source: id,
-        layout: { visibility: "none" as const },
-        paint: { "raster-fade-duration": 0 },
-      })),
-    ],
+    sources: {},
+    layers: [{ id: "flight-map-background", type: "background", paint: { "background-color": "#263848" } }],
   };
 }
 
-export function showBasemap(map: MapLibreMap, select: HTMLSelectElement, slider: HTMLInputElement, output: HTMLOutputElement) {
-  const showImagery = select.value === "imagery";
-  const amount = Number(slider.value);
-  slider.disabled = !showImagery;
-  output.value = `${amount}%`;
-  for (const provider of providers) {
-    const id = `${provider}-raster`;
-    if (!map.getLayer(id)) continue;
-    map.setLayoutProperty(id, "visibility", showImagery && amount > 0 ? "visible" : "none");
-    map.setPaintProperty(id, "raster-opacity", amount / 100);
+export function setRasterBasemap(map: MapLibreMap, basemap: Basemap, opacity: number, beforeId?: string) {
+  for (const source of providers) {
+    const id = `${source}-raster`;
+    const enabled = basemap !== "offline" && (source === "osm" || (basemap === "imagery" && opacity > 0));
+    if (!enabled) {
+      if (map.getLayer(id)) map.removeLayer(id);
+      if (map.getSource(source)) map.removeSource(source);
+      continue;
+    }
+    const amount = source === "osm" ? 1 : opacity;
+    if (map.getLayer(id)) {
+      map.setPaintProperty(id, "raster-opacity", amount);
+    } else {
+      map.addSource(source, rasterSources[source]);
+      map.addLayer({
+        id, type: "raster", source, paint: { "raster-fade-duration": 0, "raster-opacity": amount },
+      }, beforeId);
+    }
   }
 }
 
-export function creditBasemap(target: HTMLElement, imagery: boolean) {
+export function creditBasemap(target: HTMLElement, basemap: Basemap) {
+  if (basemap === "offline") {
+    target.textContent = "Offline grid";
+    return;
+  }
   target.innerHTML = 'Map tiles © <a target="_blank" rel="noopener noreferrer" href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>';
-  if (imagery) {
+  if (basemap === "imagery") {
     target.insertAdjacentHTML("beforeend",
       ` · <a target="_blank" rel="noopener noreferrer" href="${naip}">USGS NAIP</a> · <a target="_blank" rel="noopener noreferrer" href="https://nasa-gibs.github.io/gibs-api-docs/">NASA GIBS</a>`);
   }

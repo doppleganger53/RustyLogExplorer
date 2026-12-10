@@ -35,7 +35,7 @@ function remember<K, V>(cache: Map<K, V>, key: K, value: V) {
   cache.set(key, value);
 }
 
-export function mountSites(host: HTMLElement, onError: (message: string) => void) {
+export function mountSites(host: HTMLElement, onError: (message: string) => void, diagnosticsEnabled: boolean) {
   const controls = siteControls(host);
   const { element, select, input, button, query } = controls;
   const name = input("name");
@@ -563,7 +563,7 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     }
   };
 
-  const diagnostics = Object.freeze({
+  if (diagnosticsEnabled) Object.defineProperty(window, "__rustySitesQa", { value: Object.freeze({
     getState: () => {
       const current = settings[view], mapState = map?.diagnostics();
       const isHistory = view === "history";
@@ -591,8 +591,7 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     },
     cubePoint: (x: number, y: number, z: number) => map?.cellPoint(x, y, z),
     groundPoint: (x: number, y: number) => map?.cellPoint(x, y),
-  });
-  Object.defineProperty(window, "__rustySitesQa", { configurable: true, get: () => diagnostics });
+  }) });
   new ResizeObserver(() => { if (active) map?.resize(); }).observe(layout);
   paint();
   return {

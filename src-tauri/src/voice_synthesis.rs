@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use crate::voice_pack::VoiceItem;
 
@@ -21,18 +22,65 @@ pub(crate) struct VoiceGeneration {
     pub(crate) volume: i32,
 }
 
+// Whichever transition wins decides whether the staged files can be published.
+#[repr(u8)]
+enum VoicePhase {
+    Staging = 0,
+    Cancelled,
+    #[cfg(windows)]
+    Publishing,
+}
+
+#[derive(Default)]
+pub(crate) struct VoiceControl(AtomicU8);
+
+impl VoiceControl {
+    pub(crate) fn cancel(&self) -> bool {
+        self.transition_from_staging(VoicePhase::Cancelled)
+    }
+
+    #[cfg(windows)]
+    fn cancelled(&self) -> bool {
+        self.0.load(Ordering::Relaxed) == VoicePhase::Cancelled as u8
+    }
+
+    fn transition_from_staging(&self, phase: VoicePhase) -> bool {
+        self.0
+            .compare_exchange(
+                VoicePhase::Staging as u8,
+                phase as u8,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            )
+            .is_ok()
+    }
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct VoiceRenderProgress {
+    completed: usize,
+    total: usize,
+    publishing: bool,
+}
+
 #[derive(Debug)]
 struct Job<'a> {
     text: &'a str,
     filename: String,
 }
 
-pub(crate) fn generate(items: &[VoiceItem], output_dir: &Path) -> Result<VoiceGeneration, String> {
+pub(crate) fn generate(
+    items: &[VoiceItem],
+    output_dir: &Path,
+    control: &VoiceControl,
+    progress: impl FnMut(VoiceRenderProgress),
+) -> Result<Option<VoiceGeneration>, String> {
     let jobs = plan_jobs(items)?;
     if jobs.is_empty() {
-        return Ok(VoiceGeneration::default());
+        return Ok(Some(VoiceGeneration::default()));
     }
-    render_pack(&jobs, output_dir)
+    render_pack(&jobs, output_dir, control, progress)
 }
 
 fn plan_jobs(items: &[VoiceItem]) -> Result<Vec<Job<'_>>, String> {
@@ -101,7 +149,58 @@ fn is_device_name(stem: &str) -> bool {
 }
 
 #[cfg(windows)]
-fn render_pack(jobs: &[Job<'_>], output_dir: &Path) -> Result<VoiceGeneration, String> {
+fn render_pack(
+    jobs: &[Job<'_>],
+    output_dir: &Path,
+    control: &VoiceControl,
+    progress: impl FnMut(VoiceRenderProgress),
+) -> Result<Option<VoiceGeneration>, String> {
+    let engine = stage_and_publish(
+        jobs,
+        output_dir,
+        control,
+        progress,
+        || {
+            sapi::SpeechEngine::new().map_err(|error| {
+                format!(
+                    "The Windows speech engine could not start. Enable a local Windows voice and try again. {error}"
+                )
+            })
+        },
+        |engine, text, path| engine.render(text, path).map_err(|error| error.to_string()),
+    )?;
+    Ok(engine.map(|engine| VoiceGeneration {
+        files: jobs
+            .iter()
+            .map(|job| output_dir.join(&job.filename))
+            .collect(),
+        voice_token: engine.voice_token,
+        rate: engine.rate,
+        volume: engine.volume,
+    }))
+}
+
+#[cfg(windows)]
+fn stage_and_publish<T>(
+    jobs: &[Job<'_>],
+    output_dir: &Path,
+    control: &VoiceControl,
+    mut progress: impl FnMut(VoiceRenderProgress),
+    start: impl FnOnce() -> Result<T, String>,
+    mut render: impl FnMut(&T, &str, &Path) -> Result<(), String>,
+) -> Result<Option<T>, String> {
+    let total = jobs.len();
+    let mut report = |completed, publishing| {
+        progress(VoiceRenderProgress {
+            completed,
+            total,
+            publishing,
+        })
+    };
+    report(0, false);
+    if control.cancelled() {
+        return Ok(None);
+    }
     let destination = fs::create_dir_all(output_dir)
         .and_then(|()| output_dir.canonicalize())
         .map_err(|error| format!("Cannot prepare the voice output folder: {error}"))?;
@@ -115,6 +214,9 @@ fn render_pack(jobs: &[Job<'_>], output_dir: &Path) -> Result<VoiceGeneration, S
         .map_err(|error| format!("Cannot stage voice files in the output folder: {error}"))?;
 
     for job in jobs {
+        if control.cancelled() {
+            return Ok(None);
+        }
         // CREATE_NEW catches additional aliases on the output filesystem.
         fs::OpenOptions::new()
             .write(true)
@@ -123,38 +225,44 @@ fn render_pack(jobs: &[Job<'_>], output_dir: &Path) -> Result<VoiceGeneration, S
             .map_err(|error| format!("Cannot stage {}: {error}", job.filename))?;
     }
 
-    let engine = sapi::SpeechEngine::new().map_err(|error| {
-        format!(
-            "The Windows speech engine could not start. Enable a local Windows voice and try again. {error}"
-        )
-    })?;
-    for job in jobs {
-        let path = stage.path().join(&job.filename);
-        engine
-            .render(job.text, &path)
-            .map_err(|error| error.to_string())
-            .and_then(|()| validate_wav(&path))
-            .map_err(|error| {
-                format!(
-                    "The speech engine could not create {}. Existing voice files were preserved. {error}",
-                    job.filename
-                )
-            })?;
+    if control.cancelled() {
+        return Ok(None);
     }
+    let engine = start()?;
+    for (index, job) in jobs.iter().enumerate() {
+        if control.cancelled() {
+            return Ok(None);
+        }
+        let path = stage.path().join(&job.filename);
+        let rendered = render(&engine, job.text, &path).and_then(|()| validate_wav(&path));
+        if control.cancelled() {
+            return Ok(None);
+        }
+        rendered.map_err(|error| {
+            format!(
+                "The speech engine could not create {}. Existing voice files were preserved. {error}",
+                job.filename
+            )
+        })?;
+        report(index + 1, false);
+    }
+
+    // Once publication starts, finish the install or its full rollback.
+    if !control.transition_from_staging(VoicePhase::Publishing) {
+        return Ok(None);
+    }
+    report(total, true);
     publish_pack(jobs, stage.path(), &destination)?;
-    Ok(VoiceGeneration {
-        files: jobs
-            .iter()
-            .map(|job| output_dir.join(&job.filename))
-            .collect(),
-        voice_token: engine.voice_token,
-        rate: engine.rate,
-        volume: engine.volume,
-    })
+    Ok(Some(engine))
 }
 
 #[cfg(not(windows))]
-fn render_pack(jobs: &[Job<'_>], _output_dir: &Path) -> Result<VoiceGeneration, String> {
+fn render_pack(
+    jobs: &[Job<'_>],
+    _output_dir: &Path,
+    _control: &VoiceControl,
+    _progress: impl FnMut(VoiceRenderProgress),
+) -> Result<Option<VoiceGeneration>, String> {
     Err(format!(
         "Windows speech synthesis is unavailable. Could not generate {}.",
         jobs[0].filename
@@ -397,27 +505,89 @@ mod tests {
     }
 
     #[cfg(windows)]
-    #[test]
-    fn validates_samples_and_preserves_intentional_silence() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("sample.wav");
+    fn write_sample(path: &Path, sample: i16) -> Result<(), hound::Error> {
         let mut wav = hound::WavWriter::create(
-            &path,
+            path,
             hound::WavSpec {
                 channels: 1,
                 sample_rate: 22_050,
                 bits_per_sample: 16,
                 sample_format: hound::SampleFormat::Int,
             },
-        )
-        .unwrap();
-        wav.write_sample(0i16).unwrap();
-        wav.finalize().unwrap();
+        )?;
+        wav.write_sample(sample)?;
+        wav.finalize()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn validates_samples_and_preserves_intentional_silence() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("sample.wav");
+        write_sample(&path, 0).unwrap();
         assert!(validate_wav(&path).is_ok());
         let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
         file.set_len(file.metadata().unwrap().len() - 1).unwrap();
         drop(file);
         assert!(validate_wav(&path).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cancellation_at_the_publication_boundary_discards_staging_and_allows_retry() {
+        let output = tempfile::tempdir().unwrap();
+        let original = output.path().join("keep.wav");
+        let added = output.path().join("added.wav");
+        write_sample(&original, 3).unwrap();
+        let original_bytes = fs::read(&original).unwrap();
+        let items = [row("One", "keep.wav"), row("Two", "added.wav")];
+        let jobs = plan_jobs(&items).unwrap();
+        let render =
+            |_: &(), _: &str, path: &Path| write_sample(path, 7).map_err(|error| error.to_string());
+        let cancelled = VoiceControl::default();
+        let mut counts = Vec::new();
+        let outcome = stage_and_publish(
+            &jobs,
+            output.path(),
+            &cancelled,
+            |progress| {
+                assert!(!progress.publishing);
+                counts.push(progress.completed);
+                if progress.completed == progress.total {
+                    assert!(cancelled.cancel());
+                }
+            },
+            || Ok(()),
+            render,
+        )
+        .unwrap();
+        assert_eq!(counts, [0, 1, 2]);
+        assert!(outcome.is_none());
+        assert_eq!(fs::read(&original).unwrap(), original_bytes);
+        assert!(!added.exists());
+        assert_eq!(fs::read_dir(output.path()).unwrap().count(), 1);
+
+        let retry = VoiceControl::default();
+        let mut reached_publication = false;
+        let outcome = stage_and_publish(
+            &jobs,
+            output.path(),
+            &retry,
+            |progress| {
+                if progress.publishing {
+                    reached_publication = true;
+                    assert!(!retry.cancel());
+                }
+            },
+            || Ok(()),
+            render,
+        )
+        .unwrap();
+        assert!(reached_publication && outcome.is_some());
+        assert_ne!(fs::read(&original).unwrap(), original_bytes);
+        assert!(validate_wav(&original).is_ok());
+        assert!(validate_wav(&added).is_ok());
+        assert_eq!(fs::read_dir(output.path()).unwrap().count(), 2);
     }
 
     #[cfg(windows)]
@@ -433,6 +603,8 @@ mod tests {
                 row("Blocked item", "blocked.wav"),
             ],
             output.path(),
+            &VoiceControl::default(),
+            |_| {},
         )
         .unwrap_err();
         assert!(error.contains("blocked.wav"), "{error}");
@@ -452,6 +624,8 @@ mod tests {
         let error = generate(
             &[row("Competing writer", "added.wav")],
             &output.path().join("."),
+            &VoiceControl::default(),
+            |_| {},
         )
         .unwrap_err();
         assert!(

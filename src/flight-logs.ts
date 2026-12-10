@@ -45,7 +45,10 @@ export function mountFlightLogs(
       <button type="button" class="group-action" data-log-output>Choose output folder…</button>
     </header>
     <p class="logbook-path" data-log-output-path></p>
-    <p role="status" class="logbook-status" data-log-status></p>
+    <div class="logbook-tools">
+      <p role="status" class="logbook-status" data-log-status></p>
+      <button type="button" class="group-action" data-cancel-review hidden disabled>Cancel review</button>
+    </div>
     <fieldset class="logbook-workspace" data-log-workspace>
       <legend class="visually-hidden">Flight log tools</legend>
       <aside class="logbook-sidebar">
@@ -127,6 +130,7 @@ export function mountFlightLogs(
   const select = (selector: string) => find<HTMLSelectElement>(selector);
   const workspace = find<HTMLFieldSetElement>("[data-log-workspace]");
   const status = find("[data-log-status]");
+  const cancelReview = button("[data-cancel-review]");
   const bookSelect = select("[data-logbook-select]");
   const metricAircraft = select("[data-metric-aircraft]");
   const pendingOnly = input("[data-pending-only]");
@@ -146,6 +150,8 @@ export function mountFlightLogs(
   let originalNotes = "";
   let review: Review | null = null;
   let contextRevision = 0;
+  let reviewRequest = 0;
+  let reviewing: { request: number; revision: number; started: boolean; cancelling: boolean } | null = null;
   let metricSettings: Settings | null = null;
   let busy = false;
   let refreshPending = false;
@@ -162,13 +168,13 @@ export function mountFlightLogs(
     busy = true;
     workspace.disabled = true;
     button("[data-log-output]").disabled = true;
-    host.setAttribute("aria-busy", "true");
+    workspace.setAttribute("aria-busy", "true");
     if (progress) notice(progress);
     void action().catch(error => notice(describeError(error))).finally(() => {
       busy = false;
       workspace.disabled = false;
       button("[data-log-output]").disabled = false;
-      host.removeAttribute("aria-busy");
+      workspace.removeAttribute("aria-busy");
       if (refreshPending) {
         refreshPending = false;
         handle(() => loadCatalog(false, undefined, true));
@@ -202,7 +208,7 @@ export function mountFlightLogs(
     button("[data-save-flights]").disabled = !next.canSave;
     button("[data-approve-rebuild]").hidden = !next.rebuild;
     button("[data-approve-rebuild]").disabled = !next.canSave;
-    button("[data-review-archive]").disabled = !next.archive.length;
+    button("[data-review-archive]").disabled = !next.archive.length && !next.archiveExclusions.length;
   }
 
   function renderCandidates(current: Review): void {
@@ -411,24 +417,71 @@ export function mountFlightLogs(
       () => { closeNotes(); action(); });
   }
 
-  function ask(title: string, confirmation: string, content: HTMLElement, action: () => void): void {
+  function ask(title: string, confirmation: string, content: HTMLElement, action?: () => void): void {
     find("#logbook-dialog-heading").textContent = title;
     find("[data-logbook-dialog-body]").replaceChildren(content);
     confirmButton.textContent = confirmation;
+    confirmButton.hidden = !action;
     confirmButton.disabled = false;
-    confirmAction = action;
+    confirmAction = action ?? null;
     dialog.showModal();
-    button("[data-logbook-dialog-cancel]").focus();
+    const dismissButton = button("[data-logbook-dialog-cancel]");
+    dismissButton.textContent = action ? "Cancel" : "Close";
+    dismissButton.focus();
   }
 
   async function startReview(rebuild: boolean): Promise<void> {
     if (!root || !output) return;
-    const revision = contextRevision;
-    setReview(null);
-    const next = await flightLogs.review(root, output, [...selected], rebuild);
-    if (revision !== contextRevision) return;
-    setReview(next, true);
-    notice("");
+    const job = { request: ++reviewRequest, revision: contextRevision, started: false, cancelling: false };
+    reviewing = job;
+    cancelReview.hidden = false;
+    try {
+      const next = await flightLogs.review(root, output, [...selected], rebuild, job.request, progress => {
+        if (reviewing !== job || job.cancelling) return;
+        job.started = true;
+        if (job.revision !== contextRevision) {
+          requestReviewCancellation();
+          return;
+        }
+        cancelReview.disabled = false;
+        switch (progress.phase) {
+          case "scanning":
+            notice("Finding recordings for the review…");
+            break;
+          case "analyzing":
+            notice(`Analyzing recording ${progress.completed + 1} of ${progress.total} · ${fileName(progress.path)}`);
+            break;
+          case "preparing":
+            notice("Preparing logbook changes and archive choices…");
+            break;
+        }
+      });
+      if (job.revision !== contextRevision) return;
+      if (next) {
+        setReview(next, true);
+        notice("");
+      } else {
+        notice(review ? "Flight review cancelled. The previous review is still open." : "Flight review cancelled.");
+      }
+    } finally {
+      reviewing = null;
+      cancelReview.hidden = true;
+      cancelReview.disabled = true;
+    }
+  }
+
+  function requestReviewCancellation(): void {
+    const job = reviewing;
+    if (!job?.started || job.cancelling) return;
+    job.cancelling = true;
+    cancelReview.disabled = true;
+    if (job.revision === contextRevision) notice("Cancelling flight review…");
+    void flightLogs.cancelReview(job.request).catch(error => {
+      if (reviewing !== job || job.revision !== contextRevision) return;
+      job.cancelling = false;
+      cancelReview.disabled = false;
+      notice(describeError(error));
+    });
   }
 
   function updateBooks(current: Review, rebuild: boolean): void {
@@ -471,10 +524,11 @@ export function mountFlightLogs(
 
   button("[data-select-all]").addEventListener("click", () => resetSelection(true));
   button("[data-select-none]").addEventListener("click", () => resetSelection(false));
-  button("[data-review-flights]").addEventListener("click", () => afterNotes(() =>
-    handle(() => startReview(false), "Reviewing recordings…")));
-  button("[data-review-rebuild]").addEventListener("click", () => afterNotes(() =>
-    handle(() => startReview(true), "Preparing rebuild review…")));
+  button("[data-review-flights]").addEventListener("click", () =>
+    handle(() => startReview(false), "Starting flight review…"));
+  button("[data-review-rebuild]").addEventListener("click", () =>
+    handle(() => startReview(true), "Starting rebuild review…"));
+  cancelReview.addEventListener("click", requestReviewCancellation);
   pendingOnly.addEventListener("change", () => { if (review) renderCandidates(review); });
   button("[data-save-flights]").addEventListener("click", () => afterNotes(() => { if (review) updateBooks(review, false); }));
   button("[data-approve-rebuild]").addEventListener("click", () => afterNotes(() => {
@@ -492,7 +546,6 @@ export function mountFlightLogs(
     if (!current) return;
     const items = new Map<HTMLInputElement, string>();
     const body = element("div");
-    body.append(element("p", "Move checked recordings to non-flight telemetry and preserve their folders and filenames."));
     const list = element("div");
     list.className = "logbook-aircraft";
     for (const item of current.archive) {
@@ -505,14 +558,24 @@ export function mountFlightLogs(
       label.append(box, item.relativePath);
       list.append(label);
     }
-    body.append(list);
-    ask("Review non-flight archive", "Archive checked logs", body, () => handle(async () => {
+    if (current.archive.length) {
+      body.append(element("p", "Move checked recordings to non-flight telemetry and preserve their folders and filenames."), list);
+    }
+    if (current.archiveExclusions.length) {
+      const excluded = element("section");
+      excluded.dataset.archiveExcluded = "";
+      const paths = element("ul");
+      for (const item of current.archiveExclusions) paths.append(element("li", item.relativePath));
+      excluded.append(element("p", "These recordings stay in place because their paths use a junction or symbolic link."), paths);
+      body.append(excluded);
+    }
+    ask("Review non-flight archive", "Archive checked logs", body, current.archive.length ? () => handle(async () => {
       const selection = [...items].filter(([input]) => input.checked).map(([, path]) => path);
       const result = await flightLogs.archive(current.revision, selection);
       setReview(null);
       if (result.moved.length) refreshLibrary();
       notice([`Archived ${result.moved.length} of ${selection.length} recordings.`, ...result.errors].join(" "));
-    }, "Archiving selected recordings…"));
+    }, "Archiving selected recordings…") : undefined);
   }));
   confirmButton.addEventListener("click", () => {
     const action = confirmAction;
@@ -596,6 +659,10 @@ export function mountFlightLogs(
   });
   function invalidateContext(): void {
     contextRevision += 1;
+    if (reviewing) {
+      requestReviewCancellation();
+      notice("");
+    }
     setReview(null);
     if (dialog.open) dialog.close();
   }

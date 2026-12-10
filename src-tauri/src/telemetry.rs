@@ -1,12 +1,17 @@
+pub(crate) mod time;
+
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
-use chrono::{DateTime, NaiveDate, NaiveTime, Timelike};
+use chrono::{NaiveTime, Timelike};
 use csv::{Reader, ReaderBuilder, StringRecord, Trim};
 use serde::Serialize;
 
 use crate::gps::{self, Fix, GpsReader};
+
+use self::time::{parse_split_timestamp, parse_timestamp};
 
 const NANOS_PER_SECOND: i128 = 1_000_000_000;
 const NANOS_PER_DAY: i128 = 86_400 * NANOS_PER_SECOND;
@@ -88,9 +93,9 @@ impl Recording {
         if !supported {
             return Err("Choose a .csv or text .log telemetry recording.".into());
         }
-        let text = fs::read_to_string(path)
+        let bytes = fs::read(path)
             .map_err(|error| format!("Could not read the telemetry text: {error}"))?;
-        Self::parse(&text)
+        Self::parse(&decode_text(&bytes))
     }
 
     pub(crate) fn parse(text: &str) -> Result<Self, String> {
@@ -270,6 +275,10 @@ impl Recording {
             })
             .collect()
     }
+}
+
+pub(crate) fn decode_text(bytes: &[u8]) -> Cow<'_, str> {
+    String::from_utf8_lossy(bytes)
 }
 
 fn csv_error(error: csv::Error) -> String {
@@ -488,21 +497,39 @@ fn detect_timeline(columns: &[InputColumn], row_count: usize) -> Option<Timeline
         .iter()
         .find(|(_, field)| field.role == TimeRole::Time);
     if let (Some((date_id, dates)), Some((time_id, times))) = (date, time) {
+        let combined = fields
+            .iter()
+            .find(|(_, field)| field.role == TimeRole::Timestamp);
+        let mut used_split = false;
+        let mut used_combined = None;
         let samples: Vec<_> = dates
             .cells
             .iter()
             .zip(&times.cells)
-            .map(|(date, time)| {
-                let nanos = parse_date(date)?
-                    .and_time(parse_clock(time)?)
-                    .and_utc()
-                    .timestamp_nanos_opt()?;
-                Some((nanos, format!("{date} {time}")))
+            .enumerate()
+            .map(|(row, (date, time))| {
+                if let Some(nanos) =
+                    parse_split_timestamp(date, time).and_then(|stamp| stamp.utc_nanos())
+                {
+                    used_split = true;
+                    return Some((nanos, format!("{date} {time}")));
+                }
+                let (id, field) = combined?;
+                let value = &field.cells[row];
+                // A number is elapsed time and cannot fill a missing calendar time.
+                if number(value).is_some() {
+                    return None;
+                }
+                let nanos = parse_dated(value)?;
+                used_combined = Some(*id);
+                Some((nanos, value.clone()))
             })
             .collect();
-        if samples.iter().flatten().count() >= minimum {
+        if used_split && samples.iter().flatten().count() >= minimum {
+            let mut columns = vec![*date_id, *time_id];
+            columns.extend(used_combined);
             return Some(Timeline {
-                columns: vec![*date_id, *time_id],
+                columns,
                 samples,
                 clock_only: false,
             });
@@ -522,13 +549,15 @@ fn detect_timeline(columns: &[InputColumn], row_count: usize) -> Option<Timeline
 type TimestampParser = fn(&str) -> Option<i64>;
 
 fn single_field_timeline(id: usize, field: &TimeField, minimum: usize) -> Option<Timeline> {
+    // Bare numbers remain elapsed seconds when a compact date has the same
+    // spelling. A Date header explicitly identifies a calendar field.
     let parsers: [(TimestampParser, bool); 3] = [
-        (parse_dated, false),
-        (parse_clock_nanos, true),
         (parse_numeric_seconds, false),
+        (parse_clock_nanos, true),
+        (parse_dated, false),
     ];
     let allowed = if field.role == TimeRole::Date {
-        &parsers[..1]
+        &parsers[2..]
     } else {
         &parsers[..]
     };
@@ -555,13 +584,6 @@ fn single_field_timeline(id: usize, field: &TimeField, minimum: usize) -> Option
     })
 }
 
-fn parse_date(value: &str) -> Option<NaiveDate> {
-    let formats = ["%Y-%m-%d", "%Y/%m/%d", "%Y.%m.%d", "%m/%d/%Y"];
-    formats
-        .iter()
-        .find_map(|format| NaiveDate::parse_from_str(value, format).ok())
-}
-
 fn parse_clock(value: &str) -> Option<NaiveTime> {
     NaiveTime::parse_from_str(value, "%H:%M:%S%.f").ok()
 }
@@ -575,15 +597,7 @@ fn parse_clock_nanos(value: &str) -> Option<i64> {
 }
 
 fn parse_dated(value: &str) -> Option<i64> {
-    if let Ok(datetime) = DateTime::parse_from_rfc3339(value) {
-        return datetime.timestamp_nanos_opt();
-    }
-    let datetime = if let Some((date, time)) = value.split_once(['T', ' ']) {
-        parse_date(date)?.and_time(parse_clock(time.trim())?)
-    } else {
-        parse_date(value)?.and_hms_opt(0, 0, 0)?
-    };
-    datetime.and_utc().timestamp_nanos_opt()
+    parse_timestamp(value)?.utc_nanos()
 }
 
 fn parse_numeric_seconds(value: &str) -> Option<i64> {
@@ -595,6 +609,7 @@ fn parse_numeric_seconds(value: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::NaiveDate;
 
     #[test]
     fn finds_packed_fixes_in_text_columns_without_changing_sensor_ids() {
@@ -806,6 +821,24 @@ mod tests {
             log.sample(0, &[1]).unwrap().timestamp.as_deref(),
             Some("2025-12-31T19:00:00-05:00")
         );
+    }
+
+    #[test]
+    fn preserves_numeric_elapsed_seconds_that_look_like_compact_dates() {
+        let timed = Recording::parse("Timestamp,RSSI\n20260831,51\n20260901,50\n").unwrap();
+        assert_eq!(timed.plot(&[1]).unwrap().x, [0.0, 70.0]);
+        let dated = Recording::parse("Date,RSSI\n20260831,51\n20260901,50\n").unwrap();
+        assert_eq!(dated.plot(&[1]).unwrap().x, [0.0, 86_400.0]);
+
+        let split = Recording::parse(concat!(
+            "Date,Time,Timestamp,RSSI\n",
+            "2026-08-31,09:00:00,20260831,51\n",
+            ",,20260901,50\n",
+            "2026-08-31,09:00:02,20260902,49\n",
+        ))
+        .unwrap();
+        assert_eq!(split.plot(&[2]).unwrap().x, [0.0, 0.0, 2.0]);
+        assert_eq!(split.sample(1, &[2]).unwrap().values, [Some(20260901.0)]);
     }
 
     #[test]

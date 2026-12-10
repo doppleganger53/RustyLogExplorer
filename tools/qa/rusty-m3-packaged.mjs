@@ -30,6 +30,7 @@ const evidence = {
 };
 await mkdir(output, { recursive: true });
 const browser = await createPackagedSession({
+  mapDiagnostics: true,
   executable, profile: join(output, '..', 'm3-webview2'), output, evidence,
 });
 

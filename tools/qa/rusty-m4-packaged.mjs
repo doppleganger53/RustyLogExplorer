@@ -2,11 +2,12 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rename, symlink, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { createPackagedSession, waitFor } from './rusty-packaged-session.mjs';
+import { verifyOpenSource } from './rusty-m4-open-source.mjs';
 
 const [executableArg, frozenArg, outputArg, revision] = process.argv.slice(2);
 assert(executableArg && frozenArg && outputArg && revision,
@@ -229,6 +230,71 @@ try {
   assert.deepEqual(evidence.reviewed, expectedCandidates(sloppy.reviewed));
   complete();
 
+  phase = 'cancel a rebuild and keep the previous review';
+  const large = join(library, 'Falcon', 'Falcon-2026-06-30-large.csv');
+  const [header, row] = (await readFile(join(library, paths.unchecked), 'utf8')).split(/\r?\n/, 2);
+  await writeFile(large, header + '\n' + (row + '\n').repeat(300_000));
+  await displayedBook('Falcon');
+  await browser.button('Edit notes for flight 7', '[data-logbook-table] button');
+  const draft = 'Unsaved pilot note retained during cancellation';
+  await browser.dom((note) => {
+    const input = document.querySelector('[data-pilot-notes]');
+    input.value = note;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }, draft);
+  // Click as soon as the packaged app shows analysis progress, without adding a
+  // test-only delay to the production review or interrupting its native worker.
+  await browser.dom(() => {
+    const status = document.querySelector('[data-log-status]');
+    const cancel = document.querySelector('[data-cancel-review]');
+    const observe = new MutationObserver(() => {
+      if (!cancel.hidden && !cancel.disabled && /^Analyzing recording \d+ of \d+/.test(status.textContent)) {
+        observe.disconnect();
+        status.dataset.cancelledAt = status.textContent;
+        cancel.click();
+      }
+    });
+    observe.observe(status, { childList: true });
+  });
+  await browser.click('[data-review-rebuild]');
+  await ready();
+  evidence.reviewCancellation = await browser.dom(() => {
+    const status = document.querySelector('[data-log-status]');
+    return {
+      progress: status.dataset.cancelledAt,
+      result: status.textContent,
+      review: document.querySelector('[data-review-heading]').textContent,
+      draft: document.querySelector('[data-pilot-notes]').value,
+      cancelledControlHidden: document.querySelector('[data-cancel-review]').hidden,
+    };
+  });
+  assert.match(evidence.reviewCancellation.progress, /Analyzing recording \d+ of \d+/);
+  assert.match(evidence.reviewCancellation.result, /cancelled.*previous review is still open/i);
+  assert.equal(evidence.reviewCancellation.review, 'Flight review');
+  assert.equal(evidence.reviewCancellation.draft, draft);
+  assert(evidence.reviewCancellation.cancelledControlHidden);
+  evidence.reviewCancellation.candidates = await readCandidates();
+  assert.deepEqual(evidence.reviewCancellation.candidates, evidence.reviewed);
+  evidence.reviewCancellation.logbookHashes = { before: beforeReview[manifest.falconBook], after: await hash(falcon) };
+  assert.equal(evidence.reviewCancellation.logbookHashes.after, evidence.reviewCancellation.logbookHashes.before,
+    'Cancellation wrote no logbook changes');
+  await unlink(large);
+  await browser.select(decisionByFilename(paths.reject), 'Pending');
+  await ready();
+  assert.equal((await readCandidates()).find((candidate) => candidate.file === basename(paths.reject)).decision, 'pending',
+    'The previous review revision still accepts decisions');
+  await browser.select(decisionByFilename(paths.reject), 'Reject');
+  await ready();
+  await review('[data-review-rebuild]');
+  assert.equal(await browser.dom(() => document.querySelector('[data-review-heading]').textContent), 'Rebuild review');
+  assert.equal(await browser.dom(() => document.querySelector('[data-pilot-notes]').value), draft);
+  await browser.click('[data-cancel-notes]');
+  await review();
+  evidence.reviewCancellation.retryCandidates = await readCandidates();
+  assert.deepEqual(evidence.reviewCancellation.retryCandidates, evidence.reviewed, 'Retry retained saved and imported decisions');
+  assert.deepEqual(await hashTree(library), beforeReview, 'Cancellation and retry wrote no library files');
+  complete();
+
   phase = 'append';
   evidence.appendPlan = await browser.dom(() => {
     const plans = [...document.querySelectorAll('[data-review-plans] summary')];
@@ -410,6 +476,72 @@ try {
   await waitUi('refreshed active library excludes archived recording', (count) =>
     document.querySelector('[data-library-status]').textContent.startsWith(count + ' logs'), retainedActiveRecordings);
   assert.deepEqual(await hashTree(frozen), { ...manifest.sha256, 'manifest.json': fixtureHash });
+  complete();
+
+  phase = 'junction review identity and archive exclusion';
+  const external = join(run, 'External');
+  const alias = join(library, 'Alias');
+  const dated = 'Falcon-2026-07-11-bench.csv';
+  await mkdir(external);
+  await copyFile(join(library, paths.unchecked), join(external, dated));
+  await copyFile(join(library, paths.unchecked), join(external, 'bench.csv'));
+  await copyFile(join(library, paths.existing), join(external, 'flight.csv'));
+  await symlink(external, alias, 'junction');
+  await writeFile(join(logbooks, 'Alias-flight-log.md'), original.replace('Falcon Flight Log', 'Alias Flight Log'));
+  const externalBefore = await hashTree(external);
+  const libraryBefore = await hashTree(library);
+  await browser.click('[data-library-refresh]');
+  await waitUi('junction browsable under Alias', () => [...document.querySelectorAll('.library-model-row')]
+    .some((row) => row.cells[0].textContent.trim() === 'Alias' && row.cells[1].textContent === '3'));
+  await browser.button('Alias', '.library-model-row button');
+  evidence.junction = {
+    libraryRecordings: await browser.dom(() => [...document.querySelectorAll('.library-file-row button[title]')]
+      .filter((button) => button.title.split('\\').at(-2) === 'Alias')
+      .map((button) => button.textContent.trim()).sort()),
+  };
+  assert.deepEqual(evidence.junction.libraryRecordings, [dated, 'bench.csv', 'flight.csv'].sort(),
+    'Library uses the alias folder for both dated and undated filenames');
+  await browser.click('[data-nav="flight-logs"]');
+  await selectAircraft(['Alias']);
+  await displayedBook('Alias');
+  await review();
+  evidence.junction.candidates = await readCandidates();
+  assert.deepEqual(evidence.junction.candidates.map(({ file, aircraft }) => [file, aircraft]), [['flight.csv', 'Alias']]);
+  await openDialog(archiveAction, archiveHeading, archiveConfirmation);
+  evidence.junction.excludedOnly = await browser.dom(() => ({
+    paths: [...document.querySelectorAll('[data-archive-excluded] li')].map((item) => item.textContent),
+    explanation: document.querySelector('[data-archive-excluded] p').textContent,
+    checkboxes: document.querySelectorAll('[data-logbook-dialog-body] input[type=checkbox]').length,
+    confirmHidden: document.querySelector('[data-logbook-dialog-confirm]').hidden,
+  }));
+  assert.deepEqual(evidence.junction.excludedOnly.paths.map(toSlash), ['Alias/bench.csv']);
+  assert.match(evidence.junction.excludedOnly.explanation, /junction/);
+  assert.equal(evidence.junction.excludedOnly.checkboxes, 0);
+  assert(evidence.junction.excludedOnly.confirmHidden);
+  await closeDialog('[data-logbook-dialog-cancel]');
+
+  await selectAircraft(['Falcon']);
+  await review();
+  await openDialog(archiveAction, archiveHeading, archiveConfirmation);
+  evidence.junction.filenamePrecedence = await browser.dom(() => ({
+    paths: [...document.querySelectorAll('[data-archive-excluded] li')].map((item) => item.textContent),
+    checkboxes: document.querySelectorAll('[data-logbook-dialog-body] input[type=checkbox]').length,
+  }));
+  assert.deepEqual(evidence.junction.filenamePrecedence.paths.map(toSlash), ['Alias/' + dated],
+    'Flight Logs uses the dated filename aircraft before its folder');
+  assert(evidence.junction.filenamePrecedence.checkboxes > 0);
+  await browser.screenshot('rusty-m6-junction-archive');
+  await closeDialog('[data-logbook-dialog-cancel]');
+  evidence.junction.linkStillPresent = (await lstat(alias)).isSymbolicLink();
+  assert(evidence.junction.linkStillPresent, 'The Windows junction was retained');
+  evidence.junction.targetHashes = { before: externalBefore, after: await hashTree(external) };
+  assert.deepEqual(evidence.junction.targetHashes.after, evidence.junction.targetHashes.before,
+    'Junction target files stayed in place and byte-identical');
+  assert.deepEqual(await hashTree(library), libraryBefore, 'Junction review and preview made no library changes');
+  complete();
+
+  phase = 'source compatibility';
+  evidence.sourceCompatibility = await verifyOpenSource({ browser, waitUi, directory: run });
   complete();
 } catch (error) {
   evidence.error = { phase, message: error.stack ?? String(error) };

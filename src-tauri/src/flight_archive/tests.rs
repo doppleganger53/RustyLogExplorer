@@ -22,7 +22,7 @@ impl Fixtures {
     }
 
     fn candidate(&self, path: &Path, book: &Path) -> Option<ArchiveItem> {
-        eligible(
+        assess(
             &self.0,
             path,
             &fingerprint(path).unwrap().unwrap(),
@@ -31,6 +31,8 @@ impl Fixtures {
             fingerprint(book).unwrap().as_deref(),
             &[],
         )
+        .ok()
+        .flatten()
     }
 }
 
@@ -129,7 +131,7 @@ fn protects_overlapping_and_archived_recordings_and_a_created_logbook() {
     assert!(!absent.exists());
     assert!(files.candidate(&old, &absent).is_none());
     assert!(files.candidate(&outside_source, &absent).is_none());
-    assert!(eligible(
+    assert!(assess(
         &files.0,
         &source,
         &digest,
@@ -138,6 +140,8 @@ fn protects_overlapping_and_archived_recordings_and_a_created_logbook() {
         None,
         &[(time(10), time(12))],
     )
+    .ok()
+    .flatten()
     .is_none());
     let item = files.candidate(&source, &absent).unwrap();
     files.write("flight-logs/Falcon.md", b"new logbook");
@@ -204,7 +208,20 @@ fn rejects_a_linked_source_directory_and_a_link_added_at_the_archive_destination
     let outside_source = outside.write("bench.csv", b"outside");
     let alias = files.0.join("Alias");
     link_directory(&outside.0, &alias);
-    assert!(files.candidate(&alias.join("bench.csv"), &book).is_none());
+    let linked_source = alias.join("bench.csv");
+    let excluded = assess(
+        &files.0,
+        &linked_source,
+        &fingerprint(&outside_source).unwrap().unwrap(),
+        (time(5), time(10)),
+        &book,
+        fingerprint(&book).unwrap().as_deref(),
+        &[],
+    );
+    assert!(
+        matches!(excluded, Err(reason) if reason.relative_path == Path::new("Alias").join("bench.csv"))
+    );
+    assert!(apply(&files.0, &[], &[linked_source]).is_err());
     let item = files.candidate(&source, &book).unwrap();
     let archive = files.0.join(ARCHIVE_DIRECTORY);
     link_directory(&outside.0, &archive);
@@ -214,6 +231,28 @@ fn rejects_a_linked_source_directory_and_a_link_added_at_the_archive_destination
     assert_eq!(fs::read(outside_source).unwrap(), b"outside");
     assert_eq!(fs::read_dir(&outside.0).unwrap().count(), 1);
     assert_eq!(fs::read(source).unwrap(), b"ground");
+}
+
+#[cfg(any(windows, unix))]
+#[test]
+fn rejects_a_source_directory_replaced_by_a_link_after_review() {
+    let files = Fixtures::new();
+    let outside = Fixtures::new();
+    let book = files.write("flight-logs/Falcon.md", b"book");
+    let source = files.write("Falcon/bench.csv", b"ground");
+    let outside_source = outside.write("bench.csv", b"ground");
+    let item = files.candidate(&source, &book).unwrap();
+    let folder = source.parent().unwrap();
+    let renamed = files.0.join("Original");
+    fs::rename(folder, &renamed).unwrap();
+    link_directory(&outside.0, folder);
+
+    let result = apply(&files.0, &[item], std::slice::from_ref(&source)).unwrap();
+    assert!(result.moved.is_empty() && result.errors[0].contains("unlinked directory"));
+    assert!(!files.0.join(ARCHIVE_DIRECTORY).exists());
+    assert_eq!(fs::read(renamed.join("bench.csv")).unwrap(), b"ground");
+    assert_eq!(fs::read(outside_source).unwrap(), b"ground");
+    assert_eq!(fs::read_dir(&outside.0).unwrap().count(), 1);
 }
 
 #[cfg(unix)]

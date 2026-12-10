@@ -68,6 +68,8 @@ pub(crate) struct Candidate {
     pub(crate) end: String,
     pub(crate) start_seconds: f64,
     pub(crate) end_seconds: f64,
+    pub(crate) start_source_row: usize,
+    pub(crate) end_source_row: usize,
     pub(crate) display_start: String,
     pub(crate) duration: String,
     pub(crate) confidence: String,
@@ -119,6 +121,16 @@ pub(crate) fn analyze(
     aircraft: &str,
     policy: &MetricPolicy,
 ) -> Result<Analysis, String> {
+    analyze_with_check(path, aircraft, policy, &|| Ok(()))
+}
+
+pub(crate) fn analyze_with_check(
+    path: &Path,
+    aircraft: &str,
+    policy: &MetricPolicy,
+    check: &impl Fn() -> Result<(), String>,
+) -> Result<Analysis, String> {
+    check()?;
     if !path
         .extension()
         .and_then(|extension| extension.to_str())
@@ -129,7 +141,7 @@ pub(crate) fn analyze(
         return Err("Supported telemetry files are .csv and .log".into());
     }
     let bytes = fs::read(path).map_err(|error| format!("Could not read the telemetry: {error}"))?;
-    analyze_bytes(path, aircraft, policy, &bytes)
+    analyze_bytes_with_check(path, aircraft, policy, &bytes, check)
 }
 
 pub(crate) fn sha256(bytes: &[u8]) -> String {
@@ -140,12 +152,24 @@ pub(crate) fn sha256(bytes: &[u8]) -> String {
     hex
 }
 
+#[cfg(test)]
 fn analyze_bytes(
     path: &Path,
     aircraft: &str,
     policy: &MetricPolicy,
     bytes: &[u8],
 ) -> Result<Analysis, String> {
+    analyze_bytes_with_check(path, aircraft, policy, bytes, &|| Ok(()))
+}
+
+fn analyze_bytes_with_check(
+    path: &Path,
+    aircraft: &str,
+    policy: &MetricPolicy,
+    bytes: &[u8],
+    check: &impl Fn() -> Result<(), String>,
+) -> Result<Analysis, String> {
+    check()?;
     let excluded: HashSet<_> = policy
         .exclude_sensors
         .iter()
@@ -160,7 +184,8 @@ fn analyze_bytes(
         .filter(|sensor| !excluded.contains(&normalize_header(sensor)) && seen.insert(*sensor))
         .map(String::as_str)
         .collect();
-    let recording = records::load(bytes, policy, &max_sensors, &excluded)?;
+    let recording = records::load(bytes, policy, &max_sensors, &excluded, check)?;
+    check()?;
     let mut analysis = Analysis {
         sha256: sha256(bytes),
         headers: recording.headers,
@@ -177,6 +202,7 @@ fn analyze_bytes(
     let intervals = segments::find(buckets);
     let mut all_ground = true;
     for &(start, end) in &intervals {
+        check()?;
         let interval = &buckets[start..=end];
         let (classification, evidence) = segments::classify(interval);
         all_ground &= classification == Classification::Ground;
@@ -316,6 +342,16 @@ fn summarize(
         end: end.isoformat(),
         start_seconds: start.seconds_since(origin),
         end_seconds: end.seconds_since(origin),
+        start_source_row: interval
+            .iter()
+            .map(|bucket| bucket.first_source_row)
+            .min()
+            .unwrap(),
+        end_source_row: interval
+            .iter()
+            .map(|bucket| bucket.last_source_row)
+            .max()
+            .unwrap(),
         display_start: start.display(),
         duration: display_duration(interval),
         confidence: classification.label().into(),

@@ -1,4 +1,4 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { dirname, join } from "@tauri-apps/api/path";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { describeError, required } from "./ui";
@@ -16,9 +16,21 @@ interface VoiceGeneration {
   volume: number;
 }
 
+interface VoiceProgress {
+  jobId: number;
+  completed: number;
+  total: number;
+  publishing: boolean;
+}
+
+interface VoiceRequest {
+  jobId?: number;
+  cancelling: boolean;
+}
+
 type SortKey = keyof VoiceItem;
 type Direction = "ascending" | "descending";
-type Feedback = "busy" | "success" | "error";
+type Feedback = "busy" | "success" | "error" | "cancelled";
 
 const csvFilter = { name: "CSV files", extensions: ["csv"] };
 const defaultCsvName = "audio_list.csv";
@@ -38,7 +50,10 @@ export function mountVoicePack(host: HTMLElement): void {
         <button class="primary-button" type="button" data-voice-generate>Generate WAV Files</button>
       </fieldset>
     </header>
-    <p class="voice-pack-status" role="status" data-voice-status></p>
+    <div class="voice-pack-feedback">
+      <p class="voice-pack-status" role="status" data-voice-status></p>
+      <button class="group-action" type="button" data-voice-cancel hidden>Cancel generation</button>
+    </div>
     <div class="voice-pack-editor" data-voice-editor>
       <table aria-label="Voice-pack items">
         <thead>
@@ -54,6 +69,7 @@ export function mountVoicePack(host: HTMLElement): void {
 
   const button = (selector: string) => required<HTMLButtonElement>(host, selector);
   const tools = required<HTMLFieldSetElement>(host, "[data-voice-tools]");
+  const cancel = button("[data-voice-cancel]");
   const status = required<HTMLElement>(host, "[data-voice-status]");
   const editor = required<HTMLElement>(host, "[data-voice-editor]");
   const body = required<HTMLTableSectionElement>(host, "[data-voice-rows]");
@@ -65,6 +81,7 @@ export function mountVoicePack(host: HTMLElement): void {
   const items = new WeakMap<HTMLTableRowElement, VoiceItem>();
   let sorting: { key: SortKey; direction: Direction } = { key: "text", direction: "descending" };
   let openedCsvPath: string | null = null;
+  let activeRequest: VoiceRequest | undefined;
 
   function setFeedback(message: string, state: Feedback, generation?: VoiceGeneration): void {
     status.textContent = message;
@@ -196,17 +213,61 @@ export function mountVoicePack(host: HTMLElement): void {
   button("[data-voice-generate]").addEventListener("click", () => {
     sortRows();
     const items = tableItems();
-    if (!items.some(({ text, filename }) => hasContent.test(text) && hasContent.test(filename))) {
+    const total = items.filter(({ text, filename }) => hasContent.test(text) && hasContent.test(filename)).length;
+    if (total === 0) {
       setFeedback("Add at least one text/filename row.", "error");
       return;
     }
     void run(async () => {
       const outputDir = await open({ title: "Choose voice-pack output folder", directory: true });
       if (!outputDir) return;
-      setFeedback("Generating WAV files…", "busy");
-      const generation = await invoke<VoiceGeneration>("generate_voice_pack", { outputDir, items });
-      const label = generation.files.length === 1 ? "file" : "files";
-      setFeedback(`Generated ${generation.files.length} WAV ${label}`, "success", generation);
+      setFeedback(`Preparing ${total} WAV ${total === 1 ? "file" : "files"}…`, "busy");
+      const request: VoiceRequest = { cancelling: false };
+      activeRequest = request;
+      const progress = new Channel<VoiceProgress>((update) => {
+        if (activeRequest !== request) return;
+        request.jobId = update.jobId;
+        if (update.publishing) {
+          cancel.hidden = true;
+          setFeedback("Saving staged WAV files…", "busy");
+        } else if (!request.cancelling) {
+          cancel.hidden = false;
+          setFeedback(`Rendered ${update.completed} of ${update.total} prompts…`, "busy");
+        }
+      });
+      try {
+        const generation = await invoke<VoiceGeneration | null>("generate_voice_pack", { outputDir, items, progress });
+        if (generation === null) {
+          setFeedback("Voice generation cancelled. Existing WAV files were preserved.", "cancelled");
+          return;
+        }
+        const label = generation.files.length === 1 ? "file" : "files";
+        setFeedback(`Generated ${generation.files.length} WAV ${label}`, "success", generation);
+      } finally {
+        activeRequest = undefined;
+        cancel.hidden = true;
+        cancel.disabled = false;
+      }
     }, "Voice pack could not be generated");
+  });
+
+  cancel.addEventListener("click", async () => {
+    const request = activeRequest;
+    if (request?.jobId === undefined || request.cancelling || cancel.hidden) return;
+    request.cancelling = true;
+    cancel.disabled = true;
+    setFeedback("Cancelling after the current prompt…", "busy");
+    try {
+      const accepted = await invoke<boolean>("cancel_voice_pack", { jobId: request.jobId });
+      if (!accepted && activeRequest === request) {
+        cancel.hidden = true;
+        setFeedback("Saving staged WAV files…", "busy");
+      }
+    } catch (error) {
+      if (activeRequest !== request || cancel.hidden) return;
+      request.cancelling = false;
+      cancel.disabled = false;
+      setFeedback(`Could not request cancellation. ${describeError(error)}`, "error");
+    }
   });
 }

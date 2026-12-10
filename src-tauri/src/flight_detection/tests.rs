@@ -217,3 +217,76 @@ fn separate_activity_windows_keep_distinct_decisions() {
     assert_eq!(analyzed.candidates[1].start_seconds, 230.0);
     assert_ne!(analyzed.candidates[0].id, analyzed.candidates[1].id);
 }
+
+#[test]
+fn reopens_the_detected_source_rows_with_lossy_text_and_reserved_channel_names() {
+    use crate::telemetry::{decode_text, AxisKind, Recording};
+
+    let path = Path::new("Eagle-2026-08-01.log");
+    let text = fixture(&[(30, 110)], None, Some(38.0), false);
+    let mut lines = text.lines();
+    let mut bytes = format!(
+        "\u{feff}Date;Time;{};RSSI;RSSI;RSSI.1;Bad",
+        lines.next().unwrap()
+    )
+    .into_bytes();
+    bytes.extend_from_slice(b"\xe9(V)\r\n");
+    let origin = NaiveDate::from_ymd_opt(2026, 8, 1)
+        .unwrap()
+        .and_hms_milli_opt(13, 0, 0, 250)
+        .unwrap();
+    for (row, line) in lines.enumerate() {
+        let split = if row == 0 || (30..=110).contains(&row) {
+            // Only the combined Timestamp is present throughout the flight.
+            ";;".to_owned()
+        } else {
+            let stamp = origin + Duration::seconds(row as i64);
+            stamp.format("%Y%m%d;%H%M%S,250+0317;").to_string()
+        };
+        let duplicate = if row == 31 { "" } else { "51" };
+        bytes.extend_from_slice(format!("{split}{line};81;{duplicate};21;10\r\n").as_bytes());
+    }
+    let policy = MetricPolicy {
+        max_sensors: ["RSSI", "RSSI.1", "RSSI.2"].map(str::to_owned).to_vec(),
+        ..MetricPolicy::default()
+    };
+    let analysis = analyze_bytes(path, "Eagle", &policy, &bytes).unwrap();
+    let flight = &analysis.candidates[0];
+    assert_eq!(
+        &analysis.headers[17..],
+        ["RSSI", "RSSI.2", "RSSI.1", "Bad�(V)"]
+    );
+    assert_eq!(flight.metrics["Maximum RSSI"], Some(81.0));
+    assert_eq!(flight.metrics["Maximum RSSI.2"], Some(51.0));
+    assert_eq!(flight.metrics["Maximum RSSI.1"], Some(21.0));
+    assert_eq!((flight.start_seconds, flight.end_seconds), (30.0, 110.0));
+    assert_eq!((flight.start_source_row, flight.end_source_row), (30, 110));
+    assert_eq!(flight.start, "2026-08-01T13:00:30.250000+03:17");
+
+    let log = Recording::parse(&decode_text(&bytes)).unwrap();
+    let info = log.info("source", path.to_str().unwrap());
+    assert_eq!(info.axis_kind, AxisKind::ElapsedSeconds);
+    assert_eq!(info.sample_count, 400);
+    let ids: Vec<_> = info
+        .channels
+        .iter()
+        .filter(|channel| channel.label.starts_with("RSSI"))
+        .map(|channel| (channel.id, channel.label.as_str()))
+        .collect();
+    assert_eq!(ids, [(17, "RSSI"), (18, "RSSI.2"), (19, "RSSI.1")]);
+    let start = log.sample(flight.start_source_row, &[17, 18, 19]).unwrap();
+    let next = log
+        .sample(flight.start_source_row + 1, &[17, 18, 19])
+        .unwrap();
+    assert_eq!(start.source_row, 30);
+    assert_eq!(start.x, 30.0);
+    assert_eq!(
+        start.timestamp.as_deref(),
+        Some("2026-08-01T13:00:30.250+03:17")
+    );
+    assert_eq!(start.values, [Some(81.0), Some(51.0), Some(21.0)]);
+    assert_eq!(next.source_row, 31);
+    assert_eq!(next.x, 31.0);
+    assert_eq!(next.values, [Some(81.0), None, Some(21.0)]);
+    assert_eq!(log.x[flight.end_source_row], 110.0);
+}

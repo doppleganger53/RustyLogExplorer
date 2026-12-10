@@ -614,7 +614,7 @@ export class Viewer {
       this.comparison = null;
       this.renderChart(data, selected);
       if (this.sourceInterval) {
-        this.showSourceInterval(data, log, this.sourceInterval);
+        this.showSourceInterval(data, this.sourceInterval);
         this.sourceInterval = null;
       }
       void this.refreshCompare();
@@ -630,21 +630,10 @@ export class Viewer {
     }
   }
 
-  private showSourceInterval(data: PlotData, log: FlightLog, interval: SourceInterval): void {
-    const { startSeconds, endSeconds } = interval;
-    if (log.axisKind === "elapsedSeconds") {
-      this.chart?.showWindow({ min: startSeconds, max: endSeconds });
-      return;
-    }
-    // Clock resets use sample index for the plot while retaining each row's time.
-    let first = -1;
-    let last = -1;
-    for (const [index, elapsed] of (data.elapsedSeconds ?? []).entries()) {
-      if (elapsed == null || elapsed < startSeconds || elapsed > endSeconds) continue;
-      if (first < 0) first = index;
-      last = index;
-    }
-    if (first >= 0 && last > first) {
+  private showSourceInterval(data: PlotData, interval: SourceInterval): void {
+    const first = data.sourceRows.indexOf(interval.startSourceRow);
+    const last = data.sourceRows.indexOf(interval.endSourceRow);
+    if (first >= 0 && last > first && data.x[last] > data.x[first]) {
       this.chart?.showWindow({ min: data.x[first], max: data.x[last] });
     } else {
       this.onError("The detected interval could not be located in this recording's chart.");

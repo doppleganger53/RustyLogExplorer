@@ -97,7 +97,7 @@ async function libraryDigest(folder, relative = '') {
 
 async function rustLeg(trial, fixture, screenshots) {
   const leg = {};
-  const browser = await createPackagedSession({ executable, profile: join(scratch, trial + '-webview2'), output,
+  const browser = await createPackagedSession({ mapDiagnostics: true, executable, profile: join(scratch, trial + '-webview2'), output,
     evidence: leg, graphicsArguments: gpuFlags });
   try {
     await browser.start();

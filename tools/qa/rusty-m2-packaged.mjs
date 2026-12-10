@@ -5,6 +5,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
+import { tileGray } from './map-pixels.mjs';
 import { appearanceChecks } from './rusty-m2-appearance.mjs';
 import { createPackagedSession, waitFor } from './rusty-packaged-session.mjs';
 
@@ -30,6 +31,7 @@ const evidence = {
 await mkdir(output, { recursive: true });
 
 const session = await createPackagedSession({
+  mapDiagnostics: true,
   executable, profile: join(output, '..', 'm2-webview2'), output, evidence,
 });
 const { cdp, dom, button, click, select, pick, screenshot } = session;
@@ -495,6 +497,21 @@ async function migrationChecks() {
 
 try {
   await session.start();
+  session.on('Fetch.requestPaused', async ({ requestId }) => {
+    try {
+      await cdp('Fetch.fulfillRequest', {
+        requestId, responseCode: 200, body: tileGray,
+        responseHeaders: [
+          { name: 'Content-Type', value: 'image/png' },
+          { name: 'Access-Control-Allow-Origin', value: '*' },
+        ],
+      });
+    } catch (error) {
+      if (!String(error.message).includes('Invalid InterceptionId')) throw error;
+    }
+  });
+  await cdp('Fetch.enable', { patterns: ['tile.openstreetmap.org', 'imagery.nationalmap.gov', 'gibs.earthdata.nasa.gov']
+    .map((host) => ({ urlPattern: 'https://' + host + '/*' })) });
   evidence.errors = {};
   const cases = { library: libraryChecks, compare: compareChecks, flightMap: flightMapChecks,
     feetAndEmptyMap: feetAndEmptyMapChecks, migration: migrationChecks,

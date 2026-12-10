@@ -42,6 +42,8 @@ fn candidate(day: u32, name: &str) -> Candidate {
         end: format!("2026-07-{day:02}T09:03:00"),
         start_seconds: 60.0,
         end_seconds: 180.0,
+        start_source_row: 60,
+        end_source_row: 180,
         display_start: format!("2026-07-{day:02} 09:01:00"),
         duration: "00:02:00".into(),
         confidence: "confirmed".into(),

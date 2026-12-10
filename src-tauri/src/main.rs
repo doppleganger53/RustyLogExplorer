@@ -125,14 +125,21 @@ fn inspect_sample(
     state.recording(&log_id)?.sample(source_row, &channel_ids)
 }
 
+#[tauri::command]
+fn map_diagnostics_enabled() -> bool {
+    std::env::args_os().any(|arg| arg == "--map-diagnostics")
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Session::default())
         .manage(Arc::new(flight_logs::FlightLogSession::default()))
         .manage(Arc::new(sites::SiteSession::default()))
+        .manage(Arc::new(voice_pack::VoiceSession::default()))
         .invoke_handler(tauri::generate_handler![
             open_log,
+            map_diagnostics_enabled,
             plot_channels,
             inspect_sample,
             gps::flight_map_track,
@@ -140,6 +147,7 @@ fn main() {
             legacy::import_legacy,
             flight_logs::flight_log_catalog,
             flight_logs::flight_log_review,
+            flight_logs::flight_log_cancel_review,
             flight_logs::flight_log_decide,
             flight_logs::flight_log_save,
             flight_logs::flight_log_archive,
@@ -158,7 +166,8 @@ fn main() {
             sites::site_cancel_query,
             voice_pack::load_voice_csv,
             voice_pack::save_voice_csv,
-            voice_pack::generate_voice_pack
+            voice_pack::generate_voice_pack,
+            voice_pack::cancel_voice_pack
         ])
         .run(tauri::generate_context!())
         .expect("RustyLogExplorer could not start");

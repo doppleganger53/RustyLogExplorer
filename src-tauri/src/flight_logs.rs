@@ -2,21 +2,99 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use caseless::default_case_fold_str;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Manager, State};
+use tauri::{ipc::Channel, AppHandle, Manager, State};
 
-use crate::flight_archive::{self, ArchiveItem, ArchiveResult};
+use crate::flight_archive::{self, ArchiveExclusion, ArchiveItem, ArchiveResult};
 use crate::flight_detection::{self, Analysis, Candidate};
 use crate::logbook::{self, Document, LogInfo, Overrides, Plan, Settings, Summary};
 
 #[derive(Default)]
 pub(crate) struct FlightLogSession {
     review: Mutex<(u64, Option<Review>)>,
+    review_job: Mutex<Option<Arc<ReviewJob>>>,
+}
+
+const REVIEW_CANCELLED: &str = "Flight review was cancelled.";
+
+struct ReviewJob {
+    request: u64,
+    cancelled: AtomicBool,
+}
+
+impl ReviewJob {
+    fn check(&self) -> io::Result<()> {
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, REVIEW_CANCELLED));
+        }
+        Ok(())
+    }
+}
+
+impl FlightLogSession {
+    fn begin_review(&self, request: u64) -> Result<Arc<ReviewJob>, String> {
+        let mut current = self.review_job.lock().map_err(|error| error.to_string())?;
+        let job = Arc::new(ReviewJob {
+            request,
+            cancelled: AtomicBool::new(false),
+        });
+        if let Some(previous) = current.replace(Arc::clone(&job)) {
+            previous.cancelled.store(true, Ordering::Relaxed);
+        }
+        Ok(job)
+    }
+
+    fn cancel_review(&self, request: u64) -> Result<bool, String> {
+        let mut current = self.review_job.lock().map_err(|error| error.to_string())?;
+        let Some(job) = current.as_ref().filter(|job| job.request == request) else {
+            return Ok(false);
+        };
+        job.cancelled.store(true, Ordering::Relaxed);
+        *current = None;
+        Ok(true)
+    }
+
+    fn finish_review(
+        &self,
+        job: &Arc<ReviewJob>,
+        base_revision: u64,
+        staged: Result<(Review, ReviewView), String>,
+    ) -> Result<Option<ReviewView>, String> {
+        let mut review = self.review.lock().map_err(|error| error.to_string())?;
+        let mut current = self.review_job.lock().map_err(|error| error.to_string())?;
+        if !current
+            .as_ref()
+            .is_some_and(|active| Arc::ptr_eq(active, job))
+        {
+            return Ok(None);
+        }
+        *current = None;
+        if review.0 != base_revision {
+            return Err("The flight log state changed. Review flights again.".into());
+        }
+        let (completed, view) = staged?;
+        *review = (view.revision, Some(completed));
+        Ok(Some(view))
+    }
+}
+
+#[derive(Serialize)]
+#[serde(tag = "phase", rename_all = "camelCase")]
+pub(crate) enum ReviewProgress {
+    Scanning,
+    Analyzing {
+        completed: usize,
+        total: usize,
+        path: PathBuf,
+    },
+    Preparing,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
@@ -62,6 +140,7 @@ pub(crate) struct ReviewView {
     plans: Vec<Summary>,
     blockers: Vec<String>,
     archive: Vec<ArchiveItem>,
+    archive_exclusions: Vec<ArchiveExclusion>,
     pending: usize,
     can_save: bool,
 }
@@ -89,6 +168,7 @@ struct Review {
     plans: Vec<Plan>,
     blockers: Vec<String>,
     archive: Vec<ArchiveItem>,
+    archive_exclusions: Vec<ArchiveExclusion>,
 }
 
 pub(crate) fn fingerprint(path: &Path) -> io::Result<Option<String>> {
@@ -119,13 +199,18 @@ fn same_content(path: &Path, expected: Option<&str>) -> bool {
     matches!(fingerprint(path), Ok(actual) if actual.as_deref() == expected)
 }
 
-fn sources(root: &Path, logs: &[LogInfo]) -> Result<Sources, String> {
+fn sources(
+    root: &Path,
+    logs: &[LogInfo],
+    check: impl Fn() -> io::Result<()>,
+) -> Result<Sources, String> {
     let mut groups = Sources::new();
     let mut names = logs
         .iter()
         .map(|log| (default_case_fold_str(&log.aircraft), log.aircraft.clone()))
         .collect::<BTreeMap<_, _>>();
-    for path in crate::library::recording_paths(root).map_err(|error| error.to_string())? {
+    for path in crate::library::recording_paths(root, &check).map_err(|error| error.to_string())? {
+        check().map_err(|error| error.to_string())?;
         let aircraft = flight_detection::infer_aircraft(&path, root);
         let name = names
             .entry(default_case_fold_str(&aircraft))
@@ -218,8 +303,13 @@ impl Review {
         aircraft: Vec<String>,
         rebuild: bool,
         db: &Connection,
+        job: &ReviewJob,
+        report: impl Fn(ReviewProgress),
     ) -> Result<Self, String> {
-        let groups = sources(&root, &logbook::list(&output)?)?;
+        let check = || job.check().map_err(|error| error.to_string());
+        check()?;
+        let groups = sources(&root, &logbook::list(&output)?, || job.check())?;
+        check()?;
         let decisions = stored_decisions(db, &output).map_err(|error| error.to_string())?;
         let settings = fingerprint(&output.join(".flight-log-settings.json"))
             .map_err(|error| error.to_string())?;
@@ -236,9 +326,19 @@ impl Review {
             plans: Vec::new(),
             blockers: Vec::new(),
             archive: Vec::new(),
+            archive_exclusions: Vec::new(),
         };
 
-        for name in aircraft.into_iter().collect::<BTreeSet<_>>() {
+        let aircraft: BTreeSet<_> = aircraft.into_iter().collect();
+        let total = aircraft
+            .iter()
+            .filter_map(|name| groups.get(name))
+            .map(Vec::len)
+            .sum();
+        let mut completed = 0;
+        let mut last_update = Instant::now();
+        for name in aircraft {
+            check()?;
             let Some(paths) = groups.get(&name) else {
                 continue;
             };
@@ -252,7 +352,17 @@ impl Review {
                 );
             }
             for path in paths {
-                let analysis = flight_detection::analyze(path, &name, &settings.policy);
+                if completed == 0 || last_update.elapsed() >= Duration::from_millis(100) {
+                    report(ReviewProgress::Analyzing {
+                        completed,
+                        total,
+                        path: path.clone(),
+                    });
+                    last_update = Instant::now();
+                }
+                let analysis =
+                    flight_detection::analyze_with_check(path, &name, &settings.policy, &check);
+                check()?;
                 let source_digest = match &analysis {
                     Ok(value) => Some(value.sha256.clone()),
                     Err(_) => {
@@ -262,10 +372,13 @@ impl Review {
                 };
                 review.read_fingerprints.insert(path.clone(), source_digest);
                 review.scanned.insert(path.clone(), analysis);
+                completed += 1;
             }
         }
-        review.replan();
-        review.prepare_archive();
+        report(ReviewProgress::Preparing);
+        review.replan(&check)?;
+        review.prepare_archive(&check)?;
+        check()?;
         Ok(review)
     }
 
@@ -286,10 +399,11 @@ impl Review {
         )
     }
 
-    fn replan(&mut self) {
+    fn replan(&mut self, check: impl Fn() -> Result<(), String>) -> Result<(), String> {
         let mut plans = Vec::new();
         let mut blockers = Vec::new();
         for (name, snapshot) in &self.snapshots {
+            check()?;
             let (path, digest) = match snapshot {
                 Ok(snapshot) => snapshot,
                 Err(error) => {
@@ -330,10 +444,12 @@ impl Review {
         }
         self.plans = plans;
         self.blockers = blockers;
+        Ok(())
     }
 
-    fn prepare_archive(&mut self) {
+    fn prepare_archive(&mut self, check: impl Fn() -> Result<(), String>) -> Result<(), String> {
         for (name, snapshot) in &self.snapshots {
+            check()?;
             let Ok((logbook_path, digest)) = snapshot else {
                 continue;
             };
@@ -349,6 +465,7 @@ impl Review {
                 Vec::new()
             };
             for (path, analysis) in &self.scanned {
+                check()?;
                 let Ok(analysis) = analysis else { continue };
                 let Some(interval) = analysis.archive_interval else {
                     continue;
@@ -358,7 +475,7 @@ impl Review {
                 {
                     continue;
                 }
-                if let Some(item) = flight_archive::eligible(
+                match flight_archive::assess(
                     &self.root,
                     path,
                     &analysis.sha256,
@@ -367,10 +484,13 @@ impl Review {
                     digest.as_deref(),
                     &intervals,
                 ) {
-                    self.archive.push(item);
+                    Ok(Some(item)) => self.archive.push(item),
+                    Err(exclusion) => self.archive_exclusions.push(exclusion),
+                    Ok(None) => {}
                 }
             }
         }
+        Ok(())
     }
 
     fn pending(&self) -> usize {
@@ -423,6 +543,7 @@ impl Review {
             plans: self.plans.iter().map(|plan| plan.summary.clone()).collect(),
             blockers: self.blockers.clone(),
             archive: self.archive.clone(),
+            archive_exclusions: self.archive_exclusions.clone(),
             pending: self.pending(),
             can_save: self.can_save(),
         }
@@ -507,7 +628,7 @@ pub(crate) async fn flight_log_catalog(
         let logs = logbook::list(&output_dir)?;
         let aircraft = root
             .as_deref()
-            .map(|path| sources(path, &logs))
+            .map(|path| sources(path, &logs, || Ok(())))
             .transpose()?
             .unwrap_or_default()
             .into_keys()
@@ -527,21 +648,37 @@ pub(crate) async fn flight_log_review(
     output: PathBuf,
     aircraft: Vec<String>,
     rebuild: bool,
+    request: u64,
+    progress: Channel<ReviewProgress>,
     app: AppHandle,
     session: State<'_, Arc<FlightLogSession>>,
-) -> Result<ReviewView, String> {
+) -> Result<Option<ReviewView>, String> {
     let database = data_dir(&app)?.join("rusty-state.sqlite3");
     let session = Arc::clone(&session);
+    let job = session.begin_review(request)?;
     blocking(move || {
-        let mut current = session.review.lock().map_err(|error| error.to_string())?;
-        let db = decision_db(&database)?;
-        let review = Review::build(root, output, aircraft, rebuild, &db)?;
-        current.0 += 1;
-        let view = review.view(current.0);
-        current.1 = Some(review);
-        Ok(view)
+        let base_revision = session.review.lock().map_err(|error| error.to_string())?.0;
+        let report = |stage| {
+            let _ = progress.send(stage);
+        };
+        report(ReviewProgress::Scanning);
+        let staged = (|| {
+            let db = decision_db(&database)?;
+            let review = Review::build(root, output, aircraft, rebuild, &db, &job, report)?;
+            let view = review.view(base_revision + 1);
+            Ok((review, view))
+        })();
+        session.finish_review(&job, base_revision, staged)
     })
     .await
+}
+
+#[tauri::command]
+pub(crate) fn flight_log_cancel_review(
+    request: u64,
+    session: State<'_, Arc<FlightLogSession>>,
+) -> Result<bool, String> {
+    session.cancel_review(request)
 }
 
 #[tauri::command]
@@ -571,7 +708,7 @@ pub(crate) async fn flight_log_decide(
         )
         .map_err(|error| error.to_string())?;
         review.decisions.insert(candidate_id, decision);
-        review.replan();
+        review.replan(|| Ok(()))?;
         let view = review.view(revision + 1);
         current.0 += 1;
         Ok(view)
@@ -598,7 +735,7 @@ pub(crate) async fn flight_log_save(
     blocking(move || {
         let mut current = session.review.lock().map_err(|error| error.to_string())?;
         let report = active(&mut current, revision)?.save(approve_rebuild)?;
-        current.1 = None;
+        *current = (revision + 1, None);
         Ok(report)
     })
     .await
@@ -615,7 +752,7 @@ pub(crate) async fn flight_log_archive(
         let mut current = session.review.lock().map_err(|error| error.to_string())?;
         let review = active(&mut current, revision)?;
         let result = flight_archive::apply(&review.root, &review.archive, &selection)?;
-        current.1 = None;
+        *current = (revision + 1, None);
         Ok(result)
     })
     .await
@@ -639,7 +776,7 @@ pub(crate) async fn flight_log_notes(
     blocking(move || {
         let mut current = session.review.lock().map_err(|error| error.to_string())?;
         let document = logbook::save_notes(&output, &aircraft, row_number, &notes, &digest)?;
-        current.1 = None;
+        *current = (current.0 + 1, None);
         Ok(document)
     })
     .await
@@ -674,7 +811,7 @@ pub(crate) async fn flight_log_save_settings(
     blocking(move || {
         let mut current = session.review.lock().map_err(|error| error.to_string())?;
         let settings = logbook::save_settings(&output, &aircraft, &overrides, digest.as_deref())?;
-        current.1 = None;
+        *current = (current.0 + 1, None);
         Ok(settings)
     })
     .await
@@ -688,7 +825,7 @@ pub(crate) async fn flight_log_sources(
     duration: String,
 ) -> Result<Vec<Candidate>, String> {
     blocking(move || {
-        let groups = sources(&root, &[])?;
+        let groups = sources(&root, &[], || Ok(()))?;
         let key = default_case_fold_str(&aircraft);
         let mut matches = Vec::new();
         for path in groups
@@ -706,4 +843,71 @@ pub(crate) async fn flight_log_sources(
         Ok(matches)
     })
     .await
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_latest_uncancelled_review_can_replace_the_completed_review() {
+        let session = FlightLogSession::default();
+        let files = tempfile::tempdir().unwrap();
+        let database = decision_db(&files.path().join("decisions.sqlite3")).unwrap();
+        let stage = |job: &ReviewJob, rebuild, revision| {
+            Review::build(
+                files.path().to_owned(),
+                files.path().to_owned(),
+                Vec::new(),
+                rebuild,
+                &database,
+                job,
+                |_| {},
+            )
+            .map(|review| {
+                let view = review.view(revision);
+                (review, view)
+            })
+        };
+        let initial = session.begin_review(1).unwrap();
+        let first = session
+            .finish_review(&initial, 0, stage(&initial, false, 1))
+            .unwrap()
+            .unwrap();
+
+        let cancelled = session.begin_review(2).unwrap();
+        let staged = stage(&cancelled, true, 2);
+        assert!(staged.is_ok());
+        assert!(session.cancel_review(2).unwrap());
+        assert_eq!(
+            cancelled.check().unwrap_err().kind(),
+            io::ErrorKind::Interrupted
+        );
+        assert!(session
+            .finish_review(&cancelled, 1, staged)
+            .unwrap()
+            .is_none());
+        assert!(
+            !active(&mut session.review.lock().unwrap(), first.revision)
+                .unwrap()
+                .rebuild
+        );
+
+        let superseded = session.begin_review(3).unwrap();
+        let staged = stage(&superseded, true, 2);
+        let retry = session.begin_review(4).unwrap();
+        assert!(superseded.check().is_err());
+        assert!(!session.cancel_review(3).unwrap());
+        assert!(session
+            .finish_review(&superseded, 1, staged)
+            .unwrap()
+            .is_none());
+        let complete = session
+            .finish_review(&retry, 1, stage(&retry, true, 2))
+            .unwrap()
+            .unwrap();
+        assert!(complete.rebuild);
+        assert!(!session.cancel_review(4).unwrap());
+        assert!(active(&mut session.review.lock().unwrap(), first.revision).is_err());
+    }
 }
