@@ -9,7 +9,37 @@ permissions:
   contents: read
 
 jobs:
+  plan:
+    name: Select PR checks
+    runs-on: ubuntu-latest
+    outputs:
+      selected: ${{ steps.route.outputs.selected }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Test routing and verification
+        run: python3 -B -m unittest discover -s tools/ci
+      - name: Select checks for this tree
+        id: route
+        run: python3 -B tools/ci/checks.py select
+
+  documentation:
+    name: Check documentation links
+    needs: plan
+    if: ${{ contains(fromJSON(needs.plan.outputs.selected || '[]'), 'documentation') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: python3 -B tools/ci/checks.py docs
+
   desktop:
+    needs: plan
+    if: ${{ contains(fromJSON(needs.plan.outputs.selected || '[]'), 'desktop') }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -38,7 +68,8 @@ jobs:
 
   packaged-acceptance:
     name: Packaged chart comparison
-    needs: desktop
+    needs: [plan, desktop]
+    if: ${{ contains(fromJSON(needs.plan.outputs.selected || '[]'), 'packaged-acceptance') }}
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
@@ -70,7 +101,8 @@ jobs:
 
   packaged-milestone-2:
     name: Packaged library, compare and replay
-    needs: desktop
+    needs: [plan, desktop]
+    if: ${{ contains(fromJSON(needs.plan.outputs.selected || '[]'), 'packaged-milestone-2') }}
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
@@ -108,7 +140,8 @@ jobs:
 
   packaged-openstreetmap:
     name: Packaged OpenStreetMap request and cache comparison
-    needs: desktop
+    needs: [plan, desktop]
+    if: ${{ contains(fromJSON(needs.plan.outputs.selected || '[]'), 'packaged-openstreetmap') }}
     runs-on: windows-latest
     timeout-minutes: 8
     steps:
@@ -146,7 +179,8 @@ jobs:
 
   packaged-milestone-3:
     name: Packaged site heatmap and reception history
-    needs: desktop
+    needs: [plan, desktop]
+    if: ${{ contains(fromJSON(needs.plan.outputs.selected || '[]'), 'packaged-milestone-3') }}
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -182,7 +216,8 @@ jobs:
 
   packaged-milestone-4:
     name: Packaged flight logbook and archive
-    needs: desktop
+    needs: [plan, desktop]
+    if: ${{ contains(fromJSON(needs.plan.outputs.selected || '[]'), 'packaged-milestone-4') }}
     runs-on: windows-latest
     timeout-minutes: 18
     env:
@@ -223,7 +258,8 @@ jobs:
 
   packaged-milestone-5:
     name: Packaged voice packs
-    needs: desktop
+    needs: [plan, desktop]
+    if: ${{ contains(fromJSON(needs.plan.outputs.selected || '[]'), 'packaged-milestone-5') }}
     runs-on: windows-latest
     timeout-minutes: 18
     env:
@@ -263,3 +299,35 @@ jobs:
           name: RustyLogExplorer-voice-pack
           path: ${{ runner.temp }}/rusty-m5-acceptance/
           if-no-files-found: ignore
+
+  release-preview:
+    needs: plan
+    if: ${{ contains(fromJSON(needs.plan.outputs.selected || '[]'), 'release-preview') }}
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/windows-release.yml
+
+  pr-verification:
+    name: PR verification
+    if: ${{ always() }}
+    needs:
+      - plan
+      - documentation
+      - desktop
+      - packaged-acceptance
+      - packaged-milestone-2
+      - packaged-openstreetmap
+      - packaged-milestone-3
+      - packaged-milestone-4
+      - packaged-milestone-5
+      - release-preview
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require every selected job to pass
+        env:
+          JOB_RESULTS: ${{ toJSON(needs) }}
+        run: python3 -B tools/ci/checks.py verify
