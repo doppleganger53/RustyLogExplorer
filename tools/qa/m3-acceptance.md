@@ -26,7 +26,8 @@ archive, an undated LOG, and a broken ZIP. No personal recordings or coordinates
 
 Keep the synthetic workload, channel, dates, grid, 1100×700 viewport and local raster conditions
 fixed. Each scan trial uses a new library root, then refreshes it unchanged and after the same
-addition, removal and ZIP replacement. No OS filesystem caches are flushed. The scan and generation
+addition, removal and ZIP replacement. Both legs hash file contents before the initial and changed scans
+to verify the recordings stay unchanged. The OS filesystem cache is not flushed. The scan and generation
 runs execute sequentially.
 
 - **Packaged command results** compare the exact source inventory, grounding and cube values, per-flight

@@ -4,21 +4,17 @@ import type { CameraOptions, RasterLayerSpecification } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { creditBasemap, flightMapStyle, registerFlightImagery } from "../flight-map-basemaps";
-import type { Bounds, LngLat } from "./data";
+import { combinedCamera, groundDistance, historyCamera, maxCombinedZoom } from "./camera";
+import type { Bounds, CombinedGround, LngLat } from "./data";
 import { ReceptionCubeLayer } from "./reception-cubes.js";
 import type { CubeFrame } from "./reception-cubes.js";
 
 export type Basemap = "osm" | "imagery" | "offline";
 export type Dimension = "2d" | "3d";
+type Fit = { kind: "combined"; result?: CombinedGround } | { kind: "history"; bounds: Bounds };
 
 const background = "flight-map-background";
 const imagery = ["nasa-gibs", "usgs-naip"];
-
-export function siteCoordinate(origin: LngLat, east: number, north: number): LngLat {
-  const point = MercatorCoordinate.fromLngLat(origin);
-  const unit = point.meterInMercatorCoordinateUnits();
-  return new MercatorCoordinate(point.x + east * unit, point.y - north * unit).toLngLat().toArray();
-}
 
 export class SiteMap {
   private map;
@@ -27,7 +23,9 @@ export class SiteMap {
   private style = flightMapStyle();
   private cameras = new Map<string, CameraOptions>();
   private frame?: CubeFrame;
-  private focus?: { key: string; origin: LngLat; bounds: Bounds; dimension: Dimension };
+  private focus?: { key: string; origin: LngLat; fit: Fit; dimension: Dimension };
+  private followingSite = false;
+  private viewport = { width: 0, height: 0 };
   private basemap: Basemap = "osm";
   private opacity = 1;
 
@@ -49,6 +47,8 @@ export class SiteMap {
     this.map.getCanvas().setAttribute("aria-label", "Site map. Drag to pan and scroll to zoom. Click a cell to inspect it.");
     this.map.addControl(new NavigationControl({ showCompass: false }), "top-right");
     this.map.addControl(new ScaleControl({ unit: "metric" }), "bottom-left");
+    this.map.on("movestart", event => { if (event.originalEvent) this.followingSite = false; });
+    new ResizeObserver(() => this.resize()).observe(container);
     this.map.once("style.load", () => {
       this.styleReady = true;
       this.syncBasemap();
@@ -61,12 +61,16 @@ export class SiteMap {
     this.cameras.clear();
   }
 
-  setViewport(key: string, origin: LngLat, bounds: Bounds, dimension: Dimension) {
+  setViewport(key: string, origin: LngLat, fit: Fit, dimension: Dimension) {
     const previous = this.focus;
-    this.focus = { key, origin, bounds, dimension };
+    this.focus = { key, origin, fit, dimension };
     if (previous?.key === key) return;
-    if (previous) this.cameras.set(previous.key, this.camera());
+    if (previous) {
+      this.cameras.set(previous.key, this.camera());
+      if (this.cameras.size > 8) this.cameras.delete(this.cameras.keys().next().value!);
+    }
     const elevated = dimension === "3d";
+    this.map.setMaxZoom(fit.kind === "history" ? 24 : maxCombinedZoom);
     this.map.setMaxPitch(elevated ? 89.9 : 0);
     if (elevated) {
       this.map.dragRotate.enable();
@@ -76,28 +80,59 @@ export class SiteMap {
       this.map.touchZoomRotate.disableRotation();
     }
     const remembered = this.cameras.get(key);
+    const ground = elevated ? this.cameras.get(key.replace(/3d$/, "2d")) : undefined;
+    const angle = elevated ? { pitch: fit.kind === "history" ? 52 : 55, bearing: -25 }
+      : { pitch: 0, bearing: 0 };
+    this.followingSite = false;
     if (remembered) this.map.jumpTo(remembered);
-    else this.fit();
+    else if (ground) this.map.jumpTo({ ...ground, ...angle });
+    else this.fit(angle);
   }
 
-  fit() {
+  fit(angle?: { pitch: number; bearing: number }) {
     if (!this.focus) return;
-    const { origin, bounds: [west, east, south, north], dimension } = this.focus;
-    const limit = 1414;
-    const clearance = dimension === "3d" ? 180 : 65;
-    const bottom = siteCoordinate(origin, Math.max(-limit, Math.min(-clearance, west)),
-      Math.max(-limit, Math.min(-clearance, south)));
-    const top = siteCoordinate(origin, Math.min(limit, Math.max(clearance, east)),
-      Math.min(limit, Math.max(clearance, north)));
-    const fitted = this.map.cameraForBounds([bottom, top], { padding: 26, maxZoom: 21 });
-    this.map.jumpTo({
-      center: fitted?.center ?? origin, zoom: fitted?.zoom ?? 16,
-      pitch: dimension === "3d" ? 54 : 0, bearing: dimension === "3d" ? -25 : 0,
-    });
+    const { origin, fit, dimension } = this.focus;
+    const container = this.map.getContainer();
+    const viewport = { width: container.clientWidth, height: container.clientHeight };
+    if (!viewport.width || !viewport.height) return;
+    const orientation = angle ?? (dimension === "3d"
+      ? { pitch: this.map.getPitch(), bearing: this.map.getBearing() } : { pitch: 0, bearing: 0 });
+    this.viewport = viewport;
+    this.map.resize();
+    this.followingSite = dimension === "2d";
+    if (fit.kind === "history") {
+      this.map.jumpTo({ ...historyCamera(origin, viewport, fit.bounds), ...orientation });
+      return;
+    }
+    const { center, zoom, radius } = combinedCamera(origin, viewport, fit.result);
+    const fitGround = (next: number) => this.map.jumpTo({ center, zoom: next, pitch: 0, bearing: 0 });
+    fitGround(zoom);
+    if (radius !== undefined && this.visibleRadius(center) > radius && zoom < maxCombinedZoom) {
+      // At the Mercator edges MapLibre can constrain the camera after jumpTo.
+      let low = zoom, high = maxCombinedZoom;
+      for (let i = 0; i < 28; i++) {
+        const mid = (low + high) / 2;
+        fitGround(mid);
+        if (this.visibleRadius(center) > radius) low = mid;
+        else high = mid;
+      }
+      fitGround(high);
+    }
+    if (dimension === "3d") this.map.jumpTo(orientation);
+  }
+
+  private visibleRadius(center: LngLat) {
+    const [[west, south], [east, north]] = this.map.getBounds().toArray();
+    return Math.max(groundDistance(center, [west, south]), groundDistance(center, [west, north]),
+      groundDistance(center, [east, south]), groundDistance(center, [east, north]));
   }
 
   resize() {
+    const { clientWidth: width, clientHeight: height } = this.map.getContainer();
+    if (!width || !height || (this.viewport.width === width && this.viewport.height === height)) return;
+    this.viewport = { width, height };
     this.map.resize();
+    if (this.followingSite) this.fit();
   }
 
   setBasemap(basemap: Basemap, opacity: number) {

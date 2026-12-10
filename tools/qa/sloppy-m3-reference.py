@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 from datetime import date
+from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
 import json
@@ -40,6 +41,12 @@ def milliseconds(start):
 
 def source_identity(record, library):
     return Path(record.file_path).relative_to(library).as_posix().casefold()
+
+
+
+def library_fingerprints(library):
+    return {path.relative_to(library): sha256(path.read_bytes()).digest()
+            for path in library.rglob("*") if path.is_file()}
 
 
 def scan(store, library):
@@ -288,15 +295,16 @@ def observe_browser(root, history, volumes, generate, fixture, screenshots):
             except AssertionError:
                 generation["reused3dReadyMs"] = None
             browser["volumeRepeat"] = js("window.sloppyReceptionMap.getState()")
-        if screenshots is not None:
-            with patch(combined_module, side_effect=config):
-                weighted = generate(None, "weighted5")
-                open_document("combined-weighted.html", build_reception_map_html(weighted))
-                screenshot("combined-2d")
+        with patch(combined_module, side_effect=config):
+            weighted = generate(None, "weighted5")
+            browser["combinedWeighted"] = open_document("combined-weighted.html", build_reception_map_html(weighted))
+            screenshot("combined-2d")
+            if screenshots is not None:
                 irregular = generate(None, "altitude2")
                 open_document("combined-irregular.html", build_reception_map_html(irregular))
                 irregular_volume = generate("gps", "altitude2")
                 assert js(f"window.sloppyReceptionMap.setVolumeData({json.dumps(irregular_volume)})")
+                js("window.__sloppyReceptionDebugMap.jumpTo({zoom:16})")
                 wait("window.sloppyReceptionMap.getState().volume?.ready", "Matched Combined altitude screenshot")
                 # Project the center of the same 32–34 m band the package checks.
                 cube = next(cube for cube in irregular_volume["cubes"] if cube[2] == 16)
@@ -364,6 +372,14 @@ def observe_browser(root, history, volumes, generate, fixture, screenshots):
         )
         js("$('date').value='2026-01-31'; $('date').onchange()")
         browser["history2dBeforeVolume"] = js("getState()")
+        browser["historyFit"] = js("""(() => {
+            const bounds = mapCanvas.getBoundingClientRect();
+            return {
+                width: mapCanvas.clientWidth, height: mapCanvas.clientHeight,
+                fit: siteViewport(),
+                originPixel: [bounds.width / 2 - centerX * scale, bounds.height / 2 + centerY * scale],
+            };
+        })()""")
         assert js("sloppyReceptionMap.setDisplayMode('3d','gps')")
         render_generation, request = probe.wait_for(app, lambda: requests and requests[-1], "History volume request")
         assert render_generation == 77
@@ -486,6 +502,7 @@ def run(root, extras, with_browser, screenshots):
         shutil.copyfile(legacy, store_path)
         store = AppStore(store_path)
         try:
+            original = library_fingerprints(library)
             initial = scan(store, library)
             warm = scan(store, library)
             site = main_site(initial, fixture)
@@ -496,15 +513,19 @@ def run(root, extras, with_browser, screenshots):
                     generation, browser = observe_browser(destination, history, volumes, generate, fixture, screenshots)
                 else:
                     generation, browser = None, None
+            assert library_fingerprints(library) == original
             store.update_flying_site(site["id"], fixture.UPDATED_NAME, fixture.UPDATED_NOTES)
             fixture.change(destination)
+            changed_files = library_fingerprints(library)
             changed = scan(store, library)
+            assert library_fingerprints(library) == changed_files
             validate_invariants(initial, warm, changed, combined, history, fixture)
             trials.append({"initial": initial, "unchanged": warm, "changed": changed})
         finally:
             store.close()
     return {
         "settings": {"extraNoGps": extras, "freshAppStatePerTrial": True, "osCacheFlushed": False,
+                     "sourceFileState": "content hashed before initial and changed scans",
                      "tileMode": "local raster, external requests blocked", "referenceMode": "pinned Python source"},
         "host": {"platform": platform.platform(), "processor": platform.processor(), "python": platform.python_version()},
         "scans": trials, "combined": combined, "history": history, "historyVolumes": volumes,

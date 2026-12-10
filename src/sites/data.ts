@@ -39,12 +39,14 @@ export interface CombinedGround {
   off_site_sample_count?: number;
   date_inferred_count?: number;
   error_count?: number;
+  viewport_focus?: { latitude: number; longitude: number; radius_m: number };
   cells: {
     latitude: number;
     longitude: number;
     value: number;
     sample_count: number;
     flight_count: number;
+    polygon?: LngLat[];
   }[];
 }
 

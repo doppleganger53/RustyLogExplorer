@@ -168,10 +168,29 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
     await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button, clickCount: 1 });
   }
 
-  async function rotate(from, to) {
-    await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', ...from, button: 'right', buttons: 2, clickCount: 1 });
-    await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', ...to, buttons: 2 });
-    await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', ...to, button: 'right', buttons: 0, clickCount: 1 });
+  async function dragMap(from, to, button = 'right') {
+    const buttons = button === 'right' ? 2 : 1;
+    await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', ...from, button, buttons, clickCount: 1 });
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', ...to, buttons });
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', ...to, button, buttons: 0, clickCount: 1 });
+  }
+
+  const mapBounds = () => dom(() => {
+    const canvas = document.querySelector('[data-sites] .maplibregl-canvas');
+    const { x, y } = canvas.getBoundingClientRect();
+    return { x, y, width: canvas.clientWidth, height: canvas.clientHeight };
+  });
+
+  async function checkFit(expected, description) {
+    const { x, y, width, height } = await mapBounds();
+    const center = { x: x + width / 2, y: y + height / 2 };
+    await dragMap(center, { x: center.x + 55, y: center.y + 30 }, 'left');
+    await ready(description + ' panned', (state) => Math.abs(state.camera.center[0] - expected.center[0]) > 1e-6);
+    await click('[data-site-fit]');
+    const fitted = await ready(description + ' fit restored', (state) =>
+      Math.abs(state.camera.center[0] - expected.center[0]) <= 1e-7);
+    assertObservations(fitted.camera, expected, description + ' camera after Fit site', 1e-6);
+    return fitted.camera;
   }
 
   async function generate(expected) {
@@ -217,6 +236,9 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   await setValue(controls.to, '2026-01-01');
   const { state: weighted } = await generate(1);
   assertObservations(weighted.cells, reference.combined.weighted5.ground.cells, 'visible Combined weighted cells');
+  const combinedCamera = reference.browser.combinedWeighted.camera;
+  assertObservations(weighted.camera, combinedCamera, 'Combined default camera', 1e-6);
+  const combinedFit = await checkFit(combinedCamera, 'Combined ground');
   const automatic = await legend();
   await screenshot('combined-2d');
   const weightedFill = await groundFill(weighted.cells[0], 'Combined 5 m cell');
@@ -250,6 +272,8 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   await select(controls.display, '3d');
   const normalized3d = await ready('normalized GPS volume', (state) => state.displayMode === '3d' && state.cubes.length === reference.combined.ratio5.gps.cubes.length);
   assertObservations(normalized3d.cubes, reference.combined.ratio5.gps.cubes, 'visible normalized Combined volume');
+  const { pitch, bearing } = reference.browser.volumeRepeat.camera;
+  assertObservations(normalized3d.camera, { pitch, bearing }, 'Combined default 3D camera', 1e-6);
   await select(controls.display, '2d');
   const restored = await ready('restored normalized Combined ground', (state) => state.displayMode === '2d');
   assertObservations(restored.camera, normalized.camera, 'Combined ground camera restored');
@@ -266,7 +290,7 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
     assertObservations(state.cells, reference.combined[key].ground.cells, 'visible ' + mode);
     transforms[mode] = state.cells;
   }
-  evidence.combined = { weighted, normalized, normalized3d, restored, clamped, transforms,
+  evidence.combined = { weighted, combinedFit, normalized, normalized3d, restored, clamped, transforms,
     color: { automatic, manual, reversed, weightedFill, manualFill, reversedFill } };
 
   await click(controls.normalize);
@@ -288,8 +312,12 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   await select(controls.channel, input.manifest.channel);
   await generate(reference.combined.altitude2.ground.cells.length);
   await select(controls.display, '3d');
-  const trueScale = await ready('2 m GPS volume at true scale', (state) =>
+  const initialScale = await ready('2 m GPS volume at true scale', (state) =>
     state.displayMode === '3d' && state.verticalScale === 1 && state.heightSource === 'gps');
+  // Match the reference's inspection zoom and keep the raised 5x geometry inside the map.
+  await button('Zoom out', '[data-site-map] button');
+  const trueScale = await ready('zoomed Combined inspection volume', (state) =>
+    Math.abs(state.camera.zoom - (initialScale.camera.zoom - 1)) <= 0.001);
   assertObservations(trueScale.cubes, reference.combined.altitude2.gps.cubes, 'visible irregular GPS height cubes');
   assertObservations(trueScale.coverage, reference.combined.altitude2.gps.coverage, 'visible GPS height coverage');
   const cube = trueScale.cubes.find((cell) => cell[2] === 16);
@@ -302,6 +330,8 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   await click(controls.verticalScale);
   const exaggerated = await ready('5× altitude scale', (state) => state.verticalScale === 5);
   const highPoint = await dom((cell) => window.__rustySitesQa.cubePoint(...cell.slice(0, 3)), cube);
+  assert(await dom(({ x, y }) => document.elementFromPoint(x, y)?.matches('.maplibregl-canvas'), highPoint),
+    'The exaggerated band center is in the map canvas at the shared inspection zoom');
   await pressPoint(highPoint);
   const highPick = await ready('exaggerated cuboid inspected', (state) => state.pickedCube?.[2] === 16);
   assertObservations(highPick.pickedBand, { base: 32, top: 34, renderedBase: 160, renderedTop: 170 }, '5× picked height band');
@@ -326,6 +356,26 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   await select(controls.historyGrid, '5');
   const initial = await ready('daily History data', (state) => state.view === 'history' && state.displayMode === '2d');
   assertObservations(initial.periods, reference.browser.historyVolume.periods, 'Daily periods');
+  const bounds = await mapBounds();
+  const [west, east, south, north] = reference.history.siteBounds;
+  const meters = Math.PI * 6371008.8 / 180;
+  const [latitude, longitude] = reference.history.center;
+  const metersLongitude = meters * Math.cos(latitude * Math.PI / 180);
+  const centerX = (west + east) / 2;
+  const centerY = (south + north) / 2;
+  const scale = Math.min(bounds.width / Math.max(60, (east - west + 5) * 1.16),
+    bounds.height / Math.max(60, (north - south + 5) * 1.16));
+  const expectedFit = {
+    center: [longitude + centerX / metersLongitude, latitude + centerY / meters],
+    zoom: Math.log2(scale * metersLongitude * 360 / 512), pitch: 0, bearing: 0,
+  };
+  assertObservations(initial.camera, expectedFit, 'History default camera from reference fixed origin and extent', 1e-6);
+  const historyFit = await checkFit(expectedFit, 'History ground');
+  const projectedOrigin = await dom(() => window.__rustySitesQa.groundPoint(0, 0));
+  assertObservations(projectedOrigin, {
+    x: bounds.x + bounds.width / 2 - centerX * scale,
+    y: bounds.y + bounds.height / 2 + centerY * scale,
+  }, 'History fit projects the same fixed grid origin at this map viewport', 0.5);
   await rangeFraction(controls.scrub, 0.5 / (initial.periods.length - 1));
   const blend = await ready('fractional History scrub', (state) => state.position === 0.5);
   assert.equal(blend.periodLabel, reference.browser.blend.label);
@@ -359,6 +409,9 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   await select(controls.display, '3d');
   const history3d = await ready('History offline volume', (state) => state.displayMode === '3d' && state.cubes.length === 1);
   assertObservations(history3d.coverage, reference.browser.historyVolume.volumeCoverage, 'History usable height coverage');
+  const historyCamera = reference.browser.historyVolume.volume.camera;
+  assertObservations(history3d.camera, { pitch: historyCamera.pitch, bearing: historyCamera.bearing },
+    'History default volume camera', 1e-6);
   assertObservations(history3d.tileSources, [], 'History offline grid has no tile source');
   await screenshot('history-volume');
   await click(controls.carry);
@@ -376,7 +429,7 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
     const bounds = document.querySelector('[data-sites] .maplibregl-canvas').getBoundingClientRect();
     return { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
   });
-  await rotate(mapCenter, { x: mapCenter.x + 44, y: mapCenter.y + 31 });
+  await dragMap(mapCenter, { x: mapCenter.x + 44, y: mapCenter.y + 31 });
   const rotated = await ready('Pointer drag rotates History', (state) =>
     Math.abs(state.camera.bearing - beforePlayback.camera.bearing) >= 1);
   await select(controls.basemap, 'imagery');
@@ -427,7 +480,8 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   const roundTrip = await ready('History returned to ground without losing selection', (state) => state.displayMode === '2d');
   assertObservations(roundTrip.pin, pinned.pin, 'Pin retained across History dimensions');
   assert.equal(roundTrip.position, missing.position, 'Scrub position retained across History dimensions');
-  evidence.history = { initial, blend, pinned, revisit, pinnedFill, carried, monthly, history3d, carried3d, carried3dLater,
+  evidence.history = { initial, historyFit, projectedOrigin, blend, pinned, revisit, pinnedFill, carried, monthly, history3d,
+    carried3d, carried3dLater,
     rotated, warmed, cached, missing, roundTrip,
     playback: { before: advancing.position, in3d: duringVolume.position, backIn2d: afterGround.position, pausedPosition } };
   evidence.imagery = { ...provider.counts, onlineRequests };

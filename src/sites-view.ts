@@ -19,7 +19,7 @@ type Settings = {
   dimension: Dimension; height: HeightSource; scale: 1 | 5;
   auto: boolean; reverse: boolean; range: Range;
 };
-type CombinedResult = { data: CombinedGround; query: CombinedQuery; cells: GroundCell[]; cubes: Cube[]; bounds: Bounds };
+type CombinedResult = { data: CombinedGround; query: CombinedQuery; cells: GroundCell[]; cubes: Cube[] };
 
 const defaultBounds: Bounds = [0, 0, 0, 0];
 const defaults = (): Settings => ({ dimension: "2d", height: "gps", scale: 1, auto: true, reverse: false, range: [0, 1] });
@@ -203,10 +203,7 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
       if (token !== work) return;
       const cells = groundCells(data, center);
       const cubes: Cube[] = cells.map(([x, y, value, samples, flights]) => [x, y, 0, value, samples, flights]);
-      const bounds = cells.reduce<Bounds>(([west, east, south, north], [x, y]) =>
-        [Math.min(west, x * scope.edge), Math.max(east, x * scope.edge),
-          Math.min(south, y * scope.edge), Math.max(north, y * scope.edge)], defaultBounds);
-      result = { data, query: scope, cells, cubes, bounds };
+      result = { data, query: scope, cells, cubes };
       combinedVolume = undefined;
       viewportVersion++;
       if (scope.mode === "ratio" && input("reference-auto").checked) {
@@ -387,11 +384,12 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     const layers = isHistory
       ? elevated && !historyVolume ? [] : history.layers(opacity, historyVolume)
       : [{ cubes: (elevated ? combinedVolume?.cubes : result?.cubes) ?? [], opacity }];
-    const bounds = isHistory ? history.dataset?.siteBounds : result?.bounds;
     // Fit observed bounds once. Pending/empty displays retain the pilot's existing camera.
     const viewKey = `${site.id}:${view}:${isHistory ? Number(!!history.dataset) : viewportVersion}:${current.dimension}`;
     map.setBasemap(select("basemap").value as Basemap, input("imagery-opacity").valueAsNumber / 100);
-    map.setViewport(viewKey, origin, bounds ?? defaultBounds, current.dimension);
+    map.setViewport(viewKey, origin, isHistory
+      ? { kind: "history", bounds: history.dataset?.siteBounds ?? defaultBounds }
+      : { kind: "combined", result: result?.data }, current.dimension);
     map.render({
       origin, cellSize: edge, ground: !elevated, zScale: current.scale, layers, color,
       pin: isHistory && !picked ? history.selectedPin()
