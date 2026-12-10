@@ -62,12 +62,12 @@ do {
                 [pscustomobject]@{
                     Name = $field.Name
                     AutomationId = $field.AutomationId
-                    Label = if ($field.LabeledBy) { $field.LabeledBy.Current.Name }
-                    ParentName = if ($parent) { $parent.Current.Name }
-                    ParentId = if ($parent) { $parent.Current.AutomationId }
+                    Label = $(if ($field.LabeledBy) { $field.LabeledBy.Current.Name })
+                    ParentName = $(if ($parent) { $parent.Current.Name })
+                    ParentId = $(if ($parent) { $parent.Current.AutomationId })
                     Offscreen = $field.IsOffscreen
-                    ReadOnly = if ($hasValue) { $pattern.Current.IsReadOnly }
-                    Value = if ($hasValue) { $pattern.Current.Value }
+                    ReadOnly = $(if ($hasValue) { $pattern.Current.IsReadOnly })
+                    Value = $(if ($hasValue) { $pattern.Current.Value })
                     Pattern = $pattern
                 }
             }
