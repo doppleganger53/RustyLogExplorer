@@ -6,6 +6,7 @@ export interface CubeFrame {
   cellSize: Grid;
   ground: boolean;
   zScale: 1 | 5;
+  pin?: { x: number; y: number; z?: number } | null;
   layers: { cubes: Cube[]; opacity: number }[];
   color: (value: number) => string;
   colorKey: string;

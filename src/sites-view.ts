@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { siteCombined, siteHistory, siteSave, siteVolume } from "./site-api";
+import { siteCancelQuery, siteCombined, siteHistory, siteSave, siteVolume } from "./site-api";
 import type { CombinedQuery, Site, SiteSnapshot } from "./site-api";
 import { describeError } from "./ui";
 import { options, siteControls } from "./sites/controls";
@@ -53,6 +53,7 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
   let active = false, busy = false, saving = false;
   let onRefresh = () => {};
   let work = 0, heightWork = 0;
+  let combinedCancellation = Promise.resolve();
   let pending = false, heightPending = false;
   let volumeQueryCount = 0, volumeReused = false;
   let result: CombinedResult | undefined;
@@ -65,8 +66,6 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
   let keepHistoryPin = false;
   let preserveHistoryDate: string | undefined;
   let viewportVersion = 0;
-  let displayedCells: GroundCell[] | undefined;
-  let displayedCubes: Cube[] | undefined;
   let displayedCoverage: Coverage | undefined;
   const history = new HistoryView(controls, changedFamily => {
     if (changedFamily) settings.history.auto = true;
@@ -170,6 +169,7 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
   }
 
   function invalidateCombined(refreshChannels = false) {
+    if (pending && view === "combined") cancelCombinedQuery();
     work++;
     heightWork++;
     pending = heightPending = false;
@@ -177,6 +177,10 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     failure = heightFailure = "";
     if (refreshChannels) syncCombinedChannels();
     paint();
+  }
+
+  function cancelCombinedQuery() {
+    combinedCancellation = combinedCancellation.then(() => siteCancelQuery("combined")).catch(() => {});
   }
 
   async function generate() {
@@ -190,9 +194,12 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     failure = heightFailure = "";
     clearPick();
     const { center, id } = site;
+    const { revision } = snapshot;
     paint();
     try {
-      const data = await siteCombined<CombinedGround>(snapshot.revision, id, scope);
+      await combinedCancellation;
+      if (token !== work) return;
+      const data = await siteCombined<CombinedGround>(revision, id, scope);
       if (token !== work) return;
       const cells = groundCells(data, center);
       const cubes: Cube[] = cells.map(([x, y, value, samples, flights]) => [x, y, 0, value, samples, flights]);
@@ -268,7 +275,7 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
         volumeQueryCount++;
         promise = siteCombined<CombinedVolume>(revision, id, scope);
         remember(combinedCache, key, promise);
-        promise.catch(() => combinedCache.delete(key));
+        promise.catch(() => { if (combinedCache.get(key) === promise) combinedCache.delete(key); });
       }
       heightPending = true;
       void promise.then(data => {
@@ -287,7 +294,7 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
         volumeQueryCount++;
         promise = siteVolume<HistoryVolume>(revision, id, ids, channel, cellSize, height);
         remember(historyCache, key, promise);
-        promise.catch(() => historyCache.delete(key));
+        promise.catch(() => { if (historyCache.get(key) === promise) historyCache.delete(key); });
       }
       heightPending = true;
       void promise.then(data => {
@@ -321,7 +328,8 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     element("normalization").hidden = !normalize;
     element("ratio").hidden = select("normalization-mode").value !== "ratio";
     element("reference-bounds").hidden = input("reference-auto").checked;
-    button("generate").disabled = !site || !currentQuery() || pending || busy;
+    button("generate").textContent = pending && view === "combined" ? "Cancel generation" : "Generate Heatmap";
+    button("generate").disabled = !site || (!pending && (!currentQuery() || busy));
     button("refresh").textContent = busy ? "Cancel scan" : snapshot ? "Refresh site index" : "Open library";
     button("fit").disabled = !site || !map;
     button("save").disabled = saving;
@@ -344,11 +352,7 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     displayedCoverage = elevated
       ? isHistory ? historyVolume?.coverageAt(period) : combinedVolume?.coverage
       : undefined;
-    displayedCells = isHistory ? [...(prepared?.frameAt(period).values() ?? [])].map(({ x, y, value, samples, logs }) =>
-      [x, y, value, samples, logs]) : result?.cells;
-    displayedCubes = elevated
-      ? isHistory ? [...(historyVolume?.frameAt(period).values() ?? [])].map(({ x, y, z, value, samples, logs, lastSeen }) =>
-        [x, y, z ?? 0, value, samples, logs, lastSeen]) : combinedVolume?.cubes : undefined;
+    const cubeCount = elevated ? isHistory ? historyVolume?.frameAt(period).size : combinedVolume?.cubes.length : undefined;
 
     element("combined").hidden = isHistory;
     element("history").hidden = !isHistory;
@@ -368,7 +372,7 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
       : isHistory && prepared && !prepared.periods.length ? "No paired reception readings match this selection."
       : !isHistory && !result ? "Choose a channel and generate a heatmap."
       : !isHistory && data?.status === "empty" ? data.message || "No samples match this selection."
-      : elevated && !displayedCubes?.length ? `No paired readings with ${heightLabels[current.height]} in this selection.` : ""
+      : elevated && !cubeCount ? `No paired readings with ${heightLabels[current.height]} in this selection.` : ""
       : busy ? "Indexing flying sites…" : snapshot ? "No flying sites were found in this library." : "Open a library to find flying sites.");
     element("message").hidden = !message;
     element("message").textContent = message;
@@ -390,19 +394,22 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     map.setViewport(viewKey, origin, bounds ?? defaultBounds, current.dimension);
     map.render({
       origin, cellSize: edge, ground: !elevated, zScale: current.scale, layers, color,
+      pin: isHistory && !picked ? history.selectedPin()
+        : picked ? { x: picked[0], y: picked[1], z: elevated ? picked[2] : undefined } : null,
       colorKey: `${view}:${current.range.join(",")}:${reverse}`,
       sourceLabel: heightLabels[current.height],
       describe: cube => describe(cube, edge, elevated, unit),
       onPick: cube => {
         picked = cube;
         if (isHistory) history.pinCell(cube);
-        paintInspection(edge, elevated, unit);
+        else paint();
       },
       onError: message => {
         if (elevated) {
           current.dimension = "2d";
-          heightFailure = `3D display unavailable. ${message}`;
           selectHeight();
+          heightFailure = `3D display unavailable. ${message}`;
+          paint();
         } else {
           onError(`Site map unavailable. ${message}`);
         }
@@ -424,6 +431,7 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
       data.off_site_sample_count ? `${quantity(data.off_site_sample_count, "off-site GPS sample")} excluded` : "",
       data.date_inferred_count ? quantity(data.date_inferred_count, "inferred date") : "",
       data.error_count ? quantity(data.error_count, "read error") : "",
+      combinedVolume ? quantity(combinedVolume.cubes.length, `${data.cell_size_m} m cube`) : "",
     ].filter(Boolean).join(" · ");
   }
 
@@ -476,6 +484,7 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
   select("view").onchange = () => {
     const next = select("view").value as SiteView;
     if (next === view) return;
+    if (pending && view === "combined") cancelCombinedQuery();
     pending = false;
     work++;
     view = next;
@@ -491,7 +500,10 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
   for (const field of ["grid", "normalize", "reference", "normalization-mode", "reference-auto", "reference-min", "reference-max"]) {
     element(field).onchange = () => invalidateCombined();
   }
-  button("generate").onclick = () => void generate();
+  button("generate").onclick = () => {
+    if (pending && view === "combined") invalidateCombined();
+    else void generate();
+  };
   button("refresh").onclick = () => onRefresh();
   button("fit").onclick = () => map?.fit();
   button("dismiss").onclick = () => {
@@ -556,21 +568,28 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
   const diagnostics = Object.freeze({
     getState: () => {
       const current = settings[view], mapState = map?.diagnostics();
-      const edge = (view === "history" ? history.selection?.cellSize : result?.data.cell_size_m) ?? 5;
+      const isHistory = view === "history";
+      const period = Math.round(history.position);
+      const edge = (isHistory ? history.selection?.cellSize : result?.data.cell_size_m) ?? 5;
       const base = (picked?.[2] ?? 0) * edge, top = base + edge;
-      return {
+      const cells = isHistory ? [...(history.prepared?.frameAt(period).values() ?? [])]
+        .map(({ x, y, value, samples, logs }) => [x, y, value, samples, logs]) : result?.cells;
+      const cubes = current.dimension === "3d" ? isHistory ? [...(historyVolume?.frameAt(period).values() ?? [])]
+        .map(({ x, y, z, value, samples, logs, lastSeen }) => [x, y, z, value, samples, logs, lastSeen])
+        : combinedVolume?.cubes : undefined;
+      return structuredClone({
         ...mapState,
         ready: Boolean(active && mapState?.ready && !pending && !heightPending),
         view, displayMode: current.dimension, heightSource: current.height, verticalScale: current.scale,
         basemap: select("basemap").value, imageryOpacity: input("imagery-opacity").valueAsNumber / 100,
-        cells: displayedCells ?? [], cubes: displayedCubes ?? [], coverage: displayedCoverage ?? null,
+        cells: cells ?? [], cubes: cubes ?? [], coverage: displayedCoverage ?? null,
         volumeQueryCount, volumeReused,
         pickedCube: current.dimension === "3d" ? picked ?? null : null,
         pickedBand: picked && current.dimension === "3d"
           ? { base, top, renderedBase: base * current.scale, renderedTop: top * current.scale } : null,
         position: history.position, periods: history.periods, periodLabel: history.periodLabel,
         pin: history.selectedPin(), revisit: history.revisit(), trend: history.trend,
-      };
+      });
     },
     cubePoint: (x: number, y: number, z: number) => map?.cellPoint(x, y, z),
     groundPoint: (x: number, y: number) => map?.cellPoint(x, y),

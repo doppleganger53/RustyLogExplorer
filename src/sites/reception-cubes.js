@@ -330,15 +330,11 @@ export const ReceptionCubeLayer = (() => {
         }
 
         drawAxes() {
-            if (this.frame.ground) {
-                if (this.axisKey !== null) this.axes.replaceChildren();
-                this.axisKey = null;
-                return;
-            }
             const width = this.axes.clientWidth;
             const height = this.axes.clientHeight;
-            const {sourceLabel, cellSize, zScale} = this.frame;
-            const key = [width, height, this.highest, sourceLabel, zScale, ...this.matrix].join(",");
+            const {sourceLabel, cellSize, zScale, ground, pin} = this.frame;
+            const key = [width, height, this.highest, sourceLabel, zScale, ground,
+                pin?.x, pin?.y, pin?.z, ...this.matrix].join(",");
             if (key === this.axisKey) return;
             this.axisKey = key;
             this.axes.replaceChildren();
@@ -346,6 +342,18 @@ export const ReceptionCubeLayer = (() => {
                 const [x,y,_z,w] = transform(this.matrix, point);
                 return w > 0 ? [width * (1 + x/w) / 2, height * (1 - y/w) / 2] : null;
             };
+            if (pin) {
+                const z = pin.z === undefined ? 0 : (pin.z + .5) * cellSize * zScale;
+                const screen = project([pin.x * cellSize, -pin.y * cellSize, z]);
+                if (screen) {
+                    const [x, y] = screen;
+                    this.axes.append(svgElement("rect", {x:x - 4, y:y - 4, width:8, height:8,
+                        fill:"none", stroke:"#10191f", "stroke-width":4}));
+                    this.axes.append(svgElement("rect", {x:x - 4, y:y - 4, width:8, height:8,
+                        fill:"none", stroke:"#ecf1f3", "stroke-width":1.4}));
+                }
+            }
+            if (ground) return;
             const line = (group, start, end, stroke, opacity, width = 1) => {
                 const a = project(start);
                 const b = project(end);
