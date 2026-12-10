@@ -15,6 +15,11 @@ export interface FlightLog {
   channels: Channel[];
 }
 
+export interface SourceInterval {
+  startSeconds: number;
+  endSeconds: number;
+}
+
 export interface PlotData {
   x: number[];
   clockSeconds?: (number | null)[];

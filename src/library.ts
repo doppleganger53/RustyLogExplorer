@@ -37,7 +37,7 @@ export function mountLibrary(
   onOpen: (path: string, role: LogRole) => Promise<void>,
   onError: (message: string) => void,
   onScanned: (path: string, refresh: boolean) => void,
-): void {
+) {
   host.innerHTML = `
     <div class="library-heading">
       <h1>Log library</h1>
@@ -213,7 +213,8 @@ export function mountLibrary(
       return typeof folder === "string" ? folder : null;
     });
   });
-  refresh.addEventListener("click", () => void browseLibrary(async () => root, false, true));
+  const refreshLibrary = () => void browseLibrary(async () => root, false, true);
+  refresh.addEventListener("click", refreshLibrary);
 
   if (isTauri()) {
     try {
@@ -221,6 +222,7 @@ export function mountLibrary(
       if (previous) void browseLibrary(async () => previous, true);
     } catch { /* The folder picker is available without WebView storage. */ }
   }
+  return { refresh: refreshLibrary };
 }
 
 function compareGroups(a: LibraryGroup, b: LibraryGroup, sort: SortColumn): number {

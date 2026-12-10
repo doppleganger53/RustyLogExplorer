@@ -308,6 +308,10 @@ export class TelemetryChart {
     });
   }
 
+  showWindow(bounds: WindowBounds): void {
+    this.setWindow(bounds);
+  }
+
   reset(): void {
     this.fixedY.clear();
     // A Y-only zoom leaves X at the full extent, so force a re-range on reset.

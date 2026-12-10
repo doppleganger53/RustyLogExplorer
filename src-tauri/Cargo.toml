@@ -10,10 +10,12 @@ description = "Windows desktop viewer for RC flight telemetry"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+caseless = "0.2.2"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 csv = "1"
 rawzip = "0.5.3"
 rc-zip-sync = { version = "4.4.2", features = ["bzip2", "lzma"] }
+regex = "1"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.157"

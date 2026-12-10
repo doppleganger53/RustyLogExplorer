@@ -35,6 +35,15 @@ pub(crate) async fn scan_library(path: PathBuf) -> Result<Vec<LibraryGroup>, Str
         .map_err(|error| format!("Could not read the library folder: {error}"))
 }
 
+pub(crate) fn recording_paths(root: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut paths: Vec<_> = scan(root)?
+        .into_iter()
+        .flat_map(|group| group.files.into_iter().map(|file| PathBuf::from(file.path)))
+        .collect();
+    paths.sort();
+    Ok(paths)
+}
+
 fn scan(root: &Path) -> io::Result<Vec<LibraryGroup>> {
     let mut pending = vec![root.to_owned()];
     let mut groups = BTreeMap::<String, LibraryGroup>::new();

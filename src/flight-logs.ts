@@ -1,0 +1,617 @@
+import { isTauri } from "@tauri-apps/api/core";
+import { open, save } from "@tauri-apps/plugin-dialog";
+import {
+  flightLogs, type Candidate, type Catalog, type Decision, type Logbook, type MetricOverrides,
+  type Review, type Settings,
+} from "./flight-log-api";
+import { describeError, required } from "./ui";
+import "./flight-logs.css";
+
+const outputKey = "rusty-log-explorer.flight-log-output";
+const fileName = (path: string) => path.split(/[/\\]/).at(-1) ?? path;
+
+function element<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function appendCells(row: HTMLTableRowElement, values: string[]): void {
+  for (const value of values) row.append(element("td", value));
+}
+
+function table(headers: string[], rows: string[][]): HTMLTableElement {
+  const node = element("table");
+  const header = node.createTHead().insertRow();
+  for (const label of headers) {
+    const cell = element("th", label);
+    cell.scope = "col";
+    header.append(cell);
+  }
+  const body = node.createTBody();
+  for (const values of rows) appendCells(body.insertRow(), values);
+  return node;
+}
+
+export function mountFlightLogs(
+  host: HTMLElement,
+  openSource: (source: Candidate) => Promise<void>,
+  refreshLibrary: () => void,
+) {
+  host.innerHTML = `
+    <header class="logbook-heading">
+      <div><h1>Flight Logs</h1><p data-log-library></p></div>
+      <a href="#library" class="group-action">Open library</a>
+      <button type="button" class="group-action" data-log-output>Choose output folder…</button>
+    </header>
+    <p class="logbook-path" data-log-output-path></p>
+    <p role="status" class="logbook-status" data-log-status></p>
+    <fieldset class="logbook-workspace" data-log-workspace>
+      <legend class="visually-hidden">Flight log tools</legend>
+      <aside class="logbook-sidebar">
+        <h2>Aircraft to review</h2>
+        <div class="logbook-tools">
+          <button type="button" class="group-action" data-select-all>Select all</button>
+          <button type="button" class="group-action" data-select-none>Select none</button>
+        </div>
+        <div data-log-aircraft class="logbook-aircraft"></div>
+        <button type="button" class="primary-button" data-review-flights>Review flights</button>
+        <button type="button" class="group-action" data-review-rebuild>Review rebuild…</button>
+        <details data-metric-settings>
+          <summary>Telemetry settings</summary>
+          <label>Aircraft<select data-metric-aircraft></select></label>
+          <form data-metric-form hidden>
+            <label><input type="checkbox" data-metric-inherit> Use defaults for this aircraft</label>
+            <label>Maximum items, one header per line<textarea rows="3" data-max-items></textarea></label>
+            <label>Excluded items, one header per line<textarea rows="3" data-exclude-items></textarea></label>
+            <label><input type="checkbox" data-auto-vfr> Capture VFR minimums</label>
+            <label><input type="checkbox" data-auto-temperatures> Capture temperature maxima</label>
+            <label><input type="checkbox" data-auto-servo> Capture paired servo-current maxima</label>
+            <button class="group-action">Save telemetry settings</button>
+          </form>
+        </details>
+      </aside>
+      <div class="logbook-content">
+        <section class="logbook-section" data-flight-review hidden>
+          <div class="logbook-section-head">
+            <h2 data-review-heading>Flight review</h2>
+            <label><input type="checkbox" data-pending-only> Pending decisions only</label>
+          </div>
+          <p data-review-count></p>
+          <div class="logbook-scroll" data-review-candidates></div>
+          <div data-review-plans></div>
+          <details><summary>Recording analysis</summary><ul data-source-reports></ul></details>
+          <div class="logbook-tools">
+            <button type="button" class="primary-button" data-save-flights>Save reviewed flights</button>
+            <button type="button" class="primary-button" data-approve-rebuild>Review proposed rebuild…</button>
+            <button type="button" class="group-action" data-review-archive>Archive non-flight logs…</button>
+          </div>
+        </section>
+        <section class="logbook-section">
+          <div class="logbook-section-head">
+            <h2>Maintained logbooks</h2>
+            <div class="logbook-tools">
+              <label class="visually-hidden" for="flight-log-book">Logbook</label>
+              <select id="flight-log-book" data-logbook-select></select>
+              <button type="button" class="group-action" data-logbook-refresh>Refresh logs</button>
+              <button type="button" class="group-action" data-logbook-export>Export CSV…</button>
+            </div>
+          </div>
+          <div class="logbook-scroll" data-logbook-table></div>
+          <form class="logbook-notes" data-notes-form hidden>
+            <label for="flight-log-notes">Pilot notes for flight <span data-note-flight></span></label>
+            <textarea id="flight-log-notes" rows="3" data-pilot-notes></textarea>
+            <div class="logbook-tools">
+              <button class="primary-button" data-save-notes>Save pilot notes</button>
+              <button type="button" class="group-action" data-cancel-notes>Cancel</button>
+            </div>
+          </form>
+        </section>
+      </div>
+    </fieldset>
+    <dialog class="logbook-dialog" data-logbook-dialog aria-labelledby="logbook-dialog-heading">
+      <div class="logbook-dialog-inner">
+        <h2 id="logbook-dialog-heading"></h2>
+        <div data-logbook-dialog-body></div>
+        <div class="logbook-tools">
+          <button type="button" class="group-action" data-logbook-dialog-cancel>Cancel</button>
+          <button type="button" class="primary-button" data-logbook-dialog-confirm></button>
+        </div>
+      </div>
+    </dialog>`;
+
+  const find = <E extends HTMLElement = HTMLElement>(selector: string) => required<E>(host, selector);
+  const button = (selector: string) => find<HTMLButtonElement>(selector);
+  const input = (selector: string) => find<HTMLInputElement>(selector);
+  const textArea = (selector: string) => find<HTMLTextAreaElement>(selector);
+  const select = (selector: string) => find<HTMLSelectElement>(selector);
+  const workspace = find<HTMLFieldSetElement>("[data-log-workspace]");
+  const status = find("[data-log-status]");
+  const bookSelect = select("[data-logbook-select]");
+  const metricAircraft = select("[data-metric-aircraft]");
+  const pendingOnly = input("[data-pending-only]");
+  const dialog = find<HTMLDialogElement>("[data-logbook-dialog]");
+  const confirmButton = button("[data-logbook-dialog-confirm]");
+  const notesForm = find<HTMLFormElement>("[data-notes-form]");
+  const pilotNotes = textArea("[data-pilot-notes]");
+  const metricForm = find<HTMLFormElement>("[data-metric-form]");
+  const inheritMetrics = input("[data-metric-inherit]");
+
+  let root: string | null = null;
+  let output: string | null = null;
+  let catalog: Catalog | null = null;
+  let catalogRoot: string | null = null;
+  let document: Logbook | null = null;
+  let notesRow: number | null = null;
+  let originalNotes = "";
+  let review: Review | null = null;
+  let contextRevision = 0;
+  let metricSettings: Settings | null = null;
+  let busy = false;
+  let refreshPending = false;
+  let confirmAction: (() => void) | null = null;
+  const selected = new Set<string>();
+  try { output = localStorage.getItem(outputKey); } catch { /* Picker is still available. */ }
+
+  function notice(message: string): void {
+    status.textContent = message;
+  }
+
+  function handle(action: () => Promise<void>, progress?: string): void {
+    if (busy) return;
+    busy = true;
+    workspace.disabled = true;
+    button("[data-log-output]").disabled = true;
+    host.setAttribute("aria-busy", "true");
+    if (progress) notice(progress);
+    void action().catch(error => notice(describeError(error))).finally(() => {
+      busy = false;
+      workspace.disabled = false;
+      button("[data-log-output]").disabled = false;
+      host.removeAttribute("aria-busy");
+      if (refreshPending) {
+        refreshPending = false;
+        handle(() => loadCatalog(false, undefined, true));
+      }
+    });
+  }
+
+  function setReview(next: Review | null, updateFilter = false): void {
+    review = next;
+    if (updateFilter) pendingOnly.checked = Boolean(next?.pending);
+    find("[data-flight-review]").hidden = next === null;
+    if (!next) return;
+    find("[data-review-heading]").textContent = next.rebuild ? "Rebuild review" : "Flight review";
+    find("[data-review-count]").textContent =
+      `${next.sources.length} recordings · ${next.candidates.length} candidate flights · ${next.pending} pending`;
+    renderCandidates(next);
+    renderPlans(find("[data-review-plans]"), next, false);
+    const reports = next.sources.map(source => {
+      const line = element("li", `${fileName(source.path)} · ${source.status} · ${source.detail}`);
+      if (source.rejectedSegments.length) {
+        const rejected = element("ul");
+        for (const result of source.rejectedSegments) {
+          rejected.append(element("li", `${result.start} · ${result.duration} · ${result.classification} · ${result.evidence}`));
+        }
+        line.append(rejected);
+      }
+      return line;
+    });
+    find("[data-source-reports]").replaceChildren(...reports);
+    button("[data-save-flights]").hidden = next.rebuild;
+    button("[data-save-flights]").disabled = !next.canSave;
+    button("[data-approve-rebuild]").hidden = !next.rebuild;
+    button("[data-approve-rebuild]").disabled = !next.canSave;
+    button("[data-review-archive]").disabled = !next.archive.length;
+  }
+
+  function renderCandidates(current: Review): void {
+    const reviewTable = table(["Aircraft", "Source", "Date/time", "Flight duration", "Confidence", "Decision"], []);
+    reviewTable.setAttribute("aria-label", "Flight candidates");
+    const rows = reviewTable.tBodies[0];
+    for (const candidate of current.candidates) {
+      if (pendingOnly.checked && candidate.decision !== "pending") continue;
+      const row = rows.insertRow();
+      row.dataset.candidateId = candidate.id;
+      appendCells(row, [candidate.aircraft, fileName(candidate.path), candidate.displayStart, candidate.duration, candidate.confidence]);
+      row.title = candidate.evidence;
+      const choice = element("select");
+      choice.setAttribute("aria-label", `Decision for ${fileName(candidate.path)} at ${candidate.displayStart}`);
+      choice.add(new Option("Pending", "pending"));
+      choice.add(new Option("Accept", "accept"));
+      choice.add(new Option("Reject", "reject"));
+      choice.value = candidate.decision;
+      choice.addEventListener("change", () => handle(async () => {
+        try {
+
+          const next = await flightLogs.decide(current.revision, candidate.id, choice.value as Decision);
+          if (review?.revision === current.revision) setReview(next);
+        } catch (error) {
+          choice.value = candidate.decision;
+          throw error;
+        }
+      }));
+      row.insertCell().append(choice);
+    }
+    const container = find("[data-review-candidates]");
+    container.replaceChildren(reviewTable);
+    if (!rows.rows.length) container.append(element("p", pendingOnly.checked ? "No pending decisions." : "No flight candidates."));
+  }
+
+  function renderPlans(target: HTMLElement, current: Review, expanded: boolean): void {
+    const sections: HTMLElement[] = current.blockers.map(message => {
+      const line = element("p", message);
+      line.className = "logbook-blocker";
+      return line;
+    });
+    for (const plan of current.plans) {
+      const detail = element("details");
+      detail.open = expanded;
+      detail.append(element("summary",
+        `${plan.aircraft} · ${plan.added} added · ${plan.retained} retained · ${plan.duplicates} duplicates · ${plan.late.length} deferred`,
+      ));
+      const { added, removed } = plan.schemaChanges;
+      if (added.length) detail.append(element("p", `Columns added: ${added.join(", ")}`));
+      if (removed.length) detail.append(element("p", `Columns removed: ${removed.join(", ")}`));
+      if (current.rebuild) {
+        for (const flight of plan.removed) detail.append(element("p", `Removed flight: ${flight.datetime} · ${flight.duration}`));
+        for (const flight of plan.unmatchedNotes) detail.append(element("p", `Unmatched notes: ${flight.datetime} · ${flight.notes}`));
+      }
+      for (const flight of plan.late) detail.append(element("p", `Deferred until rebuild: ${flight.datetime} · ${fileName(flight.source)}`));
+      if (plan.rows.length) {
+        const scroll = element("div");
+        scroll.className = "logbook-scroll";
+        scroll.append(table(plan.headers, plan.rows));
+        detail.append(scroll);
+      }
+      sections.push(detail);
+    }
+    target.replaceChildren(...sections);
+  }
+
+  function setDocument(next: Logbook | null): void {
+    document = next;
+    closeNotes();
+    button("[data-logbook-export]").disabled = next === null;
+    const container = find("[data-logbook-table]");
+    if (!next) {
+      container.replaceChildren(element("p", "No maintained logbook selected."));
+      return;
+    }
+    const grid = table(next.headers.concat("Actions"), next.rows);
+    grid.setAttribute("aria-label", `${next.aircraft} logbook`);
+    const duration = next.headers.indexOf("Flight duration");
+    const start = next.headers.indexOf("Date/time");
+    const notes = next.headers.indexOf("Notes");
+    const number = next.headers.indexOf("Flight number");
+    for (const [index, row] of [...grid.tBodies[0].rows].entries()) {
+      const values = next.rows[index];
+      const flight = values[number] ?? String(index + 1);
+      const actions = row.insertCell();
+      actions.className = "logbook-tools";
+      const edit = element("button", "Edit notes");
+      edit.className = "group-action";
+      edit.type = "button";
+      edit.setAttribute("aria-label", `Edit notes for flight ${flight}`);
+      edit.disabled = notes < 0;
+      edit.addEventListener("click", () => {
+        if (notesRow === Number(flight)) { pilotNotes.focus(); return; }
+        afterNotes(() => {
+          notesRow = Number(flight);
+          notice("");
+          find("[data-note-flight]").textContent = flight;
+          originalNotes = values[notes] ?? "";
+          pilotNotes.value = originalNotes;
+          notesForm.hidden = false;
+          pilotNotes.focus();
+        });
+      });
+      const source = element("button", "Open source");
+      source.className = "group-action";
+      source.type = "button";
+      source.setAttribute("aria-label", `Open source for flight ${flight}`);
+      source.disabled = start < 0 || duration < 0 || !root;
+      source.addEventListener("click", () => handle(async () => {
+        if (!root) return;
+        const revision = contextRevision;
+        const matches = await flightLogs.sources(root, next.aircraft, values[start], values[duration]);
+        if (revision !== contextRevision) return;
+        if (!matches.length) { notice(`No matching telemetry at ${values[start]}.`); return; }
+        if (matches.length === 1) {
+          await openSource(matches[0]);
+          notice(`Opened ${fileName(matches[0].path)}.`);
+          return;
+        }
+        const sources = element("select");
+        sources.setAttribute("aria-label", "Matching source telemetry");
+        for (const [index, match] of matches.entries()) sources.add(new Option(match.path, String(index)));
+        ask("Choose flight telemetry", "Open selected source", sources,
+          () => handle(() => openSource(matches[Number(sources.value)])));
+      }, "Finding source telemetry…"));
+      actions.append(edit, source);
+    }
+    container.replaceChildren(grid);
+  }
+
+  async function loadCatalog(resetAircraft = false, preferredBook?: string, keepStatus = false): Promise<void> {
+    if (!isTauri()) { notice("Open the desktop app to manage flight logs."); return; }
+    const savedBook = preferredBook ?? bookSelect.value;
+    const currentRoot = root;
+    const result = await flightLogs.catalog(root, output);
+    if (currentRoot !== root) return;
+    const previousAircraft = catalog?.aircraft ?? [];
+    const hadAllSelected = previousAircraft.length > 0 && previousAircraft.every(aircraft => selected.has(aircraft));
+    catalog = result;
+    output = catalog.outputDir;
+    if (resetAircraft || catalogRoot !== currentRoot || hadAllSelected) {
+      selected.clear();
+      for (const aircraft of catalog.aircraft) selected.add(aircraft);
+    } else {
+      for (const aircraft of selected) {
+        if (!catalog.aircraft.includes(aircraft)) selected.delete(aircraft);
+      }
+    }
+    catalogRoot = currentRoot;
+    find("[data-log-output-path]").textContent = catalog.outputDir;
+    find("[data-log-library]").textContent = root ?? "Open a library to review flight recordings.";
+    renderAircraft();
+    bookSelect.replaceChildren(...catalog.logs.map(log => new Option(log.aircraft, log.aircraft)));
+    if (catalog.logs.some(log => log.aircraft === savedBook)) bookSelect.value = savedBook;
+    bookSelect.disabled = !catalog.logs.length;
+    const metric = metricAircraft.value;
+    metricAircraft.replaceChildren(new Option("Defaults", ""), ...catalog.aircraft.map(
+      aircraft => new Option(aircraft, aircraft),
+    ));
+    if (catalog.aircraft.includes(metric)) metricAircraft.value = metric;
+    if (find<HTMLDetailsElement>("[data-metric-settings]").open) await loadMetrics();
+    if (keepStatus && hasDraftNotes()) return;
+    const book = bookSelect.value;
+    setDocument(null);
+    if (book) setDocument(await flightLogs.read(output, book));
+    if (!keepStatus) notice("");
+  }
+
+  function renderAircraft(): void {
+    const list = find("[data-log-aircraft]");
+    list.replaceChildren(...(catalog?.aircraft ?? []).map(aircraft => {
+      const label = element("label");
+      const box = element("input");
+      box.type = "checkbox";
+      box.checked = selected.has(aircraft);
+      box.addEventListener("change", () => {
+        if (box.checked) selected.add(aircraft);
+        else selected.delete(aircraft);
+        setReview(null);
+        updateReviewButtons();
+      });
+      label.append(box, aircraft);
+      return label;
+    }));
+    updateReviewButtons();
+  }
+
+  function updateReviewButtons(): void {
+    button("[data-review-flights]").disabled = !root || !selected.size;
+    button("[data-review-rebuild]").disabled = !root || !selected.size;
+  }
+
+  function hasDraftNotes(): boolean {
+    return notesRow !== null && pilotNotes.value !== originalNotes;
+  }
+
+  function closeNotes(): void {
+    notesRow = null;
+    originalNotes = "";
+    notesForm.hidden = true;
+  }
+
+  function afterNotes(action: () => void): void {
+    if (!hasDraftNotes()) { action(); return; }
+    ask("Unsaved pilot notes", "Discard notes", element("p", "Save the pilot notes before continuing, or discard the draft."),
+      () => { closeNotes(); action(); });
+  }
+
+  function ask(title: string, confirmation: string, content: HTMLElement, action: () => void): void {
+    find("#logbook-dialog-heading").textContent = title;
+    find("[data-logbook-dialog-body]").replaceChildren(content);
+    confirmButton.textContent = confirmation;
+    confirmButton.disabled = false;
+    confirmAction = action;
+    dialog.showModal();
+    button("[data-logbook-dialog-cancel]").focus();
+  }
+
+  async function startReview(rebuild: boolean): Promise<void> {
+    if (!root || !output) return;
+    const revision = contextRevision;
+    setReview(null);
+    const next = await flightLogs.review(root, output, [...selected], rebuild);
+    if (revision !== contextRevision) return;
+    setReview(next, true);
+    notice("");
+  }
+
+  function updateBooks(current: Review, rebuild: boolean): void {
+    handle(async () => {
+      const result = await flightLogs.save(current.revision, rebuild);
+      setReview(null);
+      await loadCatalog(false, result.changed[0]);
+      const message = `Updated ${result.changed.length} logbook${result.changed.length === 1 ? "" : "s"}.`;
+      notice([message, ...result.errors].join(" "));
+    }, "Saving reviewed flight logs…");
+  }
+
+  async function loadMetrics(): Promise<void> {
+    if (!output) return;
+    metricSettings = await flightLogs.settings(output, metricAircraft.value);
+    const { policy, overrides } = metricSettings;
+    inheritMetrics.parentElement!.hidden = !metricAircraft.value;
+    inheritMetrics.checked = Boolean(metricAircraft.value && !Object.values(overrides).some(value => value != null));
+    textArea("[data-max-items]").value = policy.max_sensors.join("\n");
+    textArea("[data-exclude-items]").value = policy.exclude_sensors.join("\n");
+    input("[data-auto-vfr]").checked = policy.auto_vfr;
+    input("[data-auto-temperatures]").checked = policy.auto_temperatures;
+    input("[data-auto-servo]").checked = policy.auto_servo_currents;
+    metricForm.hidden = false;
+    updateMetricFields();
+  }
+
+  function updateMetricFields(): void {
+    for (const field of metricForm.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")) {
+      if (field !== inheritMetrics) field.disabled = Boolean(metricAircraft.value && inheritMetrics.checked);
+    }
+  }
+
+  function resetSelection(all: boolean): void {
+    selected.clear();
+    if (all) for (const aircraft of catalog?.aircraft ?? []) selected.add(aircraft);
+    setReview(null);
+    renderAircraft();
+  }
+
+  button("[data-select-all]").addEventListener("click", () => resetSelection(true));
+  button("[data-select-none]").addEventListener("click", () => resetSelection(false));
+  button("[data-review-flights]").addEventListener("click", () => afterNotes(() =>
+    handle(() => startReview(false), "Reviewing recordings…")));
+  button("[data-review-rebuild]").addEventListener("click", () => afterNotes(() =>
+    handle(() => startReview(true), "Preparing rebuild review…")));
+  pendingOnly.addEventListener("change", () => { if (review) renderCandidates(review); });
+  button("[data-save-flights]").addEventListener("click", () => afterNotes(() => { if (review) updateBooks(review, false); }));
+  button("[data-approve-rebuild]").addEventListener("click", () => afterNotes(() => {
+    const current = review;
+    if (!current?.rebuild) return;
+    const body = element("div");
+    body.append(element("p", "Rebuilding replaces the generated rows and renumbers accepted flights. Review the schema, removed flights and any unmatched pilot notes."));
+    const plans = element("div");
+    renderPlans(plans, current, true);
+    body.append(plans);
+    ask("Review flight-log rebuild", "Approve and rebuild", body, () => updateBooks(current, true));
+  }));
+  button("[data-review-archive]").addEventListener("click", () => afterNotes(() => {
+    const current = review;
+    if (!current) return;
+    const items = new Map<HTMLInputElement, string>();
+    const body = element("div");
+    body.append(element("p", "Move checked recordings to non-flight telemetry and preserve their folders and filenames."));
+    const list = element("div");
+    list.className = "logbook-aircraft";
+    for (const item of current.archive) {
+      const label = element("label");
+      const box = element("input");
+      box.type = "checkbox";
+      box.checked = true;
+      box.addEventListener("change", () => { confirmButton.disabled = ![...items.keys()].some(input => input.checked); });
+      items.set(box, item.path);
+      label.append(box, item.relativePath);
+      list.append(label);
+    }
+    body.append(list);
+    ask("Review non-flight archive", "Archive checked logs", body, () => handle(async () => {
+      const selection = [...items].filter(([input]) => input.checked).map(([, path]) => path);
+      const result = await flightLogs.archive(current.revision, selection);
+      setReview(null);
+      if (result.moved.length) refreshLibrary();
+      notice([`Archived ${result.moved.length} of ${selection.length} recordings.`, ...result.errors].join(" "));
+    }, "Archiving selected recordings…"));
+  }));
+  confirmButton.addEventListener("click", () => {
+    const action = confirmAction;
+    confirmAction = null;
+    dialog.close();
+    action?.();
+  });
+  button("[data-logbook-dialog-cancel]").addEventListener("click", () => dialog.close());
+  dialog.addEventListener("close", () => { if (!dialog.open) confirmAction = null; });
+  button("[data-log-output]").addEventListener("click", () => afterNotes(() => handle(async () => {
+    const chosen = await open({ title: "Choose flight-log output folder", directory: true, defaultPath: output ?? undefined });
+    if (typeof chosen !== "string") return;
+    setDocument(null);
+    output = chosen;
+    try { localStorage.setItem(outputKey, chosen); } catch { /* The folder stays open this session. */ }
+    setReview(null);
+    await loadCatalog();
+  })));
+  bookSelect.addEventListener("change", () => {
+    const book = bookSelect.value;
+    if (hasDraftNotes() && document) bookSelect.value = document.aircraft;
+    afterNotes(() => handle(async () => {
+      bookSelect.value = book;
+      setDocument(null);
+      if (output && book) setDocument(await flightLogs.read(output, book));
+      notice("");
+    }, "Reading logbook…"));
+  });
+  button("[data-logbook-refresh]").addEventListener("click", () => afterNotes(() =>
+    handle(() => loadCatalog(), "Reading flight logbooks…")));
+  button("[data-logbook-export]").addEventListener("click", () => {
+    const book = document;
+    if (!book || !output) return;
+    handle(async () => {
+      const destination = await save({
+        title: "Export flight log to CSV",
+        defaultPath: book.path.replace(/\.md$/i, ".csv"),
+        filters: [{ name: "CSV files", extensions: ["csv"] }],
+      });
+      if (!destination || !output) return;
+      await flightLogs.export(output, book.aircraft, destination);
+      notice(`Exported ${fileName(destination)}.`);
+    });
+  });
+  notesForm.addEventListener("submit", event => {
+    event.preventDefault();
+    const book = document;
+    if (!book || notesRow === null || !output) return;
+    const row = notesRow;
+    handle(async () => {
+      if (!output) return;
+      setDocument(await flightLogs.notes(output, book.aircraft, row, pilotNotes.value, book.digest));
+      setReview(null);
+      notice("Pilot notes saved.");
+    }, "Saving pilot notes…");
+  });
+  button("[data-cancel-notes]").addEventListener("click", closeNotes);
+  find<HTMLDetailsElement>("[data-metric-settings]").addEventListener("toggle", event => {
+    if ((event.currentTarget as HTMLDetailsElement).open) handle(loadMetrics);
+  });
+  metricAircraft.addEventListener("change", () => handle(loadMetrics));
+  inheritMetrics.addEventListener("change", updateMetricFields);
+  metricForm.addEventListener("submit", event => {
+    event.preventDefault();
+    if (!output || !metricSettings) return;
+    const items = (selector: string) => textArea(selector).value.split(/\r?\n/).map(label => label.trim()).filter(Boolean);
+    const overrides: MetricOverrides = metricAircraft.value && inheritMetrics.checked ? {} : {
+      maxSensors: items("[data-max-items]"),
+      excludeSensors: items("[data-exclude-items]"),
+      autoVfr: input("[data-auto-vfr]").checked,
+      autoTemperatures: input("[data-auto-temperatures]").checked,
+      autoServoCurrents: input("[data-auto-servo]").checked,
+    };
+    handle(async () => {
+      if (!output || !metricSettings) return;
+      await flightLogs.saveSettings(output, metricAircraft.value, overrides, metricSettings.digest);
+      setReview(null);
+      await loadMetrics();
+      notice("Telemetry settings saved. Review flights to apply them.");
+    });
+  });
+  function invalidateContext(): void {
+    contextRevision += 1;
+    setReview(null);
+    if (dialog.open) dialog.close();
+  }
+
+  updateReviewButtons();
+
+  return {
+    setLibrary(path: string | null, refresh = false) {
+      const changed = root !== path;
+      root = path;
+      if (changed || refresh) invalidateContext();
+      if (changed) selected.clear();
+      if (!changed && !refresh && catalog) return;
+      if (busy) { refreshPending = true; return; }
+      handle(() => loadCatalog(changed, undefined, refresh), refresh ? undefined : "Reading flight logbooks…");
+    },
+    invalidateReview: invalidateContext,
+  };
+}

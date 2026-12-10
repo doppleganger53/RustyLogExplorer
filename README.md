@@ -28,7 +28,7 @@ Use **Open log** to choose a local UTF-8 ETHOS/OpenTX CSV or text LOG recording.
 - In **Library**, choose **Open library**, expand an aircraft, then open a recording. The table shows recording counts, latest modification time and size. It starts sorted by latest modification. Select a column heading to change the sort.
 - In **Telemetry**, choose **Load Compare** to overlay matching channels. **Absolute** aligns full timestamps, including the date. **Relative** aligns the starts of the two recordings. The cursor reports the primary reading minus the nearest comparison reading. With timed recordings, a cursor outside the comparison interval has no counterpart.
 - Open **Flight Map** with a GPS recording loaded. Zoom the telemetry chart to limit the replay interval. Choose a sensor to color the path, scrub or play the recording, switch camera presets, or use the measurement tool to add ground points. **Map check** opens the separate synthetic example.
-- In **Library**, choose **Import Sloppy database** and select the old `state.sqlite3` (normally in `%APPDATA%\SloppyLogExplorer`). Rusty copies site names, notes and remembered review decisions into its own app data. Repeat imports keep already-saved entries. Site maps use imported site metadata. Remembered review decisions are reserved for the milestone 4 logbook workflow.
+- In **Library**, choose **Import Sloppy database** and select the old `state.sqlite3` (normally in `%APPDATA%\SloppyLogExplorer`). Rusty copies site names, notes and remembered review decisions into its own app data. Repeat imports keep already-saved entries. Site maps use imported site metadata. Flight Logs uses imported review decisions when the output folder matches the one in Sloppy.
 
 ### Site heatmaps and reception history
 
@@ -39,6 +39,13 @@ Opening a library starts the site index in the background. **Site maps** include
 - The 1×/5× height control changes how tall the cubes appear. It preserves the recorded units and the membership of each band.
 
 The viewer remembers explicit channel selections locally. When a new file contains any of those labels, it plots the matches. Otherwise it suggests up to five channels using the same priorities as SloppyLogExplorer. Suggestions leave the saved choices intact until you change them.
+
+### Aircraft logbooks and non-flight archives
+
+- Open a library, then choose **Flight Logs**. Select aircraft and choose **Review flights**. Resolve uncertain candidates before saving. A reviewed append keeps the existing table, rows and pilot notes. Use **Choose output folder** to work with maintained Sloppy Markdown logs.
+- Open a maintained logbook to edit pilot notes, export its current columns and rows to CSV, or reopen a flight in its detected telemetry interval. If more than one source matches, choose the recording to open.
+- Use **Review rebuild** to review a regenerated table, new metric columns, removed rows and unmatched notes. Approve the rebuild separately. Configure per-aircraft metrics under **Telemetry settings**.
+- Open **Archive non-flight logs** after reviewing flights. Eligible ground recordings appear checked. Uncheck files to keep, then confirm **Archive checked logs**. Moved files retain their relative folders under `non-flight telemetry` in the library.
 
 ## Test and package
 
