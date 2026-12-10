@@ -210,22 +210,22 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $api = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:ARTIFACT_ID"
           $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
-          # Artifact metadata can lag behind a successful upload.
+          $zip = Join-Path $env:RUNNER_TEMP 'release-candidate.zip'
+          # GitHub can expose the artifact metadata before the ZIP is downloadable.
           for ($attempt = 1; ; $attempt++) {
             try {
               $metadata = Invoke-RestMethod $api -Headers $headers
+              if ($metadata.workflow_run.id -ne $env:GITHUB_RUN_ID -or $metadata.digest -cne "sha256:$env:ZIP_SHA") {
+                throw 'The uploaded artifact metadata disagrees with the run or its reported digest.'
+              }
+              Invoke-WebRequest "$api/zip" -Headers $headers -OutFile $zip
               break
             } catch {
-              if ($attempt -ge 3 -or [int]$_.Exception.Response.StatusCode -ne 404) { throw }
-              Write-Warning 'Uploaded artifact metadata is not visible yet. Retrying.'
+              if ($attempt -ge 5 -or [int]$_.Exception.Response.StatusCode -ne 404) { throw }
+              Write-Warning 'The uploaded artifact is not available yet. Retrying.'
               Start-Sleep -Seconds (5 * $attempt)
             }
           }
-          if ($metadata.workflow_run.id -ne $env:GITHUB_RUN_ID -or $metadata.digest -cne "sha256:$env:ZIP_SHA") {
-            throw 'The uploaded artifact metadata disagrees with the run or its reported digest.'
-          }
-          $zip = Join-Path $env:RUNNER_TEMP 'release-candidate.zip'
-          Invoke-WebRequest "$api/zip" -Headers $headers -OutFile $zip
           if ((Get-FileHash -LiteralPath $zip).Hash.ToLowerInvariant() -cne $env:ZIP_SHA) {
             throw 'The downloaded artifact ZIP SHA-256 differs from the upload.'
           }
