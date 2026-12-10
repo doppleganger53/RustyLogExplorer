@@ -1,3 +1,3 @@
-# Temporary CI validation
+# Temporary failure probe
 
-[Contributor instructions](../AGENTS.md)
+[Deliberately missing document](./ci-validation-absent.md)
