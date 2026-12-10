@@ -2,11 +2,11 @@
 
 A Windows x64 desktop viewer for RC flight telemetry, built with Rust, Tauri and MapLibre. Browse aircraft recordings, compare telemetry channels and replay recorded GPS paths.
 
-[Roadmap and all six milestones](ROADMAP.md) · [Open milestone issues](https://github.com/doppleganger53/RustyLogExplorer/issues?q=is%3Aissue+is%3Aopen+Milestone+in%3Atitle) · [Contributor and agent workflow](AGENTS.md)
+[Completed rewrite and roadmap](ROADMAP.md) · [Issues](https://github.com/doppleganger53/RustyLogExplorer/issues) · [Contributor workflow](AGENTS.md)
 
 ## Run on Windows x64
 
-To try a built copy, open a [successful Windows build on main](https://github.com/doppleganger53/RustyLogExplorer/actions/workflows/windows.yml?query=branch%3Amain). Download and extract the `RustyLogExplorer-Windows-x64` artifact. Run the executable directly or use the installer in `bundle/nsis/`. Both use the shared Windows WebView2 runtime.
+Download the Windows x64 installer from the [latest GitHub Release](https://github.com/doppleganger53/RustyLogExplorer/releases/latest). The app uses the Windows WebView2 runtime. For test builds, download the installer or portable executable from a [successful Windows Actions run](https://github.com/doppleganger53/RustyLogExplorer/actions/workflows/windows.yml?query=branch%3Amain).
 
 ### Build from source
 
@@ -66,26 +66,13 @@ The NSIS installer is under `src-tauri/target/release/bundle/nsis/`. The same re
 
 ### Packaged acceptance checks
 
-The [performance checks](tools/qa/m6-performance.md) explain how to select a verified Windows build for paired library, dense-log, installed-size and 3D heatmap benchmarks.
+Use the [packaged QA guide](tools/qa/README.md) to pick checks for the affected workflow. See the [Windows workflow](.github/workflows/windows.yml) for the CI jobs and the evidence they upload.
 
-Run the matched SloppyLogExplorer and RustyLogExplorer cases from the [milestone acceptance procedure](ROADMAP.md#like-for-like-milestone-acceptance). Record both builds and outcomes. Refer conflicting evidence or ambiguous expectations to the user before judging the case.
+## Release a Windows build
 
-The [browse, compare and replay checks](tools/qa/milestone-2.md) describe the 605-recording library, the reference capture and the isolated Windows package run. The feet-labeled fixture checks that changing vertical exaggeration changes the 3D path height while preserving the original sensor readout.
-
-The [site-map checks](tools/qa/m3-acceptance.md) generate a mixed loose-file and ZIP library, capture pinned Sloppy results, and repeat the queries and visible map actions in the Windows package. The acceptance job runs the two applications sequentially and records index and generation timings separately from tile loading.
-
-The [voice-pack checks](tools/qa/m5-acceptance.md) compare the CSV editor and Windows speech output with the pinned reference using synthetic prompts. Both apps write to disposable folders, and the packaged check records the WAVs without playing them.
-
-For a repeatable reference baseline, run `tools/qa/sloppy-m1-reference.py <SloppyLogExplorer-checkout> --dense <generated-dense.csv>` using that checkout’s Python environment. To measure zoom behavior, run `tools/qa/sloppy-m1-box-zoom.py <SloppyLogExplorer-checkout>` in the same environment. These helpers use the shared fixtures and disposable reference app state. They report the reference revision, chart behavior and measured bounds. Attach the paired observations from the packaged Rust app to the milestone issue.
-
-The Windows **Packaged chart comparison** job launches the executable extracted from the NSIS installer on an isolated runner. It exercises the file picker and grouping controls against the recorded [Sloppy reference observations](tools/qa/sloppy-m1-reference.json). The workflow uploads its comparison evidence. Refresh the reference file by running the reference helper and reviewing any changed expectation before replacing it.
-
-1. Open `fixtures/midnight.csv` via the native picker. Inspect both voltage channels. The second sample is 1.5 s, 16.7 V and 11.3 V, with missing current. The next sample is 2 s, 16.6 V and 11.2 V.
-2. Generate a larger fixture at a new path with `node tools/make-qa-log.mjs dense.csv`. Inspect zero-based rows 12001, 12002 and 12003 for a 4.2 V dip, a missing voltage reading and a 130 A current spike. Supply a larger row count as the second argument for repeatable timing runs.
-3. Start the executable with `--map-diagnostics` to show **Map check**. Open it, play the elevated sensor-colored path, and rotate or pitch the map to pick each of the two vertically stacked reception cells. Switch basemaps and confirm the camera and overlays persist. Warm the synthetic imagery tile, enable offline mode, restart the app and return to the map. Verify a persistent cache hit with zero provider requests.
-4. Time opening a recording through its first inspectable chart. For pan and zoom record the revision, release profile, viewport, channels, row count and method. Browser animation callback intervals are a proxy for presented frames. Report measurements and limitations with the milestone issue.
-5. Open `fixtures/grouping.csv` in both apps and select all six sensors. Confirm two shared Y axes (temperature and current) and independent cell/pack voltage axes. Manually group pack voltage and motor current, ungroup motor current, then reset. Compare axis membership, scale and each sensor's reading at 1.5 s throughout. Check another filename with the same headers for session override behavior.
-6. On those same four axes, compare a shallow horizontal drag, a taller rectangle in both directions, and a vertical drag. Check the time scale and each value scale against its previous range. Verify a shallow drag after a taller box keeps the narrowed value ranges, and **Reset view** restores every scale.
+1. Select a commit on `main` with a successful Windows run. Use the [package verifier](.github/actions/verified-windows-package/action.yml) with that run ID and full commit SHA. Its [usage example](.github/workflows/m6-dense-and-size.yml) shows how to pass the inputs on Windows. Record the verified artifact ID and installer SHA-256 from the provenance file.
+2. Create a [GitHub Release](https://github.com/doppleganger53/RustyLogExplorer/releases) at the verified commit. Match the tag to the app version. Attach the x64 NSIS installer from that artifact and include short release notes and a link to the Windows run.
+3. Check that the published tag resolves to the verified commit and the installer downloaded from the release matches the recorded SHA-256. Use Windows Actions artifacts for test builds.
 
 ## License
 
