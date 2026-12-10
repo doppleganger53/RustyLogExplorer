@@ -4,6 +4,9 @@ use std::path::{Path, PathBuf};
 use crate::voice_pack::VoiceItem;
 
 #[cfg(windows)]
+use std::{fs, io};
+
+#[cfg(windows)]
 mod sapi;
 
 #[derive(Debug, Default, serde::Serialize)]
@@ -96,7 +99,6 @@ fn is_device_name(stem: &str) -> bool {
 
 #[cfg(windows)]
 fn render_pack(jobs: &[Job<'_>], output_dir: &Path) -> Result<VoiceGeneration, String> {
-    use std::fs;
     use std::sync::Mutex;
 
     // Two commands must not interleave updates to the same pack.
@@ -142,25 +144,12 @@ fn render_pack(jobs: &[Job<'_>], output_dir: &Path) -> Result<VoiceGeneration, S
                 )
             })?;
     }
-    check_targets(jobs, &destination)?;
-
-    let mut files = Vec::with_capacity(jobs.len());
-    for job in jobs {
-        fs::rename(
-            stage.path().join(&job.filename),
-            destination.join(&job.filename),
-        )
-        .map_err(|error| {
-            format!(
-                "Cannot install {} after installing {} voice files: {error}",
-                job.filename,
-                files.len()
-            )
-        })?;
-        files.push(output_dir.join(&job.filename));
-    }
+    publish_pack(jobs, stage.path(), &destination)?;
     Ok(VoiceGeneration {
-        files,
+        files: jobs
+            .iter()
+            .map(|job| output_dir.join(&job.filename))
+            .collect(),
         voice_token: engine.voice_token,
         rate: engine.rate,
         volume: engine.volume,
@@ -176,9 +165,109 @@ fn render_pack(jobs: &[Job<'_>], _output_dir: &Path) -> Result<VoiceGeneration, 
 }
 
 #[cfg(windows)]
-fn check_targets(jobs: &[Job<'_>], destination: &Path) -> Result<(), String> {
-    use std::io;
+fn publish_pack(jobs: &[Job<'_>], stage: &Path, destination: &Path) -> Result<(), String> {
+    let originals = check_targets(jobs, destination)?;
+    let backups = tempfile::Builder::new()
+        .prefix(".rusty-voice-backup-")
+        .tempdir_in(destination)
+        .map_err(|error| format!("Cannot prepare voice file backups: {error}"))?;
+    let mut saved = Vec::with_capacity(originals.len());
+    let mut installed = Vec::with_capacity(jobs.len());
 
+    let result = (|| {
+        // Move every original aside first. A later target can deny rename
+        // on Windows even when its metadata and canonical path are readable.
+        for original in originals {
+            let name = original
+                .file_name()
+                .expect("validated voice output filename");
+            let backup = backups.path().join(name);
+            move_without_overwrite(&original, &backup)
+                .map_err(|error| format!("Cannot back up {}: {error}", name.to_string_lossy()))?;
+            saved.push((original, backup));
+        }
+        for job in jobs {
+            let target = destination.join(&job.filename);
+            move_without_overwrite(&stage.join(&job.filename), &target)
+                .map_err(|error| format!("Cannot install {}: {error}", job.filename))?;
+            installed.push(target);
+        }
+        Ok(())
+    })();
+
+    match result {
+        Ok(()) => remove_backup_folder(backups)
+            .map_err(|error| format!("The voice files were installed. {error}")),
+        Err(error) => Err(rollback_publication(error, backups, &saved, &installed)),
+    }
+}
+
+#[cfg(windows)]
+fn rollback_publication(
+    failure: String,
+    backups: tempfile::TempDir,
+    saved: &[(PathBuf, PathBuf)],
+    installed: &[PathBuf],
+) -> String {
+    let mut failures = Vec::new();
+    for path in installed.iter().rev() {
+        match fs::remove_file(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => failures.push(format!("Cannot remove {}: {error}.", path.display())),
+        }
+    }
+    for (original, backup) in saved.iter().rev() {
+        if let Err(error) = move_without_overwrite(backup, original) {
+            failures.push(format!("Cannot restore {}: {error}.", original.display()));
+        }
+    }
+
+    if failures.is_empty() {
+        let mut message = format!("{failure}. Existing voice files were preserved.");
+        if let Err(error) = remove_backup_folder(backups) {
+            message.push(' ');
+            message.push_str(&error);
+        }
+        return message;
+    }
+    let recovery = backups.keep();
+    format!(
+        "{failure}. Voice pack rollback failed. {} Recovery folder: {}",
+        failures.join(" "),
+        recovery.display()
+    )
+}
+
+#[cfg(windows)]
+fn remove_backup_folder(backups: tempfile::TempDir) -> Result<(), String> {
+    let path = backups.path().to_path_buf();
+    backups.close().map_err(|error| {
+        format!(
+            "Cannot remove the backup folder {}: {error}",
+            path.display()
+        )
+    })
+}
+
+#[cfg(windows)]
+fn move_without_overwrite(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+
+    let from: Vec<u16> = from.as_os_str().encode_wide().chain([0]).collect();
+    let to: Vec<u16> = to.as_os_str().encode_wide().chain([0]).collect();
+    // Both null-terminated paths live across the call. Zero flags require a
+    // vacant destination so publishing and restoring cannot overwrite it.
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn check_targets(jobs: &[Job<'_>], destination: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut originals = Vec::new();
     for job in jobs {
         let target = destination.join(&job.filename);
         match target.symlink_metadata() {
@@ -200,6 +289,7 @@ fn check_targets(jobs: &[Job<'_>], destination: &Path) -> Result<(), String> {
                         job.filename
                     ));
                 }
+                originals.push(resolved);
             }
             Ok(_) => {
                 return Err(format!(
@@ -216,7 +306,7 @@ fn check_targets(jobs: &[Job<'_>], destination: &Path) -> Result<(), String> {
             }
         }
     }
-    Ok(())
+    Ok(originals)
 }
 
 #[cfg(windows)]
@@ -329,5 +419,127 @@ mod tests {
         assert!(error.contains("blocked.wav"), "{error}");
         assert_eq!(std::fs::read(&sentinel).unwrap(), b"existing");
         assert_eq!(std::fs::read_dir(output.path()).unwrap().count(), 2);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn preserves_the_pack_when_a_later_target_denies_rename() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+
+        let output = tempfile::tempdir().unwrap();
+        let destination = output.path().canonicalize().unwrap();
+        let stage = tempfile::tempdir_in(&destination).unwrap();
+        let items = [
+            row("Existing", "keep.wav"),
+            row("New", "added.wav"),
+            row("Locked", "blocked.wav"),
+        ];
+        let jobs = plan_jobs(&items).unwrap();
+        let kept = destination.join("Keep.WAV");
+        let blocked = destination.join("blocked.wav");
+        fs::write(&kept, b"old keep").unwrap();
+        fs::write(&blocked, b"old blocked").unwrap();
+        for job in &jobs {
+            fs::write(stage.path().join(&job.filename), job.text.as_bytes()).unwrap();
+        }
+
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .open(&blocked)
+            .unwrap();
+        assert_eq!(check_targets(&jobs, &destination).unwrap().len(), 2);
+        let error = publish_pack(&jobs, stage.path(), &destination).unwrap_err();
+        assert!(error.contains("Cannot back up blocked.wav"), "{error}");
+        assert!(
+            error.contains("Existing voice files were preserved"),
+            "{error}"
+        );
+        assert_eq!(fs::read(&kept).unwrap(), b"old keep");
+        assert_eq!(fs::read(&blocked).unwrap(), b"old blocked");
+        assert!(!destination.join("added.wav").exists());
+        let names: Vec<_> = fs::read_dir(&destination)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert!(names.iter().any(|name| name == "Keep.WAV"));
+        assert_eq!(names.len(), 3);
+
+        drop(lock);
+        publish_pack(&jobs, stage.path(), &destination).unwrap();
+        for job in &jobs {
+            assert_eq!(
+                fs::read(destination.join(&job.filename)).unwrap(),
+                job.text.as_bytes()
+            );
+        }
+        stage.close().unwrap();
+        assert_eq!(fs::read_dir(&destination).unwrap().count(), 3);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rolls_back_installed_and_new_files_when_a_later_install_fails() {
+        let output = tempfile::tempdir().unwrap();
+        let destination = output.path().canonicalize().unwrap();
+        let stage = tempfile::tempdir_in(&destination).unwrap();
+        let items = [
+            row("Existing", "keep.wav"),
+            row("New", "added.wav"),
+            row("Missing staged file", "last.wav"),
+        ];
+        let jobs = plan_jobs(&items).unwrap();
+        let kept = destination.join("keep.wav");
+        let last = destination.join("last.wav");
+        fs::write(&kept, b"old keep").unwrap();
+        fs::write(&last, b"old last").unwrap();
+        fs::write(stage.path().join("keep.wav"), b"new keep").unwrap();
+        fs::write(stage.path().join("added.wav"), b"new addition").unwrap();
+
+        let error = publish_pack(&jobs, stage.path(), &destination).unwrap_err();
+        assert!(error.contains("Cannot install last.wav"), "{error}");
+        assert!(
+            error.contains("Existing voice files were preserved"),
+            "{error}"
+        );
+        assert_eq!(fs::read(&kept).unwrap(), b"old keep");
+        assert_eq!(fs::read(&last).unwrap(), b"old last");
+        assert!(!destination.join("added.wav").exists());
+        stage.close().unwrap();
+        assert_eq!(fs::read_dir(&destination).unwrap().count(), 2);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn retains_unrestored_originals_when_rollback_is_blocked() {
+        let output = tempfile::tempdir().unwrap();
+        let destination = output.path().canonicalize().unwrap();
+        let backups = tempfile::tempdir_in(&destination).unwrap();
+        let recovery = backups.path().to_path_buf();
+        let clear = destination.join("restorable.wav");
+        let blocked = destination.join("occupied.wav");
+        let clear_backup = recovery.join("restorable.wav");
+        let blocked_backup = recovery.join("occupied.wav");
+        fs::write(&clear_backup, b"old restorable").unwrap();
+        fs::write(&blocked_backup, b"old occupied").unwrap();
+        fs::write(&blocked, b"another writer's file").unwrap();
+
+        let error = rollback_publication(
+            "Cannot install last.wav".into(),
+            backups,
+            &[
+                (clear.clone(), clear_backup),
+                (blocked.clone(), blocked_backup.clone()),
+            ],
+            &[],
+        );
+        assert!(error.contains("Cannot install last.wav"), "{error}");
+        assert!(error.contains("Voice pack rollback failed"), "{error}");
+        assert!(error.contains(&recovery.display().to_string()), "{error}");
+        assert_eq!(fs::read(&clear).unwrap(), b"old restorable");
+        assert_eq!(fs::read(&blocked).unwrap(), b"another writer's file");
+        assert_eq!(fs::read(&blocked_backup).unwrap(), b"old occupied");
+        assert_eq!(fs::read_dir(&recovery).unwrap().count(), 1);
     }
 }
