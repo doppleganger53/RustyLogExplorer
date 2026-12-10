@@ -528,13 +528,15 @@ fn detect_timeline(columns: &[InputColumn], row_count: usize) -> Option<Timeline
 type TimestampParser = fn(&str) -> Option<i64>;
 
 fn single_field_timeline(id: usize, field: &TimeField, minimum: usize) -> Option<Timeline> {
+    // Bare numbers remain elapsed seconds when a compact date has the same
+    // spelling. A Date header explicitly identifies a calendar field.
     let parsers: [(TimestampParser, bool); 3] = [
-        (parse_dated, false),
-        (parse_clock_nanos, true),
         (parse_numeric_seconds, false),
+        (parse_clock_nanos, true),
+        (parse_dated, false),
     ];
     let allowed = if field.role == TimeRole::Date {
-        &parsers[..1]
+        &parsers[2..]
     } else {
         &parsers[..]
     };
@@ -798,6 +800,14 @@ mod tests {
             log.sample(0, &[1]).unwrap().timestamp.as_deref(),
             Some("2025-12-31T19:00:00-05:00")
         );
+    }
+
+    #[test]
+    fn preserves_numeric_elapsed_seconds_that_look_like_compact_dates() {
+        let timed = Recording::parse("Timestamp,RSSI\n20260831,51\n20260901,50\n").unwrap();
+        assert_eq!(timed.plot(&[1]).unwrap().x, [0.0, 70.0]);
+        let dated = Recording::parse("Date,RSSI\n20260831,51\n20260901,50\n").unwrap();
+        assert_eq!(dated.plot(&[1]).unwrap().x, [0.0, 86_400.0]);
     }
 
     #[test]
