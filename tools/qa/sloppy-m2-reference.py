@@ -64,6 +64,18 @@ def capture_map_projection(app, page, view, points, bearing, screenshot):
         const map = window.__sloppyDebugMap;
         const context = document.querySelector('#flightCanvas').getContext('2d');
         const originalArc = context.arc;
+        const originalClear = context.clearRect;
+        context.clearRect = function (...args) {
+            window.qaAccentVertices = [];
+            return originalClear.call(this, ...args);
+        };
+        for (const method of ['moveTo', 'lineTo']) {
+            const original = context[method];
+            context[method] = function (x, y) {
+                if (this.lineWidth === 4) window.qaAccentVertices?.push([x, y]);
+                return original.call(this, x, y);
+            };
+        }
         context.arc = function (x, y, radius, ...rest) {
             if (radius === 9) window.qaMarkerCenter = [x, y];
             return originalArc.call(this, x, y, radius, ...rest);
@@ -83,9 +95,9 @@ def capture_map_projection(app, page, view, points, bearing, screenshot):
 
     state_script = """((points, bearing) => {
         const map = window.__sloppyDebugMap, state = window.sloppyGpsMap.getState();
-        const matrices = window.qaProjectionMatrices, marker = window.qaMarkerCenter;
+        const matrices = window.qaProjectionMatrices, marker = window.qaMarkerCenter, accent = window.qaAccentVertices;
         const readout = document.querySelector('#currentPointReadout');
-        if (!matrices || !marker || map.isMoving() || Math.abs(map.getBearing() - bearing) > 0.01 ||
+        if (!matrices || !marker || !accent?.length || map.isMoving() || Math.abs(map.getBearing() - bearing) > 0.01 ||
             readout.hidden || !readout.innerText.includes('Row 3')) return null;
         const viewport = [map.getCanvas().clientWidth, map.getCanvas().clientHeight];
         const zoom = map.getZoom(), pitch = map.getPitch(), pixelsPerMeter =
@@ -104,16 +116,20 @@ def capture_map_projection(app, page, view, points, bearing, screenshot):
                 physicalMatrix:project(matrices.physical,coordinate,altitude)};
         });
         const box = readout.getBoundingClientRect();
+        const bounds = (vertices) => {
+            const xs = vertices.map(([x]) => x), ys = vertices.map(([,y]) => y);
+            return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+        };
         return {viewport, center:map.getCenter().toArray(), zoom, pitch, bearing:map.getBearing(),
-            scale:state.altitude.scale, marker, row3:positions.find(point => point.row === 3),
-            bounds:Object.fromEntries(['visiblePath','referenceMatrix','physicalMatrix'].map(kind => {
-                const xs = positions.map(point => point[kind][0]), ys = positions.map(point => point[kind][1]);
-                return [kind, [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]];
-            })), readout:{text:readout.innerText, box:[box.x,box.y,box.width,box.height]}};
+            scale:state.altitude.scale, marker, row3:positions.find(point => point.row === 3), accentVertices:accent.length,
+            bounds:{visiblePath:bounds(accent), referenceMatrix:bounds(positions.map(point => point.referenceMatrix)),
+                physicalMatrix:bounds(positions.map(point => point.physicalMatrix))},
+            readout:{text:readout.innerText, box:[box.x,box.y,box.width,box.height]}};
     })"""
     result = wait_for(app, lambda: run_js(page, f"{state_script}({json.dumps(points)},{bearing})"),
                       "settled 3D camera, recorded cursor and projection")
     assert result["viewport"] == list(MAP_VIEWPORT)
+    assert result["accentVertices"] == 2 * (len(points) - 1)
     assert math.dist(result["marker"], result["row3"]["visiblePath"]) < 0.5
     if screenshot:
         assert view.grab().save(str(screenshot)), "Could not write the reference viewport screenshot"
