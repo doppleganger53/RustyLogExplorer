@@ -121,9 +121,8 @@ async function showAllCandidates() {
   }
 }
 
-function byFilename(file, action) {
-  return '[data-review-candidates] select[aria-label^="Decision for ' + basename(file) +
-    (action === 'selector' ? ' at "]' : ' "]');
+function decisionByFilename(file) {
+  return '[data-review-candidates] select[aria-label^="Decision for ' + basename(file) + ' at "]';
 }
 
 function lines(text) {
@@ -211,10 +210,10 @@ try {
   assert.deepEqual(evidence.initialReview, expectedCandidates(sloppy.initialReview));
   assert.deepEqual(await hashTree(library), beforeReview, 'Review and import wrote no library files');
   await browser.screenshot('rusty-m4-review');
-  await browser.select(byFilename(paths.accept, 'selector'), 'Accept');
+  await browser.select(decisionByFilename(paths.accept), 'Accept');
   await ready();
   assert(await browser.dom(() => document.querySelector('[data-save-flights]').disabled));
-  await browser.select(byFilename(paths.reject, 'selector'), 'Reject');
+  await browser.select(decisionByFilename(paths.reject), 'Reject');
   await ready();
   assert(await browser.dom(() => !document.querySelector('[data-save-flights]').disabled));
   evidence.reviewed = await readCandidates();
@@ -303,7 +302,7 @@ try {
   browser = undefined;
   await waitFor(async () => {
     const { stdout } = await exec('powershell.exe', ['-NoProfile', '-Command',
-      'Get-Process -Name rusty-log-explorer -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id']);
+      '@(Get-Process -Name rusty-log-explorer -ErrorAction SilentlyContinue).Id; exit 0']);
     return !stdout.trim();
   }, 'the first packaged process to exit', 15);
   await startSession('restart', profile);

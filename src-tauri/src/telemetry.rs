@@ -556,7 +556,7 @@ fn single_field_timeline(id: usize, field: &TimeField, minimum: usize) -> Option
 }
 
 fn parse_date(value: &str) -> Option<NaiveDate> {
-    let formats = ["%Y-%m-%d", "%Y/%m/%d", "%Y.%m.%d"];
+    let formats = ["%Y-%m-%d", "%Y/%m/%d", "%Y.%m.%d", "%m/%d/%Y"];
     formats
         .iter()
         .find_map(|format| NaiveDate::parse_from_str(value, format).ok())
@@ -625,6 +625,28 @@ mod tests {
                 [Some(16.5), Some(84.0)]
             );
         }
+    }
+
+    #[test]
+    fn uses_the_detector_slash_date_for_source_reopening() {
+        let data = "Timestamp,Voltage(V)\n07/03/2026 09:00:00,16.8\n07/03/2026 09:01:00,16.7\n";
+        let recording = Recording::parse(data).unwrap();
+        assert_eq!(
+            recording.info("flight", "slash.log").axis_kind,
+            AxisKind::ElapsedSeconds
+        );
+        assert_eq!(recording.x, [0.0, 60.0]);
+        assert_eq!(
+            recording.clock_seconds[0],
+            Some(
+                NaiveDate::from_ymd_opt(2026, 7, 3)
+                    .unwrap()
+                    .and_hms_opt(9, 0, 0)
+                    .unwrap()
+                    .and_utc()
+                    .timestamp() as f64
+            ),
+        );
     }
 
     #[test]

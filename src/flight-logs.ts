@@ -143,7 +143,9 @@ export function mountFlightLogs(
   let catalogRoot: string | null = null;
   let document: Logbook | null = null;
   let notesRow: number | null = null;
+  let originalNotes = "";
   let review: Review | null = null;
+  let contextRevision = 0;
   let metricSettings: Settings | null = null;
   let busy = false;
   let refreshPending = false;
@@ -221,7 +223,9 @@ export function mountFlightLogs(
       choice.value = candidate.decision;
       choice.addEventListener("change", () => handle(async () => {
         try {
-          setReview(await flightLogs.decide(current.revision, candidate.id, choice.value as Decision));
+
+          const next = await flightLogs.decide(current.revision, candidate.id, choice.value as Decision);
+          if (review?.revision === current.revision) setReview(next);
         } catch (error) {
           choice.value = candidate.decision;
           throw error;
@@ -267,8 +271,7 @@ export function mountFlightLogs(
 
   function setDocument(next: Logbook | null): void {
     document = next;
-    notesRow = null;
-    notesForm.hidden = true;
+    closeNotes();
     button("[data-logbook-export]").disabled = next === null;
     const container = find("[data-logbook-table]");
     if (!next) {
@@ -292,12 +295,16 @@ export function mountFlightLogs(
       edit.setAttribute("aria-label", `Edit notes for flight ${flight}`);
       edit.disabled = notes < 0;
       edit.addEventListener("click", () => {
-        notesRow = Number(flight);
-        notice("");
-        find("[data-note-flight]").textContent = flight;
-        pilotNotes.value = values[notes] ?? "";
-        notesForm.hidden = false;
-        pilotNotes.focus();
+        if (notesRow === Number(flight)) { pilotNotes.focus(); return; }
+        afterNotes(() => {
+          notesRow = Number(flight);
+          notice("");
+          find("[data-note-flight]").textContent = flight;
+          originalNotes = values[notes] ?? "";
+          pilotNotes.value = originalNotes;
+          notesForm.hidden = false;
+          pilotNotes.focus();
+        });
       });
       const source = element("button", "Open source");
       source.className = "group-action";
@@ -306,7 +313,9 @@ export function mountFlightLogs(
       source.disabled = start < 0 || duration < 0 || !root;
       source.addEventListener("click", () => handle(async () => {
         if (!root) return;
+        const revision = contextRevision;
         const matches = await flightLogs.sources(root, next.aircraft, values[start], values[duration]);
+        if (revision !== contextRevision) return;
         if (!matches.length) { notice(`No matching telemetry at ${values[start]}.`); return; }
         if (matches.length === 1) {
           await openSource(matches[0]);
@@ -355,6 +364,7 @@ export function mountFlightLogs(
     ));
     if (catalog.aircraft.includes(metric)) metricAircraft.value = metric;
     if (find<HTMLDetailsElement>("[data-metric-settings]").open) await loadMetrics();
+    if (keepStatus && hasDraftNotes()) return;
     const book = bookSelect.value;
     setDocument(null);
     if (book) setDocument(await flightLogs.read(output, book));
@@ -385,6 +395,22 @@ export function mountFlightLogs(
     button("[data-review-rebuild]").disabled = !root || !selected.size;
   }
 
+  function hasDraftNotes(): boolean {
+    return notesRow !== null && pilotNotes.value !== originalNotes;
+  }
+
+  function closeNotes(): void {
+    notesRow = null;
+    originalNotes = "";
+    notesForm.hidden = true;
+  }
+
+  function afterNotes(action: () => void): void {
+    if (!hasDraftNotes()) { action(); return; }
+    ask("Unsaved pilot notes", "Discard notes", element("p", "Save the pilot notes before continuing, or discard the draft."),
+      () => { closeNotes(); action(); });
+  }
+
   function ask(title: string, confirmation: string, content: HTMLElement, action: () => void): void {
     find("#logbook-dialog-heading").textContent = title;
     find("[data-logbook-dialog-body]").replaceChildren(content);
@@ -397,8 +423,11 @@ export function mountFlightLogs(
 
   async function startReview(rebuild: boolean): Promise<void> {
     if (!root || !output) return;
+    const revision = contextRevision;
     setReview(null);
-    setReview(await flightLogs.review(root, output, [...selected], rebuild), true);
+    const next = await flightLogs.review(root, output, [...selected], rebuild);
+    if (revision !== contextRevision) return;
+    setReview(next, true);
     notice("");
   }
 
@@ -442,11 +471,13 @@ export function mountFlightLogs(
 
   button("[data-select-all]").addEventListener("click", () => resetSelection(true));
   button("[data-select-none]").addEventListener("click", () => resetSelection(false));
-  button("[data-review-flights]").addEventListener("click", () => handle(() => startReview(false), "Reviewing recordings…"));
-  button("[data-review-rebuild]").addEventListener("click", () => handle(() => startReview(true), "Preparing rebuild review…"));
+  button("[data-review-flights]").addEventListener("click", () => afterNotes(() =>
+    handle(() => startReview(false), "Reviewing recordings…")));
+  button("[data-review-rebuild]").addEventListener("click", () => afterNotes(() =>
+    handle(() => startReview(true), "Preparing rebuild review…")));
   pendingOnly.addEventListener("change", () => { if (review) renderCandidates(review); });
-  button("[data-save-flights]").addEventListener("click", () => { if (review) updateBooks(review, false); });
-  button("[data-approve-rebuild]").addEventListener("click", () => {
+  button("[data-save-flights]").addEventListener("click", () => afterNotes(() => { if (review) updateBooks(review, false); }));
+  button("[data-approve-rebuild]").addEventListener("click", () => afterNotes(() => {
     const current = review;
     if (!current?.rebuild) return;
     const body = element("div");
@@ -455,8 +486,8 @@ export function mountFlightLogs(
     renderPlans(plans, current, true);
     body.append(plans);
     ask("Review flight-log rebuild", "Approve and rebuild", body, () => updateBooks(current, true));
-  });
-  button("[data-review-archive]").addEventListener("click", () => {
+  }));
+  button("[data-review-archive]").addEventListener("click", () => afterNotes(() => {
     const current = review;
     if (!current) return;
     const items = new Map<HTMLInputElement, string>();
@@ -482,15 +513,16 @@ export function mountFlightLogs(
       if (result.moved.length) refreshLibrary();
       notice([`Archived ${result.moved.length} of ${selection.length} recordings.`, ...result.errors].join(" "));
     }, "Archiving selected recordings…"));
-  });
+  }));
   confirmButton.addEventListener("click", () => {
     const action = confirmAction;
+    confirmAction = null;
     dialog.close();
     action?.();
   });
   button("[data-logbook-dialog-cancel]").addEventListener("click", () => dialog.close());
-  dialog.addEventListener("close", () => { confirmAction = null; });
-  button("[data-log-output]").addEventListener("click", () => handle(async () => {
+  dialog.addEventListener("close", () => { if (!dialog.open) confirmAction = null; });
+  button("[data-log-output]").addEventListener("click", () => afterNotes(() => handle(async () => {
     const chosen = await open({ title: "Choose flight-log output folder", directory: true, defaultPath: output ?? undefined });
     if (typeof chosen !== "string") return;
     setDocument(null);
@@ -498,14 +530,19 @@ export function mountFlightLogs(
     try { localStorage.setItem(outputKey, chosen); } catch { /* The folder stays open this session. */ }
     setReview(null);
     await loadCatalog();
-  }));
-  bookSelect.addEventListener("change", () => handle(async () => {
+  })));
+  bookSelect.addEventListener("change", () => {
     const book = bookSelect.value;
-    setDocument(null);
-    if (output && book) setDocument(await flightLogs.read(output, book));
-    notice("");
-  }, "Reading logbook…"));
-  button("[data-logbook-refresh]").addEventListener("click", () => handle(() => loadCatalog(), "Reading flight logbooks…"));
+    if (hasDraftNotes() && document) bookSelect.value = document.aircraft;
+    afterNotes(() => handle(async () => {
+      bookSelect.value = book;
+      setDocument(null);
+      if (output && book) setDocument(await flightLogs.read(output, book));
+      notice("");
+    }, "Reading logbook…"));
+  });
+  button("[data-logbook-refresh]").addEventListener("click", () => afterNotes(() =>
+    handle(() => loadCatalog(), "Reading flight logbooks…")));
   button("[data-logbook-export]").addEventListener("click", () => {
     const book = document;
     if (!book || !output) return;
@@ -532,7 +569,7 @@ export function mountFlightLogs(
       notice("Pilot notes saved.");
     }, "Saving pilot notes…");
   });
-  button("[data-cancel-notes]").addEventListener("click", () => { notesForm.hidden = true; notesRow = null; });
+  button("[data-cancel-notes]").addEventListener("click", closeNotes);
   find<HTMLDetailsElement>("[data-metric-settings]").addEventListener("toggle", event => {
     if ((event.currentTarget as HTMLDetailsElement).open) handle(loadMetrics);
   });
@@ -557,18 +594,24 @@ export function mountFlightLogs(
       notice("Telemetry settings saved. Review flights to apply them.");
     });
   });
+  function invalidateContext(): void {
+    contextRevision += 1;
+    setReview(null);
+    if (dialog.open) dialog.close();
+  }
+
   updateReviewButtons();
 
   return {
     setLibrary(path: string | null, refresh = false) {
       const changed = root !== path;
       root = path;
-      if (changed || refresh) setReview(null);
+      if (changed || refresh) invalidateContext();
       if (changed) selected.clear();
       if (!changed && !refresh && catalog) return;
       if (busy) { refreshPending = true; return; }
       handle(() => loadCatalog(changed, undefined, refresh), refresh ? undefined : "Reading flight logbooks…");
     },
-    invalidateReview() { setReview(null); },
+    invalidateReview: invalidateContext,
   };
 }
