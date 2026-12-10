@@ -9,14 +9,14 @@ import type { CellPosition, HistoryCell, HistorySeries, PreparedHistory, Prepare
 import { HistoryTrend, seriesColors } from "./trend";
 
 const framesPerStep = 100;
-const cubeCache = new WeakMap<Map<string, HistoryCell>, Cube[]>();
+const cubeCache = new WeakMap<Map<string, HistoryCell>, [Cube[], Cube[]]>();
 
 function cubesFor(frame: Map<string, HistoryCell>) {
   const cached = cubeCache.get(frame);
   if (cached) return cached;
-  const result: Cube[] = [];
+  const result: [Cube[], Cube[]] = [[], []];
   for (const cell of frame.values()) {
-    result.push([cell.x, cell.y, cell.z ?? 0, cell.value, cell.samples, cell.logs, cell.lastSeen]);
+    result[cell.carried ? 1 : 0].push([cell.x, cell.y, cell.z ?? 0, cell.value, cell.samples, cell.logs, cell.lastSeen]);
   }
   cubeCache.set(frame, result);
   return result;
@@ -204,8 +204,9 @@ export class HistoryView {
     const decay = this.decay;
     this.periodLabel = !dates.length ? "No matching observations"
       : left === right ? dates[left]
-      : decay ? new Date(Math.floor(decay.day) * millisecondsPerDay).toISOString().slice(0, 10)
-      : `${dates[left]} → ${dates[right]} · ${Math.round((this.position - left) * 100)}% blend`;
+      : decay && this.selection?.granularity === "day"
+        ? new Date(Math.floor(decay.day) * millisecondsPerDay).toISOString().slice(0, 10)
+        : `${dates[left]} → ${dates[right]} · ${Math.round((this.position - left) * 100)}% ${decay ? "elapsed" : "blend"}`;
     element("period").textContent = this.periodLabel;
     input("history-scrub").setAttribute("aria-valuetext", this.periodLabel);
     input("history-scrub").value = String(Math.round(this.position * framesPerStep));
@@ -249,9 +250,12 @@ export class HistoryView {
     const layers: { cubes: Cube[]; opacity: number }[] = [];
     if (!prepared || !this.periods.length) return layers;
     // Carry looks back from the scrub date. The next observation starts at its own frame.
-    if (this.selection?.history) return [{ cubes: cubesFor(prepared.frameAt(this.frameIndex)), opacity }];
+    if (this.selection?.history) {
+      // Draw the latest observations first so faded cubes cannot hide them in the depth buffer.
+      return cubesFor(prepared.frameAt(this.frameIndex)).map(cubes => ({ cubes, opacity }));
+    }
     const add = (index: number, weight: number) => {
-      const cubes = cubesFor(prepared.frameAt(index));
+      const [cubes] = cubesFor(prepared.frameAt(index));
       if (cubes.length) layers.push({ cubes, opacity: weight * opacity });
     };
     const left = Math.floor(this.position), blend = this.position - left;
