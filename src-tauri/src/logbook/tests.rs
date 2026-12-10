@@ -242,3 +242,25 @@ fn saves_metric_overrides_with_inheritance_stale_guard_and_unknown_fields() {
     assert_eq!(json["unknown_section"]["sample"], 1);
     assert_eq!(json["column_orders"]["Falcon"][0], "Notes");
 }
+
+#[test]
+fn reads_and_saves_default_telemetry_settings_without_an_aircraft() {
+    let workspace = Workspace::new();
+    let before = load_settings(&workspace.0, "").unwrap();
+    assert!(before.policy.auto_vfr);
+    let after = save_settings(
+        &workspace.0,
+        "",
+        &Overrides {
+            auto_vfr: Some(false),
+            max_sensors: Some(vec!["RPM".into()]),
+            ..Overrides::default()
+        },
+        before.digest.as_deref(),
+    )
+    .unwrap();
+    let inherited = load_settings(&workspace.0, "Falcon").unwrap();
+    assert!(!after.policy.auto_vfr);
+    assert_eq!(inherited.policy, after.policy);
+    assert!(load_settings(&workspace.0, " ").is_err());
+}

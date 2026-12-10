@@ -159,19 +159,27 @@ impl SettingsFile {
     }
 
     fn effective(&self, aircraft: &str) -> Result<Settings, String> {
-        let aircraft = case_fold(validate_aircraft(aircraft)?);
         let mut policy = MetricPolicy::default();
-        if let Some(defaults) = self.section("defaults")? {
-            Overrides::from_disk(defaults)?.apply(&mut policy);
-        }
-        let overrides = self
-            .section("planes")?
-            .and_then(|planes| lookup_name(planes, &aircraft))
-            .and_then(|(_, values)| values.as_object())
+        let defaults = self
+            .section("defaults")?
             .map(Overrides::from_disk)
             .transpose()?
             .unwrap_or_default();
-        overrides.apply(&mut policy);
+        defaults.apply(&mut policy);
+        let overrides = if aircraft.is_empty() {
+            defaults
+        } else {
+            let aircraft = case_fold(validate_aircraft(aircraft)?);
+            let overrides = self
+                .section("planes")?
+                .and_then(|planes| lookup_name(planes, &aircraft))
+                .and_then(|(_, values)| values.as_object())
+                .map(Overrides::from_disk)
+                .transpose()?
+                .unwrap_or_default();
+            overrides.apply(&mut policy);
+            overrides
+        };
         let excluded = policy
             .exclude_sensors
             .iter()
@@ -216,7 +224,11 @@ pub(crate) fn save_settings(
     overrides: &Overrides,
     expected_digest: Option<&str>,
 ) -> Result<Settings, String> {
-    let name = validate_aircraft(aircraft)?;
+    let name = if aircraft.is_empty() {
+        None
+    } else {
+        Some(validate_aircraft(aircraft)?)
+    };
     overrides.validate()?;
     let path = output_dir.join(FILENAME);
     let mut settings = SettingsFile::read(output_dir)?;
@@ -227,30 +239,34 @@ pub(crate) fn save_settings(
         );
     }
     let incoming = serde_json::to_value(overrides).map_err(|error| file_error(&path, error))?;
-    let planes = settings
-        .contents
-        .entry("planes")
-        .or_insert_with(|| Value::Object(Map::new()));
-    let planes = planes.as_object_mut().expect("validated planes map");
-    let key = lookup_name(planes, &case_fold(name))
-        .map(|(key, _)| key.as_str())
-        .unwrap_or(name)
-        .to_owned();
-    let entry = planes
-        .entry(key.clone())
-        .or_insert_with(|| Value::Object(Map::new()));
-    let entry = entry
-        .as_object_mut()
-        .expect("validated aircraft override map");
-    for (file_key, app_key) in POLICY_KEYS {
-        if let Some(value) = incoming.get(app_key).filter(|value| !value.is_null()) {
-            entry.insert(file_key.into(), value.clone());
-        } else {
-            entry.remove(file_key);
+    if let Some(name) = name {
+        let planes = settings
+            .contents
+            .entry("planes")
+            .or_insert_with(|| Value::Object(Map::new()))
+            .as_object_mut()
+            .expect("validated planes map");
+        let key = lookup_name(planes, &case_fold(name))
+            .map(|(key, _)| key.as_str())
+            .unwrap_or(name)
+            .to_owned();
+        let entry = planes
+            .entry(key.clone())
+            .or_insert_with(|| Value::Object(Map::new()))
+            .as_object_mut()
+            .expect("validated aircraft override map");
+        merge_policy(entry, &incoming);
+        if entry.is_empty() {
+            planes.remove(&key);
         }
-    }
-    if entry.is_empty() {
-        planes.remove(&key);
+    } else {
+        let defaults = settings
+            .contents
+            .entry("defaults")
+            .or_insert_with(|| Value::Object(Map::new()))
+            .as_object_mut()
+            .expect("validated defaults map");
+        merge_policy(defaults, &incoming);
     }
     let bytes = format!(
         "{}\n",
@@ -260,6 +276,16 @@ pub(crate) fn save_settings(
     atomic_write(&path, bytes.as_bytes(), expected_digest)?;
     settings.digest = Some(digest(bytes.as_bytes()));
     settings.effective(aircraft)
+}
+
+fn merge_policy(entry: &mut Map<String, Value>, incoming: &Value) {
+    for (file_key, app_key) in POLICY_KEYS {
+        if let Some(value) = incoming.get(app_key).filter(|value| !value.is_null()) {
+            entry.insert(file_key.into(), value.clone());
+        } else {
+            entry.remove(file_key);
+        }
+    }
 }
 
 pub(super) fn column_order(output_dir: &Path, aircraft: &str) -> Result<Vec<String>, String> {
