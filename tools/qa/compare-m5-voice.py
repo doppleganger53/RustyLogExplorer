@@ -40,7 +40,10 @@ def compare(inputs, reference, packaged):
     rusty = read_json(packaged / "rusty-m5.json")
     expected_inputs = fixture.input_hashes(inputs)
     expected_csv = fixture.read_csv(inputs / "expected.csv")
-    rusty_csv = fixture.read_csv(packaged / "saved.csv")
+    try:
+        rusty_csv = fixture.read_csv(packaged / "saved.csv")
+    except (OSError, ValueError) as error:
+        rusty_csv = {"error": str(error)}
     rusty_wavs = fixture.audit_wavs(packaged / "wavs")
     prompts = manifest["expectedWavPrompts"]
     reference_wavs = sloppy["wavs"]
@@ -72,8 +75,9 @@ def compare(inputs, reference, packaged):
         failed.append("The apps did not record the same frozen input hashes.")
     if sloppy.get("mode") != "offscreen" or sloppy["outcome"] == "probe-failed":
         failed.append("The Sloppy offscreen workflow did not complete its pre-synthesis checks.")
-    if rusty.get("error"):
-        failed.append(f"The Rusty packaged workflow reported an error: {rusty['error']}")
+    for key in ("error", "cleanupError"):
+        if rusty.get(key):
+            failed.append(f"The Rusty packaged workflow reported an error: {rusty[key]}")
 
     sloppy_csv = sloppy_workflow.get("csv", {}).get("saved")
     if rusty_csv != expected_csv or sloppy_csv != expected_csv:
@@ -81,11 +85,26 @@ def compare(inputs, reference, packaged):
 
     sloppy_sort = sloppy_workflow.get("sorting", {})
     rusty_sort = rusty.get("sorting", {})
-    sort_keys = ("textAscending", "filenameDescending", "filenameAscending")
+    sort_keys = ("loaded", "textAscending", "filenameDescending", "filenameAscending")
     if any(sloppy_sort.get(key) is None or sloppy_sort.get(key) != rusty_sort.get(key) for key in sort_keys):
-        failed.append("The explicit text or filename sort differs between apps.")
+        failed.append("The initial, text or filename sort differs between apps.")
     if sorted(rusty_sort.get("loaded", [])) != sorted(manifest["initialRows"]):
         failed.append("Rusty did not display all the expected loaded rows.")
+
+    sloppy_picker = sloppy_workflow.get("pickers", {})
+    rusty_picker = rusty.get("cancellation", {})
+    for name in ("canceledOpenPreservedRows", "canceledSaveAndGenerateCreatedNoFiles"):
+        if not (sloppy_picker.get(name) and rusty_picker.get(name)):
+            failed.append(f"The matched cancellation evidence is missing for {name}.")
+    sloppy_missing = sloppy_workflow.get("missingHeader", {})
+    rusty_missing = rusty.get("missingHeader", {})
+    if sloppy_missing.get("rows") != [["", "draft.wav"]] or rusty_missing.get("rows") != sloppy_missing["rows"]:
+        failed.append("The missing prompt header did not leave the matched draft row.")
+    if "Add at least one" not in rusty_missing.get("generateMessage", ""):
+        failed.append("Rusty did not explain why the draft could not be generated.")
+    rusty_encoding = rusty.get("invalidUtf8", {})
+    if not sloppy_workflow.get("invalidUtf8") or not rusty_encoding.get("message") or not rusty_encoding.get("preserved"):
+        failed.append("The matched invalid UTF-8 rejection or preservation evidence is missing.")
 
     sloppy_errors = sloppy_workflow.get("invalidTargets", {})
     rusty_errors = rusty.get("invalidTargets", {})
@@ -110,11 +129,15 @@ def compare(inputs, reference, packaged):
     elif len({info["pcmSha256"] for info in rusty_published.values()}) != len(prompts):
         failed.append("Rusty WAVs contain duplicate PCM for different prompts.")
 
-    if sloppy["outcome"] in ("synthesis-timeout", "synthesis-error"):
+    publication_pending = sloppy["outcome"] in ("synthesis-timeout", "synthesis-error")
+    if publication_pending:
         review.append("The pinned Sloppy synthesis did not publish a complete pack. Review publication parity using the hosted evidence.")
-    for name, pair in audio.items():
-        if not pair["sloppyUsable"] or not pair["identicalPcm"]:
-            review.append(f"Review the spoken prompt for {name}. The paired PCM could not establish equality.")
+    if not any(pair["sloppyUsable"] for pair in audio.values()):
+        review.append("No reference PCM was available on this runner. Spoken-prompt parity is pending.")
+    else:
+        for name, pair in audio.items():
+            if not pair["sloppyUsable"] or not pair["identicalPcm"]:
+                review.append(f"Review the spoken prompt for {name}. The paired PCM could not establish equality.")
 
     return {
         "result": "failed" if failed else "review-required" if review else "matched",
@@ -124,7 +147,12 @@ def compare(inputs, reference, packaged):
         "sloppyOutcome": sloppy["outcome"], "sloppyEngine": sloppy["engine"], "rustySynthesisSettings": rusty_settings,
         "sortedTables": {"sloppy": sloppy_sort, "rusty": rusty_sort},
         "savedCsv": {"sloppy": sloppy_csv, "rusty": rusty_csv},
+        "cancellation": {"sloppy": sloppy_picker, "rusty": rusty_picker},
+        "missingHeader": {"sloppy": sloppy_missing, "rusty": rusty_missing},
+        "invalidUtf8": {"sloppy": sloppy_workflow.get("invalidUtf8"), "rusty": rusty_encoding},
         "invalidTargets": {"sloppy": sloppy_errors, "rusty": rusty_errors},
+        "generation": {"sloppy": sloppy_workflow.get("generation"), "sloppyErrorChain": sloppy_workflow.get("renderError"),
+                       "rusty": rusty.get("generation"), "publicationParityPending": publication_pending},
         "publishedFiles": {"sloppy": list(sloppy_published), "rusty": list(rusty_published)},
         "audioByFilename": audio,
     }

@@ -47,6 +47,12 @@ The viewer remembers explicit channel selections locally. When a new file contai
 - Use **Review rebuild** to review a regenerated table, new metric columns, removed rows and unmatched notes. Approve the rebuild separately. Configure per-aircraft metrics under **Telemetry settings**.
 - Open **Archive non-flight logs** after reviewing flights. Eligible ground recordings appear checked. Uncheck files to keep, then confirm **Archive checked logs**. Moved files retain their relative folders under `non-flight telemetry` in the library.
 
+### Voice packs
+
+Open **Voice Pack** to load or create a two-column CSV of spoken prompts and WAV filenames. Edit either field and select a column heading to sort. **Save CSV** and **Generate WAV Files** use the completed rows in the displayed order. Draft rows stay visible and can be completed later.
+
+Choose an output folder to generate local Windows speech with the default desktop voice. A missing `.wav` extension is added. Rusty validates all names and renders the pack to staging files before replacing existing voice files.
+
 ## Test and package
 
 ```powershell

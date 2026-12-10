@@ -19,6 +19,7 @@ app.innerHTML = `
       <a href="#flight-map" data-nav="flight-map">${icon("map")} Flight Map</a>
       <a href="#flight-logs" data-nav="flight-logs">${icon("file")} Flight Logs</a>
       <a href="#sites" data-nav="sites">${icon("layers")} Site maps</a>
+      <a href="#voice-pack" data-nav="voice-pack">${icon("file")} Voice Pack</a>
       <a href="#map-check" data-nav="map-check">${icon("map")} Map check</a>
     </nav>
     <div class="app-actions">
@@ -34,6 +35,7 @@ app.innerHTML = `
     <section class="map-page" aria-label="Recorded flight" data-flight-page hidden></section>
     <section class="logbook-page" aria-label="Flight Logs" data-flight-logs hidden></section>
     <section class="site-page" aria-label="Site maps" data-sites hidden></section>
+    <section aria-label="Voice Pack" data-voice-pack hidden></section>
     <section class="map-page" aria-label="Map check" data-map hidden></section>
   </main>`;
 
@@ -42,6 +44,7 @@ const libraryPage = required<HTMLElement>(app, "[data-library]");
 const flightPage = required<HTMLElement>(app, "[data-flight-page]");
 const flightLogsPage = required<HTMLElement>(app, "[data-flight-logs]");
 const sitePage = required<HTMLElement>(app, "[data-sites]");
+const voicePackPage = required<HTMLElement>(app, "[data-voice-pack]");
 const mapPage = required<HTMLElement>(app, "[data-map]");
 const errorBanner = required<HTMLElement>(app, ".error-banner");
 const errorText = required<HTMLElement>(errorBanner, "[data-error]");
@@ -49,6 +52,7 @@ const openButton = required<HTMLButtonElement>(app, "[data-open]");
 const openLabel = required<HTMLElement>(openButton, "[data-open-label]");
 const navigation = app.querySelectorAll<HTMLAnchorElement>("[data-nav]");
 let browsing = false;
+let voicePackMounted = false;
 let routeRevision = 0;
 let exitMap: (() => void) | null = null;
 let currentLog: FlightLog | null = null;
@@ -225,9 +229,10 @@ async function setRoute(): Promise<void> {
   libraryPage.hidden = route !== "library";
   flightPage.hidden = route !== "flight-map";
   sitePage.hidden = route !== "sites";
+  voicePackPage.hidden = route !== "voice-pack";
   flightLogsPage.hidden = route !== "flight-logs";
   if (sitePage.hidden) siteView?.deactivate();
-  telemetryPage.hidden = ["library", "flight-map", "map-check", "sites", "flight-logs"].includes(route);
+  telemetryPage.hidden = ["library", "flight-map", "map-check", "sites", "flight-logs", "voice-pack"].includes(route);
   mapPage.hidden = route !== "map-check";
   if (route !== "map-check") {
     exitMap?.();
@@ -243,6 +248,16 @@ async function setRoute(): Promise<void> {
         showRecording(log, source);
       }, library.refresh);
       logbookView.setLibrary(libraryRoot);
+    }
+    if (route === "voice-pack" && !voicePackMounted) {
+      try {
+        const { mountVoicePack } = await import("./voice-pack");
+        if (revision !== routeRevision) return;
+        mountVoicePack(voicePackPage);
+        voicePackMounted = true;
+      } catch (error) {
+        if (revision === routeRevision) showError(`Could not open Voice Pack. ${describeError(error)}`);
+      }
     }
     if (route === "sites") {
       try { await showSites(); }

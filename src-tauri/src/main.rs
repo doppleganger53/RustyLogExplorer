@@ -12,6 +12,8 @@ mod site_data;
 mod site_index;
 mod sites;
 mod telemetry;
+mod voice_pack;
+mod voice_synthesis;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -153,7 +155,10 @@ fn main() {
             sites::site_combined,
             sites::site_history,
             sites::site_volume,
-            sites::site_cancel_query
+            sites::site_cancel_query,
+            voice_pack::load_voice_csv,
+            voice_pack::save_voice_csv,
+            voice_pack::generate_voice_pack
         ])
         .run(tauri::generate_context!())
         .expect("RustyLogExplorer could not start");
