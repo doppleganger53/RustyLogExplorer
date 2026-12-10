@@ -9,11 +9,11 @@ Use the exact model and reasoning effort in this table. Preserve the table verba
 | Work | Model | Reasoning | Deliverable |
 |---|---|---|---|
 | Locate reference behavior and test fixtures | `gpt-6.2-sol` | `medium` | Source locations, expected outputs and gaps. Use `gpt-6-luna` at `low` for mechanical inventories with a known format. |
-| Plan a milestone or a Rust-to-UI interface | `gpt-6.2-astra` | `xhigh` | A short task split, data contract and acceptance checks. |
+| Plan a milestone or a Rust-to-UI interface | `gpt-6.2-astra` | `high` | A short task split, data contract and acceptance checks. |
 | Implement a bounded feature | `gpt-6.2-sol` | `xhigh` | Working reader, chart, map or logbook change with targeted tests. |
 | Independently verify behavior | `gpt-6.2-sol` | `xhigh` | Reproduce the user workflow in the packaged app, check sample accuracy and report regressions. Use a separate agent from the implementer. |
 | Inspect Windows appearance and interactions | `gpt-6.1-terra` | `high` | Check layout, focus, DPI scaling and chart or map gestures against the acceptance criteria. |
-| Diagnose a difficult problem across components | `gpt-6.2-astra` | `max` | Use measurements to isolate a persistent bottleneck or resolve conflicting correctness evidence. Escalate only when the result would change the implementation. |
+| Diagnose a difficult problem across components | `gpt-6.2-astra` | `high` | Use measurements to isolate a persistent bottleneck or resolve conflicting correctness evidence. Escalate only when the result would change the implementation. |
 
 ## GitHub workflow
 
