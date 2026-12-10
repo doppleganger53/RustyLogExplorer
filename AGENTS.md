@@ -4,7 +4,7 @@ The standalone GitHub repository is the source of truth. Read [ROADMAP.md](ROADM
 
 ## Agent assignments
 
-Use the exact model and reasoning effort in this table. Preserve the table verbatim across plan changes unless the user revises it. The planning role uses the model ID `gpt-6.2-astra` and `xhigh` effort. Give each worker a bounded task, owned files, acceptance criteria and relevant references. The main orchestrator integrates and verifies the combined result.
+Use the exact model and reasoning effort in this table. Preserve the table verbatim across plan changes unless the user revises it. Give each worker a bounded task, owned files, acceptance criteria and relevant references. The main orchestrator integrates and verifies the combined result.
 
 | Work | Model | Reasoning | Deliverable |
 |---|---|---|---|
