@@ -197,6 +197,26 @@ async function selectOffline(browser, view) {
   }, 'offline grid rendered without provider tiles');
 }
 
+function routeSnapshot(browser) {
+  return browser.dom(() => {
+    const visible = (selector) => Boolean(document.querySelector(selector)?.getClientRects().length);
+    return {
+      hash: location.hash,
+      title: document.title,
+      documentReady: document.readyState,
+      navigations: [...document.querySelectorAll('[data-nav]')].map(link => ({
+        route: link.dataset.nav,
+        current: link.getAttribute('aria-current') === 'page',
+      })),
+      libraryVisible: visible('[data-library]'),
+      telemetryVisible: visible('[data-telemetry]'),
+      mapCheckVisible: visible('[data-map]'),
+      mapCheckMounted: Boolean(document.querySelector('[data-map] .map-check')),
+      hasSiteDiagnostics: typeof window.__rustySitesQa !== 'undefined',
+    };
+  });
+}
+
 async function exercise(browser, origin) {
   const requests = await observeTiles(browser);
   const noDiagnostics = () => browser.dom(() => !document.querySelector('[data-nav="map-check"]') &&
@@ -208,10 +228,23 @@ async function exercise(browser, origin) {
   const originGets = () => evidence.originRequests.filter((request) => request.method === 'GET');
 
   evidence.phase = 'normal-launch';
-  await browser.dom(() => { location.hash = 'map-check'; });
-  await waitFor(() => browser.dom(() => location.hash === '#map-check' &&
-    document.querySelector('[data-telemetry]')?.getClientRects().length &&
-    document.querySelector('[data-map]')?.hidden), 'normal launch keeps Map check gated');
+  const currentRoute = (state, route) => state.navigations.some(link => link.route === route && link.current);
+  evidence.launchRoute = await waitFor(async () => {
+    const state = await routeSnapshot(browser);
+    return state.telemetryVisible && currentRoute(state, 'telemetry') ? state : null;
+  }, 'normal launch shows Telemetry');
+  await browser.button('Library');
+  evidence.routeBeforeMapCheck = await waitFor(async () => {
+    const state = await routeSnapshot(browser);
+    return state.hash === '#library' && state.libraryVisible && currentRoute(state, 'library') ? state : null;
+  }, 'Library navigation is active before trying Map check');
+  assert(await noDiagnostics());
+  await browser.dom(() => { location.hash = '#map-check'; });
+  evidence.routeAfterMapCheck = await waitFor(async () => {
+    const state = await routeSnapshot(browser);
+    return state.hash === '#map-check' && state.telemetryVisible && currentRoute(state, 'telemetry') &&
+      !state.mapCheckVisible && !state.mapCheckMounted ? state : null;
+  }, 'Map check falls back to Telemetry on a normal launch');
   assert(await noDiagnostics());
   evidence.normalLaunchDiagnosticsAbsent = true;
 
@@ -303,7 +336,11 @@ try {
   process.exitCode = 1;
   console.error(error);
   if (browser?.isConnected()) {
-    await browser.screenshot('osm-failure').catch((error) => { evidence.screenshotError = String(error); });
+    await Promise.all([
+      routeSnapshot(browser).then((state) => { evidence.failureRoute = state; })
+        .catch((error) => { evidence.failureRouteError = String(error); }),
+      browser.screenshot('osm-failure').catch((error) => { evidence.screenshotError = String(error); }),
+    ]);
   }
 } finally {
   try {
