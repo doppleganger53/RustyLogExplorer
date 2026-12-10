@@ -369,6 +369,44 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   evidence.altitude = { feetReadout, trueScale, pick, exaggerated, highPick, rawRise, barometric };
   await screenshot('combined-altitude');
 
+  await select(controls.display, '2d');
+  await setValue(controls.from, '2026-01-31');
+  await setValue(controls.to, '2026-02-02');
+  await select(controls.grid, '5');
+  const { groupedChannel, groupedReference } = input.manifest;
+  const groupOptions = (selector, name) => dom((selector, name) => [...document.querySelector(selector).options]
+    .filter(option => option.value === name || option.value.startsWith(name + '.'))
+    .map(option => [option.value, option.textContent]), selector, name);
+  const sourceOptions = await groupOptions(controls.channel, groupedChannel);
+  assert.deepEqual(sourceOptions, [[groupedChannel, `${groupedChannel} — 2/3 logs`]],
+    'Combined channel lists a single option and counts the overlapping recording once');
+  await select(controls.channel, groupedChannel);
+  const readings = (cells) => cells.map(cell => cell.slice(2));
+  const { state: grouped } = await generate(2);
+  assert.deepEqual(readings(grouped.cells), [[20, 2, 1], [80, 3, 1]],
+    'Combined cells include overlapping variants and the suffix-only recording');
+  await click(controls.normalize);
+  const referenceOptions = await groupOptions(controls.reference, groupedReference);
+  assert.deepEqual(referenceOptions, [[groupedReference, `${groupedReference} — 2/2 source logs`]]);
+  await select(controls.reference, groupedReference);
+  await select(controls.normalizationMode, 'difference');
+  const { state: groupedNormalized } = await generate(2);
+  assert.deepEqual(readings(groupedNormalized.cells), [[14, 2, 1], [70, 3, 1]]);
+  await select(controls.display, '3d');
+  await select(controls.height, 'gps');
+  const groupedVolume = await ready('normalized duplicate channel volume', (state) =>
+    state.displayMode === '3d' && state.heightSource === 'gps' && state.cubes.length === 3);
+  assert.deepEqual(groupedVolume.cubes.map(cube => cube.slice(3)), [[14, 2, 1], [70, 2, 1], [70, 1, 1]]);
+  await select(controls.display, '2d');
+  await click(controls.normalize);
+  await setValue(controls.from, '2026-02-02');
+  const suffixOnlyOptions = await groupOptions(controls.channel, groupedChannel);
+  assert.deepEqual(suffixOnlyOptions, [[groupedChannel, `${groupedChannel} — 1/1 logs`]]);
+  const { state: suffixOnly } = await generate(1);
+  assert.deepEqual(readings(suffixOnly.cells), [[80, 3, 1]]);
+  evidence.groupedChannels = { sourceOptions, referenceOptions, suffixOnlyOptions, cells: grouped.cells,
+    normalizedCells: groupedNormalized.cells, normalizedCubes: groupedVolume.cubes, suffixOnlyCells: suffixOnly.cells };
+
   await select(controls.view, 'history');
   await select(controls.aircraft, 'Aether Glider');
   await select(controls.link, '2.4 GHz + 900 MHz');
@@ -417,6 +455,53 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   assertObservations(revisit.revisit, reference.browser.historyCarry.revisit, 'Carried value at revisit');
   await screenshot('history-pinned-january');
   const pinnedFill = await groundFill([0, 0], 'History January ground cell');
+  const historyOpacity = await dom((selector) => document.querySelector(selector).valueAsNumber, controls.opacity);
+  const meanPixel = async (name) => {
+    const { samples } = await groundFill([0, 0], name, () => true);
+    return [0, 1, 2].map(channel => samples.reduce((sum, pixel) => sum + pixel[channel], 0) / samples.length);
+  };
+  const shortFreshPixel = await meanPixel('January 31 with a 30-day half-life');
+  await setValue(controls.opacity, 0);
+  await ready('History transparent baseline', (state) => state.position === 1);
+  const basePixel = await meanPixel('January 31 without overlay');
+  await setValue(controls.opacity, historyOpacity);
+  const seekQuarter = () => rangeFraction(controls.scrub, 1.25 / (initial.periods.length - 1));
+  const elapsedDays = (Date.parse('2026-09-01') - Date.parse('2026-01-31')) / 86400000 / 4;
+  const paintedAge = async (halfLife, direction, freshPixel) => {
+    const state = await ready('History elapsed-time fade', (state) =>
+      state.position === 1.25 && state.revisit?.lastSeen === '2026-01-31');
+    assert.equal(state.periodLabel, '2026-03-25');
+    const pixel = await meanPixel(halfLife + '-day half-life, ' + direction);
+    // A different half-life also changes the weighted value and therefore the fresh color.
+    const contrast = freshPixel.map((value, index) => value - basePixel[index]);
+    const contrastSquared = contrast.reduce((sum, value) => sum + value ** 2, 0);
+    assert(contrastSquared > 2500, 'The fresh overlay is measurable against the basemap');
+    const opacity = pixel.reduce((sum, value, index) =>
+      sum + (value - basePixel[index]) * contrast[index], 0) / contrastSquared;
+    assert(Math.abs(opacity - 2 ** (-elapsedDays / halfLife)) < 0.04,
+      `Expected ${halfLife}-day decay after ${elapsedDays} days, measured ${opacity}`);
+    return { pixel, opacity };
+  };
+  await seekQuarter();
+  const shortForward = await paintedAge(30, 'forward', shortFreshPixel);
+  await select(controls.date, '2026-09-01');
+  await seekQuarter();
+  const shortBackward = await paintedAge(30, 'backward', shortFreshPixel);
+  assertObservations(shortBackward, shortForward, 'Short decay agrees in both directions');
+  await select(controls.halfLife, '365');
+  await ready('Changing half-life retains the scrub date', (state) => state.position === 1.25);
+  await select(controls.date, '2026-01-31');
+  await ready('January 31 with a 365-day half-life', (state) => state.position === 1);
+  const longFreshPixel = await meanPixel('January 31 with a 365-day half-life');
+  await select(controls.date, '2026-09-01');
+  await seekQuarter();
+  const longBackward = await paintedAge(365, 'backward', longFreshPixel);
+  await select(controls.date, '2026-01-31');
+  await seekQuarter();
+  const longForward = await paintedAge(365, 'forward', longFreshPixel);
+  assertObservations(longForward, longBackward, 'Long decay agrees in both directions');
+  const fade = { elapsedDays, shortFreshPixel, longFreshPixel, basePixel, shortForward, shortBackward, longForward, longBackward };
+  await select(controls.halfLife, '30');
   await select(controls.date, '2026-09-01');
   const carried = await ready('Retained History cell after September', (state) => state.revisit?.carried);
   assertObservations(carried.revisit, reference.browser.historyCarry.later, 'Carried cell last-seen date');
@@ -511,7 +596,7 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   const roundTrip = await ready('History returned to ground without losing selection', (state) => state.displayMode === '2d');
   assertObservations(roundTrip.pin, pinned.pin, 'Pin retained across History dimensions');
   assert.equal(roundTrip.position, missing.position, 'Scrub position retained across History dimensions');
-  evidence.history = { initial, historyFit, projectedOrigin, blend, pinned, revisit, pinnedFill, carried, monthly, history3d,
+  evidence.history = { initial, historyFit, projectedOrigin, blend, pinned, revisit, pinnedFill, fade, carried, monthly, history3d,
     carried3d, carried3dLater,
     rotated, warmed, cached, missing, roundTrip,
     playback: { before: advancing.position, in3d: duringVolume.position, backIn2d: afterGround.position, pausedPosition } };

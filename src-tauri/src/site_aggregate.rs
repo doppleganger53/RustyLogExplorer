@@ -11,7 +11,7 @@ use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::site_data::SiteData;
+use crate::site_data::{channel_aliases, SiteData};
 use crate::site_index::{load_recording, IndexRecord, Site};
 
 use fixes::{site_fixes, Fix};
@@ -111,29 +111,12 @@ fn validate_dates(from: &str, to: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn suffix_base(name: &str) -> Option<&str> {
-    let (base, suffix) = name.rsplit_once('.')?;
-    (!base.is_empty()
-        && !suffix.is_empty()
-        && !suffix.starts_with('0')
-        && suffix.bytes().all(|byte| byte.is_ascii_digit()))
-    .then_some(base)
-}
-
 fn channel_groups<'a>(names: impl IntoIterator<Item = &'a str>) -> BTreeMap<&'a str, Vec<usize>> {
-    let names = names.into_iter().enumerate().collect::<Vec<_>>();
-    let unique = names.iter().map(|&(_, name)| name).collect::<BTreeSet<_>>();
-    let mut siblings = BTreeMap::<&str, usize>::new();
-    for name in unique.iter().copied().filter_map(suffix_base) {
-        *siblings.entry(name).or_default() += 1;
-    }
+    let names = names.into_iter().collect::<Vec<_>>();
+    let aliases = channel_aliases(names.iter().copied());
     let mut groups = BTreeMap::<&str, Vec<usize>>::new();
-    for (index, name) in names {
-        let group = suffix_base(name)
-            .filter(|base| {
-                unique.contains(base) || siblings.get(base).is_some_and(|&count| count > 1)
-            })
-            .unwrap_or(name);
+    for (index, name) in names.into_iter().enumerate() {
+        let group = aliases.get(name).copied().unwrap_or(name);
         groups.entry(group).or_default().push(index);
     }
     groups
@@ -410,7 +393,12 @@ pub(crate) fn combined(
     if !valid_coordinates(site.center) {
         return Err("The site needs a valid latitude and longitude.".into());
     }
-    let mode = normalization(query)?;
+    let mut query = query.clone();
+    query.channel = site.combined_channel(&query.channel).to_owned();
+    if let Some(reference) = &mut query.reference {
+        *reference = site.combined_channel(reference).to_owned();
+    }
+    let mode = normalization(&query)?;
     let source = query
         .height_source
         .as_deref()
@@ -429,8 +417,13 @@ pub(crate) fn combined(
         check_cancelled(cancel)?;
         counts.logs_considered += 1;
         counts.date_inferred_count += usize::from(record.inferred);
-        let indexed = channel_groups(record.channels.iter().map(String::as_str));
-        if !indexed.contains_key(query.channel.as_str()) {
+        let indexed = |channel| {
+            record
+                .channels
+                .iter()
+                .any(|name| site.combined_channel(name) == channel)
+        };
+        if !indexed(query.channel.as_str()) {
             counts.missing_channel_count += 1;
             continue;
         }
@@ -441,31 +434,40 @@ pub(crate) fn combined(
                 continue;
             }
         };
-        let grouped = channel_groups(data.channels.iter().map(|(name, _)| name.as_str()));
-        let Some(columns) = grouped
-            .get(query.channel.as_str())
-            .filter(|_| !data.gps.is_empty())
-        else {
+        let columns_for = |channel| {
+            data.channels
+                .iter()
+                .enumerate()
+                .filter_map(|(index, (name, _))| {
+                    (site.combined_channel(name) == channel).then_some(index)
+                })
+                .collect::<Vec<_>>()
+        };
+        let columns = columns_for(query.channel.as_str());
+        if columns.is_empty() || data.gps.is_empty() {
             counts.missing_channel_count += 1;
             continue;
-        };
-        let reference_columns = match query.reference.as_deref() {
-            Some(name) => {
-                let Some(columns) = grouped.get(name).filter(|_| indexed.contains_key(name)) else {
-                    counts.missing_reference_count += 1;
-                    continue;
-                };
-                columns.as_slice()
-            }
-            None => &[],
-        };
+        }
+        let reference_columns = query
+            .reference
+            .as_deref()
+            .map(columns_for)
+            .unwrap_or_default();
+        if query
+            .reference
+            .as_deref()
+            .is_some_and(|name| !indexed(name) || reference_columns.is_empty())
+        {
+            counts.missing_reference_count += 1;
+            continue;
+        }
         let (fixes, off_site) = site_fixes(&data, site.center, cancel)?;
         counts.off_site_sample_count += off_site;
         let paired = paired_values(
             &data,
             &fixes,
-            columns,
-            reference_columns,
+            &columns,
+            &reference_columns,
             mode,
             &mut stats,
             cancel,
@@ -518,7 +520,7 @@ pub(crate) fn combined(
     }
     Ok(ground_payload(
         site.center,
-        query,
+        &query,
         edge,
         mode,
         counts,

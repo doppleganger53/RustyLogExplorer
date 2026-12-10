@@ -3,6 +3,7 @@
 /* Shared MapLibre layer for sparse reception grids. Coordinates are local metres. */
 import { MercatorCoordinate } from "maplibre-gl";
 import type { CustomLayerInterface, CustomRenderMethodInput, Map as MapLibreMap, Point } from "maplibre-gl";
+import { calendarDay } from "./data";
 import type { Cube, Grid, LngLat } from "./data";
 
 export interface CubeFrame {
@@ -12,6 +13,7 @@ export interface CubeFrame {
   zScale: 1 | 5;
   pin?: { x: number; y: number; z?: number } | null;
   layers: { cubes: Cube[]; opacity: number }[];
+  decay?: { day: number; halfLife: number };
   color: (value: number) => string;
   colorKey: string;
   offset?: number;
@@ -26,6 +28,7 @@ type Vector3 = [number, number, number];
 type Ray = { start: number[]; delta: number[] };
 
 const svgNS = "http://www.w3.org/2000/svg";
+const minVisibleOpacity = 0.5 / 255;
 const corners = [[0,0,0], [1,0,0], [1,-1,0], [0,-1,0],
                  [0,0,1], [1,0,1], [1,-1,1], [0,-1,1]];
 const faces = [[0,1,2,3], [4,7,6,5], [0,4,5,1], [1,5,6,2], [2,6,7,3], [3,7,4,0]];
@@ -50,22 +53,32 @@ function makeProgram(gl: WebGL2RenderingContext) {
         uniform mat4 matrix;
         uniform float edge;
         uniform float zScale;
+        uniform float historyDay;
+        uniform float decayRate;
         in vec4 corner;
         in vec3 position;
         in vec3 rgb;
+        in float observedDay;
         out vec3 color;
+        out float freshness;
         void main() {
             vec3 local = position + corner.xyz * edge;
             local.z *= zScale;
             gl_Position = matrix * vec4(local, 1.0);
             color = rgb * corner.w;
+            freshness = exp2(-max(historyDay - observedDay, 0.0) * decayRate);
         }`;
     const fragment = `#version 300 es
         precision mediump float;
         uniform float opacity;
         in vec3 color;
+        in float freshness;
         out vec4 result;
-        void main() { result = vec4(color * opacity, opacity); }`;
+        void main() {
+            float alpha = opacity * freshness;
+            if (alpha < ${minVisibleOpacity}) discard;
+            result = vec4(color * alpha, alpha);
+        }`;
     const program = gl.createProgram();
     if (!program) throw new Error("Could not create the reception shader program.");
     const shaders: WebGLShader[] = [];
@@ -186,9 +199,12 @@ export class ReceptionCubeLayer implements CustomLayerInterface {
     private edge: WebGLUniformLocation | null = null;
     private zScale: WebGLUniformLocation | null = null;
     private opacity: WebGLUniformLocation | null = null;
+    private historyDay: WebGLUniformLocation | null = null;
+    private decayRate: WebGLUniformLocation | null = null;
     private corner = 0;
     private position = 0;
     private rgb = 0;
+    private observedDay = 0;
     private mesh: WebGLBuffer | null = null;
     private grid: WebGLBuffer | null = null;
     private vao: WebGLVertexArrayObject | null = null;
@@ -250,10 +266,13 @@ export class ReceptionCubeLayer implements CustomLayerInterface {
             this.corner = gl.getAttribLocation(this.program, "corner");
             this.position = gl.getAttribLocation(this.program, "position");
             this.rgb = gl.getAttribLocation(this.program, "rgb");
+            this.observedDay = gl.getAttribLocation(this.program, "observedDay");
             this.matrixUniform = gl.getUniformLocation(this.program, "matrix");
             this.edge = gl.getUniformLocation(this.program, "edge");
             this.zScale = gl.getUniformLocation(this.program, "zScale");
             this.opacity = gl.getUniformLocation(this.program, "opacity");
+            this.historyDay = gl.getUniformLocation(this.program, "historyDay");
+            this.decayRate = gl.getUniformLocation(this.program, "decayRate");
             this.mesh = gl.createBuffer();
             gl.bindBuffer(gl.ARRAY_BUFFER, this.mesh);
             gl.bufferData(gl.ARRAY_BUFFER, mesh, gl.STATIC_DRAW);
@@ -287,15 +306,16 @@ export class ReceptionCubeLayer implements CustomLayerInterface {
         const cached = this.buffers.get(cubes);
         if (cached) return cached;
         const {cellSize, offset = -0.5, color} = frame;
-        const vertices = new Float32Array(cubes.length * 6);
+        const vertices = new Float32Array(cubes.length * 7);
         cubes.forEach((cube, i) => {
-            const [x,y,z,value] = cube;
-            const index = i * 6;
+            const [x,y,z,value,,,lastSeen] = cube;
+            const index = i * 7;
             vertices[index] = (x + offset) * cellSize;
             vertices[index + 1] = -(y + offset) * cellSize;
             vertices[index + 2] = z * cellSize;
             const rgb = components(color(value));
             for (let channel = 0; channel < 3; channel += 1) vertices[index + 3 + channel] = rgb[channel] / 255;
+            vertices[index + 6] = lastSeen ? calendarDay(lastSeen) : 0;
         });
         const buffer = gl.createBuffer();
         if (!buffer) throw new Error("Could not create a reception cell buffer.");
@@ -308,7 +328,7 @@ export class ReceptionCubeLayer implements CustomLayerInterface {
     render(gl: WebGL2RenderingContext, args: CustomRenderMethodInput) {
         const { frame, origin: frameOrigin } = this;
         if (!frame || !frameOrigin || this.error || !this.program) return;
-        const {layers, cellSize, offline, ground, zScale} = frame;
+        const {layers, cellSize, offline, ground, zScale, decay} = frame;
         try {
             const matrix = args.defaultProjectionData.mainMatrix;
             // Use the world copy closest to the visible map after Antimeridian pans.
@@ -339,14 +359,18 @@ export class ReceptionCubeLayer implements CustomLayerInterface {
                 gl.vertexAttribPointer(this.corner, 4, gl.FLOAT, false, 16, 0);
                 gl.disableVertexAttribArray(this.position);
                 gl.disableVertexAttribArray(this.rgb);
+                gl.disableVertexAttribArray(this.observedDay);
                 gl.vertexAttrib3f(this.position, 0, 0, 0);
                 gl.vertexAttrib3f(this.rgb, 0.58, 0.64, 0.72);
                 gl.uniform1f(this.edge, spacing);
                 gl.uniform1f(this.opacity, 0.45);
+                gl.uniform1f(this.decayRate, 0);
                 gl.drawArrays(gl.LINES, 0, gridLines.length / 4);
             }
             gl.depthMask(!ground);
             gl.uniform1f(this.edge, cellSize);
+            gl.uniform1f(this.historyDay, decay?.day ?? 0);
+            gl.uniform1f(this.decayRate, decay ? 1 / decay.halfLife : 0);
             // The flattened quad is an overlay and stays visible from either winding.
             if (ground) gl.disable(gl.CULL_FACE);
             else gl.enable(gl.CULL_FACE);
@@ -358,9 +382,9 @@ export class ReceptionCubeLayer implements CustomLayerInterface {
                 if (!cubes.length || opacity <= 0) continue;
                 gl.uniform1f(this.opacity, opacity);
                 gl.bindBuffer(gl.ARRAY_BUFFER, this.bufferFor(gl, cubes, frame));
-                for (const [attribute, offset] of [[this.position, 0], [this.rgb, 12]]) {
+                for (const [attribute, components, offset] of [[this.position, 3, 0], [this.rgb, 3, 12], [this.observedDay, 1, 24]]) {
                     gl.enableVertexAttribArray(attribute);
-                    gl.vertexAttribPointer(attribute, 3, gl.FLOAT, false, 24, offset);
+                    gl.vertexAttribPointer(attribute, components, gl.FLOAT, false, 28, offset);
                     gl.vertexAttribDivisor(attribute, 1);
                 }
                 // Ground cells draw only the top rectangle, flattened onto the map.
@@ -441,7 +465,12 @@ export class ReceptionCubeLayer implements CustomLayerInterface {
 
     pick(point: Point): Cube | null {
         if (!this.frame || !this.matrix) return null;
-        const {layers, cellSize, offset = -0.5, zScale, ground} = this.frame;
+        const {layers, cellSize, offset = -0.5, zScale, ground, decay} = this.frame;
+        const visible = (cube: Cube, opacity: number) => {
+            const lastSeen = cube[6];
+            const age = decay && lastSeen ? Math.max(0, decay.day - calendarDay(lastSeen)) : 0;
+            return opacity * 2 ** (-age / (decay?.halfLife ?? 1)) >= minVisibleOpacity;
+        };
         const ray = pointerRay(this.matrix, point.x * 2 / this.axes.clientWidth - 1,
             1 - point.y * 2 / this.axes.clientHeight);
         if (!ray) return null;
@@ -459,7 +488,7 @@ export class ReceptionCubeLayer implements CustomLayerInterface {
                     this.groundIndex.set(cubes, index);
                 }
                 const cube = index.get(x + "," + y);
-                if (cube) {
+                if (cube && visible(cube, opacity)) {
                     strongest = cube;
                     weight = opacity;
                 }
@@ -471,6 +500,7 @@ export class ReceptionCubeLayer implements CustomLayerInterface {
         for (const {cubes, opacity} of layers) {
             if (opacity <= 0) continue;
             for (const cube of cubes) {
+                if (!visible(cube, opacity)) continue;
                 const hit = cubeIntersection(ray, (cube[0] + offset) * cellSize,
                     -(cube[1] + offset) * cellSize, cube[2] * cellSize * zScale, cellSize, cellSize * zScale);
                 if (hit < distance) {

@@ -121,7 +121,8 @@ impl Recording {
             })
             .collect();
 
-        let mut gps = GpsReader::new(&header);
+        let names: Vec<_> = header.iter().map(str::to_ascii_lowercase).collect();
+        let mut gps = GpsReader::new(&names);
         let mut gps_text_candidates = vec![false; header.len()];
         let mut row_count = 0;
         let mut row = StringRecord::new();
@@ -160,13 +161,12 @@ impl Recording {
                     .then_some(channel)
             })
             .collect();
-        let mut gps_fixes = gps.finish();
+        let numbers: Vec<_> = channels
+            .iter()
+            .map(|channel| channel.as_ref().map(|channel| channel.values.as_slice()))
+            .collect();
+        let mut gps_fixes = gps.finish(&names, &numbers);
         if gps_fixes.iter().flatten().take(2).count() < 2 {
-            let names: Vec<_> = header.iter().map(str::to_ascii_lowercase).collect();
-            let numbers: Vec<_> = channels
-                .iter()
-                .map(|channel| channel.as_ref().map(|channel| channel.values.as_slice()))
-                .collect();
             let packed = if gps_text_candidates.iter().any(|&found| found) {
                 let (_, mut gps_rows) = open_table(text.as_bytes())?;
                 gps::packed_from_text(
@@ -638,6 +638,24 @@ mod tests {
             assert_eq!(
                 log.sample(3, &ids).unwrap().values,
                 [Some(16.5), Some(84.0)]
+            );
+        }
+    }
+
+    #[test]
+    fn uses_numeric_gps_altitude_for_packed_coordinates() {
+        let fixture = include_str!("../../fixtures/m2/packed-gps-altitude.csv");
+        for heading in ["GPS", "Frame data"] {
+            let text = fixture.replace(",GPS,", &format!(",{heading},"));
+            let log = Recording::parse(&text).unwrap();
+            let fixes = serde_json::to_value(&log.gps_fixes).unwrap();
+            for (row, feet) in [330.0, 430.0, 370.0].into_iter().enumerate() {
+                let meters = fixes[row]["altitudeMeters"].as_f64().unwrap();
+                assert!((meters - feet * 0.3048).abs() < 1e-9, "{heading}: {meters}");
+            }
+            assert_eq!(
+                log.sample(1, &[3, 4]).unwrap().values,
+                [Some(0.0), Some(430.0)]
             );
         }
     }

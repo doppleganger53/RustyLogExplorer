@@ -1,9 +1,38 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::SystemTime;
 
 use chrono::{DateTime, Datelike, Utc};
 
 use crate::telemetry::Recording;
+
+fn suffix_base(name: &str) -> Option<&str> {
+    let (base, suffix) = name.rsplit_once('.')?;
+    (!base.is_empty()
+        && !suffix.is_empty()
+        && !suffix.starts_with('0')
+        && suffix.bytes().all(|byte| byte.is_ascii_digit()))
+    .then_some(base)
+}
+
+pub(crate) fn channel_aliases<'a>(
+    names: impl IntoIterator<Item = &'a str>,
+) -> BTreeMap<&'a str, &'a str> {
+    let unique = names.into_iter().collect::<BTreeSet<_>>();
+    let mut siblings = BTreeMap::<&str, usize>::new();
+    for base in unique.iter().copied().filter_map(suffix_base) {
+        *siblings.entry(base).or_default() += 1;
+    }
+    unique
+        .iter()
+        .copied()
+        .filter_map(|name| {
+            let base = suffix_base(name)?;
+            (unique.contains(base) || siblings.get(base).is_some_and(|&count| count > 1))
+                .then_some((name, base))
+        })
+        .collect()
+}
 
 pub(crate) fn root_key(path: &Path) -> String {
     let resolved = path.canonicalize().unwrap_or_else(|_| path.to_owned());

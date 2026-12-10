@@ -17,6 +17,7 @@ export interface Site {
   center: [number, number];
   origin: [number, number];
   records: SiteRecord[];
+  combinedChannelAliases: Record<string, string>;
 }
 
 export interface SiteSnapshot {

@@ -420,11 +420,46 @@ async function flightMapChecks() {
   evidence.checks.flightMap.chartScope = afterZoom;
 }
 
+async function packedGpsAltitudeChecks() {
+  await button('Flight Map');
+  await pick('Open log', join(fixtures, 'packed-gps-altitude.csv'));
+  await textVisible('packed-gps-altitude.csv');
+  const orbit = `${mapSelector} [data-camera-mode=orbit]`;
+  await click(orbit);
+  await waitFor(() => dom((selector, orbit) => {
+    const map = document.querySelector(selector);
+    return document.querySelector(orbit)?.getAttribute('aria-pressed') === 'true' &&
+      Math.abs(Number(map.dataset.pitch) - 54) < 0.06;
+  }, mapSelector, orbit), '3D camera for the packed GPS recording');
+  if (await dom(() => document.querySelector('[data-map-altitude]').checked)) await click('[data-map-altitude]');
+  await rangeAt(timeline, 0);
+  await settleFrames();
+  const low = await mapPosition(1);
+  await rangeAt(timeline, 0.5);
+  await settleFrames();
+  const high = await mapPosition(2);
+  sameNumber(low.altitude, 100.584, 'GPS altitude at 330 ft');
+  sameNumber(high.altitude, 131.064, 'GPS altitude at 430 ft');
+  sameNumber(high.renderedAltitude - low.renderedAltitude, 30.48, '1× altitude rise in meters');
+  const screenRise = (high.groundY - high.screenY) - (low.groundY - low.screenY);
+  assert(screenRise > 8, `1× path should rise visibly in 3D, got ${screenRise} pixels`);
+  const peakPixel = await dom((screenX, screenY) => {
+    const canvas = document.querySelector('.flight-map-path');
+    const x = Math.round(screenX * canvas.width / canvas.clientWidth);
+    const y = Math.round(screenY * canvas.height / canvas.clientHeight);
+    return Array.from(canvas.getContext('2d').getImageData(x, y, 1, 1).data);
+  }, high.screenX, high.screenY);
+  assert(peakPixel[1] > 180 && peakPixel[3] > 210, 'The 1× path canvas paints the elevated point');
+  await screenshot('flight-map-3d-1x-packed-gps-altitude');
+  evidence.checks.packedGpsAltitude = { low, high, screenRise, peakPixel };
+}
+
 async function feetAndEmptyMapChecks() {
   await button('Flight Map');
   await pick('Open log', join(fixtures, 'feet-altitude.csv'));
   await textVisible('feet-altitude.csv');
   await mapCamera('top');
+  if (!await dom(() => document.querySelector('[data-map-altitude]').checked)) await click('[data-map-altitude]');
   await rangeAt(timeline, 0);
   const below = await mapPosition(1);
   await rangeAt(timeline, 0.5);
@@ -514,7 +549,7 @@ try {
     .map((host) => ({ urlPattern: 'https://' + host + '/*' })) });
   evidence.errors = {};
   const cases = { library: libraryChecks, compare: compareChecks, flightMap: flightMapChecks,
-    feetAndEmptyMap: feetAndEmptyMapChecks, migration: migrationChecks,
+    packedGpsAltitude: packedGpsAltitudeChecks, feetAndEmptyMap: feetAndEmptyMapChecks, migration: migrationChecks,
     appearance: () => appearanceChecks({ cdp, dom, button, waitFor, screenshot, evidence }) };
   for (const [name, check] of Object.entries(cases)) {
     try {

@@ -3,6 +3,7 @@
 // A site dataset contains recording medians at each resolution. Prepare period changes
 // once per filter selection so playback never reloads a recording or recomputes a trend.
 import type { Coverage, Grid, HistoryDataset, HistoryVolume, Period, Range } from "./data";
+import { calendarDay } from "./data";
 
 type HistoryLog = HistoryDataset["logs"][number];
 type LinkedRecord = HistoryLog & { names: string[]; link: string; day: number };
@@ -51,6 +52,7 @@ export interface Selection {
 
 export interface PreparedHistory {
   periods: string[];
+  periodDays: number[];
   chartPeriods: string[];
   periodGroups: LinkedRecord[][];
   frameAt(index: number): Map<string, HistoryCell>;
@@ -230,7 +232,7 @@ export class ReceptionHistoryModel {
   constructor(dataset: HistoryDataset) {
     this.records = dataset.logs.map(log => {
       const names = Object.keys(log.grids["5"]);
-      return Object.assign({}, log, {names, link: recordedLink(names), day: Date.parse(log.date) / 86400000});
+      return Object.assign({}, log, {names, link: recordedLink(names), day: calendarDay(log.date)});
     }).sort((a, b) => a.date.localeCompare(b.date));
     this.aircraft = ordered(this.records.map(rec => rec.model));
     for (const rec of this.records) {
@@ -292,6 +294,7 @@ export class ReceptionHistoryModel {
     const selected = charts.find(chart => chart.name === channel);
     const changes: CellMap[] = [];
     const periods: string[] = [];
+    const periodDays: number[] = [];
     const periodGroups: LinkedRecord[][] = [];
     const recordingCounts: number[] = [];
     let cumulativeCount = 0;
@@ -304,6 +307,8 @@ export class ReceptionHistoryModel {
       const contributing = history ? cumulativeCount : count;
       if (contributing > 0) {
         periods.push(chartPeriods[index]);
+        // The monthly frame includes observations through the last recorded day of the month.
+        periodDays.push(group[group.length - 1].day);
         periodGroups.push(selectedRecords);
         changes.push(selected!.updates[index]);
         recordingCounts.push(contributing);
@@ -322,7 +327,7 @@ export class ReceptionHistoryModel {
       return {name: chart.name, points};
     });
     return {
-      periods, chartPeriods, periodGroups, frameAt: frameLookup(changes, history), recordingCounts, series,
+      periods, periodDays, chartPeriods, periodGroups, frameAt: frameLookup(changes, history), recordingCounts, series,
       range: info ? this.colorRange(info.family, cellSize) : [0, 1],
       unit: info ? info.unit : "", loss: info ? info.loss : false,
     };

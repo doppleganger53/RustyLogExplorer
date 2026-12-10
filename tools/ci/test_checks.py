@@ -18,6 +18,12 @@ class RoutingTests(unittest.TestCase):
     def test_docs_only(self):
         self.assertEqual(self.route("README.md", "docs/future-runbook.md"), {"documentation"})
 
+    def test_ignore_only_runs_no_optional_jobs(self):
+        self.assertEqual(self.route(".gitignore", "src-tauri/.gitignore"), set())
+        self.assertEqual(self.route(".gitignore", "README.md"), {"documentation"})
+        self.assertEqual(self.route(".gitignore", "src/voice-pack.ts"),
+                         {"desktop", "packaged-milestone-5"})
+
     def test_new_file_in_owned_directory(self):
         self.assertEqual(self.route("src-tauri/src/voice_synthesis/new_engine.rs"),
                          {"desktop", "packaged-milestone-5"})
@@ -40,7 +46,8 @@ class RoutingTests(unittest.TestCase):
                                  {"desktop", "packaged-milestone-3", "packaged-openstreetmap"})
 
     def test_unknown_shared_and_empty_use_full_windows(self):
-        for path in ("src/new_feature.ts", "src/main.ts", "docs/generator.py", "src/map-check/imagery-cache.ts"):
+        for path in (".gitattributes", "src/new_feature.ts", "src/main.ts",
+                     "docs/generator.py", "src/map-check/imagery-cache.ts"):
             with self.subTest(path=path):
                 self.assertEqual(self.route("src/voice-pack.ts", path), self.full)
         self.assertEqual(self.route(), self.full)
@@ -49,7 +56,7 @@ class RoutingTests(unittest.TestCase):
         for path in ("NOTICE.md", "tools/ci/policy.json", ".github/workflows/windows.yml", "package-lock.json"):
             with self.subTest(path=path):
                 self.assertEqual(self.route(path), self.full | {"release-preview"})
-        self.assertEqual(self.route("tools/release/release_gate.py"), {"release-preview"})
+        self.assertEqual(self.route("tools/release/release_gate.py"), {"desktop", "release-preview"})
 
     def test_main_push_keeps_full_windows_suite(self):
         jobs, _ = choose_checks(self.policy, "push", [])
@@ -96,9 +103,16 @@ class VerificationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "selection did not pass"):
             verify(self.policy, self.results)
 
-    def test_missing_selection_cannot_pass(self):
+    def test_empty_selection_requires_every_optional_job_to_be_skipped(self):
         self.results["plan"]["outputs"]["selected"] = "[]"
-        with self.assertRaisesRegex(ValueError, "selection is missing"):
+        with self.assertRaisesRegex(ValueError, "documentation: expected skipped"):
+            verify(self.policy, self.results)
+        self.results["documentation"]["result"] = "skipped"
+        verify(self.policy, self.results)
+
+    def test_invalid_selection_cannot_pass(self):
+        self.results["plan"]["outputs"]["selected"] = "null"
+        with self.assertRaisesRegex(ValueError, "selection is invalid"):
             verify(self.policy, self.results)
 
 

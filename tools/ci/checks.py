@@ -40,11 +40,14 @@ def choose_checks(policy, event, paths):
     selected = set()
     reasons = {}
     for path in sorted(set(paths)):
-        if documentation(path, policy):
+        if PurePosixPath(path).name in policy["metadata_only_names"]:
+            jobs = set()
+            reason = "repository metadata"
+        elif documentation(path, policy):
             jobs = {"documentation"}
             reason = "documentation"
         elif matches(path, policy["release_only"]):
-            jobs = {"release-preview"}
+            jobs = {"desktop", "release-preview"}
             reason = "release tooling"
         else:
             affected = {job for job, patterns in packaged.items() if matches(path, patterns)}
@@ -78,10 +81,10 @@ def verify(policy, needs):
     if plan["result"] != "success":
         raise ValueError(f"Check selection did not pass ({plan['result']})")
     selected = json.loads(plan["outputs"]["selected"])
-    if (not isinstance(selected, list) or not selected or
+    if (not isinstance(selected, list) or
             any(not isinstance(job, str) or job not in possible - {"plan"} for job in selected) or
             len(selected) != len(set(selected))):
-        raise ValueError("Check selection is missing or invalid")
+        raise ValueError("Check selection is invalid")
     errors = []
     for job in sorted(possible - {"plan"}):
         actual = needs[job]["result"]

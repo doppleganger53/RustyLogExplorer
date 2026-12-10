@@ -126,9 +126,11 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
   function syncCombinedChannels() {
     const from = input("from").value, to = input("to").value;
     const records = site?.records.filter(record => (!from || record.date >= from) && (!to || record.date <= to)) ?? [];
+    const aliases = new Map(Object.entries(site?.combinedChannelAliases ?? {}));
+    const recordChannels = records.map(record => new Set(record.channels.map(name => aliases.get(name) ?? name)));
     const counts = new Map<string, number>();
-    for (const record of records) {
-      for (const channel of new Set(record.channels)) counts.set(channel, (counts.get(channel) ?? 0) + 1);
+    for (const channels of recordChannels) {
+      for (const channel of channels) counts.set(channel, (counts.get(channel) ?? 0) + 1);
     }
     const candidates = [...counts.keys()].sort((a, b) => {
       const priority = (value: string) => Number(!/rssi|vfr|snr|link quality/i.test(value));
@@ -139,10 +141,10 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     const source = select("channel").value;
     const references = new Map<string, number>();
     let paired = 0;
-    for (const record of records) {
-      if (!record.channels.includes(source)) continue;
+    for (const channels of recordChannels) {
+      if (!channels.has(source)) continue;
       paired++;
-      for (const channel of new Set(record.channels)) {
+      for (const channel of channels) {
         if (channel !== source) references.set(channel, (references.get(channel) ?? 0) + 1);
       }
     }
@@ -345,7 +347,7 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     const reverse = isHistory && prepared?.loss ? !current.reverse : current.reverse;
     const color = colorFor(current.range, reverse, isHistory);
     const opacity = input("opacity").valueAsNumber / 100;
-    const period = Math.round(history.position);
+    const period = history.frameIndex;
     displayedCoverage = elevated
       ? isHistory ? historyVolume?.coverageAt(period) : combinedVolume?.coverage
       : undefined;
@@ -392,6 +394,7 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
       : { kind: "combined", result: result?.data }, current.dimension);
     map.render({
       origin, cellSize: edge, ground: !elevated, zScale: current.scale, layers, color,
+      decay: isHistory ? history.decay : undefined,
       pin: isHistory && !picked ? history.selectedPin()
         : picked ? { x: picked[0], y: picked[1], z: elevated ? picked[2] : undefined } : null,
       colorKey: `${view}:${current.range.join(",")}:${reverse}`,
@@ -435,7 +438,7 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
 
   function historyStatus() {
     if (!history.prepared) return "";
-    const count = history.prepared.recordingCounts[Math.round(history.position)] ?? 0;
+    const count = history.prepared.recordingCounts[history.frameIndex] ?? 0;
     const skipped = Object.entries(history.dataset?.counts ?? {})
       .filter(([key, value]) => key !== "included" && value).map(([key, value]) => `${value} ${key.replaceAll("_", " ")}`);
     return [`${quantity(count, "recording")} with paired reception`, skipped.length ? `Skipped ${skipped.join(", ")}` : ""].filter(Boolean).join(" · ");
@@ -567,7 +570,7 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     getState: () => {
       const current = settings[view], mapState = map?.diagnostics();
       const isHistory = view === "history";
-      const period = Math.round(history.position);
+      const period = history.frameIndex;
       const edge = (isHistory ? history.selection?.cellSize : result?.data.cell_size_m) ?? 5;
       const base = (picked?.[2] ?? 0) * edge, top = base + edge;
       const cells = isHistory ? [...(history.prepared?.frameAt(period).values() ?? [])]

@@ -8,7 +8,7 @@ use std::{
 
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 
-use crate::legacy;
+use crate::{legacy, site_data::channel_aliases};
 
 use super::{
     geometry::{distance, Cluster, SITE_RADIUS_M},
@@ -159,13 +159,28 @@ pub(super) fn publish(
                 .cmp(&sources[right].1.date)
                 .then(left.cmp(&right))
         });
-        let records = members
+        let records: Vec<_> = members
             .into_iter()
             .enumerate()
             .map(|(record_id, index)| {
                 let (source, summary) = &sources[index];
                 site_ids.insert(source.key.as_str(), id);
                 summary.record(source, record_id)
+            })
+            .collect();
+        let aliases = channel_aliases(
+            records
+                .iter()
+                .flat_map(|record| record.channels.iter().map(String::as_str)),
+        );
+        let combined_channel_aliases = aliases
+            .iter()
+            .map(|(&name, &base)| {
+                let mut canonical = base;
+                while let Some(&parent) = aliases.get(canonical) {
+                    canonical = parent;
+                }
+                (name.to_owned(), canonical.to_owned())
             })
             .collect();
         sites.push(Site {
@@ -175,6 +190,7 @@ pub(super) fn publish(
             center: cluster.center,
             origin,
             records,
+            combined_channel_aliases,
         });
     }
     sites.sort_by_cached_key(|site| (site.name.to_ascii_lowercase(), site.id));

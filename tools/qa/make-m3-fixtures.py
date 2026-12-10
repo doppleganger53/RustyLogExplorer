@@ -22,6 +22,8 @@ REMOTE = (2.125, -140.25)
 CHANNEL = "VFR 2.4G(%)"
 PEER = "VFR 900M(%)"
 REFERENCE = "Tx Power(mW)"
+GROUPED_CHANNEL = "Servo Current(A)"
+GROUPED_REFERENCE = "Supply Current(A)"
 SITE_NAME = "Synthetic Reception Field"
 SITE_NOTES = "Use the north setup point.\nSynthetic multiline site note."
 UPDATED_NAME = "Synthetic Reception Field West"
@@ -39,18 +41,19 @@ def position(east=0, north=0, origin=ORIGIN):
             longitude + degrees(east / (earth_radius * cos(radians(latitude)))))
 
 
-def telemetry(day, rows, *, inline=None, origin=ORIGIN):
+def telemetry(day, rows, *, inline=None, origin=ORIGIN, extra_channels=()):
     """Each row is (east, north, main, duplicate, peer, reference1, reference2, gps, barometric)."""
     text = StringIO(newline="")
     writer = csv.writer(text, lineterminator="\n")
     gps_fields = [inline] if inline else ["GPS Lat", "GPS Lon", "GPS alt(ft)"]
-    writer.writerow(["Date", "Time", *gps_fields, "Altitude(m)", CHANNEL, CHANNEL, PEER, REFERENCE, REFERENCE])
+    writer.writerow(["Date", "Time", *gps_fields, "Altitude(m)", CHANNEL, CHANNEL, PEER, REFERENCE, REFERENCE,
+                     *(name for name, _ in extra_channels)])
     for index, (east, north, main, duplicate, peer, reference1, reference2, gps, barometric) in enumerate(rows):
         lat, lon = position(east, north, origin)
         coordinates = [f"{lat:.8f},{lon:.8f},{gps}"] if inline else [f"{lat:.8f}", f"{lon:.8f}", gps]
         minute, second = divmod(index, 60)
         writer.writerow([day, f"10:{minute:02d}:{second:02d}", *coordinates, barometric,
-                         main, duplicate, peer, reference1, reference2])
+                         main, duplicate, peer, reference1, reference2, *(value for _, value in extra_channels)])
     return text.getvalue().encode("utf-8")
 
 
@@ -129,7 +132,9 @@ def build(destination, extras=120):
     library = destination / "Synthetic Library"
     record(library, PRIMARY, primary())
     record(library, "Aether Glider/flight-2026-01-31.log",
-           telemetry("2026-01-31", [sample(20, gps=100, altitude=10, peer=58)] * 2))
+           telemetry("2026-01-31", [sample(20, gps=100, altitude=10, peer=58)] * 2,
+                     extra_channels=[(GROUPED_CHANNEL, 10), (GROUPED_CHANNEL + ".2", 30),
+                                     (GROUPED_REFERENCE, 4), (GROUPED_REFERENCE + ".2", 8)]))
     record(library, "Aether Glider/flight-2026-09-01.csv",
            telemetry("2026-09-01", [sample(88, east=7, gps=100, altitude=10, peer=61)] * 2))
     record(library, "Aether Glider/flight-2026-10-01.csv",
@@ -151,7 +156,7 @@ def build(destination, extras=120):
                sample(10, east=21, gps="100 ft"),
                sample(20, east=21, gps="110"),
                sample(30, east=21, gps="130 m"),
-           ], inline="GPS(ft)"))
+           ], inline="GPS(ft)", extra_channels=[(GROUPED_CHANNEL + ".12", 80), (GROUPED_REFERENCE + ".7", 10)]))
     record(library, "Opposite Field/flight-2026-04-05.csv",
            telemetry("2026-04-05", [sample(61)] * 2, origin=REMOTE))
     record(library, "Cirrus/Cirrus_20260302.tlm", spektrum(2, 75))
@@ -177,6 +182,7 @@ def build(destination, extras=120):
         "library": library.name, "legacy": legacy.name, "extraNoGps": extras,
         "timestampUtc": datetime.fromtimestamp(BASE_TIME, timezone.utc).isoformat(),
         "channel": CHANNEL, "peer": PEER, "reference": REFERENCE,
+        "groupedChannel": GROUPED_CHANNEL, "groupedReference": GROUPED_REFERENCE,
         "archive": {"path": ARCHIVE, "sameName": MEMBER_NAME, "ordinals": [2, 3],
                     "promotedOrdinal": 1, "tlmOrdinal": 4, "undatedOrdinal": 5},
         "splitFeet": {"recorded": [100, 110], "trueMetres": 3.048, "fiveTimesMetres": 15.24},
