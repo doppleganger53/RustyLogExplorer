@@ -127,7 +127,7 @@ export function siteControls(host: HTMLElement) {
             <select data-site-history-date aria-label="Jump to date"></select>
           </div>
           <div class="sites-timeline-label">
-            <output data-site-period></output><span data-site-carried-key hidden>Dimmed cells were last measured earlier</span>
+            <output data-site-period></output><span data-site-carried-key hidden>Older cells fade with age</span>
           </div>
           <div class="sites-trend-head">
             <strong data-site-trend-title>Field-wide trend</strong>

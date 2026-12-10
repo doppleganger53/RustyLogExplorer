@@ -2,25 +2,23 @@
 // History interactions and period blending follow SloppyLogExplorer's history-viewer.html at ba1659f.
 import { options } from "./controls";
 import type { siteControls } from "./controls";
-import { format, quantity } from "./data";
+import { calendarDay, format, millisecondsPerDay, quantity } from "./data";
 import type { Cube, Grid, HistoryDataset, Period } from "./data";
 import { ReceptionHistoryModel } from "./history-model.js";
 import type { CellPosition, HistoryCell, HistorySeries, PreparedHistory, PreparedVolume, Selection } from "./history-model.js";
 import { HistoryTrend, seriesColors } from "./trend";
 
 const framesPerStep = 100;
-const groundCaches = new WeakMap<Map<string, HistoryCell>, [Cube[], Cube[]]>();
-const cubeCaches = new WeakMap<Map<string, HistoryCell>, [Cube[], Cube[]]>();
+const cubeCache = new WeakMap<Map<string, HistoryCell>, Cube[]>();
 
-function cubesFor(frame: Map<string, HistoryCell>, elevated: boolean) {
-  const cache = elevated ? cubeCaches : groundCaches;
-  const cached = cache.get(frame);
+function cubesFor(frame: Map<string, HistoryCell>) {
+  const cached = cubeCache.get(frame);
   if (cached) return cached;
-  const result: [Cube[], Cube[]] = [[], []];
+  const result: Cube[] = [];
   for (const cell of frame.values()) {
-    result[cell.carried ? 1 : 0].push([cell.x, cell.y, cell.z ?? 0, cell.value, cell.samples, cell.logs, cell.lastSeen]);
+    result.push([cell.x, cell.y, cell.z ?? 0, cell.value, cell.samples, cell.logs, cell.lastSeen]);
   }
-  cache.set(frame, result);
+  cubeCache.set(frame, result);
   return result;
 }
 
@@ -45,9 +43,10 @@ export class HistoryView {
   ) {
     const { element, select, input, button, query } = this.controls;
     this.chart = new HistoryTrend(query("chart"), element("chart-tip"), p => this.seek(p));
-    for (const name of ["aircraft", "link", "channel", "grid", "granularity", "half-life"]) {
+    for (const name of ["aircraft", "link", "channel", "grid", "granularity"]) {
       select(`history-${name}`).onchange = () => this.rebuild();
     }
+    select("history-half-life").onchange = () => this.rebuild(undefined, this.position);
     input("history-carry").onchange = () => this.rebuild();
     select("history-date").onchange = () => this.seek(this.periods.indexOf(select("history-date").value));
     button("history-play").onclick = () => this.togglePlayback();
@@ -89,6 +88,18 @@ export class HistoryView {
 
   get periods() { return this.prepared?.periods ?? []; }
 
+  get frameIndex() {
+    return this.selection?.history ? Math.floor(this.position) : Math.round(this.position);
+  }
+
+  get decay() {
+    if (!this.selection?.history || !this.prepared?.periodDays.length) return undefined;
+    const left = Math.floor(this.position);
+    const start = this.prepared.periodDays[left];
+    const end = this.prepared.periodDays[Math.ceil(this.position)];
+    return { day: start + (this.position - left) * (end - start), halfLife: this.selection.halfLife };
+  }
+
   selectedPin() {
     if (!this.pin || !this.selection) return null;
     const { cellSize: size } = this.selection;
@@ -109,7 +120,7 @@ export class HistoryView {
     this.onPosition();
   }
 
-  private rebuild(priorPeriod?: string) {
+  private rebuild(priorPeriod?: string, position?: number) {
     if (!this.model) return;
     this.stopPlayback();
     const { element, select, input, button } = this.controls;
@@ -152,7 +163,7 @@ export class HistoryView {
       }
     }
     this.rebuildTrend();
-    this.showPosition(index < 0 ? dates.length - 1 : index, false);
+    this.showPosition(position ?? (index < 0 ? dates.length - 1 : index), false);
     this.onSelection(previousFamily !== this.model.metadata.get(channel)?.family);
   }
 
@@ -190,8 +201,11 @@ export class HistoryView {
     const dates = this.periods;
     this.position = Math.max(0, Math.min(dates.length - 1, Math.round(value * framesPerStep) / framesPerStep));
     const left = Math.floor(this.position), right = Math.ceil(this.position);
+    const decay = this.decay;
     this.periodLabel = !dates.length ? "No matching observations"
-      : left === right ? dates[left] : `${dates[left]} → ${dates[right]} · ${Math.round((this.position - left) * 100)}% blend`;
+      : left === right ? dates[left]
+      : decay ? new Date(Math.floor(decay.day) * millisecondsPerDay).toISOString().slice(0, 10)
+      : `${dates[left]} → ${dates[right]} · ${Math.round((this.position - left) * 100)}% blend`;
     element("period").textContent = this.periodLabel;
     input("history-scrub").setAttribute("aria-valuetext", this.periodLabel);
     input("history-scrub").value = String(Math.round(this.position * framesPerStep));
@@ -234,10 +248,11 @@ export class HistoryView {
     const prepared = volume ?? this.prepared;
     const layers: { cubes: Cube[]; opacity: number }[] = [];
     if (!prepared || !this.periods.length) return layers;
+    // Carry looks back from the scrub date. The next observation starts at its own frame.
+    if (this.selection?.history) return [{ cubes: cubesFor(prepared.frameAt(this.frameIndex)), opacity }];
     const add = (index: number, weight: number) => {
-      const [newCubes, carriedCubes] = cubesFor(prepared.frameAt(index), !!volume);
-      if (newCubes.length) layers.push({ cubes: newCubes, opacity: weight * opacity });
-      if (carriedCubes.length) layers.push({ cubes: carriedCubes, opacity: weight * opacity * .48 });
+      const cubes = cubesFor(prepared.frameAt(index));
+      if (cubes.length) layers.push({ cubes, opacity: weight * opacity });
     };
     const left = Math.floor(this.position), blend = this.position - left;
     add(left, 1 - blend);
@@ -258,7 +273,8 @@ export class HistoryView {
       reading(value, samples, recordings), `Last measured ${seen}`,
     ].join("\n");
     const lines = [`${edge} m cell · ${offset}`];
-    for (const index of new Set([Math.floor(this.position), Math.ceil(this.position)])) {
+    const indices = this.selection.history ? [this.frameIndex] : [Math.floor(this.position), Math.ceil(this.position)];
+    for (const index of new Set(indices)) {
       const cell = this.prepared.frameAt(index).get(`${x},${y}`);
       const value = cell ? reading(cell.value, cell.samples, cell.logs) : "No reading";
       const last = cell && this.selection.history ? ` · Last measured ${cell.lastSeen}` : "";
@@ -270,11 +286,14 @@ export class HistoryView {
   revisit(volume?: PreparedVolume) {
     const pin = this.selectedPin();
     if (!this.prepared || !pin) return null;
-    const index = Math.round(this.position);
+    const index = this.frameIndex;
     if (volume) {
       return [...volume.frameAt(index).values()].filter(cell => cell.x === pin.x && cell.y === pin.y)
         .sort((a, b) => (a.z ?? 0) - (b.z ?? 0));
     }
-    return this.prepared.frameAt(index).get(`${pin.x},${pin.y}`) ?? null;
+    const cell = this.prepared.frameAt(index).get(`${pin.x},${pin.y}`);
+    const decay = this.decay;
+    return cell && decay && !cell.carried && decay.day > calendarDay(cell.lastSeen)
+      ? { ...cell, carried: true } : cell ?? null;
   }
 }

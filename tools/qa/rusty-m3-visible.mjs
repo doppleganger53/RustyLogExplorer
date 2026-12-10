@@ -417,6 +417,46 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   assertObservations(revisit.revisit, reference.browser.historyCarry.revisit, 'Carried value at revisit');
   await screenshot('history-pinned-january');
   const pinnedFill = await groundFill([0, 0], 'History January ground cell');
+  const historyOpacity = await dom((selector) => document.querySelector(selector).valueAsNumber, controls.opacity);
+  const meanPixel = async (name) => {
+    const { samples } = await groundFill([0, 0], name, () => true);
+    return [0, 1, 2].map(channel => samples.reduce((sum, pixel) => sum + pixel[channel], 0) / samples.length);
+  };
+  const freshPixel = await meanPixel('January 31 at the observation');
+  await setValue(controls.opacity, 0);
+  await ready('History transparent baseline', (state) => state.position === 1);
+  const basePixel = await meanPixel('January 31 without overlay');
+  await setValue(controls.opacity, historyOpacity);
+  const contrast = freshPixel.map((value, index) => value - basePixel[index]);
+  const contrastSquared = contrast.reduce((sum, value) => sum + value ** 2, 0);
+  assert(contrastSquared > 2500, 'The fresh overlay is measurable against the basemap');
+  const seekQuarter = () => rangeFraction(controls.scrub, 1.25 / (initial.periods.length - 1));
+  const elapsedDays = (Date.parse('2026-09-01') - Date.parse('2026-01-31')) / 86400000 / 4;
+  const paintedAge = async (halfLife, direction) => {
+    const state = await ready('History elapsed-time fade', (state) =>
+      state.position === 1.25 && state.revisit?.lastSeen === '2026-01-31');
+    assert.equal(state.periodLabel, '2026-03-25');
+    const pixel = await meanPixel(halfLife + '-day half-life, ' + direction);
+    const opacity = pixel.reduce((sum, value, index) =>
+      sum + (value - basePixel[index]) * contrast[index], 0) / contrastSquared;
+    assert(Math.abs(opacity - 2 ** (-elapsedDays / halfLife)) < 0.04,
+      `Expected ${halfLife}-day decay after ${elapsedDays} days, measured ${opacity}`);
+    return { pixel, opacity };
+  };
+  await seekQuarter();
+  const shortForward = await paintedAge(30, 'forward');
+  await select(controls.date, '2026-09-01');
+  await seekQuarter();
+  const shortBackward = await paintedAge(30, 'backward');
+  assertObservations(shortBackward, shortForward, 'Short decay agrees in both directions');
+  await select(controls.halfLife, '365');
+  const longBackward = await paintedAge(365, 'after changing half-life');
+  await select(controls.date, '2026-01-31');
+  await seekQuarter();
+  const longForward = await paintedAge(365, 'forward');
+  assertObservations(longForward, longBackward, 'Long decay agrees in both directions');
+  const fade = { elapsedDays, freshPixel, basePixel, shortForward, shortBackward, longForward, longBackward };
+  await select(controls.halfLife, '30');
   await select(controls.date, '2026-09-01');
   const carried = await ready('Retained History cell after September', (state) => state.revisit?.carried);
   assertObservations(carried.revisit, reference.browser.historyCarry.later, 'Carried cell last-seen date');
@@ -511,7 +551,7 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   const roundTrip = await ready('History returned to ground without losing selection', (state) => state.displayMode === '2d');
   assertObservations(roundTrip.pin, pinned.pin, 'Pin retained across History dimensions');
   assert.equal(roundTrip.position, missing.position, 'Scrub position retained across History dimensions');
-  evidence.history = { initial, historyFit, projectedOrigin, blend, pinned, revisit, pinnedFill, carried, monthly, history3d,
+  evidence.history = { initial, historyFit, projectedOrigin, blend, pinned, revisit, pinnedFill, fade, carried, monthly, history3d,
     carried3d, carried3dLater,
     rotated, warmed, cached, missing, roundTrip,
     playback: { before: advancing.position, in3d: duringVolume.position, backIn2d: afterGround.position, pausedPosition } };

@@ -77,6 +77,8 @@ export interface HistoryVolume {
 }
 
 export const heightLabels = { gps: "GPS altitude", altitude: "Altitude (m)" };
+export const millisecondsPerDay = 86_400_000;
+export const calendarDay = (date: string) => Date.parse(date) / millisecondsPerDay;
 export const format = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format;
 export const quantity = (value: number, noun: string) => `${format(value)} ${noun}${value === 1 ? "" : "s"}`;
 
