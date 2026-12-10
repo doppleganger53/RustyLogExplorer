@@ -97,6 +97,8 @@ jobs:
           python tools/qa/make-m2-fixtures.py $inputs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node tools/qa/rusty-m2-packaged.mjs "$appDir/rusty-log-explorer.exe" $inputs "$env:RUNNER_TEMP/rusty-m2-acceptance" $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tools/qa/rusty-m6-osm.mjs "$appDir/rusty-log-explorer.exe" $inputs "$env:RUNNER_TEMP/rusty-m2-acceptance/osm" $env:GITHUB_SHA
           exit $LASTEXITCODE
       - name: Save comparison results and failure diagnostics
         if: ${{ !cancelled() }}
