@@ -313,7 +313,7 @@ try {
   assert.deepEqual(Object.keys(afterRetry).sort(), ['keep.wav', 'next.wav', 'zulu.wav']);
   assert.notEqual(afterRetry['keep.wav'], beforeCancel['keep.wav']);
   await markComplete();
-  console.log('Rusty Voice Pack completed the native workflow. Paired PCM comparison runs separately.');
+  console.log('Verified the native Voice Pack workflow');
 } catch (error) {
   evidence.error = { phase, message: error.message, stderr: error.stderr ?? undefined };
   if (browser?.isConnected()) await browser.screenshot('rusty-m5-failure').catch(() => {});

@@ -1,4 +1,4 @@
-// Compare the release package and pinned Sloppy reference sequentially on one isolated Windows host.
+// Check the NSIS-extracted app against recorded or freshly generated site-map expectations.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';

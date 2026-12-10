@@ -1,0 +1,188 @@
+name: Windows release candidate
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Full commit SHA on main
+        required: true
+        type: string
+      tag:
+        description: Stable release tag matching Cargo.toml (vX.Y.Z)
+        required: true
+        type: string
+  pull_request:
+    paths:
+      - '.github/workflows/windows-release.yml'
+      - 'tools/release/**'
+      - 'tools/qa/rusty-packaged-session.mjs'
+      - 'fixtures/midnight.csv'
+      - 'src-tauri/Cargo.toml'
+      - 'src-tauri/Cargo.lock'
+      - 'src-tauri/tauri.conf.json'
+      - 'src-tauri/src/main.rs'
+      - 'package.json'
+      - 'package-lock.json'
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  candidate:
+    name: Verify Windows release candidate
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Require main as the dispatch branch
+        if: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' }}
+        run: throw 'Dispatch the release workflow from main.'
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test release policy
+        run: python -B -m unittest discover -s tools/release
+      - name: Verify source and version
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SELECTED_COMMIT: ${{ inputs.commit }}
+          SELECTED_TAG: ${{ inputs.tag }}
+        run: |
+          $planPath = Join-Path $env:RUNNER_TEMP 'release-plan.json'
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
+            python -B tools/release/release_gate.py --commit $env:SELECTED_COMMIT --tag $env:SELECTED_TAG --repository $env:GITHUB_REPOSITORY --plan $planPath
+          } else {
+            python -B tools/release/release_gate.py --commit $env:GITHUB_SHA --plan $planPath
+          }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $plan = Get-Content -LiteralPath $planPath -Raw | ConvertFrom-Json
+          "commit=$($plan.commit)" >> $env:GITHUB_OUTPUT
+          "version=$($plan.version)" >> $env:GITHUB_OUTPUT
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.plan.outputs.commit }}
+          path: release-source
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: release-source/package-lock.json
+      - name: Build the selected Windows x64 installer
+        working-directory: release-source
+        env:
+          SELECTED_COMMIT: ${{ steps.plan.outputs.commit }}
+        run: |
+          if ((git rev-parse HEAD) -cne $env:SELECTED_COMMIT) { throw 'Unexpected package checkout.' }
+          npm ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run tauri -- build --ci --bundles nsis -- --locked
+          exit $LASTEXITCODE
+      - name: Extract the installer and verify its version
+        id: package
+        env:
+          APP_VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installers = @(Get-ChildItem 'release-source/src-tauri/target/release/bundle/nsis/*.exe' -File)
+          if ($installers.Count -ne 1) { throw 'Expected exactly one NSIS installer.' }
+          $installer = $installers[0]
+          $expectedName = "RustyLogExplorer_${env:APP_VERSION}_x64-setup.exe"
+          if ($installer.Name -cne $expectedName) { throw "Expected $expectedName, found $($installer.Name)." }
+          $extracted = Join-Path $env:RUNNER_TEMP 'release-extracted'
+          & "$env:ProgramFiles/7-Zip/7z.exe" x -y "-o$extracted" $installer.FullName
+          if ($LASTEXITCODE) { throw 'Cannot extract the NSIS installer.' }
+          $payload = Get-Item -LiteralPath "$extracted/rusty-log-explorer.exe"
+          foreach ($file in @($installer, $payload)) {
+            if ($file.VersionInfo.ProductVersion -cne $env:APP_VERSION) {
+              throw "Unexpected product version $($file.VersionInfo.ProductVersion) in $($file.Name)."
+            }
+          }
+          $candidate = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'release-candidate')
+          $standalone = Get-Item -LiteralPath 'release-source/src-tauri/target/release/rusty-log-explorer.exe'
+          $plan = Get-Content -LiteralPath "$env:RUNNER_TEMP/release-plan.json" -Raw | ConvertFrom-Json
+          function Identify($file) {
+            @{ name = $file.Name; sha256 = (Get-FileHash -LiteralPath $file.FullName).Hash.ToLowerInvariant() }
+          }
+          [ordered]@{
+            source = $plan
+            repository = $env:GITHUB_REPOSITORY
+            runId = $env:GITHUB_RUN_ID
+            runAttempt = $env:GITHUB_RUN_ATTEMPT
+            workflowSha = $env:GITHUB_SHA
+            event = $env:GITHUB_EVENT_NAME
+            installer = Identify $installer
+            extractedExecutable = Identify $payload
+            standaloneExecutable = Identify $standalone
+          } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$candidate/provenance.json" -Encoding utf8
+          Copy-Item -LiteralPath $installer.FullName -Destination $candidate
+          "payload=$($payload.FullName)" >> $env:GITHUB_OUTPUT
+      - name: Smoke test the executable from the installer
+        env:
+          PAYLOAD: ${{ steps.package.outputs.payload }}
+          APP_VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          node tools/release/smoke.mjs $env:PAYLOAD fixtures/midnight.csv $env:APP_VERSION "$env:RUNNER_TEMP/release-candidate" "$env:RUNNER_TEMP/release-webview"
+          exit $LASTEXITCODE
+      - name: Recheck publication history
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SELECTED_TAG: ${{ inputs.tag }}
+          SELECTED_COMMIT: ${{ steps.plan.outputs.commit }}
+        run: |
+          git fetch --tags origin +refs/heads/main:refs/remotes/origin/main
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B tools/release/release_gate.py --commit $env:SELECTED_COMMIT --tag $env:SELECTED_TAG --repository $env:GITHUB_REPOSITORY --plan "$env:RUNNER_TEMP/release-plan.json" --recheck
+          exit $LASTEXITCODE
+      - name: Upload the checked installer and evidence
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ github.event_name == 'workflow_dispatch' && 'RustyLogExplorer-Windows-release-candidate' || 'RustyLogExplorer-Windows-PR-test' }}-${{ steps.plan.outputs.version }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-candidate/
+          if-no-files-found: error
+      - name: Verify uploaded ZIP and installer SHA-256
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+          ZIP_SHA: ${{ steps.upload.outputs.artifact-digest }}
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $api = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:ARTIFACT_ID"
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $metadata = Invoke-RestMethod $api -Headers $headers
+          if ($metadata.workflow_run.id -ne $env:GITHUB_RUN_ID -or $metadata.digest -cne "sha256:$env:ZIP_SHA") {
+            throw 'The uploaded artifact metadata disagrees with the run or its reported digest.'
+          }
+          $zip = Join-Path $env:RUNNER_TEMP 'release-candidate.zip'
+          Invoke-WebRequest "$api/zip" -Headers $headers -OutFile $zip
+          if ((Get-FileHash -LiteralPath $zip).Hash.ToLowerInvariant() -cne $env:ZIP_SHA) {
+            throw 'The downloaded artifact ZIP SHA-256 differs from the upload.'
+          }
+          $expanded = Join-Path $env:RUNNER_TEMP 'release-roundtrip'
+          Expand-Archive -LiteralPath $zip -DestinationPath $expanded
+          $candidate = Join-Path $env:RUNNER_TEMP 'release-candidate'
+          foreach ($file in (Get-ChildItem -LiteralPath $candidate -File)) {
+            $uploaded = Join-Path $expanded $file.Name
+            if ((Get-FileHash -LiteralPath $uploaded).Hash -cne (Get-FileHash -LiteralPath $file.FullName).Hash) {
+              throw "Uploaded file differs from the checked file $($file.Name)."
+            }
+          }
+          $receipt = Get-Content -LiteralPath "$expanded/provenance.json" -Raw | ConvertFrom-Json
+          @(
+            '## Verified Windows installer'
+            ''
+            "- Source commit: $($receipt.source.commit)"
+            "- Version: $($receipt.source.version)"
+            "- Event: $($receipt.event)"
+            "- Installer SHA-256: $($receipt.installer.sha256)"
+            "- Artifact ZIP SHA-256: $env:ZIP_SHA"
+            "- [Artifact $env:ARTIFACT_ID]($env:ARTIFACT_URL)"
+          ) >> $env:GITHUB_STEP_SUMMARY

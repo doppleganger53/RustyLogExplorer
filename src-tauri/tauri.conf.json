@@ -1,7 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "RustyLogExplorer",
-  "version": "0.1.0",
   "identifier": "io.github.doppleganger53.rustylogexplorer",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -10,7 +9,7 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [{ "label": "main", "title": "RustyLogExplorer", "userAgent": "RustyLogExplorer/0.1.0 (+https://github.com/doppleganger53/RustyLogExplorer)", "width": 1320, "height": 820, "minWidth": 760, "minHeight": 530 }],
+    "windows": [{ "label": "main", "title": "RustyLogExplorer", "create": false, "width": 1320, "height": 820, "minWidth": 760, "minHeight": 530 }],
     "security": { "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self' ipc: http://ipc.localhost blob: https://tile.openstreetmap.org https://imagery.nationalmap.gov https://gibs.earthdata.nasa.gov; font-src 'self' data:" }
   },
   "bundle": {

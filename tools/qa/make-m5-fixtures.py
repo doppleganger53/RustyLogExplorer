@@ -97,6 +97,30 @@ def audit_wavs(directory):
     return {"final": final, "stagedOrUnexpectedNested": staged}
 
 
+def usable_wav(info):
+    return (
+        info.get("channels") == 1 and info.get("sampleWidthBytes") == 2
+        and info.get("sampleRateHz") == 22050 and info.get("compression") == "NONE"
+        and info.get("complete") and info.get("nonSilent") and info.get("frames", 0) > 0
+    )
+
+
+def verify_packaged(inputs, output):
+    manifest = json.loads((inputs / "manifest.json").read_text(encoding="utf-8"))
+    exported_csv = read_csv(output / "saved.csv")
+    wavs = audit_wavs(output / "wavs")
+    write_json(output / "rusty-m5-content.json", {"savedCsv": exported_csv, "wavs": wavs})
+    if exported_csv != read_csv(inputs / manifest["expectedCsv"]):
+        raise ValueError("Saved CSV differs from the complete rows in the fixture.")
+    audio = wavs["final"]
+    if set(audio) != set(manifest["expectedWavPrompts"]) or wavs["stagedOrUnexpectedNested"]:
+        raise ValueError("The published WAV names or staging cleanup differs from the fixture.")
+    if not all(map(usable_wav, audio.values())):
+        raise ValueError("Expected complete non-silent mono 22,050 Hz PCM16 WAV files.")
+    if len({info["pcmSha256"] for info in audio.values()}) != len(audio):
+        raise ValueError("Different prompts produced the same PCM.")
+
+
 def make(directory):
     directory.mkdir(parents=True, exist_ok=False)
     write_csv(directory / "input.csv", ORIGINAL, bom=True)
@@ -130,5 +154,11 @@ def make(directory):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("directory", type=Path, help="new disposable input directory")
-    make(parser.parse_args().directory)
+    parser.add_argument("directory", type=Path, help="disposable input directory")
+    parser.add_argument("--verify-packaged", type=Path, metavar="OUTPUT",
+                        help="check saved CSV and WAV files from the packaged app")
+    args = parser.parse_args()
+    if args.verify_packaged:
+        verify_packaged(args.directory, args.verify_packaged)
+    else:
+        make(args.directory)

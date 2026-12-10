@@ -70,9 +70,14 @@ Use the [packaged QA guide](tools/qa/README.md) to pick checks for the affected 
 
 ## Release a Windows build
 
-1. Select a commit on `main` with a successful Windows run. Use the [package verifier](.github/actions/verified-windows-package/action.yml) with that run ID and full commit SHA. Its [usage example](.github/workflows/m6-dense-and-size.yml) shows how to pass the inputs on Windows. Record the verified artifact ID and installer SHA-256 from the provenance file.
-2. Create a [GitHub Release](https://github.com/doppleganger53/RustyLogExplorer/releases) at the verified commit. Match the tag to the app version. Attach the x64 NSIS installer from that artifact and include short release notes and a link to the Windows run.
-3. Check that the published tag resolves to the verified commit and the installer downloaded from the release matches the recorded SHA-256. Use Windows Actions artifacts for test builds.
+Set `[package].version` in [Cargo.toml](src-tauri/Cargo.toml) and refresh `Cargo.lock` with `cargo check --manifest-path src-tauri/Cargo.toml`. Tauri uses the Cargo version for the app, the NSIS installer and the WebView User-Agent.
+
+1. Select a commit on `main` with a successful [Windows CI run](https://github.com/doppleganger53/RustyLogExplorer/actions/workflows/windows.yml?query=branch%3Amain). Open [Windows release candidate](https://github.com/doppleganger53/RustyLogExplorer/actions/workflows/windows-release.yml), dispatch from `main`, and enter that full commit SHA and the intended `vX.Y.Z` tag.
+2. The workflow compares the selected tree to the tag of the most recently **published stable GitHub Release**. The published tag must be an ancestor of the selected commit, and the proposed tag must match the Cargo version and be unused. A change to a shipped input requires at least a minor bump. This includes Rust or frontend sources, bundled assets and notices, build configuration, and dependencies. Changes confined to docs, QA, test files, and the version entries in Cargo files can use a patch bump. A file containing shipped source counts as a shipped input even when the edits only affect its inline tests.
+3. Review the successful **manual dispatch** and its artifact before publishing. The Windows runner verifies the NSIS filename, both product versions, WebView startup and identity, and a synthetic telemetry reading from the extracted app. It verifies the uploaded ZIP and installer SHA-256 and reports both hashes and the artifact ID. Check the receipt for the selected commit, tag and baseline. If the stable baseline changed after the run, dispatch again. Pull-request artifacts are marked as test builds.
+4. After approval, create the [GitHub Release](https://github.com/doppleganger53/RustyLogExplorer/releases) at the verified commit. Attach the checked NSIS installer and include release notes and a link to the candidate run. Verify the published tag resolves to that commit and that the downloaded installer matches the recorded SHA-256.
+
+The initial `v0.1.0` release uses the already verified installer from commit `28a94009ce77600fe1bafd26c7e06a3bdc31be32`, [Windows run 48587229127](https://github.com/doppleganger53/RustyLogExplorer/actions/runs/48587229127), artifact `16425991435`. The installer SHA-256 is `68dfedad8fd3a0a62dc99a1c13c983448cb6ae3f1862cd52322b48fd99530030`. Publish this preserved installer through the same review and post-publication hash checks. The candidate workflow requires a published stable baseline for subsequent releases.
 
 ## License
 

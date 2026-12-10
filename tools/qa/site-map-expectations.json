@@ -1,0 +1,2982 @@
+{
+  "revision": "ba1659f4bf4568e3ec1cee118451005618ed55dc",
+  "settings": {
+    "extraNoGps": 120
+  },
+  "scans": [
+    {
+      "initial": {
+        "libraryCount": 128,
+        "scanned": 135,
+        "cached": 0,
+        "removed": 0,
+        "statuses": {
+          "ok": 12,
+          "io_error": 1,
+          "no_gps": 121,
+          "duplicate": 1
+        },
+        "sources": {
+          "aether glider/flight-2026-01-01.csv": {
+            "date": "2026-01-01",
+            "inferred": false,
+            "status": "ok"
+          },
+          "aether glider/flight-2026-01-31.log": {
+            "date": "2026-01-31",
+            "inferred": false,
+            "status": "ok"
+          },
+          "aether glider/flight-2026-09-01.csv": {
+            "date": "2026-09-01",
+            "inferred": false,
+            "status": "ok"
+          },
+          "aether glider/flight-2026-10-01.csv": {
+            "date": "2026-10-01",
+            "inferred": false,
+            "status": "ok"
+          },
+          "altitude case/declared-2026-02-02.csv": {
+            "date": "2026-02-02",
+            "inferred": false,
+            "status": "ok"
+          },
+          "altitude case/feet-2026-02-01.csv": {
+            "date": "2026-02-01",
+            "inferred": false,
+            "status": "ok"
+          },
+          "backups/broken.zip": {
+            "date": "2026-01-01",
+            "inferred": true,
+            "status": "io_error"
+          },
+          "beacon trainer/no-gps.csv": {
+            "date": "2026-01-02",
+            "inferred": false,
+            "status": "no_gps"
+          },
+          "cirrus/cirrus_20260302.tlm": {
+            "date": "2026-03-02",
+            "inferred": true,
+            "status": "ok"
+          },
+          "opposite field/flight-2026-04-05.csv": {
+            "date": "2026-04-05",
+            "inferred": false,
+            "status": "ok"
+          },
+          "backups/mixed.zip/member-1.log": {
+            "date": "2025-05-12",
+            "inferred": true,
+            "status": "duplicate"
+          },
+          "backups/mixed.zip/member-2.log": {
+            "date": "2026-01-01",
+            "inferred": false,
+            "status": "ok"
+          },
+          "backups/mixed.zip/member-3.log": {
+            "date": "2026-01-12",
+            "inferred": false,
+            "status": "ok"
+          },
+          "backups/mixed.zip/member-4.tlm": {
+            "date": "2026-03-03",
+            "inferred": true,
+            "status": "ok"
+          },
+          "backups/mixed.zip/member-5.log": {
+            "date": "2025-05-12",
+            "inferred": true,
+            "status": "ok"
+          }
+        },
+        "sites": [
+          {
+            "id": 2,
+            "name": "",
+            "notes": "",
+            "center": [
+              2.125000000000001,
+              -140.25
+            ],
+            "origin": [
+              2.125000000000001,
+              -140.25
+            ],
+            "recordings": [
+              "backups/mixed.zip/member-3.log",
+              "opposite field/flight-2026-04-05.csv"
+            ]
+          },
+          {
+            "id": 1,
+            "name": "Synthetic Reception Field",
+            "notes": "Use the north setup point.\nSynthetic multiline site note.",
+            "center": [
+              0.12500000000025385,
+              -140.249904668
+            ],
+            "origin": [
+              0.125,
+              -140.25
+            ],
+            "recordings": [
+              "backups/mixed.zip/member-5.log",
+              "aether glider/flight-2026-01-01.csv",
+              "backups/mixed.zip/member-2.log",
+              "aether glider/flight-2026-01-31.log",
+              "altitude case/feet-2026-02-01.csv",
+              "altitude case/declared-2026-02-02.csv",
+              "cirrus/cirrus_20260302.tlm",
+              "backups/mixed.zip/member-4.tlm",
+              "aether glider/flight-2026-09-01.csv",
+              "aether glider/flight-2026-10-01.csv"
+            ]
+          }
+        ]
+      },
+      "unchanged": {
+        "libraryCount": 128,
+        "scanned": 0,
+        "cached": 135,
+        "removed": 0,
+        "statuses": {
+          "ok": 12,
+          "io_error": 1,
+          "no_gps": 121,
+          "duplicate": 1
+        },
+        "sources": {
+          "aether glider/flight-2026-01-01.csv": {
+            "date": "2026-01-01",
+            "inferred": false,
+            "status": "ok"
+          },
+          "aether glider/flight-2026-01-31.log": {
+            "date": "2026-01-31",
+            "inferred": false,
+            "status": "ok"
+          },
+          "aether glider/flight-2026-09-01.csv": {
+            "date": "2026-09-01",
+            "inferred": false,
+            "status": "ok"
+          },
+          "aether glider/flight-2026-10-01.csv": {
+            "date": "2026-10-01",
+            "inferred": false,
+            "status": "ok"
+          },
+          "altitude case/declared-2026-02-02.csv": {
+            "date": "2026-02-02",
+            "inferred": false,
+            "status": "ok"
+          },
+          "altitude case/feet-2026-02-01.csv": {
+            "date": "2026-02-01",
+            "inferred": false,
+            "status": "ok"
+          },
+          "backups/broken.zip": {
+            "date": "2026-01-01",
+            "inferred": true,
+            "status": "io_error"
+          },
+          "beacon trainer/no-gps.csv": {
+            "date": "2026-01-02",
+            "inferred": false,
+            "status": "no_gps"
+          },
+          "cirrus/cirrus_20260302.tlm": {
+            "date": "2026-03-02",
+            "inferred": true,
+            "status": "ok"
+          },
+          "opposite field/flight-2026-04-05.csv": {
+            "date": "2026-04-05",
+            "inferred": false,
+            "status": "ok"
+          },
+          "backups/mixed.zip/member-1.log": {
+            "date": "2025-05-12",
+            "inferred": true,
+            "status": "duplicate"
+          },
+          "backups/mixed.zip/member-2.log": {
+            "date": "2026-01-01",
+            "inferred": false,
+            "status": "ok"
+          },
+          "backups/mixed.zip/member-3.log": {
+            "date": "2026-01-12",
+            "inferred": false,
+            "status": "ok"
+          },
+          "backups/mixed.zip/member-4.tlm": {
+            "date": "2026-03-03",
+            "inferred": true,
+            "status": "ok"
+          },
+          "backups/mixed.zip/member-5.log": {
+            "date": "2025-05-12",
+            "inferred": true,
+            "status": "ok"
+          }
+        },
+        "sites": [
+          {
+            "id": 2,
+            "name": "",
+            "notes": "",
+            "center": [
+              2.125000000000001,
+              -140.25
+            ],
+            "origin": [
+              2.125000000000001,
+              -140.25
+            ],
+            "recordings": [
+              "backups/mixed.zip/member-3.log",
+              "opposite field/flight-2026-04-05.csv"
+            ]
+          },
+          {
+            "id": 1,
+            "name": "Synthetic Reception Field",
+            "notes": "Use the north setup point.\nSynthetic multiline site note.",
+            "center": [
+              0.12500000000025385,
+              -140.249904668
+            ],
+            "origin": [
+              0.125,
+              -140.25
+            ],
+            "recordings": [
+              "backups/mixed.zip/member-5.log",
+              "aether glider/flight-2026-01-01.csv",
+              "backups/mixed.zip/member-2.log",
+              "aether glider/flight-2026-01-31.log",
+              "altitude case/feet-2026-02-01.csv",
+              "altitude case/declared-2026-02-02.csv",
+              "cirrus/cirrus_20260302.tlm",
+              "backups/mixed.zip/member-4.tlm",
+              "aether glider/flight-2026-09-01.csv",
+              "aether glider/flight-2026-10-01.csv"
+            ]
+          }
+        ]
+      },
+      "changed": {
+        "libraryCount": 128,
+        "scanned": 6,
+        "cached": 129,
+        "removed": 1,
+        "statuses": {
+          "ok": 13,
+          "io_error": 1,
+          "no_gps": 121
+        },
+        "sources": {
+          "aether glider/flight-2026-01-31.log": {
+            "date": "2026-01-31",
+            "inferred": false,
+            "status": "ok"
+          },
+          "aether glider/flight-2026-09-01.csv": {
+            "date": "2026-09-01",
+            "inferred": false,
+            "status": "ok"
+          },
+          "aether glider/flight-2026-10-01.csv": {
+            "date": "2026-10-01",
+            "inferred": false,
+            "status": "ok"
+          },
+          "aether glider/flight-2026-11-05.log": {
+            "date": "2026-11-05",
+            "inferred": false,
+            "status": "ok"
+          },
+          "altitude case/declared-2026-02-02.csv": {
+            "date": "2026-02-02",
+            "inferred": false,
+            "status": "ok"
+          },
+          "altitude case/feet-2026-02-01.csv": {
+            "date": "2026-02-01",
+            "inferred": false,
+            "status": "ok"
+          },
+          "backups/broken.zip": {
+            "date": "2026-01-01",
+            "inferred": true,
+            "status": "io_error"
+          },
+          "beacon trainer/no-gps.csv": {
+            "date": "2026-01-02",
+            "inferred": false,
+            "status": "no_gps"
+          },
+          "cirrus/cirrus_20260302.tlm": {
+            "date": "2026-03-02",
+            "inferred": true,
+            "status": "ok"
+          },
+          "opposite field/flight-2026-04-05.csv": {
+            "date": "2026-04-05",
+            "inferred": false,
+            "status": "ok"
+          },
+          "backups/mixed.zip/member-1.log": {
+            "date": "2026-01-01",
+            "inferred": false,
+            "status": "ok"
+          },
+          "backups/mixed.zip/member-2.log": {
+            "date": "2026-01-01",
+            "inferred": false,
+            "status": "ok"
+          },
+          "backups/mixed.zip/member-3.log": {
+            "date": "2026-01-15",
+            "inferred": false,
+            "status": "ok"
+          },
+          "backups/mixed.zip/member-4.tlm": {
+            "date": "2026-03-03",
+            "inferred": true,
+            "status": "ok"
+          },
+          "backups/mixed.zip/member-5.log": {
+            "date": "2025-05-12",
+            "inferred": true,
+            "status": "ok"
+          }
+        },
+        "sites": [
+          {
+            "id": 2,
+            "name": "",
+            "notes": "",
+            "center": [
+              2.125000000000001,
+              -140.25
+            ],
+            "origin": [
+              2.125000000000001,
+              -140.25
+            ],
+            "recordings": [
+              "backups/mixed.zip/member-3.log",
+              "opposite field/flight-2026-04-05.csv"
+            ]
+          },
+          {
+            "id": 1,
+            "name": "Synthetic Reception Field West",
+            "notes": "Use the west setup point.\nSaved during the milestone 3 verification.",
+            "center": [
+              0.12500000000035624,
+              -140.24987899636363
+            ],
+            "origin": [
+              0.125,
+              -140.25
+            ],
+            "recordings": [
+              "backups/mixed.zip/member-5.log",
+              "backups/mixed.zip/member-1.log",
+              "backups/mixed.zip/member-2.log",
+              "aether glider/flight-2026-01-31.log",
+              "altitude case/feet-2026-02-01.csv",
+              "altitude case/declared-2026-02-02.csv",
+              "cirrus/cirrus_20260302.tlm",
+              "backups/mixed.zip/member-4.tlm",
+              "aether glider/flight-2026-09-01.csv",
+              "aether glider/flight-2026-10-01.csv",
+              "aether glider/flight-2026-11-05.log"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "combined": {
+    "weighted5": {
+      "ground": {
+        "cells": [
+          [
+            -2,
+            0,
+            55.0,
+            102,
+            2
+          ]
+        ],
+        "labels": {
+          "telemetry_column": "VFR 2.4G(%)",
+          "telemetry_unit": "%"
+        },
+        "counts": {
+          "logs_considered": 2,
+          "logs_used": 2,
+          "missing_channel_count": 0,
+          "missing_reference_count": 0,
+          "invalid_reference_sample_count": 0,
+          "clamped_reference_sample_count": 0
+        }
+      },
+      "gps": {
+        "cubes": [
+          [
+            -2,
+            0,
+            6,
+            60.0,
+            101,
+            2
+          ],
+          [
+            -2,
+            0,
+            12,
+            20.0,
+            1,
+            1
+          ]
+        ],
+        "origin": [
+          -140.249904668,
+          0.12500000000025385
+        ],
+        "coverage": {
+          "eligibleRecordings": 2,
+          "eligibleReadings": 102,
+          "gps": {
+            "recordings": 2,
+            "readings": 102
+          },
+          "altitude": {
+            "recordings": 2,
+            "readings": 102
+          }
+        }
+      },
+      "altitude": {
+        "cubes": [
+          [
+            -2,
+            0,
+            2,
+            60.0,
+            101,
+            2
+          ],
+          [
+            -2,
+            0,
+            12,
+            20.0,
+            1,
+            1
+          ]
+        ],
+        "origin": [
+          -140.249904668,
+          0.12500000000025385
+        ],
+        "coverage": {
+          "eligibleRecordings": 2,
+          "eligibleReadings": 102,
+          "gps": {
+            "recordings": 2,
+            "readings": 102
+          },
+          "altitude": {
+            "recordings": 2,
+            "readings": 102
+          }
+        }
+      }
+    },
+    "weighted2": {
+      "ground": {
+        "cells": [
+          [
+            -5,
+            0,
+            55.0,
+            102,
+            2
+          ]
+        ],
+        "labels": {
+          "telemetry_column": "VFR 2.4G(%)",
+          "telemetry_unit": "%"
+        },
+        "counts": {
+          "logs_considered": 2,
+          "logs_used": 2,
+          "missing_channel_count": 0,
+          "missing_reference_count": 0,
+          "invalid_reference_sample_count": 0,
+          "clamped_reference_sample_count": 0
+        }
+      },
+      "gps": {
+        "cubes": [
+          [
+            -5,
+            0,
+            15,
+            80.0,
+            100,
+            1
+          ],
+          [
+            -5,
+            0,
+            16,
+            40.0,
+            1,
+            1
+          ],
+          [
+            -5,
+            0,
+            31,
+            20.0,
+            1,
+            1
+          ]
+        ],
+        "origin": [
+          -140.249904668,
+          0.12500000000025385
+        ],
+        "coverage": {
+          "eligibleRecordings": 2,
+          "eligibleReadings": 102,
+          "gps": {
+            "recordings": 2,
+            "readings": 102
+          },
+          "altitude": {
+            "recordings": 2,
+            "readings": 102
+          }
+        }
+      },
+      "altitude": {
+        "cubes": [
+          [
+            -5,
+            0,
+            5,
+            60.0,
+            101,
+            2
+          ],
+          [
+            -5,
+            0,
+            30,
+            20.0,
+            1,
+            1
+          ]
+        ],
+        "origin": [
+          -140.249904668,
+          0.12500000000025385
+        ],
+        "coverage": {
+          "eligibleRecordings": 2,
+          "eligibleReadings": 102,
+          "gps": {
+            "recordings": 2,
+            "readings": 102
+          },
+          "altitude": {
+            "recordings": 2,
+            "readings": 102
+          }
+        }
+      }
+    },
+    "altitude5": {
+      "ground": {
+        "cells": [
+          [
+            -2,
+            0,
+            45.0,
+            8,
+            1
+          ],
+          [
+            2,
+            0,
+            20.0,
+            3,
+            1
+          ]
+        ],
+        "labels": {
+          "telemetry_column": "VFR 2.4G(%)",
+          "telemetry_unit": "%"
+        },
+        "counts": {
+          "logs_considered": 2,
+          "logs_used": 2,
+          "missing_channel_count": 0,
+          "missing_reference_count": 0,
+          "invalid_reference_sample_count": 0,
+          "clamped_reference_sample_count": 0
+        }
+      },
+      "gps": {
+        "cubes": [
+          [
+            -2,
+            0,
+            0,
+            15.0,
+            2,
+            1
+          ],
+          [
+            -2,
+            0,
+            6,
+            35.0,
+            2,
+            1
+          ],
+          [
+            -2,
+            0,
+            24,
+            50.0,
+            1,
+            1
+          ],
+          [
+            -2,
+            0,
+            26,
+            60.0,
+            1,
+            1
+          ],
+          [
+            2,
+            0,
+            6,
+            15.0,
+            2,
+            1
+          ],
+          [
+            2,
+            0,
+            26,
+            30.0,
+            1,
+            1
+          ]
+        ],
+        "origin": [
+          -140.249904668,
+          0.12500000000025385
+        ],
+        "coverage": {
+          "eligibleRecordings": 2,
+          "eligibleReadings": 11,
+          "gps": {
+            "recordings": 2,
+            "readings": 9
+          },
+          "altitude": {
+            "recordings": 2,
+            "readings": 8
+          }
+        }
+      },
+      "altitude": {
+        "cubes": [
+          [
+            -2,
+            0,
+            0,
+            20.0,
+            3,
+            1
+          ],
+          [
+            -2,
+            0,
+            1,
+            40.0,
+            1,
+            1
+          ],
+          [
+            -2,
+            0,
+            6,
+            50.0,
+            1,
+            1
+          ],
+          [
+            2,
+            0,
+            2,
+            20.0,
+            3,
+            1
+          ]
+        ],
+        "origin": [
+          -140.249904668,
+          0.12500000000025385
+        ],
+        "coverage": {
+          "eligibleRecordings": 2,
+          "eligibleReadings": 11,
+          "gps": {
+            "recordings": 2,
+            "readings": 9
+          },
+          "altitude": {
+            "recordings": 2,
+            "readings": 8
+          }
+        }
+      }
+    },
+    "altitude2": {
+      "ground": {
+        "cells": [
+          [
+            -5,
+            0,
+            45.0,
+            8,
+            1
+          ],
+          [
+            5,
+            0,
+            20.0,
+            3,
+            1
+          ]
+        ],
+        "labels": {
+          "telemetry_column": "VFR 2.4G(%)",
+          "telemetry_unit": "%"
+        },
+        "counts": {
+          "logs_considered": 2,
+          "logs_used": 2,
+          "missing_channel_count": 0,
+          "missing_reference_count": 0,
+          "invalid_reference_sample_count": 0,
+          "clamped_reference_sample_count": 0
+        }
+      },
+      "gps": {
+        "cubes": [
+          [
+            -5,
+            0,
+            0,
+            15.0,
+            2,
+            1
+          ],
+          [
+            -5,
+            0,
+            15,
+            30.0,
+            1,
+            1
+          ],
+          [
+            -5,
+            0,
+            16,
+            40.0,
+            1,
+            1
+          ],
+          [
+            -5,
+            0,
+            60,
+            50.0,
+            1,
+            1
+          ],
+          [
+            -5,
+            0,
+            65,
+            60.0,
+            1,
+            1
+          ],
+          [
+            5,
+            0,
+            15,
+            10.0,
+            1,
+            1
+          ],
+          [
+            5,
+            0,
+            16,
+            20.0,
+            1,
+            1
+          ],
+          [
+            5,
+            0,
+            65,
+            30.0,
+            1,
+            1
+          ]
+        ],
+        "origin": [
+          -140.249904668,
+          0.12500000000025385
+        ],
+        "coverage": {
+          "eligibleRecordings": 2,
+          "eligibleReadings": 11,
+          "gps": {
+            "recordings": 2,
+            "readings": 9
+          },
+          "altitude": {
+            "recordings": 2,
+            "readings": 8
+          }
+        }
+      },
+      "altitude": {
+        "cubes": [
+          [
+            -5,
+            0,
+            0,
+            15.0,
+            2,
+            1
+          ],
+          [
+            -5,
+            0,
+            2,
+            35.0,
+            2,
+            1
+          ],
+          [
+            -5,
+            0,
+            15,
+            50.0,
+            1,
+            1
+          ],
+          [
+            5,
+            0,
+            5,
+            20.0,
+            3,
+            1
+          ]
+        ],
+        "origin": [
+          -140.249904668,
+          0.12500000000025385
+        ],
+        "coverage": {
+          "eligibleRecordings": 2,
+          "eligibleReadings": 11,
+          "gps": {
+            "recordings": 2,
+            "readings": 9
+          },
+          "altitude": {
+            "recordings": 2,
+            "readings": 8
+          }
+        }
+      }
+    },
+    "ratio5": {
+      "ground": {
+        "cells": [
+          [
+            -2,
+            0,
+            3.0,
+            101,
+            2
+          ]
+        ],
+        "labels": {
+          "telemetry_column": "VFR 2.4G(%)",
+          "telemetry_unit": ""
+        },
+        "counts": {
+          "logs_considered": 2,
+          "logs_used": 2,
+          "missing_channel_count": 0,
+          "missing_reference_count": 0,
+          "invalid_reference_sample_count": 1,
+          "clamped_reference_sample_count": 0
+        }
+      },
+      "gps": {
+        "cubes": [
+          [
+            -2,
+            0,
+            6,
+            3.0,
+            101,
+            2
+          ]
+        ],
+        "origin": [
+          -140.249904668,
+          0.12500000000025385
+        ],
+        "coverage": {
+          "eligibleRecordings": 2,
+          "eligibleReadings": 101,
+          "gps": {
+            "recordings": 2,
+            "readings": 101
+          },
+          "altitude": {
+            "recordings": 2,
+            "readings": 101
+          }
+        }
+      },
+      "altitude": {
+        "cubes": [
+          [
+            -2,
+            0,
+            2,
+            3.0,
+            101,
+            2
+          ]
+        ],
+        "origin": [
+          -140.249904668,
+          0.12500000000025385
+        ],
+        "coverage": {
+          "eligibleRecordings": 2,
+          "eligibleReadings": 101,
+          "gps": {
+            "recordings": 2,
+            "readings": 101
+          },
+          "altitude": {
+            "recordings": 2,
+            "readings": 101
+          }
+        }
+      }
+    },
+    "ratioClamped5": {
+      "ground": {
+        "cells": [
+          [
+            -2,
+            0,
+            2.2,
+            102,
+            2
+          ]
+        ],
+        "labels": {
+          "telemetry_column": "VFR 2.4G(%)",
+          "telemetry_unit": ""
+        },
+        "counts": {
+          "logs_considered": 2,
+          "logs_used": 2,
+          "missing_channel_count": 0,
+          "missing_reference_count": 0,
+          "invalid_reference_sample_count": 0,
+          "clamped_reference_sample_count": 102
+        }
+      },
+      "gps": {
+        "cubes": [
+          [
+            -2,
+            0,
+            6,
+            2.4000000000000004,
+            101,
+            2
+          ],
+          [
+            -2,
+            0,
+            12,
+            0.8,
+            1,
+            1
+          ]
+        ],
+        "origin": [
+          -140.249904668,
+          0.12500000000025385
+        ],
+        "coverage": {
+          "eligibleRecordings": 2,
+          "eligibleReadings": 102,
+          "gps": {
+            "recordings": 2,
+            "readings": 102
+          },
+          "altitude": {
+            "recordings": 2,
+            "readings": 102
+          }
+        }
+      },
+      "altitude": {
+        "cubes": [
+          [
+            -2,
+            0,
+            2,
+            2.4000000000000004,
+            101,
+            2
+          ],
+          [
+            -2,
+            0,
+            12,
+            0.8,
+            1,
+            1
+          ]
+        ],
+        "origin": [
+          -140.249904668,
+          0.12500000000025385
+        ],
+        "coverage": {
+          "eligibleRecordings": 2,
+          "eligibleReadings": 102,
+          "gps": {
+            "recordings": 2,
+            "readings": 102
+          },
+          "altitude": {
+            "recordings": 2,
+            "readings": 102
+          }
+        }
+      }
+    },
+    "difference5": {
+      "ground": {
+        "cells": [
+          [
+            -2,
+            0,
+            40.0,
+            102,
+            2
+          ]
+        ],
+        "labels": {
+          "telemetry_column": "VFR 2.4G(%)",
+          "telemetry_unit": ""
+        },
+        "counts": {
+          "logs_considered": 2,
+          "logs_used": 2,
+          "missing_channel_count": 0,
+          "missing_reference_count": 0,
+          "invalid_reference_sample_count": 0,
+          "clamped_reference_sample_count": 0
+        }
+      },
+      "gps": {
+        "cubes": [
+          [
+            -2,
+            0,
+            6,
+            40.0,
+            101,
+            2
+          ],
+          [
+            -2,
+            0,
+            12,
+            20.0,
+            1,
+            1
+          ]
+        ],
+        "origin": [
+          -140.249904668,
+          0.12500000000025385
+        ],
+        "coverage": {
+          "eligibleRecordings": 2,
+          "eligibleReadings": 102,
+          "gps": {
+            "recordings": 2,
+            "readings": 102
+          },
+          "altitude": {
+            "recordings": 2,
+            "readings": 102
+          }
+        }
+      },
+      "altitude": {
+        "cubes": [
+          [
+            -2,
+            0,
+            2,
+            40.0,
+            101,
+            2
+          ],
+          [
+            -2,
+            0,
+            12,
+            20.0,
+            1,
+            1
+          ]
+        ],
+        "origin": [
+          -140.249904668,
+          0.12500000000025385
+        ],
+        "coverage": {
+          "eligibleRecordings": 2,
+          "eligibleReadings": 102,
+          "gps": {
+            "recordings": 2,
+            "readings": 102
+          },
+          "altitude": {
+            "recordings": 2,
+            "readings": 102
+          }
+        }
+      }
+    },
+    "power5": {
+      "ground": {
+        "cells": [
+          [
+            -2,
+            0,
+            41.98970004336019,
+            102,
+            2
+          ]
+        ],
+        "labels": {
+          "telemetry_column": "VFR 2.4G(%)",
+          "telemetry_unit": ""
+        },
+        "counts": {
+          "logs_considered": 2,
+          "logs_used": 2,
+          "missing_channel_count": 0,
+          "missing_reference_count": 0,
+          "invalid_reference_sample_count": 0,
+          "clamped_reference_sample_count": 0
+        }
+      },
+      "gps": {
+        "cubes": [
+          [
+            -2,
+            0,
+            6,
+            46.98970004336019,
+            101,
+            2
+          ],
+          [
+            -2,
+            0,
+            12,
+            6.9897000433601875,
+            1,
+            1
+          ]
+        ],
+        "origin": [
+          -140.249904668,
+          0.12500000000025385
+        ],
+        "coverage": {
+          "eligibleRecordings": 2,
+          "eligibleReadings": 102,
+          "gps": {
+            "recordings": 2,
+            "readings": 102
+          },
+          "altitude": {
+            "recordings": 2,
+            "readings": 102
+          }
+        }
+      },
+      "altitude": {
+        "cubes": [
+          [
+            -2,
+            0,
+            2,
+            46.98970004336019,
+            101,
+            2
+          ],
+          [
+            -2,
+            0,
+            12,
+            6.9897000433601875,
+            1,
+            1
+          ]
+        ],
+        "origin": [
+          -140.249904668,
+          0.12500000000025385
+        ],
+        "coverage": {
+          "eligibleRecordings": 2,
+          "eligibleReadings": 102,
+          "gps": {
+            "recordings": 2,
+            "readings": 102
+          },
+          "altitude": {
+            "recordings": 2,
+            "readings": 102
+          }
+        }
+      }
+    },
+    "recordedFeet2": {
+      "ground": {
+        "cells": [
+          [
+            -5,
+            0,
+            128.75,
+            102,
+            2
+          ]
+        ],
+        "labels": {
+          "telemetry_column": "GPS alt(ft)",
+          "telemetry_unit": "ft"
+        },
+        "counts": {
+          "logs_considered": 2,
+          "logs_used": 2,
+          "missing_channel_count": 0,
+          "missing_reference_count": 0,
+          "invalid_reference_sample_count": 0,
+          "clamped_reference_sample_count": 0
+        }
+      },
+      "gps": {
+        "cubes": [
+          [
+            -5,
+            0,
+            15,
+            100.0,
+            100,
+            1
+          ],
+          [
+            -5,
+            0,
+            16,
+            110.0,
+            1,
+            1
+          ],
+          [
+            -5,
+            0,
+            31,
+            205.0,
+            1,
+            1
+          ]
+        ],
+        "origin": [
+          -140.249904668,
+          0.12500000000025385
+        ],
+        "coverage": {
+          "eligibleRecordings": 2,
+          "eligibleReadings": 102,
+          "gps": {
+            "recordings": 2,
+            "readings": 102
+          },
+          "altitude": {
+            "recordings": 2,
+            "readings": 102
+          }
+        }
+      },
+      "altitude": {
+        "cubes": [
+          [
+            -5,
+            0,
+            5,
+            105.0,
+            101,
+            2
+          ],
+          [
+            -5,
+            0,
+            30,
+            205.0,
+            1,
+            1
+          ]
+        ],
+        "origin": [
+          -140.249904668,
+          0.12500000000025385
+        ],
+        "coverage": {
+          "eligibleRecordings": 2,
+          "eligibleReadings": 102,
+          "gps": {
+            "recordings": 2,
+            "readings": 102
+          },
+          "altitude": {
+            "recordings": 2,
+            "readings": 102
+          }
+        }
+      }
+    }
+  },
+  "history": {
+    "counts": {
+      "included": 10
+    },
+    "siteBounds": [
+      0.0,
+      35.0,
+      0.0,
+      0.0
+    ],
+    "center": [
+      0.125,
+      -140.25
+    ],
+    "logs": [
+      {
+        "date": "2025-05-12",
+        "model": "Undated",
+        "inferred": true,
+        "dateSource": "mtime",
+        "grids": {
+          "5": {
+            "VFR 900M(%)": [
+              [
+                0,
+                0,
+                44.0,
+                2
+              ]
+            ]
+          },
+          "2": {
+            "VFR 900M(%)": [
+              [
+                0,
+                0,
+                44.0,
+                2
+              ]
+            ]
+          }
+        }
+      },
+      {
+        "date": "2026-01-01",
+        "model": "Aether Glider",
+        "inferred": false,
+        "dateSource": "recorded",
+        "grids": {
+          "5": {
+            "VFR 2.4G(%)": [
+              [
+                0,
+                0,
+                80.0,
+                100
+              ]
+            ],
+            "VFR 900M(%)": [
+              [
+                0,
+                0,
+                52.0,
+                100
+              ]
+            ]
+          },
+          "2": {
+            "VFR 2.4G(%)": [
+              [
+                0,
+                0,
+                80.0,
+                100
+              ]
+            ],
+            "VFR 900M(%)": [
+              [
+                0,
+                0,
+                52.0,
+                100
+              ]
+            ]
+          }
+        }
+      },
+      {
+        "date": "2026-01-01",
+        "model": "Aether Glider",
+        "inferred": false,
+        "dateSource": "recorded",
+        "grids": {
+          "5": {
+            "VFR 2.4G(%)": [
+              [
+                0,
+                0,
+                30.0,
+                2
+              ]
+            ],
+            "VFR 900M(%)": [
+              [
+                0,
+                0,
+                52.0,
+                2
+              ]
+            ]
+          },
+          "2": {
+            "VFR 2.4G(%)": [
+              [
+                0,
+                0,
+                30.0,
+                2
+              ]
+            ],
+            "VFR 900M(%)": [
+              [
+                0,
+                0,
+                52.0,
+                2
+              ]
+            ]
+          }
+        }
+      },
+      {
+        "date": "2026-01-31",
+        "model": "Aether Glider",
+        "inferred": false,
+        "dateSource": "recorded",
+        "grids": {
+          "5": {
+            "VFR 2.4G(%)": [
+              [
+                0,
+                0,
+                20.0,
+                2
+              ]
+            ],
+            "VFR 900M(%)": [
+              [
+                0,
+                0,
+                58.0,
+                2
+              ]
+            ]
+          },
+          "2": {
+            "VFR 2.4G(%)": [
+              [
+                0,
+                0,
+                20.0,
+                2
+              ]
+            ],
+            "VFR 900M(%)": [
+              [
+                0,
+                0,
+                58.0,
+                2
+              ]
+            ]
+          }
+        }
+      },
+      {
+        "date": "2026-02-01",
+        "model": "Altitude Case",
+        "inferred": false,
+        "dateSource": "recorded",
+        "grids": {
+          "5": {
+            "VFR 2.4G(%)": [
+              [
+                0,
+                0,
+                45.0,
+                8
+              ]
+            ],
+            "VFR 900M(%)": [
+              [
+                0,
+                0,
+                52.0,
+                8
+              ]
+            ]
+          },
+          "2": {
+            "VFR 2.4G(%)": [
+              [
+                0,
+                0,
+                45.0,
+                8
+              ]
+            ],
+            "VFR 900M(%)": [
+              [
+                0,
+                0,
+                52.0,
+                8
+              ]
+            ]
+          }
+        }
+      },
+      {
+        "date": "2026-02-02",
+        "model": "Altitude Case",
+        "inferred": false,
+        "dateSource": "recorded",
+        "grids": {
+          "5": {
+            "VFR 2.4G(%)": [
+              [
+                4,
+                0,
+                20.0,
+                3
+              ]
+            ],
+            "VFR 900M(%)": [
+              [
+                4,
+                0,
+                52.0,
+                3
+              ]
+            ]
+          },
+          "2": {
+            "VFR 2.4G(%)": [
+              [
+                11,
+                0,
+                20.0,
+                3
+              ]
+            ],
+            "VFR 900M(%)": [
+              [
+                11,
+                0,
+                52.0,
+                3
+              ]
+            ]
+          }
+        }
+      },
+      {
+        "date": "2026-03-02",
+        "model": "Cirrus",
+        "inferred": true,
+        "dateSource": "filename",
+        "grids": {
+          "5": {
+            "Spektrum RSSI (dBm)": [
+              [
+                6,
+                0,
+                -67.0,
+                3
+              ]
+            ],
+            "Spektrum RSSI (%)": [
+              [
+                6,
+                0,
+                75.0,
+                3
+              ]
+            ],
+            "Spektrum A fades (/s)": [
+              [
+                6,
+                0,
+                20.0,
+                3
+              ]
+            ],
+            "Spektrum frame losses (/s)": [
+              [
+                6,
+                0,
+                20.0,
+                3
+              ]
+            ],
+            "Spektrum holds (/s)": [
+              [
+                6,
+                0,
+                20.0,
+                3
+              ]
+            ]
+          },
+          "2": {
+            "Spektrum RSSI (dBm)": [
+              [
+                16,
+                0,
+                -67.0,
+                3
+              ]
+            ],
+            "Spektrum RSSI (%)": [
+              [
+                16,
+                0,
+                75.0,
+                3
+              ]
+            ],
+            "Spektrum A fades (/s)": [
+              [
+                16,
+                0,
+                20.0,
+                3
+              ]
+            ],
+            "Spektrum frame losses (/s)": [
+              [
+                16,
+                0,
+                20.0,
+                3
+              ]
+            ],
+            "Spektrum holds (/s)": [
+              [
+                16,
+                0,
+                20.0,
+                3
+              ]
+            ]
+          }
+        }
+      },
+      {
+        "date": "2026-03-03",
+        "model": "Cirrus",
+        "inferred": true,
+        "dateSource": "filename",
+        "grids": {
+          "5": {
+            "Spektrum RSSI (dBm)": [
+              [
+                7,
+                0,
+                -67.0,
+                3
+              ]
+            ],
+            "Spektrum RSSI (%)": [
+              [
+                7,
+                0,
+                85.0,
+                3
+              ]
+            ],
+            "Spektrum A fades (/s)": [
+              [
+                7,
+                0,
+                20.0,
+                3
+              ]
+            ],
+            "Spektrum frame losses (/s)": [
+              [
+                7,
+                0,
+                20.0,
+                3
+              ]
+            ],
+            "Spektrum holds (/s)": [
+              [
+                7,
+                0,
+                20.0,
+                3
+              ]
+            ]
+          },
+          "2": {
+            "Spektrum RSSI (dBm)": [
+              [
+                17,
+                0,
+                -67.0,
+                3
+              ]
+            ],
+            "Spektrum RSSI (%)": [
+              [
+                17,
+                0,
+                85.0,
+                3
+              ]
+            ],
+            "Spektrum A fades (/s)": [
+              [
+                17,
+                0,
+                20.0,
+                3
+              ]
+            ],
+            "Spektrum frame losses (/s)": [
+              [
+                17,
+                0,
+                20.0,
+                3
+              ]
+            ],
+            "Spektrum holds (/s)": [
+              [
+                17,
+                0,
+                20.0,
+                3
+              ]
+            ]
+          }
+        }
+      },
+      {
+        "date": "2026-09-01",
+        "model": "Aether Glider",
+        "inferred": false,
+        "dateSource": "recorded",
+        "grids": {
+          "5": {
+            "VFR 2.4G(%)": [
+              [
+                1,
+                0,
+                88.0,
+                2
+              ]
+            ],
+            "VFR 900M(%)": [
+              [
+                1,
+                0,
+                61.0,
+                2
+              ]
+            ]
+          },
+          "2": {
+            "VFR 2.4G(%)": [
+              [
+                3,
+                0,
+                88.0,
+                2
+              ]
+            ],
+            "VFR 900M(%)": [
+              [
+                3,
+                0,
+                61.0,
+                2
+              ]
+            ]
+          }
+        }
+      },
+      {
+        "date": "2026-10-01",
+        "model": "Aether Glider",
+        "inferred": false,
+        "dateSource": "recorded",
+        "grids": {
+          "5": {
+            "VFR 2.4G(%)": [
+              [
+                3,
+                0,
+                66.0,
+                2
+              ]
+            ],
+            "VFR 900M(%)": [
+              [
+                3,
+                0,
+                62.0,
+                2
+              ]
+            ]
+          },
+          "2": {
+            "VFR 2.4G(%)": [
+              [
+                6,
+                0,
+                66.0,
+                2
+              ]
+            ],
+            "VFR 900M(%)": [
+              [
+                6,
+                0,
+                62.0,
+                2
+              ]
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "historyVolumes": {
+    "2-gps": {
+      "counts": {
+        "included": 7,
+        "no_paired_reception": 3
+      },
+      "logs": [
+        {
+          "date": "2026-01-01",
+          "model": "Aether Glider",
+          "inferred": false,
+          "dateSource": "recorded",
+          "cubes": [
+            [
+              0,
+              0,
+              15,
+              80.0,
+              100
+            ]
+          ],
+          "coverage": {
+            "eligibleRecordings": 1,
+            "eligibleReadings": 100,
+            "gps": {
+              "recordings": 1,
+              "readings": 100
+            },
+            "altitude": {
+              "recordings": 1,
+              "readings": 100
+            }
+          }
+        },
+        {
+          "date": "2026-01-01",
+          "model": "Aether Glider",
+          "inferred": false,
+          "dateSource": "recorded",
+          "cubes": [
+            [
+              0,
+              0,
+              16,
+              40.0,
+              1
+            ],
+            [
+              0,
+              0,
+              31,
+              20.0,
+              1
+            ]
+          ],
+          "coverage": {
+            "eligibleRecordings": 1,
+            "eligibleReadings": 2,
+            "gps": {
+              "recordings": 1,
+              "readings": 2
+            },
+            "altitude": {
+              "recordings": 1,
+              "readings": 2
+            }
+          }
+        },
+        {
+          "date": "2026-01-31",
+          "model": "Aether Glider",
+          "inferred": false,
+          "dateSource": "recorded",
+          "cubes": [
+            [
+              0,
+              0,
+              15,
+              20.0,
+              2
+            ]
+          ],
+          "coverage": {
+            "eligibleRecordings": 1,
+            "eligibleReadings": 2,
+            "gps": {
+              "recordings": 1,
+              "readings": 2
+            },
+            "altitude": {
+              "recordings": 1,
+              "readings": 2
+            }
+          }
+        },
+        {
+          "date": "2026-02-01",
+          "model": "Altitude Case",
+          "inferred": false,
+          "dateSource": "recorded",
+          "cubes": [
+            [
+              0,
+              0,
+              0,
+              15.0,
+              2
+            ],
+            [
+              0,
+              0,
+              15,
+              30.0,
+              1
+            ],
+            [
+              0,
+              0,
+              16,
+              40.0,
+              1
+            ],
+            [
+              0,
+              0,
+              60,
+              50.0,
+              1
+            ],
+            [
+              0,
+              0,
+              65,
+              60.0,
+              1
+            ]
+          ],
+          "coverage": {
+            "eligibleRecordings": 1,
+            "eligibleReadings": 8,
+            "gps": {
+              "recordings": 1,
+              "readings": 6
+            },
+            "altitude": {
+              "recordings": 1,
+              "readings": 5
+            }
+          }
+        },
+        {
+          "date": "2026-02-02",
+          "model": "Altitude Case",
+          "inferred": false,
+          "dateSource": "recorded",
+          "cubes": [
+            [
+              11,
+              0,
+              15,
+              10.0,
+              1
+            ],
+            [
+              11,
+              0,
+              16,
+              20.0,
+              1
+            ],
+            [
+              11,
+              0,
+              65,
+              30.0,
+              1
+            ]
+          ],
+          "coverage": {
+            "eligibleRecordings": 1,
+            "eligibleReadings": 3,
+            "gps": {
+              "recordings": 1,
+              "readings": 3
+            },
+            "altitude": {
+              "recordings": 1,
+              "readings": 3
+            }
+          }
+        },
+        {
+          "date": "2026-09-01",
+          "model": "Aether Glider",
+          "inferred": false,
+          "dateSource": "recorded",
+          "cubes": [
+            [
+              3,
+              0,
+              15,
+              88.0,
+              2
+            ]
+          ],
+          "coverage": {
+            "eligibleRecordings": 1,
+            "eligibleReadings": 2,
+            "gps": {
+              "recordings": 1,
+              "readings": 2
+            },
+            "altitude": {
+              "recordings": 1,
+              "readings": 2
+            }
+          }
+        },
+        {
+          "date": "2026-10-01",
+          "model": "Aether Glider",
+          "inferred": false,
+          "dateSource": "recorded",
+          "cubes": [],
+          "coverage": {
+            "eligibleRecordings": 1,
+            "eligibleReadings": 2,
+            "gps": {
+              "recordings": 0,
+              "readings": 0
+            },
+            "altitude": {
+              "recordings": 0,
+              "readings": 0
+            }
+          }
+        }
+      ]
+    },
+    "2-altitude": {
+      "counts": {
+        "included": 7,
+        "no_paired_reception": 3
+      },
+      "logs": [
+        {
+          "date": "2026-01-01",
+          "model": "Aether Glider",
+          "inferred": false,
+          "dateSource": "recorded",
+          "cubes": [
+            [
+              0,
+              0,
+              5,
+              80.0,
+              100
+            ]
+          ],
+          "coverage": {
+            "eligibleRecordings": 1,
+            "eligibleReadings": 100,
+            "gps": {
+              "recordings": 1,
+              "readings": 100
+            },
+            "altitude": {
+              "recordings": 1,
+              "readings": 100
+            }
+          }
+        },
+        {
+          "date": "2026-01-01",
+          "model": "Aether Glider",
+          "inferred": false,
+          "dateSource": "recorded",
+          "cubes": [
+            [
+              0,
+              0,
+              5,
+              40.0,
+              1
+            ],
+            [
+              0,
+              0,
+              30,
+              20.0,
+              1
+            ]
+          ],
+          "coverage": {
+            "eligibleRecordings": 1,
+            "eligibleReadings": 2,
+            "gps": {
+              "recordings": 1,
+              "readings": 2
+            },
+            "altitude": {
+              "recordings": 1,
+              "readings": 2
+            }
+          }
+        },
+        {
+          "date": "2026-01-31",
+          "model": "Aether Glider",
+          "inferred": false,
+          "dateSource": "recorded",
+          "cubes": [
+            [
+              0,
+              0,
+              5,
+              20.0,
+              2
+            ]
+          ],
+          "coverage": {
+            "eligibleRecordings": 1,
+            "eligibleReadings": 2,
+            "gps": {
+              "recordings": 1,
+              "readings": 2
+            },
+            "altitude": {
+              "recordings": 1,
+              "readings": 2
+            }
+          }
+        },
+        {
+          "date": "2026-02-01",
+          "model": "Altitude Case",
+          "inferred": false,
+          "dateSource": "recorded",
+          "cubes": [
+            [
+              0,
+              0,
+              0,
+              15.0,
+              2
+            ],
+            [
+              0,
+              0,
+              2,
+              35.0,
+              2
+            ],
+            [
+              0,
+              0,
+              15,
+              50.0,
+              1
+            ]
+          ],
+          "coverage": {
+            "eligibleRecordings": 1,
+            "eligibleReadings": 8,
+            "gps": {
+              "recordings": 1,
+              "readings": 6
+            },
+            "altitude": {
+              "recordings": 1,
+              "readings": 5
+            }
+          }
+        },
+        {
+          "date": "2026-02-02",
+          "model": "Altitude Case",
+          "inferred": false,
+          "dateSource": "recorded",
+          "cubes": [
+            [
+              11,
+              0,
+              5,
+              20.0,
+              3
+            ]
+          ],
+          "coverage": {
+            "eligibleRecordings": 1,
+            "eligibleReadings": 3,
+            "gps": {
+              "recordings": 1,
+              "readings": 3
+            },
+            "altitude": {
+              "recordings": 1,
+              "readings": 3
+            }
+          }
+        },
+        {
+          "date": "2026-09-01",
+          "model": "Aether Glider",
+          "inferred": false,
+          "dateSource": "recorded",
+          "cubes": [
+            [
+              3,
+              0,
+              5,
+              88.0,
+              2
+            ]
+          ],
+          "coverage": {
+            "eligibleRecordings": 1,
+            "eligibleReadings": 2,
+            "gps": {
+              "recordings": 1,
+              "readings": 2
+            },
+            "altitude": {
+              "recordings": 1,
+              "readings": 2
+            }
+          }
+        },
+        {
+          "date": "2026-10-01",
+          "model": "Aether Glider",
+          "inferred": false,
+          "dateSource": "recorded",
+          "cubes": [],
+          "coverage": {
+            "eligibleRecordings": 1,
+            "eligibleReadings": 2,
+            "gps": {
+              "recordings": 0,
+              "readings": 0
+            },
+            "altitude": {
+              "recordings": 0,
+              "readings": 0
+            }
+          }
+        }
+      ]
+    },
+    "5-gps": {
+      "counts": {
+        "included": 7,
+        "no_paired_reception": 3
+      },
+      "logs": [
+        {
+          "date": "2026-01-01",
+          "model": "Aether Glider",
+          "inferred": false,
+          "dateSource": "recorded",
+          "cubes": [
+            [
+              0,
+              0,
+              6,
+              80.0,
+              100
+            ]
+          ],
+          "coverage": {
+            "eligibleRecordings": 1,
+            "eligibleReadings": 100,
+            "gps": {
+              "recordings": 1,
+              "readings": 100
+            },
+            "altitude": {
+              "recordings": 1,
+              "readings": 100
+            }
+          }
+        },
+        {
+          "date": "2026-01-01",
+          "model": "Aether Glider",
+          "inferred": false,
+          "dateSource": "recorded",
+          "cubes": [
+            [
+              0,
+              0,
+              6,
+              40.0,
+              1
+            ],
+            [
+              0,
+              0,
+              12,
+              20.0,
+              1
+            ]
+          ],
+          "coverage": {
+            "eligibleRecordings": 1,
+            "eligibleReadings": 2,
+            "gps": {
+              "recordings": 1,
+              "readings": 2
+            },
+            "altitude": {
+              "recordings": 1,
+              "readings": 2
+            }
+          }
+        },
+        {
+          "date": "2026-01-31",
+          "model": "Aether Glider",
+          "inferred": false,
+          "dateSource": "recorded",
+          "cubes": [
+            [
+              0,
+              0,
+              6,
+              20.0,
+              2
+            ]
+          ],
+          "coverage": {
+            "eligibleRecordings": 1,
+            "eligibleReadings": 2,
+            "gps": {
+              "recordings": 1,
+              "readings": 2
+            },
+            "altitude": {
+              "recordings": 1,
+              "readings": 2
+            }
+          }
+        },
+        {
+          "date": "2026-02-01",
+          "model": "Altitude Case",
+          "inferred": false,
+          "dateSource": "recorded",
+          "cubes": [
+            [
+              0,
+              0,
+              0,
+              15.0,
+              2
+            ],
+            [
+              0,
+              0,
+              6,
+              35.0,
+              2
+            ],
+            [
+              0,
+              0,
+              24,
+              50.0,
+              1
+            ],
+            [
+              0,
+              0,
+              26,
+              60.0,
+              1
+            ]
+          ],
+          "coverage": {
+            "eligibleRecordings": 1,
+            "eligibleReadings": 8,
+            "gps": {
+              "recordings": 1,
+              "readings": 6
+            },
+            "altitude": {
+              "recordings": 1,
+              "readings": 5
+            }
+          }
+        },
+        {
+          "date": "2026-02-02",
+          "model": "Altitude Case",
+          "inferred": false,
+          "dateSource": "recorded",
+          "cubes": [
+            [
+              4,
+              0,
+              6,
+              15.0,
+              2
+            ],
+            [
+              4,
+              0,
+              26,
+              30.0,
+              1
+            ]
+          ],
+          "coverage": {
+            "eligibleRecordings": 1,
+            "eligibleReadings": 3,
+            "gps": {
+              "recordings": 1,
+              "readings": 3
+            },
+            "altitude": {
+              "recordings": 1,
+              "readings": 3
+            }
+          }
+        },
+        {
+          "date": "2026-09-01",
+          "model": "Aether Glider",
+          "inferred": false,
+          "dateSource": "recorded",
+          "cubes": [
+            [
+              1,
+              0,
+              6,
+              88.0,
+              2
+            ]
+          ],
+          "coverage": {
+            "eligibleRecordings": 1,
+            "eligibleReadings": 2,
+            "gps": {
+              "recordings": 1,
+              "readings": 2
+            },
+            "altitude": {
+              "recordings": 1,
+              "readings": 2
+            }
+          }
+        },
+        {
+          "date": "2026-10-01",
+          "model": "Aether Glider",
+          "inferred": false,
+          "dateSource": "recorded",
+          "cubes": [],
+          "coverage": {
+            "eligibleRecordings": 1,
+            "eligibleReadings": 2,
+            "gps": {
+              "recordings": 0,
+              "readings": 0
+            },
+            "altitude": {
+              "recordings": 0,
+              "readings": 0
+            }
+          }
+        }
+      ]
+    },
+    "5-altitude": {
+      "counts": {
+        "included": 7,
+        "no_paired_reception": 3
+      },
+      "logs": [
+        {
+          "date": "2026-01-01",
+          "model": "Aether Glider",
+          "inferred": false,
+          "dateSource": "recorded",
+          "cubes": [
+            [
+              0,
+              0,
+              2,
+              80.0,
+              100
+            ]
+          ],
+          "coverage": {
+            "eligibleRecordings": 1,
+            "eligibleReadings": 100,
+            "gps": {
+              "recordings": 1,
+              "readings": 100
+            },
+            "altitude": {
+              "recordings": 1,
+              "readings": 100
+            }
+          }
+        },
+        {
+          "date": "2026-01-01",
+          "model": "Aether Glider",
+          "inferred": false,
+          "dateSource": "recorded",
+          "cubes": [
+            [
+              0,
+              0,
+              2,
+              40.0,
+              1
+            ],
+            [
+              0,
+              0,
+              12,
+              20.0,
+              1
+            ]
+          ],
+          "coverage": {
+            "eligibleRecordings": 1,
+            "eligibleReadings": 2,
+            "gps": {
+              "recordings": 1,
+              "readings": 2
+            },
+            "altitude": {
+              "recordings": 1,
+              "readings": 2
+            }
+          }
+        },
+        {
+          "date": "2026-01-31",
+          "model": "Aether Glider",
+          "inferred": false,
+          "dateSource": "recorded",
+          "cubes": [
+            [
+              0,
+              0,
+              2,
+              20.0,
+              2
+            ]
+          ],
+          "coverage": {
+            "eligibleRecordings": 1,
+            "eligibleReadings": 2,
+            "gps": {
+              "recordings": 1,
+              "readings": 2
+            },
+            "altitude": {
+              "recordings": 1,
+              "readings": 2
+            }
+          }
+        },
+        {
+          "date": "2026-02-01",
+          "model": "Altitude Case",
+          "inferred": false,
+          "dateSource": "recorded",
+          "cubes": [
+            [
+              0,
+              0,
+              0,
+              20.0,
+              3
+            ],
+            [
+              0,
+              0,
+              1,
+              40.0,
+              1
+            ],
+            [
+              0,
+              0,
+              6,
+              50.0,
+              1
+            ]
+          ],
+          "coverage": {
+            "eligibleRecordings": 1,
+            "eligibleReadings": 8,
+            "gps": {
+              "recordings": 1,
+              "readings": 6
+            },
+            "altitude": {
+              "recordings": 1,
+              "readings": 5
+            }
+          }
+        },
+        {
+          "date": "2026-02-02",
+          "model": "Altitude Case",
+          "inferred": false,
+          "dateSource": "recorded",
+          "cubes": [
+            [
+              4,
+              0,
+              2,
+              20.0,
+              3
+            ]
+          ],
+          "coverage": {
+            "eligibleRecordings": 1,
+            "eligibleReadings": 3,
+            "gps": {
+              "recordings": 1,
+              "readings": 3
+            },
+            "altitude": {
+              "recordings": 1,
+              "readings": 3
+            }
+          }
+        },
+        {
+          "date": "2026-09-01",
+          "model": "Aether Glider",
+          "inferred": false,
+          "dateSource": "recorded",
+          "cubes": [
+            [
+              1,
+              0,
+              2,
+              88.0,
+              2
+            ]
+          ],
+          "coverage": {
+            "eligibleRecordings": 1,
+            "eligibleReadings": 2,
+            "gps": {
+              "recordings": 1,
+              "readings": 2
+            },
+            "altitude": {
+              "recordings": 1,
+              "readings": 2
+            }
+          }
+        },
+        {
+          "date": "2026-10-01",
+          "model": "Aether Glider",
+          "inferred": false,
+          "dateSource": "recorded",
+          "cubes": [],
+          "coverage": {
+            "eligibleRecordings": 1,
+            "eligibleReadings": 2,
+            "gps": {
+              "recordings": 0,
+              "readings": 0
+            },
+            "altitude": {
+              "recordings": 0,
+              "readings": 0
+            }
+          }
+        }
+      ]
+    }
+  },
+  "generation": {
+    "2d": [
+      {
+        "occupied": 4
+      },
+      {
+        "occupied": 4
+      }
+    ],
+    "3d": [
+      {
+        "occupied": 8
+      },
+      {
+        "occupied": 8
+      }
+    ]
+  },
+  "browser": {
+    "viewport": [
+      1100,
+      700
+    ],
+    "combinedWeighted": {
+      "camera": {
+        "bearing": 0,
+        "center": [
+          -140.24999460025037,
+          0.12500000000025385
+        ],
+        "pitch": 0,
+        "zoom": 17
+      }
+    },
+    "volumeRepeat": {
+      "camera": {
+        "bearing": -25,
+        "center": [
+          -140.24998779865166,
+          0.12500000000025385
+        ],
+        "pitch": 55.00000000000001,
+        "zoom": 17
+      }
+    },
+    "blend": {
+      "label": "2026-01-01 → 2026-01-31 · 50% blend"
+    },
+    "pinTrend": {
+      "points": [
+        [
+          55,
+          20,
+          null,
+          null
+        ],
+        [
+          52,
+          58,
+          null,
+          null
+        ]
+      ]
+    },
+    "historyCarry": {
+      "revisit": {
+        "carried": false,
+        "day": 20484,
+        "lastSeen": "2026-01-31",
+        "logs": 3,
+        "samples": 104,
+        "value": 37.5,
+        "weight": 2,
+        "x": 0,
+        "y": 0
+      },
+      "later": {
+        "carried": true,
+        "day": 20484,
+        "lastSeen": "2026-01-31",
+        "logs": 3,
+        "samples": 104,
+        "value": 37.5,
+        "weight": 2,
+        "x": 0,
+        "y": 0
+      }
+    },
+    "monthly": {
+      "periods": [
+        "2026-01",
+        "2026-09",
+        "2026-10"
+      ]
+    },
+    "historyVolume": {
+      "periods": [
+        "2026-01-01",
+        "2026-01-31",
+        "2026-09-01",
+        "2026-10-01"
+      ],
+      "volumeCoverage": {
+        "altitude": {
+          "readings": 2,
+          "recordings": 1
+        },
+        "eligibleReadings": 2,
+        "eligibleRecordings": 1,
+        "gps": {
+          "readings": 2,
+          "recordings": 1
+        }
+      },
+      "volume": {
+        "camera": {
+          "bearing": -25,
+          "center": [
+            -140.24984261856181,
+            0.125
+          ],
+          "pitch": 51.99999999999999,
+          "zoom": 18.998744191182485
+        }
+      }
+    },
+    "volumeCarry": {
+      "revisit": {
+        "value": 40
+      }
+    },
+    "historyPlayback": {
+      "before": 0.22,
+      "in3d": 0.35,
+      "backIn2d": 0.56
+    },
+    "emptyHeightPeriod": {
+      "coverage": {
+        "altitude": {
+          "readings": 0,
+          "recordings": 0
+        },
+        "eligibleReadings": 2,
+        "eligibleRecordings": 1,
+        "gps": {
+          "readings": 0,
+          "recordings": 0
+        }
+      }
+    }
+  }
+}

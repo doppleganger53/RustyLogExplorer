@@ -1,0 +1,484 @@
+{
+  "revision": "ba1659f4bf4568e3ec1cee118451005618ed55dc",
+  "controls": {
+    "defaultAircraft": [
+      "Falcon",
+      "Quill",
+      "Skylark",
+      "Trainer"
+    ],
+    "metricDefaults": {
+      "autoVfr": true,
+      "autoTemperatures": true,
+      "autoServoCurrents": true,
+      "maxSensors": [],
+      "exclusions": []
+    }
+  },
+  "initialReview": [
+    {
+      "path": "Falcon/Log flights/Falcon-2026-07-01.csv",
+      "start": "2026-07-01 09:01:00",
+      "duration": "00:02:00",
+      "confidence": "confirmed",
+      "decision": "accept",
+      "metrics": {
+        "Minimum Rx VFR": 80.0,
+        "Minimum 2.4GHz VFR": 70.0,
+        "Maximum Temp2(°C)": 59.0
+      }
+    },
+    {
+      "path": "Falcon/Log flights/Falcon-2026-07-03.csv",
+      "start": "2026-07-03 09:01:00",
+      "duration": "00:02:00",
+      "confidence": "confirmed",
+      "decision": "accept",
+      "metrics": {
+        "Minimum Rx VFR": 80.0,
+        "Minimum 2.4GHz VFR": 70.0,
+        "Maximum Temp2(°C)": 59.0
+      }
+    },
+    {
+      "path": "Falcon/Log flights/Falcon-2026-07-04.log",
+      "start": "2026-07-04 09:01:00",
+      "duration": "00:02:00",
+      "confidence": "confirmed",
+      "decision": "accept",
+      "metrics": {
+        "Minimum Rx VFR": 80.0,
+        "Minimum 2.4GHz VFR": 70.0,
+        "Maximum Temp2(°C)": 59.0
+      }
+    },
+    {
+      "path": "Quill/Quill-2026-07-05.csv",
+      "start": "2026-07-05 09:00:30",
+      "duration": "00:04:00",
+      "confidence": "uncertain",
+      "decision": "accept",
+      "metrics": {
+        "Minimum Rx VFR": 65.0,
+        "Minimum 2.4GHz VFR": 55.0,
+        "Maximum Temp2(°C)": 59.0
+      }
+    },
+    {
+      "path": "Quill/Quill-2026-07-06.csv",
+      "start": "2026-07-06 09:00:30",
+      "duration": "00:04:00",
+      "confidence": "uncertain",
+      "decision": "pending",
+      "metrics": {
+        "Minimum Rx VFR": 65.0,
+        "Minimum 2.4GHz VFR": 55.0,
+        "Maximum Temp2(°C)": 59.0
+      }
+    },
+    {
+      "path": "Quill/Quill-2026-07-07.csv",
+      "start": "2026-07-07 09:00:30",
+      "duration": "00:04:00",
+      "confidence": "uncertain",
+      "decision": "pending",
+      "metrics": {
+        "Minimum Rx VFR": 65.0,
+        "Minimum 2.4GHz VFR": 55.0,
+        "Maximum Temp2(°C)": 59.0
+      }
+    },
+    {
+      "path": "Quill/Quill-2026-07-08.csv",
+      "start": "2026-07-08 09:00:30",
+      "duration": "00:04:00",
+      "confidence": "uncertain",
+      "decision": "reject",
+      "metrics": {
+        "Minimum Rx VFR": 65.0,
+        "Minimum 2.4GHz VFR": 55.0,
+        "Maximum Temp2(°C)": 59.0
+      }
+    }
+  ],
+  "reviewed": [
+    {
+      "path": "Falcon/Log flights/Falcon-2026-07-01.csv",
+      "start": "2026-07-01 09:01:00",
+      "duration": "00:02:00",
+      "confidence": "confirmed",
+      "decision": "accept",
+      "metrics": {
+        "Minimum Rx VFR": 80.0,
+        "Minimum 2.4GHz VFR": 70.0,
+        "Maximum Temp2(°C)": 59.0
+      }
+    },
+    {
+      "path": "Falcon/Log flights/Falcon-2026-07-03.csv",
+      "start": "2026-07-03 09:01:00",
+      "duration": "00:02:00",
+      "confidence": "confirmed",
+      "decision": "accept",
+      "metrics": {
+        "Minimum Rx VFR": 80.0,
+        "Minimum 2.4GHz VFR": 70.0,
+        "Maximum Temp2(°C)": 59.0
+      }
+    },
+    {
+      "path": "Falcon/Log flights/Falcon-2026-07-04.log",
+      "start": "2026-07-04 09:01:00",
+      "duration": "00:02:00",
+      "confidence": "confirmed",
+      "decision": "accept",
+      "metrics": {
+        "Minimum Rx VFR": 80.0,
+        "Minimum 2.4GHz VFR": 70.0,
+        "Maximum Temp2(°C)": 59.0
+      }
+    },
+    {
+      "path": "Quill/Quill-2026-07-05.csv",
+      "start": "2026-07-05 09:00:30",
+      "duration": "00:04:00",
+      "confidence": "uncertain",
+      "decision": "accept",
+      "metrics": {
+        "Minimum Rx VFR": 65.0,
+        "Minimum 2.4GHz VFR": 55.0,
+        "Maximum Temp2(°C)": 59.0
+      }
+    },
+    {
+      "path": "Quill/Quill-2026-07-06.csv",
+      "start": "2026-07-06 09:00:30",
+      "duration": "00:04:00",
+      "confidence": "uncertain",
+      "decision": "accept",
+      "metrics": {
+        "Minimum Rx VFR": 65.0,
+        "Minimum 2.4GHz VFR": 55.0,
+        "Maximum Temp2(°C)": 59.0
+      }
+    },
+    {
+      "path": "Quill/Quill-2026-07-07.csv",
+      "start": "2026-07-07 09:00:30",
+      "duration": "00:04:00",
+      "confidence": "uncertain",
+      "decision": "reject",
+      "metrics": {
+        "Minimum Rx VFR": 65.0,
+        "Minimum 2.4GHz VFR": 55.0,
+        "Maximum Temp2(°C)": 59.0
+      }
+    },
+    {
+      "path": "Quill/Quill-2026-07-08.csv",
+      "start": "2026-07-08 09:00:30",
+      "duration": "00:04:00",
+      "confidence": "uncertain",
+      "decision": "reject",
+      "metrics": {
+        "Minimum Rx VFR": 65.0,
+        "Minimum 2.4GHz VFR": 55.0,
+        "Maximum Temp2(°C)": 59.0
+      }
+    }
+  ],
+  "appendPlan": {
+    "rows_added": 3,
+    "duplicates": 1,
+    "late_conflicts": 1
+  },
+  "append": {
+    "falcon": [
+      [
+        "Flight number",
+        "Date/time",
+        "Flight duration",
+        "Minimum Rx VFR",
+        "Minimum 2.4GHz VFR",
+        "Maximum Temp2(°C)",
+        "Notes"
+      ],
+      [
+        "7",
+        "2026-07-03 09:01:00",
+        "00:02:00",
+        "80",
+        "70",
+        "59",
+        "Original pilot note | keep"
+      ],
+      [
+        "8",
+        "2026-07-04 09:01:00",
+        "00:02:00",
+        "80",
+        "70",
+        "59",
+        ""
+      ]
+    ],
+    "quill": [
+      [
+        "Flight number",
+        "Date/time",
+        "Flight duration",
+        "Minimum Rx VFR",
+        "Minimum 2.4GHz VFR",
+        "Maximum Temp2(°C)",
+        "Notes"
+      ],
+      [
+        "1",
+        "2026-07-05 09:00:30",
+        "00:04:00",
+        "65",
+        "55",
+        "59",
+        "Uncertain flight"
+      ],
+      [
+        "2",
+        "2026-07-06 09:00:30",
+        "00:04:00",
+        "65",
+        "55",
+        "59",
+        "Uncertain flight"
+      ]
+    ],
+    "preservedExistingBytes": true
+  },
+  "csv": [
+    [
+      "Flight number",
+      "Date/time",
+      "Flight duration",
+      "Minimum Rx VFR",
+      "Minimum 2.4GHz VFR",
+      "Maximum Temp2(°C)",
+      "Notes"
+    ],
+    [
+      "7",
+      "2026-07-03 09:01:00",
+      "00:02:00",
+      "80",
+      "70",
+      "59",
+      "Pilot checked \"roll\", trim | smooth landing"
+    ],
+    [
+      "8",
+      "2026-07-04 09:01:00",
+      "00:02:00",
+      "80",
+      "70",
+      "59",
+      ""
+    ]
+  ],
+  "reopen": {
+    "source": [
+      "Falcon/Log flights/Falcon-2026-07-04.log",
+      "2026-07-04 09:01:00",
+      "2026-07-04 09:03:00"
+    ],
+    "elapsedSeconds": [
+      60.0,
+      180.0
+    ]
+  },
+  "restartReview": [
+    {
+      "path": "Falcon/Log flights/Falcon-2026-07-01.csv",
+      "start": "2026-07-01 09:01:00",
+      "duration": "00:02:00",
+      "confidence": "confirmed",
+      "decision": "accept",
+      "metrics": {
+        "Minimum Rx VFR": 80.0,
+        "Minimum 2.4GHz VFR": 70.0,
+        "Maximum Temp2(°C)": 59.0
+      }
+    },
+    {
+      "path": "Falcon/Log flights/Falcon-2026-07-03.csv",
+      "start": "2026-07-03 09:01:00",
+      "duration": "00:02:00",
+      "confidence": "confirmed",
+      "decision": "accept",
+      "metrics": {
+        "Minimum Rx VFR": 80.0,
+        "Minimum 2.4GHz VFR": 70.0,
+        "Maximum Temp2(°C)": 59.0
+      }
+    },
+    {
+      "path": "Falcon/Log flights/Falcon-2026-07-04.log",
+      "start": "2026-07-04 09:01:00",
+      "duration": "00:02:00",
+      "confidence": "confirmed",
+      "decision": "accept",
+      "metrics": {
+        "Minimum Rx VFR": 80.0,
+        "Minimum 2.4GHz VFR": 70.0,
+        "Maximum Temp2(°C)": 59.0
+      }
+    },
+    {
+      "path": "Quill/Quill-2026-07-05.csv",
+      "start": "2026-07-05 09:00:30",
+      "duration": "00:04:00",
+      "confidence": "uncertain",
+      "decision": "accept",
+      "metrics": {
+        "Minimum Rx VFR": 65.0,
+        "Minimum 2.4GHz VFR": 55.0,
+        "Maximum Temp2(°C)": 59.0
+      }
+    },
+    {
+      "path": "Quill/Quill-2026-07-06.csv",
+      "start": "2026-07-06 09:00:30",
+      "duration": "00:04:00",
+      "confidence": "uncertain",
+      "decision": "accept",
+      "metrics": {
+        "Minimum Rx VFR": 65.0,
+        "Minimum 2.4GHz VFR": 55.0,
+        "Maximum Temp2(°C)": 59.0
+      }
+    },
+    {
+      "path": "Quill/Quill-2026-07-07.csv",
+      "start": "2026-07-07 09:00:30",
+      "duration": "00:04:00",
+      "confidence": "uncertain",
+      "decision": "reject",
+      "metrics": {
+        "Minimum Rx VFR": 65.0,
+        "Minimum 2.4GHz VFR": 55.0,
+        "Maximum Temp2(°C)": 59.0
+      }
+    },
+    {
+      "path": "Quill/Quill-2026-07-08.csv",
+      "start": "2026-07-08 09:00:30",
+      "duration": "00:04:00",
+      "confidence": "uncertain",
+      "decision": "reject",
+      "metrics": {
+        "Minimum Rx VFR": 65.0,
+        "Minimum 2.4GHz VFR": 55.0,
+        "Maximum Temp2(°C)": 59.0
+      }
+    }
+  ],
+  "schemaGate": [
+    "New metric columns require a reviewed rebuild: ELE L temp(°F), ELE L curr(A)"
+  ],
+  "proposedSchema": {
+    "added": [
+      "Maximum ELE L temp(°F)",
+      "Maximum ELE L curr(A)"
+    ]
+  },
+  "rebuild": [
+    [
+      "Flight number",
+      "Date/time",
+      "Flight duration",
+      "Minimum Rx VFR",
+      "Minimum 2.4GHz VFR",
+      "Maximum Temp2(°C)",
+      "Maximum ELE L temp(°F)",
+      "Maximum ELE L curr(A)",
+      "Notes"
+    ],
+    [
+      "1",
+      "2026-07-01 09:01:00",
+      "00:02:00",
+      "80",
+      "70",
+      "59",
+      "",
+      "",
+      ""
+    ],
+    [
+      "2",
+      "2026-07-03 09:01:00",
+      "00:02:00",
+      "80",
+      "70",
+      "59",
+      "",
+      "",
+      "Pilot checked \"roll\", trim | smooth landing"
+    ],
+    [
+      "3",
+      "2026-07-04 09:01:00",
+      "00:02:00",
+      "80",
+      "70",
+      "59",
+      "",
+      "",
+      ""
+    ],
+    [
+      "4",
+      "2026-07-18 09:01:00",
+      "00:02:00",
+      "80",
+      "70",
+      "59",
+      "131",
+      "1.9",
+      ""
+    ]
+  ],
+  "archive": {
+    "eligible": [
+      "Falcon/Bench/Falcon-2026-07-10-bench.csv",
+      "Falcon/Bench/Falcon-2026-07-11-bench.csv",
+      "Falcon/Bench/Falcon-2026-07-12-bench.csv",
+      "Falcon/Bench/Falcon-2026-07-13-bench.csv"
+    ],
+    "checkedByDefault": [
+      "Falcon/Bench/Falcon-2026-07-10-bench.csv",
+      "Falcon/Bench/Falcon-2026-07-11-bench.csv",
+      "Falcon/Bench/Falcon-2026-07-12-bench.csv",
+      "Falcon/Bench/Falcon-2026-07-13-bench.csv"
+    ],
+    "moved": "non-flight telemetry/Falcon/Bench/Falcon-2026-07-10-bench.csv",
+    "retainedAndUnmodified": [
+      "Falcon/Bench/Falcon-2026-07-03-bench.csv",
+      "Falcon/Bench/Falcon-2026-07-11-bench.csv",
+      "Falcon/Bench/Falcon-2026-07-12-bench.csv",
+      "Falcon/Bench/Falcon-2026-07-13-bench.csv",
+      "Falcon/Bench/Falcon-2026-07-15-incomplete.csv",
+      "Falcon/Falcon-2026-07-14-short.csv",
+      "Falcon/Log flights/Falcon-2026-07-01.csv",
+      "Falcon/Log flights/Falcon-2026-07-03.csv",
+      "Falcon/Log flights/Falcon-2026-07-04.log",
+      "Falcon/Log flights/Falcon-2026-07-18.csv",
+      "Quill/Quill-2026-07-05.csv",
+      "Quill/Quill-2026-07-06.csv",
+      "Quill/Quill-2026-07-07.csv",
+      "Quill/Quill-2026-07-08.csv",
+      "Skylark/Skylark-2026-07-16.csv",
+      "Trainer/Trainer-2026-07-17.csv",
+      "flight-logs/Quill-flight-log.md",
+      "flight-logs/falcon-flight-log.md",
+      "non-flight telemetry/Falcon/Bench/Falcon-2026-07-12-bench.csv"
+    ]
+  }
+}

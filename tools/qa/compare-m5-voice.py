@@ -9,17 +9,11 @@ from pathlib import Path
 
 fixture = import_module("make-m5-fixtures")
 PINNED_REFERENCE = import_module("sloppy-m5-reference").REFERENCE
-PCM_FORMAT = {"channels": 1, "sampleWidthBytes": 2, "sampleRateHz": 22050, "compression": "NONE"}
+usable_wav = fixture.usable_wav
 
 
 def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
-
-
-def usable_wav(info):
-    return all(info.get(key) == value for key, value in PCM_FORMAT.items()) and (
-        info.get("complete") and info.get("nonSilent") and info.get("frames", 0) > 0
-    )
 
 
 def audio_pair(prompt, reference, packaged):

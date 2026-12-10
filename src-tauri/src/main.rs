@@ -132,6 +132,23 @@ fn map_diagnostics_enabled() -> bool {
 
 fn main() {
     tauri::Builder::default()
+        .setup(|app| {
+            let window = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|window| window.label == "main")
+                .expect("main window configuration");
+            let user_agent = format!(
+                "RustyLogExplorer/{} (+https://github.com/doppleganger53/RustyLogExplorer)",
+                app.package_info().version,
+            );
+            tauri::WebviewWindowBuilder::from_config(app, window)?
+                .user_agent(&user_agent)
+                .build()?;
+            Ok(())
+        })
         .plugin(tauri_plugin_dialog::init())
         .manage(Session::default())
         .manage(Arc::new(flight_logs::FlightLogSession::default()))

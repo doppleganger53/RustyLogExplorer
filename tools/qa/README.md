@@ -4,17 +4,23 @@ Choose the checks for the behavior you changed. Test the Windows package from th
 
 ## Choose a workflow
 
-The [Windows workflow](../../.github/workflows/windows.yml) contains the job recipes, fixture setup and evidence uploads.
+The [Windows workflow](../../.github/workflows/windows.yml) runs RustyLogExplorer against synthetic inputs and checked-in expectations. The [release candidate workflow](../../.github/workflows/windows-release.yml) builds the selected source, checks the installer and launches its extracted app for a startup and telemetry smoke test. See the [release procedure](../../README.md#release-a-windows-build) for the version gate and publication review.
 
 | Changed workflow | Procedure or Windows CI job |
 | --- | --- |
 | Telemetry chart, native picker, or axis grouping | [Chart and map diagnostics](#chart-and-map-diagnostics) and **Packaged chart comparison** |
 | Library, comparison, and Flight Map replay | [Browse, compare and replay checks](milestone-2.md) and **Packaged library, compare and replay** |
 | Map requests, attribution, cache, and offline behavior | **Packaged OpenStreetMap request and cache comparison**, which exercises Flight Map and Site maps with [controlled tiles](rusty-m6-osm.mjs) |
-| Site heatmaps and reception history | [Site-map checks](m3-acceptance.md) and **Packaged site heatmap and reception history comparison** |
-| Flight logbooks, archive, and junctions | **Packaged flight logbook and archive comparison**. On disposable data, verify the logbook and telemetry results and which files or links moved or stayed in place. See the [archive test](rusty-m4-packaged.mjs) and [source reopening test](rusty-m4-open-source.mjs). |
-| Voice packs and WAV generation | [Voice-pack checks](m5-acceptance.md) and **Packaged voice packs and reference evidence** |
+| Site heatmaps and reception history | **Packaged site heatmap and reception history** checks indexed sources, values, painted views and cache behavior with the [site-map expectations](site-map-expectations.json). |
+| Flight logbooks, archive, and junctions | **Packaged flight logbook and archive** uses [flight-log expectations](flight-log-expectations.json) and disposable data to verify logbook changes, archive moves and junction exclusions. See the [archive test](rusty-m4-packaged.mjs) and [source reopening test](rusty-m4-open-source.mjs). |
+| Voice packs and WAV generation | **Packaged voice packs** checks the native workflow, output CSV, distinct and playable WAV data, and cancellation and retry. |
 | Performance claim or regression | [Windows performance checks](m6-performance.md). Match the workload and timing boundaries and record cache and display conditions. |
+
+## Optional compatibility checks
+
+The site-map and flight-log expectations record synthetic observations from the pinned Sloppy revision `ba1659f4bf4568e3ec1cee118451005618ed55dc` in [Windows run 48609482449](https://github.com/doppleganger53/RustyLogExplorer/actions/runs/48609482449). The site-map fixture retains deterministic index, value, viewport and control expectations and enough repeated queries to check cache reuse. The flight-log fixture retains the reviewed rows, schema and archive outcomes. Review any changes to those expectations against the synthetic fixture or reproduce them with the reference app.
+
+For a fresh side-by-side comparison, use the [site-map](m3-acceptance.md) or [voice-pack](m5-acceptance.md) recipes. For flight logs, run `make-m4-fixtures.py`, then `sloppy-m4-reference.py` on that fixture followed by `rusty-m4-packaged.mjs` with the same output directory and the optional expectations argument omitted. The reference scripts and [matched benchmarks](m6-performance.md) are available for targeted investigations.
 
 ## Chart and map diagnostics
 
