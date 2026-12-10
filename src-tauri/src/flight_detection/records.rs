@@ -231,6 +231,7 @@ pub(super) fn load(
     policy: &MetricPolicy,
     max_sensors: &[&str],
     excluded: &HashSet<String>,
+    check: &impl Fn() -> Result<(), String>,
 ) -> Result<Telemetry, String> {
     let text = decode_text(bytes);
     if text.trim_start_matches('\u{feff}').trim().is_empty() {
@@ -265,6 +266,7 @@ pub(super) fn load(
         .read_record(&mut row)
         .map_err(|error| error.to_string())?
     {
+        check()?;
         let source_row = rows_read;
         rows_read += 1;
         complete &= row.len() == headers.len();

@@ -42,10 +42,10 @@ The viewer remembers explicit channel selections locally. When a new file contai
 
 ### Aircraft logbooks and non-flight archives
 
-- Open a library, then choose **Flight Logs**. Select aircraft and choose **Review flights**. Resolve uncertain candidates before saving. A reviewed append keeps the existing table, rows and pilot notes. Use **Choose output folder** to work with maintained Sloppy Markdown logs.
+- Open a library, then choose **Flight Logs**. Select aircraft and choose **Review flights**. The review shows which recording it is analyzing. **Cancel review** keeps the last completed review and any draft pilot notes. Resolve uncertain candidates before saving. A reviewed append keeps the existing table, rows and pilot notes. Use **Choose output folder** to work with maintained Sloppy Markdown logs.
 - Open a maintained logbook to edit pilot notes, export its current columns and rows to CSV, or reopen a flight in its detected telemetry interval. If more than one source matches, choose the recording to open.
 - Use **Review rebuild** to review a regenerated table, new metric columns, removed rows and unmatched notes. Approve the rebuild separately. Configure per-aircraft metrics under **Telemetry settings**.
-- Open **Archive non-flight logs** after reviewing flights. Eligible ground recordings appear checked. Uncheck files to keep, then confirm **Archive checked logs**. Moved files retain their relative folders under `non-flight telemetry` in the library.
+- Open **Archive non-flight logs** after reviewing flights. Eligible ground recordings appear checked. Recordings reached through junctions or symbolic links are listed as exclusions and stay in place. Uncheck files to keep, then confirm **Archive checked logs**. Moved files retain their relative folders under `non-flight telemetry` in the library.
 
 ### Voice packs
 

@@ -140,6 +140,7 @@ fn main() {
             legacy::import_legacy,
             flight_logs::flight_log_catalog,
             flight_logs::flight_log_review,
+            flight_logs::flight_log_cancel_review,
             flight_logs::flight_log_decide,
             flight_logs::flight_log_save,
             flight_logs::flight_log_archive,

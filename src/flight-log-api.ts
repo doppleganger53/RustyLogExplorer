@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import type { SourceInterval } from "./flight-api";
 
 export type Decision = "pending" | "accept" | "reject";
@@ -62,9 +62,15 @@ export interface Review {
   plans: LogPlan[];
   blockers: string[];
   archive: { path: string; relativePath: string }[];
+  archiveExclusions: { relativePath: string }[];
   pending: number;
   canSave: boolean;
 }
+
+type ReviewProgress =
+  | { phase: "scanning" }
+  | { phase: "analyzing"; completed: number; total: number; path: string }
+  | { phase: "preparing" };
 
 export interface MetricOverrides {
   maxSensors?: string[];
@@ -89,8 +95,12 @@ export interface Settings {
 export const flightLogs = {
   catalog: (root: string | null, output: string | null) =>
     invoke<Catalog>("flight_log_catalog", { root, output }),
-  review: (root: string, output: string, aircraft: string[], rebuild: boolean) =>
-    invoke<Review>("flight_log_review", { root, output, aircraft, rebuild }),
+  review: (root: string, output: string, aircraft: string[], rebuild: boolean, request: number,
+    onProgress: (progress: ReviewProgress) => void) =>
+    invoke<Review | null>("flight_log_review", {
+      root, output, aircraft, rebuild, request, progress: new Channel(onProgress),
+    }),
+  cancelReview: (request: number) => invoke<boolean>("flight_log_cancel_review", { request }),
   decide: (revision: number, candidateId: string, decision: Decision) =>
     invoke<Review>("flight_log_decide", { revision, candidateId, decision }),
   save: (revision: number, approveRebuild: boolean) =>

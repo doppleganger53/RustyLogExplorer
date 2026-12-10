@@ -35,8 +35,11 @@ pub(crate) async fn scan_library(path: PathBuf) -> Result<Vec<LibraryGroup>, Str
         .map_err(|error| format!("Could not read the library folder: {error}"))
 }
 
-pub(crate) fn recording_paths(root: &Path) -> io::Result<Vec<PathBuf>> {
-    let mut paths: Vec<_> = scan(root)?
+pub(crate) fn recording_paths(
+    root: &Path,
+    check: impl Fn() -> io::Result<()>,
+) -> io::Result<Vec<PathBuf>> {
+    let mut paths: Vec<_> = scan_with_check(root, check)?
         .into_iter()
         .flat_map(|group| group.files.into_iter().map(|file| PathBuf::from(file.path)))
         .collect();
@@ -45,15 +48,24 @@ pub(crate) fn recording_paths(root: &Path) -> io::Result<Vec<PathBuf>> {
 }
 
 fn scan(root: &Path) -> io::Result<Vec<LibraryGroup>> {
+    scan_with_check(root, || Ok(()))
+}
+
+fn scan_with_check(
+    root: &Path,
+    check: impl Fn() -> io::Result<()>,
+) -> io::Result<Vec<LibraryGroup>> {
     let mut pending = vec![root.to_owned()];
     let mut groups = BTreeMap::<String, LibraryGroup>::new();
     while let Some(directory) = pending.pop() {
+        check()?;
         let entries = match fs::read_dir(&directory) {
             Ok(entries) => entries,
             Err(error) if directory == root => return Err(error),
             Err(_) => continue,
         };
         for entry in entries.flatten() {
+            check()?;
             let Ok(kind) = entry.file_type() else {
                 continue;
             };

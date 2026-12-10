@@ -24,6 +24,12 @@ pub(crate) struct ArchiveItem {
     logbook_digest: Option<String>,
 }
 
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ArchiveExclusion {
+    relative_path: PathBuf,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ArchiveMove {
@@ -38,7 +44,7 @@ pub(crate) struct ArchiveResult {
     errors: Vec<String>,
 }
 
-pub(crate) fn eligible(
+pub(crate) fn assess(
     root: &Path,
     path: &Path,
     source_digest: &str,
@@ -46,30 +52,46 @@ pub(crate) fn eligible(
     logbook_path: &Path,
     logbook_digest: Option<&str>,
     maintained: &[(NaiveDateTime, NaiveDateTime)],
-) -> Option<ArchiveItem> {
-    let relative = source_relative(root, path).ok()?;
+) -> Result<Option<ArchiveItem>, ArchiveExclusion> {
+    let Ok(relative) = source_relative(root, path) else {
+        return Ok(None);
+    };
     let (first, last) = interval;
     if first > last
         || maintained
             .iter()
             .any(|&(start, end)| first <= end && last >= start)
     {
-        return None;
+        return Ok(None);
     }
-    verify_digest(path, Some(source_digest), "Recording changed since review").ok()?;
-    verify_digest(
+    if verify_digest(
         logbook_path,
         logbook_digest,
         "Maintained logbook changed since review",
     )
-    .ok()?;
-    Some(ArchiveItem {
+    .is_err()
+    {
+        return Ok(None);
+    }
+    if verify_digest(path, Some(source_digest), "Recording changed since review").is_err() {
+        if path
+            .ancestors()
+            .any(|entry| fs::symlink_metadata(entry).is_ok_and(|metadata| metadata.is_symlink()))
+            && fingerprint(path).is_ok_and(|digest| digest.as_deref() == Some(source_digest))
+        {
+            return Err(ArchiveExclusion {
+                relative_path: relative.to_owned(),
+            });
+        }
+        return Ok(None);
+    }
+    Ok(Some(ArchiveItem {
         path: path.to_owned(),
         relative_path: relative.to_owned(),
         source_digest: source_digest.to_owned(),
         logbook_path: logbook_path.to_owned(),
         logbook_digest: logbook_digest.map(str::to_owned),
-    })
+    }))
 }
 
 pub(crate) fn apply(
