@@ -129,8 +129,9 @@ def observe_data(store, library, site, fixture):
             result[height_source] = {key: volume[key] for key in ("cubes", "origin", "coverage")}
         combined[name] = result
     # Return the live calls for timed trials before the result is replaced by a refresh.
-    def generate(mode):
-        return build_reception_heatmap(records, fixture.CHANNEL, center, 5, height_source=mode)
+    def generate(mode, case=None):
+        selected, edge, _ = cases[case] if case else (records, 5, {})
+        return build_reception_heatmap(selected, fixture.CHANNEL, center, edge, height_source=mode)
 
     def snapshot():
         return build_site_history(records, center, grid_origin=origin)
@@ -157,8 +158,8 @@ def local_tiles(url, imagery_url):
     return config
 
 
-def observe_browser(root, history, volumes, generate, fixture):
-    from PyQt6.QtCore import QObject, QPoint, Qt, QUrl, QT_VERSION_STR, pyqtSlot
+def observe_browser(root, history, volumes, generate, fixture, screenshots):
+    from PyQt6.QtCore import QEventLoop, QObject, QPoint, Qt, QTimer, QUrl, QT_VERSION_STR, pyqtSlot
     from PyQt6.QtWebChannel import QWebChannel
     from PyQt6.QtTest import QTest
     from PyQt6.QtGui import QColor, QImage
@@ -240,6 +241,15 @@ def observe_browser(root, history, volumes, generate, fixture):
         def wait(script, description):
             return probe.wait_for(app, lambda: js(script), description)
 
+        def screenshot(name):
+            if screenshots is None:
+                return
+            loop = QEventLoop()
+            QTimer.singleShot(200, loop.quit)
+            loop.exec()
+            app.processEvents()
+            assert view.grab().save(str(screenshots / f"sloppy-{name}.png")), f"Could not write {name}"
+
         def open_document(name, html):
             path = root / name
             path.write_text(html, encoding="utf-8")
@@ -278,6 +288,29 @@ def observe_browser(root, history, volumes, generate, fixture):
             except AssertionError:
                 generation["reused3dReadyMs"] = None
             browser["volumeRepeat"] = js("window.sloppyReceptionMap.getState()")
+        if screenshots is not None:
+            with patch(combined_module, side_effect=config):
+                weighted = generate(None, "weighted5")
+                open_document("combined-weighted.html", build_reception_map_html(weighted))
+                screenshot("combined-2d")
+                irregular = generate(None, "altitude2")
+                open_document("combined-irregular.html", build_reception_map_html(irregular))
+                irregular_volume = generate("gps", "altitude2")
+                assert js(f"window.sloppyReceptionMap.setVolumeData({json.dumps(irregular_volume)})")
+                wait("window.sloppyReceptionMap.getState().volume?.ready", "Matched Combined altitude screenshot")
+                # Project the center of the same 32–34 m band the package checks.
+                cube = next(cube for cube in irregular_volume["cubes"] if cube[2] == 16)
+                js(f"""(() => {{
+                    const map = window.__sloppyReceptionDebugMap;
+                    const layer = map.getLayer('reception-cubes').implementation;
+                    const m = layer.matrix, [x, y, z] = {json.dumps(cube)};
+                    const local = [2 * x, -2 * y, 2 * (z + .5), 1];
+                    const dot = row => local.reduce((sum, component, col) => sum + component * m[col*4+row], 0);
+                    const point = {{x: layer.axes.clientWidth * (1 + dot(0)/dot(3)) / 2,
+                                    y: layer.axes.clientHeight * (1 - dot(1)/dot(3)) / 2}};
+                    map.fire('mousemove', {{point}});
+                }})()""")
+                screenshot("combined-3d-true-scale")
         with patch(history_module, side_effect=config):
             html = build_reception_history_html(history).replace(
                 "<head>", "<head><script>window.sloppyReceptionRenderGeneration = 77;</script>", 1,
@@ -308,6 +341,11 @@ def observe_browser(root, history, volumes, generate, fixture):
             const later = prepared.frameAt(prepared.periods.indexOf('2026-09-01')).get('0,0');
             return {revisit, later, position, pin: getState().pin};
         })()""")
+        screenshot("history-pinned-january")
+        if screenshots is not None:
+            js("$('date').value='2026-09-01'; $('date').onchange()")
+            screenshot("history-pinned-september")
+            js("$('date').value='2026-01-31'; $('date').onchange()")
         browser["volumeCarry"] = js(
             f"(() => {{const cube = model.prepareVolume(selection, prepared, {json.dumps(volumes['5-gps']['logs'])});"
             "return {revisit: cube.frameAt(prepared.periods.indexOf('2026-01-31')).get('0,0,6'),"
@@ -336,6 +374,7 @@ def observe_browser(root, history, volumes, generate, fixture):
         browser["historyVolume"] = wait("(() => {const s = getState(); return s.volume?.ready && s})()",
                                         "History volume ready")
         assert not failures
+        screenshot("history-volume")
         browser["historyVolumeRequest"] = request
         browser["offlineSources"] = js("Object.keys(window.__sloppyReceptionDebugMap.getStyle().sources)")
         before_camera = browser["historyVolume"]["volume"]["camera"]
@@ -384,6 +423,22 @@ def observe_browser(root, history, volumes, generate, fixture):
         browser["historyVolumeNoHeight"] = js("({state: getState(), message: $('map-message').textContent})")
         assert js("sloppyReceptionMap.setDisplayMode('2d')")
         browser["historyRoundTrip"] = js("getState()")
+        js("$('date').value='2026-01-01'; $('date').onchange(); $('play').click()")
+
+        def playback_state(minimum, mode):
+            script = ("(() => {const s = getState(); "
+                      f"return s.playing && s.position >= {minimum} && s.displayMode === '{mode}' && s;}})()")
+            return wait(script, f"History playback advances in {mode}")
+
+        advancing = playback_state(0.2, "2d")
+        assert js("sloppyReceptionMap.setDisplayMode('3d','gps')")
+        during_volume = playback_state(advancing["position"] + 0.1, "3d")
+        assert js("sloppyReceptionMap.setDisplayMode('2d')")
+        after_volume = playback_state(during_volume["position"] + 0.1, "2d")
+        js("$('play').click()")
+        assert not js("getState().playing")
+        browser["historyPlayback"] = {"before": advancing["position"], "in3d": during_volume["position"],
+                                      "backIn2d": after_volume["position"], "paused": js("getState().position")}
         view.close()
         return generation, browser
 
@@ -419,7 +474,7 @@ def validate_invariants(initial, warm, changed, combined, history, fixture):
     assert {row["dateSource"] for row in history["logs"]} >= {"filename", "mtime", "recorded"}
 
 
-def run(root, extras, with_browser):
+def run(root, extras, with_browser, screenshots):
     from sloppy_log_explorer.storage import AppStore
 
     fixture = load_helper("make-m3-fixtures")
@@ -438,7 +493,7 @@ def run(root, extras, with_browser):
             if number == 0:
                 combined, history, volumes, generate = observe_data(store, library, site, fixture)
                 if with_browser:
-                    generation, browser = observe_browser(destination, history, volumes, generate, fixture)
+                    generation, browser = observe_browser(destination, history, volumes, generate, fixture, screenshots)
                 else:
                     generation, browser = None, None
             store.update_flying_site(site["id"], fixture.UPDATED_NAME, fixture.UPDATED_NOTES)
@@ -463,10 +518,14 @@ if __name__ == "__main__":
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--extras", type=int, default=120)
     parser.add_argument("--skip-browser", action="store_true", help="Collect source/aggregation results only")
+    parser.add_argument("--screenshots", type=Path, help="Write selected reference map images into this directory")
     args = parser.parse_args()
+    if args.screenshots:
+        args.screenshots.mkdir(parents=True, exist_ok=True)
     tree = subprocess.check_output(["git", "-C", str(args.reference), "rev-parse", PIN + "^{tree}"], text=True).strip()
     with TemporaryDirectory(prefix="sloppy-m3-", ignore_cleanup_errors=True) as folder:
-        root = Path(folder)
+        # Hosted Windows can provide TEMP through an 8.3 user-directory alias.
+        root = Path(folder).resolve()
         source_zip = root / "source.zip"
         subprocess.run(["git", "-C", str(args.reference), "archive", "--format=zip", f"--output={source_zip}", PIN,
                         "sloppy_log_explorer"], check=True)
@@ -477,7 +536,7 @@ if __name__ == "__main__":
         os.environ.update(APPDATA=str(root / "state"), LOCALAPPDATA=str(root / "state"), QT_QPA_PLATFORM="offscreen")
         os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS",
                               "--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader --disable-gpu-compositing")
-        result = run(root, args.extras, not args.skip_browser)
+        result = run(root, args.extras, not args.skip_browser, args.screenshots)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps({"revision": PIN, "tree": tree, **result}, indent=2, allow_nan=False) + "\n",
                            encoding="utf-8")

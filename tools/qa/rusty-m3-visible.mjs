@@ -18,6 +18,14 @@ const controls = {
   normalize: '[data-site-normalize]',
   reference: '[data-site-reference]',
   normalizationMode: '[data-site-normalization-mode]',
+  referenceAuto: '[data-site-reference-auto]',
+  referenceMin: '[data-site-reference-min]',
+  referenceMax: '[data-site-reference-max]',
+  autoRange: '[data-site-auto]',
+  colorMin: '[data-site-min]',
+  colorMax: '[data-site-max]',
+  reverse: '[data-site-reverse]',
+  opacity: '[data-site-opacity]',
   notes: '[data-site-notes]',
   aircraft: '[data-site-history-aircraft]',
   link: '[data-site-history-link]',
@@ -28,9 +36,12 @@ const controls = {
   grain: '[data-site-history-granularity]',
   carry: '[data-site-history-carry]',
   halfLife: '[data-site-history-half-life]',
+  play: '[data-site-history-play]',
+  previous: '[data-site-history-prev]',
+  next: '[data-site-history-next]',
 };
 
-const raster = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jMZkAAAAASUVORK5CYII=';
+const raster = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOwD40EAAHEAO4Lm0B2AAAAAElFTkSuQmCC';
 const providers = [
   'https://tile.openstreetmap.org/*',
   'https://imagery.nationalmap.gov/*',
@@ -73,17 +84,36 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
     return dom(() => window.__rustySitesQa?.getState());
   }
 
-  function ready(description, matches) {
-    return waitFor(async () => {
+  async function ready(description, matches) {
+    try {
+      return await waitFor(async () => {
+        const state = await snapshot();
+        return state?.ready && matches(state) ? state : null;
+      }, description);
+    } catch (error) {
       const state = await snapshot();
-      return state?.ready && matches(state) ? state : null;
-    }, description);
+      console.error(description, state && {
+        view: state.view, display: state.displayMode, ready: state.ready, camera: state.camera,
+        cellCount: state.cells.length, cubeCount: state.cubes.length, pickedCube: state.pickedCube,
+        period: state.periodLabel, pin: state.pin, imagery: state.imagery,
+      });
+      throw error;
+    }
   }
+
+  const visibleInspection = () => dom(() => document.querySelector('[data-site-inspected]').innerText);
+  const playing = () => dom(() => document.querySelector('[data-site-history-play]').getAttribute('aria-pressed') === 'true');
+  const legend = () => dom(() => ({
+    low: document.querySelector('[data-site-low]').textContent,
+    high: document.querySelector('[data-site-high]').textContent,
+    ramp: document.querySelector('[data-site-ramp]').style.background,
+    opacity: document.querySelector('[data-site-opacity-value]').textContent,
+  }));
 
   async function setValue(selector, value) {
     await waitFor(() => dom((selector, value) => {
       const control = document.querySelector(selector);
-      if (!control || control.disabled) return false;
+      if (!control?.getClientRects().length || control.matches(':disabled')) return false;
       control.value = String(value);
       control.dispatchEvent(new Event('input', { bubbles: true }));
       control.dispatchEvent(new Event('change', { bubbles: true }));
@@ -122,6 +152,8 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
 
   await button('Library');
   await browser.pick('Open library', input.root);
+  await waitFor(() => dom(() => document.querySelector('[data-library-status]')?.textContent.match(/\d+ logs? ·/)),
+    'native library picker returned and browsing is ready');
   await button('Site maps');
   await select(controls.site, input.manifest.site.name);
   evidence.site = await dom((selector) => ({ notes: document.querySelector(selector)?.value }), controls.notes);
@@ -143,6 +175,8 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
       state.displayMode === '3d' && state.cubes.length === broadScope['3d'][index].occupied);
     timings.volume.push({ readyMs: performance.now() - start, occupied: volume.cubes.length,
       queryCount: volume.volumeQueryCount, reused: volume.volumeReused });
+    assert.equal(volume.volumeReused, index > 0, 'Repeated 3D requests reuse the same volume');
+    assert.equal(volume.volumeQueryCount, timings.volume[0].queryCount, 'No extra volume query for a cached result');
     await select(controls.display, '2d');
     await ready('returned Combined data', (state) => state.displayMode === '2d');
   }
@@ -151,42 +185,88 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   await setValue(controls.to, '2026-01-01');
   const { state: weighted } = await generate(1);
   assertObservations(weighted.cells, reference.combined.weighted5.ground.cells, 'visible Combined weighted cells');
+  const automatic = await legend();
+  await screenshot('combined-2d');
+  await click(controls.autoRange);
+  await setValue(controls.colorMin, 0);
+  await setValue(controls.colorMax, 100);
+  await rangeFraction(controls.opacity, 0.54);
+  const manual = await legend();
+  assertObservations(manual, { low: '0 %', high: '100 %', opacity: '54%' }, 'visible manual scale and opacity');
+  assert.notDeepEqual([manual.low, manual.high], [automatic.low, automatic.high], 'Manual limits update the legend');
+  await click(controls.reverse);
+  const reversed = await legend();
+  assert.notEqual(reversed.ramp, manual.ramp, 'Reverse changes the palette direction');
+  await setValue(controls.colorMax, -1);
+  assert.equal(await dom(() => document.querySelector('[data-site-range-error]').hidden), false);
+  assert.equal((await legend()).high, '100 %', 'An invalid range leaves the last valid range active');
+  await click(controls.reverse);
+  await click(controls.autoRange);
+  await rangeFraction(controls.opacity, 0.72);
   await click(controls.normalize);
   await select(controls.reference, input.manifest.reference);
   await select(controls.normalizationMode, 'ratio');
   const { state: normalized } = await generate(1);
   assertObservations(normalized.cells, reference.combined.ratio5.ground.cells, 'visible normalized Combined cells');
   await select(controls.display, '3d');
-  const normalized3d = await ready('normalized GPS volume', (state) => state.displayMode === '3d' && state.cubes.length === 2);
+  const normalized3d = await ready('normalized GPS volume', (state) => state.displayMode === '3d' && state.cubes.length === reference.combined.ratio5.gps.cubes.length);
   assertObservations(normalized3d.cubes, reference.combined.ratio5.gps.cubes, 'visible normalized Combined volume');
   await select(controls.display, '2d');
   const restored = await ready('restored normalized Combined ground', (state) => state.displayMode === '2d');
   assertObservations(restored.camera, normalized.camera, 'Combined ground camera restored');
   assertObservations(restored.cells, normalized.cells, 'Combined ground cells restored');
-  evidence.combined = { weighted, normalized, normalized3d, restored };
+  await click(controls.referenceAuto);
+  await setValue(controls.referenceMin, 25);
+  await setValue(controls.referenceMax, 40);
+  const { state: clamped } = await generate(1);
+  assertObservations(clamped.cells, reference.combined.ratioClamped5.ground.cells, 'visible clamped ratio');
+  const transforms = {};
+  for (const [mode, key] of [['difference', 'difference5'], ['db_power', 'power5']]) {
+    await select(controls.normalizationMode, mode);
+    const { state } = await generate(1);
+    assertObservations(state.cells, reference.combined[key].ground.cells, 'visible ' + mode);
+    transforms[mode] = state.cells;
+  }
+  evidence.combined = { weighted, normalized, normalized3d, restored, clamped, transforms,
+    color: { automatic, manual, reversed } };
 
   await click(controls.normalize);
+  await select(controls.channel, 'GPS alt(ft)');
+  await select(controls.grid, '2');
+  await generate(1);
+  await select(controls.display, '3d');
+  const feetMetric = await ready('Raw feet readings plotted within metre bands', (state) =>
+    state.displayMode === '3d' && state.cubes.length === reference.combined.recordedFeet2.gps.cubes.length);
+  assertObservations(feetMetric.cubes, reference.combined.recordedFeet2.gps.cubes, 'Raw 100 ft and 110 ft cell values');
+  await pressPoint(await dom((cell) => window.__rustySitesQa.cubePoint(...cell.slice(0, 3)), feetMetric.cubes[1]));
+  await ready('original feet unit shown in the inspected cube', (state) => state.pickedCube?.[3] === 110);
+  const feetReadout = await visibleInspection();
+  assert.match(feetReadout, /110 ft/);
+  assert.match(feetReadout, /32 to 34 m/);
+  await select(controls.display, '2d');
   await setValue(controls.to, '2026-02-02');
   await setValue(controls.from, '2026-02-01');
-  await select(controls.grid, '2');
+  await select(controls.channel, input.manifest.channel);
   await generate(reference.combined.altitude2.ground.cells.length);
   await select(controls.display, '3d');
   const trueScale = await ready('2 m GPS volume at true scale', (state) =>
     state.displayMode === '3d' && state.verticalScale === 1 && state.heightSource === 'gps');
   assertObservations(trueScale.cubes, reference.combined.altitude2.gps.cubes, 'visible irregular GPS height cubes');
   assertObservations(trueScale.coverage, reference.combined.altitude2.gps.coverage, 'visible GPS height coverage');
-  const cube = trueScale.cubes.find((cell) => cell[2] === 15);
-  assert(cube, '100 ft reading appears in the 30–32 m band');
+  const cube = trueScale.cubes.find((cell) => cell[2] === 16);
+  assert(cube, '110 ft reading appears in the 32 to 34 m band');
   const point = await dom((cell) => window.__rustySitesQa.cubePoint(...cell.slice(0, 3)), cube);
   await pressPoint(point);
-  const pick = await ready('true-size cuboid inspected at its projected center', (state) => state.pickedCube?.[2] === 15);
-  assertObservations(pick.pickedBand, { base: 30, top: 32, renderedBase: 30, renderedTop: 32 }, '1× picked height band');
+  const pick = await ready('true-size cuboid inspected at its projected center', (state) => state.pickedCube?.[2] === 16);
+  assertObservations(pick.pickedBand, { base: 32, top: 34, renderedBase: 32, renderedTop: 34 }, '1× picked height band');
+  await screenshot('combined-3d-true-scale');
   await click(controls.verticalScale);
   const exaggerated = await ready('5× altitude scale', (state) => state.verticalScale === 5);
   const highPoint = await dom((cell) => window.__rustySitesQa.cubePoint(...cell.slice(0, 3)), cube);
   await pressPoint(highPoint);
-  const highPick = await ready('exaggerated cuboid inspected', (state) => state.pickedCube?.[2] === 15);
-  assertObservations(highPick.pickedBand, { base: 30, top: 32, renderedBase: 150, renderedTop: 160 }, '5× picked height band');
+  const highPick = await ready('exaggerated cuboid inspected', (state) => state.pickedCube?.[2] === 16);
+  assertObservations(highPick.pickedBand, { base: 32, top: 34, renderedBase: 160, renderedTop: 170 }, '5× picked height band');
+  await screenshot('combined-3d-exaggerated');
   assertObservations(exaggerated.cubes, trueScale.cubes, 'Altitude toggle preserves numeric cube bins');
   const trueInterval = (input.manifest.splitFeet.recorded[1] - input.manifest.splitFeet.recorded[0]) * 0.3048;
   const renderedScale = (highPick.pickedBand.renderedTop - highPick.pickedBand.renderedBase) /
@@ -197,7 +277,7 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   await select(controls.height, 'altitude');
   const barometric = await ready('barometric height source', (state) => state.heightSource === 'altitude');
   assertObservations(barometric.cubes, reference.combined.altitude2.altitude.cubes, 'barometric height bands');
-  evidence.altitude = { trueScale, pick, exaggerated, highPick, rawRise, barometric };
+  evidence.altitude = { feetReadout, trueScale, pick, exaggerated, highPick, rawRise, barometric };
   await screenshot('combined-altitude');
 
   await select(controls.view, 'history');
@@ -210,6 +290,10 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   await rangeFraction(controls.scrub, 0.5 / (initial.periods.length - 1));
   const blend = await ready('fractional History scrub', (state) => state.position === 0.5);
   assert.equal(blend.periodLabel, reference.browser.blend.label);
+  await click(controls.next);
+  assert.equal((await snapshot()).periodLabel, '2026-01-31');
+  await click(controls.previous);
+  assert.equal((await snapshot()).periodLabel, '2026-01-01');
   await select(controls.date, '2026-01-31');
   const pinAt = await dom(() => window.__rustySitesQa.groundPoint(0, 0));
   await pressPoint(pinAt);
@@ -219,9 +303,11 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   await select(controls.halfLife, '30');
   const revisit = await ready('Half-life carry updates the pinned cell', (state) => state.revisit?.value === 37.5);
   assertObservations(revisit.revisit, reference.browser.historyCarry.revisit, 'Carried value at revisit');
+  await screenshot('history-pinned-january');
   await select(controls.date, '2026-09-01');
   const carried = await ready('Retained History cell after September', (state) => state.revisit?.carried);
   assertObservations(carried.revisit, reference.browser.historyCarry.later, 'Carried cell last-seen date');
+  await screenshot('history-pinned-september');
   await select(controls.grain, 'month');
   const monthly = await ready('Monthly History periods', (state) => state.periods[0] === '2026-01');
   assertObservations(monthly.periods, reference.browser.monthly.periods, 'Monthly periods');
@@ -230,18 +316,29 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   await select(controls.date, '2026-01-31');
 
   await select(controls.basemap, 'offline');
-  await select(controls.height, 'gps');
   await select(controls.display, '3d');
   const history3d = await ready('History offline volume', (state) => state.displayMode === '3d' && state.cubes.length === 1);
   assertObservations(history3d.coverage, reference.browser.historyVolume.volumeCoverage, 'History usable height coverage');
   assertObservations(history3d.tileSources, [], 'History offline grid has no tile source');
+  await screenshot('history-volume');
+  await click(controls.carry);
+  const carried3d = await ready('History aged GPS cube after the revisit', (state) =>
+    state.cubes.some((cell) => cell[2] === 6 && cell[3] === reference.browser.volumeCarry.revisit.value));
+  assert.match(await visibleInspection(), /30–35 m · 40 % · 2026-01-31/);
+  await select(controls.date, '2026-09-01');
+  const carried3dLater = await ready('History retains the aged cube after panning time', (state) =>
+    state.position === 2 && state.cubes.some((cell) => cell[2] === 6 && cell[6] === '2026-01-31'));
+  await click(controls.carry);
+  await select(controls.date, '2026-01-31');
+  const beforePlayback = await ready('January History volume before playback', (state) =>
+    state.displayMode === '3d' && state.position === 1 && state.cubes.length === 1);
   const mapCenter = await dom(() => {
     const bounds = document.querySelector('[data-sites] .maplibregl-canvas').getBoundingClientRect();
     return { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
   });
   await rotate(mapCenter, { x: mapCenter.x + 44, y: mapCenter.y + 31 });
   const rotated = await ready('Pointer drag rotates History', (state) =>
-    Math.abs(state.camera.bearing - history3d.camera.bearing) >= 1);
+    Math.abs(state.camera.bearing - beforePlayback.camera.bearing) >= 1);
   await select(controls.basemap, 'imagery');
   await rangeFraction(controls.imageryOpacity, 0.41);
   const warmed = await ready('History synthetic imagery warmed', (state) =>
@@ -257,6 +354,31 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   assert.equal(provider.counts.imagery, onlineRequests, 'Cached tile draws caused no provider request');
   assertObservations(cached.camera, rotated.camera, 'Basemap switch preserves 3D camera', 1e-5);
   await select(controls.basemap, 'offline');
+  await select(controls.display, '2d');
+  await select(controls.date, '2026-01-01');
+  await click(controls.play);
+  const advancing = await waitFor(async () => {
+    const state = await snapshot();
+    return await playing() && state.position >= 0.2 && state.position < 1.5 ? state : null;
+  }, 'live History playback advancing from January 1');
+  await select(controls.display, '3d');
+  const duringVolume = await waitFor(async () => {
+    const state = await snapshot();
+    return await playing() && state.displayMode === '3d' && state.position >= advancing.position + 0.15 ? state : null;
+  }, 'History playback continues in 3D');
+  await select(controls.display, '2d');
+  const afterGround = await waitFor(async () => {
+    const state = await snapshot();
+    return await playing() && state.displayMode === '2d' && state.position >= duringVolume.position + 0.1 ? state : null;
+  }, 'History playback continues after return to 2D');
+  await click(controls.play);
+  assert.equal(await playing(), false);
+  const referencePlayback = reference.browser.historyPlayback;
+  assert(referencePlayback.before < referencePlayback.in3d && referencePlayback.in3d < referencePlayback.backIn2d,
+    'Reference playback also advances while switching dimensions');
+  const pausedPosition = (await snapshot()).position;
+  await ready('paused History frame settles', (state) => state.position === pausedPosition);
+  await select(controls.display, '3d');
   await select(controls.date, '2026-10-01');
   const missing = await ready('No eligible GPS height in the October recording', (state) =>
     state.position === 3 && !state.cubes.length);
@@ -265,7 +387,42 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   const roundTrip = await ready('History returned to ground without losing selection', (state) => state.displayMode === '2d');
   assertObservations(roundTrip.pin, pinned.pin, 'Pin retained across History dimensions');
   assert.equal(roundTrip.position, missing.position, 'Scrub position retained across History dimensions');
-  evidence.history = { initial, blend, pinned, revisit, carried, monthly, history3d, rotated, warmed, cached, missing, roundTrip };
+  evidence.history = { initial, blend, pinned, revisit, carried, monthly, history3d, carried3d, carried3dLater,
+    rotated, warmed, cached, missing, roundTrip,
+    playback: { before: advancing.position, in3d: duringVolume.position, backIn2d: afterGround.position, pausedPosition } };
   evidence.imagery = { ...provider.counts, onlineRequests };
   await screenshot('history-round-trip');
+  const [originalWidth, originalHeight, originalScale] = await dom(() => [innerWidth, innerHeight, devicePixelRatio]);
+  try {
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 800, height: 700, deviceScaleFactor: 1, mobile: false });
+    const focused = await dom((selector) => {
+      const control = document.querySelector(selector);
+      control.focus();
+      return document.activeElement === control;
+    }, controls.scrub);
+    assert(focused, 'History scrub can receive keyboard focus');
+    await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 });
+    await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 });
+    const keyboard = await ready('keyboard navigates to the preceding History observation', (state) =>
+      state.periodLabel === '2026-09-01');
+    evidence.compact = { viewport: await dom(() => [innerWidth, innerHeight, devicePixelRatio]), focused, keyboard };
+    assert.deepEqual(evidence.compact.viewport, [800, 700, 1]);
+    await screenshot('history-compact-keyboard-focus');
+  } finally {
+    await cdp('Emulation.setDeviceMetricsOverride', {
+      width: originalWidth, height: originalHeight, deviceScaleFactor: originalScale, mobile: false,
+    });
+  }
+  await click('[data-site-metadata] summary');
+  await setValue('[data-site-name]', input.manifest.site.updatedName);
+  await setValue(controls.notes, input.manifest.site.updatedNotes);
+  await click('[data-site-save]');
+  evidence.savedSite = await waitFor(() => dom(() => {
+    if (document.querySelector('[data-site-save-status]').textContent !== 'Saved') return null;
+    return {
+      name: document.querySelector('[data-site-select]').selectedOptions[0].text,
+      notes: document.querySelector('[data-site-notes]').value,
+    };
+  }), 'saved site name and notes');
+  assert.deepEqual(evidence.savedSite, { name: input.manifest.site.updatedName, notes: input.manifest.site.updatedNotes });
 }

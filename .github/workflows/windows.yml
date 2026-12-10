@@ -144,7 +144,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $output = Join-Path $env:RUNNER_TEMP 'rusty-m3-acceptance'
           $reference = Join-Path $output 'sloppy-m3.json'
-          python tools/qa/sloppy-m3-reference.py sloppy-reference --output $reference
+          python tools/qa/sloppy-m3-reference.py sloppy-reference --output $reference --screenshots $output
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node tools/qa/rusty-m3-packaged.mjs "$appDir/rusty-log-explorer.exe" $reference $output $env:GITHUB_SHA
           exit $LASTEXITCODE

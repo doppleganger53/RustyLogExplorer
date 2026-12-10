@@ -44,13 +44,22 @@ export function observeIndex(actual, reference, context) {
     }
     if (expected.name) assert.equal(site.name, expected.name, context + ' name');
     if (expected.notes) assert.equal(site.notes, expected.notes, context + ' notes');
-    const dates = site.records.map(({ date }) => date).sort();
-    const expectedDates = expected.recordings.map((key) => reference.sources[key]?.date).sort();
-    assert.deepEqual(dates, expectedDates, context + ' site recording dates');
-    assert.equal(new Set(site.records.map(({ key }) => key)).size, dates.length,
-      context + ' stable distinct source identities');
+    const normalize = (key) => key.replaceAll('\\', '/').toLowerCase();
+    const actualKeys = site.records.map(({ key }) => normalize(key)).sort();
+    const expectedKeys = expected.recordings.map(normalize).sort();
+    assert.deepEqual(actualKeys, expectedKeys, context + ' exact archive/loose membership by source key');
+    for (const record of site.records) {
+      const key = normalize(record.key);
+      const source = reference.sources[key];
+      assert(source, context + ' unknown expected record ' + key);
+      assert.equal(record.date, source.date, context + ' source date ' + key);
+      assert.equal(record.inferred, source.inferred, context + ' date attribution ' + key);
+      const member = key.match(/\/member-(\d+)\.(?:csv|log|tlm)$/);
+      assert.equal(record.memberOrdinal, member ? Number(member[1]) : null, context + ' ZIP ordinal ' + key);
+    }
     return { id: site.id, name: site.name, notes: site.notes, center: site.center, origin: site.origin,
-      records: site.records.map(({ id, key, model, date, inferred }) => ({ id, key, model, date, inferred })) };
+      records: site.records.map(({ id, key, model, date, inferred, sourceName, memberOrdinal }) =>
+        ({ id, key, model, date, inferred, sourceName, memberOrdinal })) };
   });
 }
 

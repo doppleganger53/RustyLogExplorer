@@ -100,16 +100,21 @@ async function indexPhase(root, expected, name, trial) {
 }
 
 async function benchmarkCommands(snapshot, site) {
-  for (const [mode, height] of [['2d', undefined], ['3d', 'gps']]) {
-    const timings = evidence.packagedCommands.generation[mode] = [];
-    const expected = reference.generation[mode];
-    for (const { occupied } of expected) {
+  const timings = evidence.packagedCommands.generation;
+  const modes = [['2d', undefined], ['3d', 'gps']];
+  for (const [mode] of modes) timings[mode] = [];
+  for (let index = 0; index < reference.generation['2d'].length; index++) {
+    for (const [mode, height] of modes) {
       const { result, elapsedMs } = await measureAggregate(invokeTimed, snapshot, site, height);
-      const count = (height ? result.cubes : result.cells).length;
-      assert.equal(count, occupied, mode + ' benchmark workload occupied cells');
-      timings.push({ queryMs: elapsedMs, occupied: count });
+      const occupied = (height ? result.cubes : result.cells).length;
+      assert.equal(occupied, reference.generation[mode][index].occupied, mode + ' benchmark workload occupied cells');
+      assert.equal(result.cacheHit, false, 'Alternating 2D/3D runs measure query generation');
+      timings[mode].push({ queryMs: elapsedMs, occupied, cacheHit: result.cacheHit });
     }
   }
+  const repeated = await measureAggregate(invokeTimed, snapshot, site, 'gps');
+  assert.equal(repeated.result.cacheHit, true, 'The identical 3D command uses the computed volume');
+  timings.reusedVolume = { queryMs: repeated.elapsedMs, occupied: repeated.result.cubes.length, cacheHit: true };
 }
 
 async function fixtureInput(index) {
@@ -145,8 +150,10 @@ async function runTrial(input, index) {
   }
   assert.deepEqual(await hashLibrary(input.root), originals, 'Indexing and rendering preserved every recording');
   const { updatedName: name, updatedNotes: notes } = input.manifest.site;
-  const beforeSave = index === 0 ? await invoke('site_index', { path: input.root }) : unchanged;
-  await invoke('site_save', { revision: beforeSave.revision, siteId: initialSite.id, name, notes });
+  if (index !== 0 || !evidence.visibleWorkflow.savedSite) {
+    const beforeSave = index === 0 ? await invoke('site_index', { path: input.root }) : unchanged;
+    await invoke('site_save', { revision: beforeSave.revision, siteId: initialSite.id, name, notes });
+  }
   await exec('python', [join(base, 'make-m3-fixtures.py'), input.directory, '--change']);
   const changedFiles = await hashLibrary(input.root);
   const changed = await indexPhase(input.root, expected.changed, 'changed', trial);
@@ -158,6 +165,20 @@ async function runTrial(input, index) {
   assert.notDeepEqual(refreshedSite.center, initialSite.center, 'Changed recordings moved the live center');
   assert.deepEqual(await hashLibrary(input.root), changedFiles, 'Refresh preserved every recording');
   assert.equal(await hash(input.legacy), legacyBefore, 'Original legacy database remained byte-identical');
+  if (index === 0 && evidence.visibleWorkflow.savedSite) {
+    await runCase('visible-refresh', async () => {
+      await browser.click('[data-site-refresh]');
+      evidence.visibleWorkflow.refreshed = await waitFor(() => browser.dom((name, notes) => {
+        const site = document.querySelector('[data-site-select]').selectedOptions[0];
+        const status = document.querySelector('[data-site-scan]').textContent;
+        const ready = document.querySelector('[data-site-refresh]').textContent === 'Refresh site index';
+        const options = [...document.querySelector('[data-site-history-date]').options].map(({ value }) => value);
+        const displayedNotes = document.querySelector('[data-site-notes]').value;
+        if (!ready || site.text !== name || displayedNotes !== notes || !options.includes('2026-11-05')) return null;
+        return { status, name: site.text, notes: displayedNotes, dates: options.filter(Boolean) };
+      }, name, notes), 'visible refresh retains notes and adds November to the timeline');
+    });
+  }
 }
 
 try {
