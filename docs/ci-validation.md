@@ -1,3 +1,3 @@
-# Temporary failure probe
+# Temporary mixed-scope validation
 
-[Deliberately missing document](./ci-validation-absent.md)
+[Contributor instructions](../AGENTS.md)

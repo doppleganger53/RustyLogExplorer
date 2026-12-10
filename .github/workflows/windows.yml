@@ -39,7 +39,7 @@ jobs:
 
   desktop:
     needs: plan
-    if: ${{ false }}
+    if: ${{ contains(fromJSON(needs.plan.outputs.selected || '[]'), 'desktop') }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -302,7 +302,7 @@ jobs:
 
   release-preview:
     needs: plan
-    if: ${{ false }}
+    if: ${{ contains(fromJSON(needs.plan.outputs.selected || '[]'), 'release-preview') }}
     permissions:
       actions: read
       contents: read
