@@ -7,6 +7,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { createPackagedSession, waitFor } from './rusty-packaged-session.mjs';
+import { verifyOpenSource } from './rusty-m4-open-source.mjs';
 
 const [executableArg, frozenArg, outputArg, revision] = process.argv.slice(2);
 assert(executableArg && frozenArg && outputArg && revision,
@@ -529,6 +530,10 @@ try {
   await closeDialog('[data-logbook-dialog-cancel]');
   assert.deepEqual(await hashTree(external), externalBefore, 'Junction target files stayed in place and byte-identical');
   assert.deepEqual(await hashTree(library), libraryBefore, 'Junction review and preview made no library changes');
+  complete();
+
+  phase = 'source compatibility';
+  evidence.sourceCompatibility = await verifyOpenSource({ browser, waitUi, directory: run });
   complete();
 } catch (error) {
   evidence.error = { phase, message: error.stack ?? String(error) };
