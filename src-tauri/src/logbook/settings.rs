@@ -7,7 +7,8 @@ use serde_json::{Map, Value};
 use crate::flight_detection::MetricPolicy;
 
 use super::{
-    as_text, atomic_write, digest, file_error, markdown::normalized, read_bytes, validate_aircraft,
+    as_text, atomic_write, case_fold, digest, file_error, markdown::normalized, read_bytes,
+    validate_aircraft,
 };
 
 const FILENAME: &str = ".flight-log-settings.json";
@@ -158,7 +159,7 @@ impl SettingsFile {
     }
 
     fn effective(&self, aircraft: &str) -> Result<Settings, String> {
-        let aircraft = validate_aircraft(aircraft)?.to_lowercase();
+        let aircraft = case_fold(validate_aircraft(aircraft)?);
         let mut policy = MetricPolicy::default();
         if let Some(defaults) = self.section("defaults")? {
             Overrides::from_disk(defaults)?.apply(&mut policy);
@@ -191,7 +192,7 @@ impl SettingsFile {
 fn named_values(map: &Map<String, Value>) -> Result<impl Iterator<Item = (&str, &Value)>, String> {
     let mut seen = HashSet::new();
     for name in map.keys() {
-        if !seen.insert(validate_aircraft(name)?.to_lowercase()) {
+        if !seen.insert(case_fold(validate_aircraft(name)?)) {
             return Err(format!(
                 "Duplicate case-insensitive aircraft settings: {name}"
             ));
@@ -202,7 +203,7 @@ fn named_values(map: &Map<String, Value>) -> Result<impl Iterator<Item = (&str, 
 
 fn lookup_name<'a>(map: &'a Map<String, Value>, aircraft: &str) -> Option<(&'a String, &'a Value)> {
     map.iter()
-        .find(|(name, _)| name.trim().to_lowercase() == aircraft)
+        .find(|(name, _)| case_fold(name.trim()) == aircraft)
 }
 
 pub(crate) fn load_settings(output_dir: &Path, aircraft: &str) -> Result<Settings, String> {
@@ -231,7 +232,7 @@ pub(crate) fn save_settings(
         .entry("planes")
         .or_insert_with(|| Value::Object(Map::new()));
     let planes = planes.as_object_mut().expect("validated planes map");
-    let key = lookup_name(planes, &name.to_lowercase())
+    let key = lookup_name(planes, &case_fold(name))
         .map(|(key, _)| key.as_str())
         .unwrap_or(name)
         .to_owned();
@@ -265,7 +266,7 @@ pub(super) fn column_order(output_dir: &Path, aircraft: &str) -> Result<Vec<Stri
     let settings = SettingsFile::read(output_dir)?;
     let Some((_, order)) = settings
         .section("column_orders")?
-        .and_then(|orders| lookup_name(orders, &aircraft.to_lowercase()))
+        .and_then(|orders| lookup_name(orders, &case_fold(aircraft)))
     else {
         return Ok(Vec::new());
     };

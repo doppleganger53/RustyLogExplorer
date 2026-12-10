@@ -246,6 +246,11 @@ impl Review {
                 .snapshots
                 .insert(name.clone(), logbook::snapshot(&review.output, &name));
             let settings = logbook::load_settings(&review.output, &name)?;
+            if settings.digest != review.settings {
+                return Err(
+                    "Telemetry settings changed during review. Review flights again.".into(),
+                );
+            }
             for path in paths {
                 let analysis = flight_detection::analyze(path, &name, &settings.policy);
                 let source_digest = match &analysis {

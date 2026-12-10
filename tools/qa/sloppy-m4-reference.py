@@ -177,8 +177,10 @@ def run(folder, output, evidence):
             preview = widget._preview
             evidence["initialReview"] = normalized_candidates(preview, library)
             by_path = {row["path"]: row for row in evidence["initialReview"]}
-            assert set(by_path) == {paths[role] for role in ("late", "existing", "append", "remembered", "accept", "reject")}
+            assert set(by_path) == {paths[role] for role in
+                                    ("late", "existing", "append", "remembered", "rememberedReject", "accept", "reject")}
             assert by_path[paths["remembered"]]["decision"] == "accept", by_path[paths["remembered"]]
+            assert by_path[paths["rememberedReject"]]["decision"] == "reject", by_path[paths["rememberedReject"]]
             assert by_path[paths["accept"]]["decision"] == by_path[paths["reject"]]["decision"] == "pending"
             assert preview.report["candidates_pending"] == 2
             assert widget.pending_only_check.isChecked() and not widget.generate_button.isEnabled()

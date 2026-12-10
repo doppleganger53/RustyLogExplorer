@@ -72,7 +72,7 @@ const library = mountLibrary(required(libraryPage, "[data-library-content]"), as
     showRecording(log);
   }
 }, showError, (path, retryErrors) => {
-  logbookView?.setLibrary(path);
+  logbookView?.setLibrary(path, retryErrors);
   void refreshSites(path, retryErrors);
 });
 mountLegacyImport(required(libraryPage, "[data-import]"), showError, () => {

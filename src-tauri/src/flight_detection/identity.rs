@@ -2,9 +2,10 @@ use std::io::{self, Write};
 
 use serde::Serialize;
 use serde_json::ser::Formatter;
-use sha2::{Digest, Sha256};
 
-use super::{MetricPolicy, BUCKET_SECONDS, MERGE_GAP_SECONDS, MIN_FLIGHT_SECONDS, ROLLING_SECONDS};
+use super::{
+    sha256, MetricPolicy, BUCKET_SECONDS, MERGE_GAP_SECONDS, MIN_FLIGHT_SECONDS, ROLLING_SECONDS,
+};
 
 // Keep fields in alphabetical order to match json.dumps(sort_keys=True).
 #[derive(Serialize)]
@@ -51,7 +52,7 @@ pub(super) fn candidate_id(
     identity
         .serialize(&mut serializer)
         .map_err(|error| error.to_string())?;
-    Ok(format!("{:x}", Sha256::digest(bytes)))
+    Ok(sha256(&bytes))
 }
 
 struct PythonJson;

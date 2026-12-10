@@ -6,6 +6,7 @@ mod records;
 mod segments;
 
 use std::collections::{BTreeMap, HashSet};
+use std::fmt::Write;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -131,6 +132,14 @@ pub(crate) fn analyze(
     analyze_bytes(path, aircraft, policy, &bytes)
 }
 
+pub(crate) fn sha256(bytes: &[u8]) -> String {
+    let mut hex = String::with_capacity(64);
+    for byte in Sha256::digest(bytes) {
+        write!(hex, "{byte:02x}").expect("writing to a String is infallible");
+    }
+    hex
+}
+
 fn analyze_bytes(
     path: &Path,
     aircraft: &str,
@@ -152,9 +161,8 @@ fn analyze_bytes(
         .map(String::as_str)
         .collect();
     let recording = records::load(bytes, policy, &max_sensors, &excluded)?;
-    let sha256 = format!("{:x}", Sha256::digest(bytes));
     let mut analysis = Analysis {
-        sha256,
+        sha256: sha256(bytes),
         headers: recording.headers,
         candidates: Vec::new(),
         rejected_segments: Vec::new(),

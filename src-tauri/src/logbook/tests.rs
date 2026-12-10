@@ -148,7 +148,7 @@ fn schema_review_gates_rebuild_and_reports_unmatched_notes() {
         .insert("Maximum ELE L curr(A)".into(), Some(2.25));
     other.maximum_headers.push("Maximum ELE L curr(A)".into());
     let err = plan(&workspace.0, "Falcon", &[&other], false).unwrap_err();
-    assert!(err.contains("Maximum ELE L curr(A)"), "{err}");
+    assert!(err.ends_with(": ELE L curr(A)"), "{err}");
     assert!(plan(&workspace.0, "Falcon", &[], true).is_err());
 
     let only_new = plan(&workspace.0, "Falcon", &[&other], true).unwrap();

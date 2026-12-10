@@ -155,3 +155,57 @@ jobs:
           name: RustyLogExplorer-milestone-3-comparison
           path: ${{ runner.temp }}/rusty-m3-acceptance/
           if-no-files-found: ignore
+
+  packaged-milestone-4:
+    name: Packaged flight logbook and archive comparison
+    needs: desktop
+    runs-on: windows-latest
+    timeout-minutes: 18
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: doppleganger53/SloppyLogExplorer
+          ref: ba1659f4bf4568e3ec1cee118451005618ed55dc
+          path: sloppy-reference
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: RustyLogExplorer-Windows-x64
+          path: ${{ runner.temp }}/rusty-build
+      - name: Install pinned Sloppy reference dependencies
+        run: >-
+          python -m pip install
+          numpy==2.5.3 pandas==3.0.6 plotly==7.1.0
+          PyQt6==6.11.0 PyQt6-Qt6==6.11.2
+          PyQt6-WebEngine==6.11.0 PyQt6-WebEngine-Qt6==6.11.2
+      - name: Run matched pilot actions in Sloppy and the extracted Windows package
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem "$env:RUNNER_TEMP/rusty-build/bundle/nsis/*.exe")
+          if ($installers.Count -ne 1) { throw "Expected a single NSIS installer" }
+          $appDir = Join-Path $env:RUNNER_TEMP 'rusty-m4-extracted'
+          & "$env:ProgramFiles/7-Zip/7z.exe" x -y "-o$appDir" $installers[0].FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $fixture = Join-Path $env:RUNNER_TEMP 'rusty-m4-frozen'
+          $output = Join-Path $env:RUNNER_TEMP 'rusty-m4-acceptance'
+          python tools/qa/make-m4-fixtures.py $fixture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/qa/sloppy-m4-reference.py sloppy-reference $fixture $output
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tools/qa/rusty-m4-packaged.mjs "$appDir/rusty-log-explorer.exe" $fixture $output $env:GITHUB_SHA
+          exit $LASTEXITCODE
+      - name: Save paired evidence and failure diagnostics
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: RustyLogExplorer-milestone-4-comparison
+          path: ${{ runner.temp }}/rusty-m4-acceptance/
+          if-no-files-found: ignore

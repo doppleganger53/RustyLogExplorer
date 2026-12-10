@@ -13,11 +13,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
+use caseless::default_case_fold_str as case_fold;
 use chrono::NaiveDateTime;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 
-use crate::flight_detection::Candidate;
+use crate::flight_detection::{sha256 as digest, Candidate};
 
 pub(crate) use settings::{load_settings, save_settings, Overrides, Settings};
 
@@ -145,7 +145,7 @@ pub(crate) fn list(output_dir: &Path) -> Result<Vec<LogInfo>, String> {
             paths.push((filename, entry.path()));
         }
     }
-    paths.sort_by_cached_key(|(filename, _)| filename.to_lowercase());
+    paths.sort_by_cached_key(|(filename, _)| case_fold(filename));
 
     let mut names = HashSet::new();
     let mut result = Vec::new();
@@ -171,7 +171,7 @@ pub(crate) fn list(output_dir: &Path) -> Result<Vec<LogInfo>, String> {
             .and_then(|title| title.strip_suffix(" Flight Log"))
             .unwrap_or(&filename[..filename.len() - SUFFIX.len()]);
         let aircraft = validate_aircraft(aircraft)?;
-        if !names.insert(aircraft.to_lowercase()) {
+        if !names.insert(case_fold(aircraft)) {
             return Err(format!("Multiple local logs claim aircraft {aircraft:?}; resolve the duplicate before updating"));
         }
         result.push(LogInfo {
@@ -193,11 +193,11 @@ pub(crate) fn snapshot(
 
 fn log_target(output_dir: &Path, aircraft: &str) -> Result<LogInfo, String> {
     let aircraft = validate_aircraft(aircraft)?;
-    let identity = aircraft.to_lowercase();
+    let identity = case_fold(aircraft);
     let known = list(output_dir)?;
     if let Some(info) = known
         .iter()
-        .find(|info| info.aircraft.to_lowercase() == identity)
+        .find(|info| case_fold(&info.aircraft) == identity)
     {
         return Ok(info.clone());
     }
@@ -274,12 +274,12 @@ pub(crate) fn plan(
         (
             flight.start.clone(),
             flight.end.clone(),
-            flight.path.to_string_lossy().to_lowercase(),
+            case_fold(&flight.path.to_string_lossy()),
         )
     });
     let mut duplicates = 0;
     for flight in ordered {
-        if flight.aircraft.trim().to_lowercase() != target.aircraft.to_lowercase() {
+        if case_fold(flight.aircraft.trim()) != case_fold(&target.aircraft) {
             return Err(format!(
                 "Candidate {} belongs to aircraft {:?}",
                 flight.id, flight.aircraft
@@ -337,9 +337,19 @@ pub(crate) fn plan(
             .map(String::as_str)
             .collect::<Vec<_>>();
         if !missing.is_empty() {
+            let labels = missing
+                .iter()
+                .filter_map(|column| column.strip_prefix("Maximum "))
+                .chain(
+                    missing
+                        .iter()
+                        .copied()
+                        .filter(|column| !column.starts_with("Maximum ")),
+                )
+                .collect::<Vec<_>>();
             return Err(format!(
                 "New metric columns require a reviewed rebuild: {}",
-                missing.join(", ")
+                labels.join(", ")
             ));
         }
         let mut next_number = old_table.rows.last().map_or(0, |row| row.number);
@@ -607,10 +617,6 @@ fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
 
 fn as_text<'a>(path: &Path, bytes: &'a [u8]) -> Result<&'a str, String> {
     std::str::from_utf8(bytes).map_err(|error| file_error(path, error))
-}
-
-fn digest(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
 }
 
 fn file_error(path: &Path, error: impl std::fmt::Display) -> String {

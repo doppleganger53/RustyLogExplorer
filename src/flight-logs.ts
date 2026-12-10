@@ -169,7 +169,7 @@ export function mountFlightLogs(
       host.removeAttribute("aria-busy");
       if (refreshPending) {
         refreshPending = false;
-        handle(() => loadCatalog(), "Reading flight logbooks…");
+        handle(() => loadCatalog(false, undefined, true));
       }
     });
   }
@@ -280,7 +280,7 @@ export function mountFlightLogs(
     const duration = next.headers.indexOf("Flight duration");
     const start = next.headers.indexOf("Date/time");
     const notes = next.headers.indexOf("Notes");
-    const number = next.headers.indexOf("#");
+    const number = next.headers.indexOf("Flight number");
     for (const [index, row] of [...grid.tBodies[0].rows].entries()) {
       const values = next.rows[index];
       const flight = values[number] ?? String(index + 1);
@@ -324,17 +324,23 @@ export function mountFlightLogs(
     container.replaceChildren(grid);
   }
 
-  async function loadCatalog(resetAircraft = false, preferredBook?: string): Promise<void> {
+  async function loadCatalog(resetAircraft = false, preferredBook?: string, keepStatus = false): Promise<void> {
     if (!isTauri()) { notice("Open the desktop app to manage flight logs."); return; }
     const savedBook = preferredBook ?? bookSelect.value;
     const currentRoot = root;
     const result = await flightLogs.catalog(root, output);
     if (currentRoot !== root) return;
+    const previousAircraft = catalog?.aircraft ?? [];
+    const hadAllSelected = previousAircraft.length > 0 && previousAircraft.every(aircraft => selected.has(aircraft));
     catalog = result;
     output = catalog.outputDir;
-    if (resetAircraft || catalogRoot !== currentRoot) {
+    if (resetAircraft || catalogRoot !== currentRoot || hadAllSelected) {
       selected.clear();
       for (const aircraft of catalog.aircraft) selected.add(aircraft);
+    } else {
+      for (const aircraft of selected) {
+        if (!catalog.aircraft.includes(aircraft)) selected.delete(aircraft);
+      }
     }
     catalogRoot = currentRoot;
     find("[data-log-output-path]").textContent = catalog.outputDir;
@@ -349,8 +355,10 @@ export function mountFlightLogs(
     ));
     if (catalog.aircraft.includes(metric)) metricAircraft.value = metric;
     if (find<HTMLDetailsElement>("[data-metric-settings]").open) await loadMetrics();
-    setDocument(bookSelect.value ? await flightLogs.read(output, bookSelect.value) : null);
-    notice("");
+    const book = bookSelect.value;
+    setDocument(null);
+    if (book) setDocument(await flightLogs.read(output, book));
+    if (!keepStatus) notice("");
   }
 
   function renderAircraft(): void {
@@ -485,13 +493,17 @@ export function mountFlightLogs(
   button("[data-log-output]").addEventListener("click", () => handle(async () => {
     const chosen = await open({ title: "Choose flight-log output folder", directory: true, defaultPath: output ?? undefined });
     if (typeof chosen !== "string") return;
+    setDocument(null);
     output = chosen;
     try { localStorage.setItem(outputKey, chosen); } catch { /* The folder stays open this session. */ }
     setReview(null);
     await loadCatalog();
   }));
   bookSelect.addEventListener("change", () => handle(async () => {
-    if (output && bookSelect.value) setDocument(await flightLogs.read(output, bookSelect.value));
+    const book = bookSelect.value;
+    setDocument(null);
+    if (output && book) setDocument(await flightLogs.read(output, book));
+    notice("");
   }, "Reading logbook…"));
   button("[data-logbook-refresh]").addEventListener("click", () => handle(() => loadCatalog(), "Reading flight logbooks…"));
   button("[data-logbook-export]").addEventListener("click", () => {
@@ -548,16 +560,14 @@ export function mountFlightLogs(
   updateReviewButtons();
 
   return {
-    setLibrary(path: string | null) {
+    setLibrary(path: string | null, refresh = false) {
       const changed = root !== path;
       root = path;
-      if (changed) {
-        setReview(null);
-        selected.clear();
-      }
-      if (!changed && catalog) return;
+      if (changed || refresh) setReview(null);
+      if (changed) selected.clear();
+      if (!changed && !refresh && catalog) return;
       if (busy) { refreshPending = true; return; }
-      handle(() => loadCatalog(changed), "Reading flight logbooks…");
+      handle(() => loadCatalog(changed, undefined, refresh), refresh ? undefined : "Reading flight logbooks…");
     },
     invalidateReview() { setReview(null); },
   };
