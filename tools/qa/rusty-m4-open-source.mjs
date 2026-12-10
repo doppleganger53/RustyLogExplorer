@@ -115,7 +115,7 @@ export async function verifyOpenSource({ browser, waitUi, directory }) {
   const channels = await browser.dom(selections);
   assert.deepEqual(channels.selected, labels);
   assert.deepEqual(channels.available.filter((label) => label.startsWith('RSSI')), ['RSSI', ...labels]);
-  assert(channels.available.includes('Temp�(V)'), 'Malformed UTF-8 leaves a readable channel');
+  assert(channels.available.includes('Temp� (V)'), 'Malformed UTF-8 leaves a readable channel');
   assert.equal(await browser.dom(() => document.querySelector('[data-file-samples]').textContent), '260');
 
   if (!await browser.dom(() => document.querySelector('[data-axis-ranges]').open)) {
