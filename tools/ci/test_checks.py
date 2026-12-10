@@ -18,6 +18,12 @@ class RoutingTests(unittest.TestCase):
     def test_docs_only(self):
         self.assertEqual(self.route("README.md", "docs/future-runbook.md"), {"documentation"})
 
+    def test_ignore_only_runs_no_optional_jobs(self):
+        self.assertEqual(self.route(".gitignore"), set())
+        self.assertEqual(self.route(".gitignore", "README.md"), {"documentation"})
+        self.assertEqual(self.route(".gitignore", "src/voice-pack.ts"),
+                         {"desktop", "packaged-milestone-5"})
+
     def test_new_file_in_owned_directory(self):
         self.assertEqual(self.route("src-tauri/src/voice_synthesis/new_engine.rs"),
                          {"desktop", "packaged-milestone-5"})
@@ -96,9 +102,16 @@ class VerificationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "selection did not pass"):
             verify(self.policy, self.results)
 
-    def test_missing_selection_cannot_pass(self):
+    def test_empty_selection_requires_every_optional_job_to_be_skipped(self):
         self.results["plan"]["outputs"]["selected"] = "[]"
-        with self.assertRaisesRegex(ValueError, "selection is missing"):
+        with self.assertRaisesRegex(ValueError, "documentation: expected skipped"):
+            verify(self.policy, self.results)
+        self.results["documentation"]["result"] = "skipped"
+        verify(self.policy, self.results)
+
+    def test_invalid_selection_cannot_pass(self):
+        self.results["plan"]["outputs"]["selected"] = "null"
+        with self.assertRaisesRegex(ValueError, "selection is invalid"):
             verify(self.policy, self.results)
 
 
