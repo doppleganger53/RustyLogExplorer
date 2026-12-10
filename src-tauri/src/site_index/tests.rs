@@ -127,8 +127,34 @@ fn hinted_log_indexes_late_fixes_and_between_sample_channels() {
         )
         .unwrap();
     }
-    let sample = sample::text(&mut text.as_bytes(), false, &|| false).unwrap();
+    let sample = sample::text(&mut text.as_bytes(), false, false, &|| false).unwrap();
     assert_eq!(sample.channels, ["VFR(%)"]);
     assert_eq!(sample.data.date.as_deref(), Some("2026-04-01"));
     assert!((sample::center(&sample.data).unwrap()[0] - 39.0).abs() < 1e-9);
+}
+
+#[test]
+fn unhinted_probe_that_finds_packed_gps_resamples_the_full_recording() {
+    use std::fmt::Write;
+    let fixture = Fixture::new();
+    let db = fixture.0.join("state.sqlite3");
+    let root = fixture.0.join("library");
+    fs::create_dir(&root).unwrap();
+    let mut text = "Date,Time,Track,VFR(%),Late sensor(V)\n".to_owned();
+    for index in 0..400 {
+        let lat = if index < 200 { 39.0 } else { 39.005 };
+        let reading = if index == 299 { "16.7" } else { "" };
+        writeln!(
+            text,
+            "2026-04-01,12:{:02}:{:02},\"{lat},-75\",90,{reading}",
+            index / 60,
+            index % 60
+        )
+        .unwrap();
+    }
+    fs::write(root.join("a.csv"), text).unwrap();
+    let snapshot = scan(&root, &db, false, &|| false).unwrap();
+    let site = &snapshot.sites[0];
+    assert!((site.center[0] - 39.0025).abs() < 1e-7);
+    assert_eq!(site.records[0].channels, ["VFR(%)", "Late sensor(V)"]);
 }

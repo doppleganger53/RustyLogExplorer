@@ -267,16 +267,29 @@ fn inspect(
     if source.unavailable() {
         return Err(Failure::Io);
     }
-    let (sample, mut model, tlm_date) = source.read(zip, |reader| {
+    let (mut sample, mut model, tlm_date) = source.read(zip, |reader| {
         if source.format == Format::Tlm {
             let (date, date_source) = tlm::date(&source.name, source.fallback_date);
             let (sample, model) = tlm::index(reader, date, cancel)?;
             Ok((sample, model, Some((date, date_source))))
         } else {
-            let sample = sample::text(reader, source.ordinal.is_some(), cancel)?;
+            let sample = sample::text(reader, source.ordinal.is_some(), false, cancel)?;
             Ok((sample, String::new(), None))
         }
     })?;
+    if sample.probe_only && sample.data.gps.iter().any(Option::is_some) {
+        let full = source.read(zip, |reader| {
+            sample::text(reader, source.ordinal.is_some(), true, cancel)
+        })?;
+        let date = sample.data.date.or(full.data.date.clone());
+        for label in full.channels {
+            if !sample.channels.contains(&label) {
+                sample.channels.push(label);
+            }
+        }
+        sample.data = full.data;
+        sample.data.date = date;
+    }
     if model.is_empty() {
         model.clone_from(&source.model);
     }

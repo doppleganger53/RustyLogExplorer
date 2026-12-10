@@ -15,11 +15,13 @@ const HEADER_LOOKAHEAD: u64 = 64 * 1024;
 pub(super) struct Sample {
     pub data: SiteData,
     pub channels: Vec<String>,
+    pub probe_only: bool,
 }
 
 pub(super) fn text(
     reader: &mut dyn Read,
     drain: bool,
+    force_full: bool,
     cancel: &dyn Fn() -> bool,
 ) -> Result<Sample, Failure> {
     let mut prefix = Vec::new();
@@ -29,7 +31,7 @@ pub(super) fn text(
         .map_err(|_| Failure::Io)?;
     let (delimiter, header) = telemetry::table_header(&prefix).map_err(|_| Failure::Malformed)?;
     let mut table = Rows::new(header);
-    let hinted = table.hinted();
+    let full = force_full || table.hinted();
     let mut csv = ReaderBuilder::new()
         .delimiter(delimiter)
         .has_headers(false)
@@ -43,7 +45,7 @@ pub(super) fn text(
             break;
         }
     }
-    while hinted || table.count < PROBE_ROWS {
+    while full || table.count < PROBE_ROWS {
         check_cancel(cancel)?;
         if !csv.read_record(&mut row).map_err(csv_failure)? {
             break;
@@ -54,7 +56,10 @@ pub(super) fn text(
         // Read the rest of a ZIP member so its decoder validates the complete payload.
         source::read_chunks(&mut csv.into_inner(), cancel, |_| {})?;
     }
-    table.finish()
+    let probe_only = !full && table.count >= PROBE_ROWS;
+    let mut sample = table.finish()?;
+    sample.probe_only = probe_only;
+    Ok(sample)
 }
 
 fn csv_failure(error: csv::Error) -> Failure {
@@ -290,7 +295,11 @@ impl Rows {
                     .then_some(label)
             })
             .collect();
-        Ok(Sample { data, channels })
+        Ok(Sample {
+            data,
+            channels,
+            probe_only: false,
+        })
     }
 }
 
