@@ -1,0 +1,134 @@
+use super::*;
+use std::{
+    path::PathBuf,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+struct Fixture(PathBuf);
+
+impl Fixture {
+    fn new() -> Self {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("rusty-site-index-{}-{nonce}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        Self(dir)
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn flight(latitude: f64) -> String {
+    format!("Date,Time,GPS Lat,GPS Lon,VFR(%)\n2026-04-01,12:00:01,{latitude},-75,90\n2026-04-01,12:00:02,{latitude},-75,80\n")
+}
+
+#[test]
+fn refresh_promotes_duplicates_and_retains_the_saved_site() {
+    let fixture = Fixture::new();
+    let db = fixture.0.join("state.sqlite3");
+    let root = fixture.0.join("library");
+    fs::create_dir(&root).unwrap();
+    let archive = root.join("non-flight telemetry");
+    fs::create_dir(&archive).unwrap();
+    fs::write(archive.join("skip.csv"), flight(40.0)).unwrap();
+    let primary = root.join("a.csv");
+    let duplicate = root.join("b.log");
+    let broken = root.join("broken.zip");
+    fs::write(&primary, flight(39.0)).unwrap();
+    fs::write(&duplicate, flight(39.0)).unwrap();
+    fs::write(&broken, b"not a ZIP archive").unwrap();
+
+    let first = scan(&root, &db, false, &|| false).unwrap();
+    assert_eq!((first.scanned, first.cached, first.removed), (3, 0, 0));
+    assert_eq!(
+        first.status_counts,
+        BTreeMap::from([("duplicate", 1), ("io_error", 1), ("ok", 1)])
+    );
+    let site = &first.sites[0];
+    assert_eq!(site.records[0].key, "a.csv");
+    save(&db, &root, site.id, "Field", "First line\nSecond line").unwrap();
+
+    let warm = scan(&root, &db, false, &|| false).unwrap();
+    assert_eq!((warm.scanned, warm.cached, warm.removed), (0, 3, 0));
+    let retried = scan(&root, &db, true, &|| false).unwrap();
+    assert_eq!((retried.scanned, retried.cached), (1, 2));
+    fs::remove_file(&primary).unwrap();
+    fs::write(root.join("new.csv"), flight(39.0005)).unwrap();
+    let changed = scan(&root, &db, false, &|| false).unwrap();
+    assert_eq!(
+        (changed.scanned, changed.cached, changed.removed),
+        (2, 1, 1)
+    );
+    assert_eq!(changed.sites.len(), 1);
+    let updated = &changed.sites[0];
+    assert_eq!(updated.id, site.id);
+    assert_eq!(updated.origin, site.origin);
+    assert!((updated.center[0] - site.center[0]).abs() > 1e-4);
+    assert_eq!(
+        (&*updated.name, &*updated.notes),
+        ("Field", "First line\nSecond line")
+    );
+    assert_eq!(updated.records[0].key, "b.log");
+    assert_eq!(load_recording(&updated.records[0]).unwrap().gps.len(), 2);
+
+    fs::write(&duplicate, flight(39.0007)).unwrap();
+    assert_eq!(
+        load_recording(&updated.records[0]).err().as_deref(),
+        Some("changed_since_index")
+    );
+}
+
+#[test]
+fn canceled_publication_rolls_back_buffers_memberships_and_sites() {
+    let fixture = Fixture::new();
+    let db = fixture.0.join("state.sqlite3");
+    let root = fixture.0.join("library");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("a.csv"), flight(39.0)).unwrap();
+    let initial = scan(&root, &db, false, &|| false).unwrap();
+    let mut connection = store::open(&db).unwrap();
+    let aborted = store::publish(&mut connection, &root_key(&root), &[], Vec::new(), || {
+        Err(Failure::Cancelled.message())
+    });
+    assert!(aborted.is_err());
+    let current = scan(&root, &db, false, &|| false).unwrap();
+    assert_eq!(
+        (current.scanned, current.cached, current.removed),
+        (0, 1, 0)
+    );
+    assert_eq!(initial.sites[0].id, current.sites[0].id);
+}
+
+#[test]
+fn hinted_log_indexes_late_fixes_and_between_sample_channels() {
+    use std::fmt::Write;
+    let mut text = "Date,Time,GPS Lat,GPS Lon,VFR(%)\n".to_owned();
+    for index in 0..500 {
+        let (lat, lon) = if matches!(index, 401 | 421 | 441) {
+            ("39", "-75")
+        } else if index < 400 {
+            ("0", "-75")
+        } else {
+            ("", "")
+        };
+        let reading = if index == 199 { "90" } else { "" };
+        writeln!(
+            text,
+            "2026-04-01,12:{:02}:{:02},{lat},{lon},{reading}",
+            index / 60,
+            index % 60
+        )
+        .unwrap();
+    }
+    let sample = sample::text(&mut text.as_bytes(), false, &|| false).unwrap();
+    assert_eq!(sample.channels, ["VFR(%)"]);
+    assert_eq!(sample.data.date.as_deref(), Some("2026-04-01"));
+    assert!((sample::center(&sample.data).unwrap()[0] - 39.0).abs() < 1e-9);
+}

@@ -214,6 +214,7 @@ fn epoch_ms(time: SystemTime) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{Duration, SystemTime};
 
     use super::*;
@@ -222,12 +223,16 @@ mod tests {
 
     impl TestDirectory {
         fn new() -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
             let nonce = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
                 .as_nanos();
-            let path =
-                std::env::temp_dir().join(format!("rusty-library-{}-{nonce}", std::process::id()));
+            let path = std::env::temp_dir().join(format!(
+                "rusty-library-{}-{nonce}-{sequence}",
+                std::process::id()
+            ));
             fs::create_dir(&path).unwrap();
             Self(path)
         }

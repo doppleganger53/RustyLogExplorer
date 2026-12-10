@@ -205,6 +205,49 @@ mod tests {
     use super::*;
 
     #[test]
+    fn upgrades_m2_site_records_and_matches_import_to_an_existing_native_site() {
+        let mut target = Connection::open_in_memory().unwrap();
+        let tx = target.transaction().unwrap();
+        tx.execute_batch("CREATE TABLE flying_sites(library_root TEXT,legacy_id INTEGER,name TEXT,notes TEXT,
+            active INTEGER,center_latitude REAL,center_longitude REAL,PRIMARY KEY(library_root,legacy_id));
+            INSERT INTO flying_sites VALUES ('SyntheticRoot',9,'Old field','Saved in M2',0,0.3,3.1);").unwrap();
+        ensure_flying_sites(&tx).unwrap();
+        let root = crate::site_data::root_key(Path::new("SyntheticRoot"));
+        tx.execute("INSERT INTO flying_sites(library_root,name,notes,active,center_latitude,center_longitude)
+            VALUES (?1,'Pilot edit','',1,4,5)", [&root]).unwrap();
+        let native_id = tx.last_insert_rowid();
+        let source = Connection::open_in_memory().unwrap();
+        source.execute_batch("CREATE TABLE flying_sites(library_root,id,name,notes,active,
+            center_latitude,center_longitude,grid_latitude,grid_longitude);
+            INSERT INTO flying_sites VALUES ('SyntheticRoot',10,'Imported field','Legacy note',1,4,5,4.0001,5.0001);
+            INSERT INTO flying_sites VALUES ('SyntheticRoot',9,'Old field','Saved in M2',0,0.3,3.1,0.29,3.09);").unwrap();
+        let mut counts = Imported::default();
+        import_sites(&source, &tx, &mut counts).unwrap();
+        assert_eq!((counts.sites, counts.existing), (1, 1));
+        let row: (i64, String, String, f64) = tx
+            .query_row(
+                "SELECT id,name,notes,grid_latitude FROM flying_sites
+            WHERE library_root=?1 AND legacy_id=10",
+                [&root],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            row,
+            (native_id, "Pilot edit".into(), "Legacy note".into(), 4.0001)
+        );
+        let old_anchor: f64 = tx
+            .query_row(
+                "SELECT grid_latitude FROM flying_sites WHERE legacy_id=9",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(old_anchor, 0.29);
+        tx.commit().unwrap();
+    }
+
+    #[test]
     fn imports_only_selected_data_atomically_and_preserves_existing_decisions() {
         let dir = std::env::temp_dir().join(format!("rusty-import-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

@@ -1,0 +1,335 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+mod geometry;
+mod sample;
+mod source;
+mod store;
+#[cfg(test)]
+mod tests;
+mod tlm;
+
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    fs,
+    path::Path,
+};
+
+use chrono::NaiveDate;
+use rc_zip_sync::ArchiveHandle;
+use serde::{Deserialize, Serialize};
+
+use crate::site_data::{root_key, SiteData};
+use source::{Format, Source};
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct IndexSnapshot {
+    pub sites: Vec<Site>,
+    pub scanned: usize,
+    pub cached: usize,
+    pub removed: usize,
+    pub status_counts: BTreeMap<&'static str, usize>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Site {
+    pub id: i64,
+    pub name: String,
+    pub notes: String,
+    pub center: [f64; 2],
+    pub origin: [f64; 2],
+    pub records: Vec<IndexRecord>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct IndexRecord {
+    pub id: usize,
+    pub key: String,
+    pub model: String,
+    pub date: String,
+    pub inferred: bool,
+    pub date_source: String,
+    pub channels: Vec<String>,
+    pub source_name: String,
+    pub member_ordinal: Option<usize>,
+    #[serde(skip)]
+    source: Source,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Status {
+    Ok,
+    NoGps,
+    NoReception,
+    MultipleModels,
+    Malformed,
+    IoError,
+    Duplicate,
+}
+
+impl Status {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::NoGps => "no_gps",
+            Self::NoReception => "no_reception",
+            Self::MultipleModels => "multiple_models",
+            Self::Malformed => "malformed",
+            Self::IoError => "io_error",
+            Self::Duplicate => "duplicate",
+        }
+    }
+}
+
+#[derive(Debug)]
+enum Failure {
+    Cancelled,
+    Changed,
+    Io,
+    Malformed,
+    NoGps,
+    NoReception,
+    MultipleModels,
+}
+
+impl Failure {
+    fn message(self) -> String {
+        match self {
+            Self::Cancelled => "Site index refresh canceled.".into(),
+            Self::Changed => {
+                "A recording changed during the site refresh. Refresh the index again.".into()
+            }
+            other => other.status().name().into(),
+        }
+    }
+
+    fn status(self) -> Status {
+        match self {
+            Self::Malformed => Status::Malformed,
+            Self::NoGps => Status::NoGps,
+            Self::NoReception => Status::NoReception,
+            Self::MultipleModels => Status::MultipleModels,
+            Self::Io | Self::Cancelled | Self::Changed => Status::IoError,
+        }
+    }
+}
+
+fn check_cancel(cancel: &dyn Fn() -> bool) -> Result<(), Failure> {
+    if cancel() {
+        Err(Failure::Cancelled)
+    } else {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+struct Summary {
+    status: Status,
+    center: Option<[f64; 2]>,
+    date: String,
+    date_source: String,
+    model: String,
+    channels: Vec<String>,
+    hash: Option<[u8; 32]>,
+}
+
+impl Summary {
+    fn skipped(source: &Source, status: Status) -> Self {
+        Self {
+            status,
+            center: None,
+            date: source.fallback_date.to_string(),
+            date_source: "mtime".into(),
+            model: source.model.clone(),
+            channels: Vec::new(),
+            hash: None,
+        }
+    }
+
+    fn record(&self, source: &Source, id: usize) -> IndexRecord {
+        IndexRecord {
+            id,
+            key: source.key.clone(),
+            model: self.model.clone(),
+            inferred: self.date_source != "recorded",
+            date: self.date.clone(),
+            date_source: self.date_source.clone(),
+            channels: self.channels.clone(),
+            source_name: source.name.clone(),
+            member_ordinal: source.ordinal,
+            source: source.clone(),
+        }
+    }
+}
+
+pub(crate) fn scan(
+    root: &Path,
+    db: &Path,
+    retry_errors: bool,
+    cancel: &dyn Fn() -> bool,
+) -> Result<IndexSnapshot, String> {
+    check_cancel(cancel).map_err(Failure::message)?;
+    let root = root
+        .canonicalize()
+        .map_err(|e| format!("Could not open the library folder: {e}"))?;
+    let root_identity = root_key(&root);
+    let mut database = store::open(db)?;
+    let previous = store::cached(&database, &root_identity)?;
+    let inventory = source::inventory(&root, cancel)?;
+    let mut by_size = HashMap::<u64, usize>::new();
+    for source in &inventory.sources {
+        *by_size.entry(source.fingerprint.size).or_default() += 1;
+    }
+    let mut seen = HashSet::new();
+    let mut records = Vec::with_capacity(inventory.sources.len());
+    let mut counts = BTreeMap::new();
+    let (mut cached, mut scanned) = (0, 0);
+    for group in inventory.sources.chunk_by(|left, right| {
+        left.ordinal.is_some() && right.ordinal.is_some() && left.path == right.path
+    }) {
+        let file = group[0]
+            .ordinal
+            .and_then(|_| source::open_zip(&group[0].path).ok());
+        let zip = file.as_ref().and_then(|file| source::directory(file).ok());
+        for source in group {
+            check_cancel(cancel).map_err(Failure::message)?;
+            let previous = previous.get(&source.key).filter(|entry| {
+                entry.fingerprint == source.fingerprint
+                    && (!retry_errors || entry.summary.status != Status::IoError)
+            });
+            let mut hash = previous.and_then(|entry| entry.summary.hash);
+            if hash.is_none() && !source.unavailable() && by_size[&source.fingerprint.size] > 1 {
+                hash = accept_read_failure(source.digest(zip.as_ref(), cancel))?.ok();
+            }
+            let duplicate = hash.as_ref().is_some_and(|hash| seen.contains(hash));
+            let mut summary = if let Some(entry) =
+                previous.filter(|entry| (entry.summary.status == Status::Duplicate) == duplicate)
+            {
+                cached += 1;
+                entry.summary.clone()
+            } else {
+                scanned += 1;
+                if duplicate {
+                    Summary::skipped(source, Status::Duplicate)
+                } else {
+                    match accept_read_failure(inspect(source, zip.as_ref(), cancel))? {
+                        Ok(summary) => summary,
+                        Err(status) => Summary::skipped(source, status),
+                    }
+                }
+            };
+            if summary.status != Status::IoError {
+                if let Some(hash) = &hash {
+                    seen.insert(*hash);
+                }
+            }
+            summary.hash = hash;
+            *counts.entry(summary.status.name()).or_default() += 1;
+            records.push((source, summary));
+        }
+    }
+    records.sort_by_cached_key(|(source, _)| source.order_key());
+    let points: Vec<_> = records
+        .iter()
+        .enumerate()
+        .filter_map(|(index, (_, summary))| Some((index, summary.center?)))
+        .collect();
+    let clusters = geometry::cluster(&points);
+    let (sites, removed) =
+        store::publish(&mut database, &root_identity, &records, clusters, || {
+            inventory.verify(cancel).map_err(Failure::message)?;
+            check_cancel(cancel).map_err(Failure::message)
+        })?;
+    Ok(IndexSnapshot {
+        sites,
+        scanned,
+        cached,
+        removed,
+        status_counts: counts,
+    })
+}
+
+fn accept_read_failure<T>(result: Result<T, Failure>) -> Result<Result<T, Status>, String> {
+    match result {
+        Ok(value) => Ok(Ok(value)),
+        Err(failure @ (Failure::Changed | Failure::Cancelled)) => Err(failure.message()),
+        Err(failure) => Ok(Err(failure.status())),
+    }
+}
+
+fn inspect(
+    source: &Source,
+    zip: Option<&ArchiveHandle<'_, fs::File>>,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Summary, Failure> {
+    if source.unavailable() {
+        return Err(Failure::Io);
+    }
+    let (sample, mut model, tlm_date) = source.read(zip, |reader| {
+        if source.format == Format::Tlm {
+            let (date, date_source) = tlm::date(&source.name, source.fallback_date);
+            let (sample, model) = tlm::index(reader, date, cancel)?;
+            Ok((sample, model, Some((date, date_source))))
+        } else {
+            let sample = sample::text(reader, source.ordinal.is_some(), cancel)?;
+            Ok((sample, String::new(), None))
+        }
+    })?;
+    if model.is_empty() {
+        model.clone_from(&source.model);
+    }
+    let center = sample::center(&sample.data);
+    let (date, date_source) = match tlm_date {
+        Some((date, date_source)) => (date.to_string(), date_source),
+        None => match sample.data.date {
+            Some(date) => (date, "recorded"),
+            None => (source.fallback_date.to_string(), "mtime"),
+        },
+    };
+    Ok(Summary {
+        status: if center.is_some() {
+            Status::Ok
+        } else {
+            Status::NoGps
+        },
+        center,
+        date,
+        date_source: date_source.into(),
+        model,
+        channels: sample.channels,
+        hash: None,
+    })
+}
+
+pub(crate) fn save(db: &Path, root: &Path, id: i64, name: &str, notes: &str) -> Result<(), String> {
+    store::save(db, &root_key(root), id, name, notes)
+}
+
+pub(crate) fn load_recording(record: &IndexRecord) -> Result<SiteData, String> {
+    let source = &record.source;
+    let load = || {
+        source.verify()?;
+        let file = source
+            .ordinal
+            .map(|_| source::open_zip(&source.path))
+            .transpose()?;
+        let zip = file.as_ref().map(source::directory).transpose()?;
+        source.read(zip.as_ref(), |reader| {
+            if source.format == Format::Tlm {
+                let date = NaiveDate::parse_from_str(&record.date, "%Y-%m-%d")
+                    .map_err(|_| Failure::Malformed)?;
+                tlm::load(reader, date)
+            } else {
+                let mut text = String::new();
+                reader.read_to_string(&mut text).map_err(|_| Failure::Io)?;
+                SiteData::parse(&text).map_err(|_| Failure::Malformed)
+            }
+        })
+    };
+    load().map_err(|failure| match failure {
+        Failure::Changed => "changed_since_index".into(),
+        _ => "read_error".into(),
+    })
+}
