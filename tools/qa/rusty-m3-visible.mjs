@@ -41,7 +41,7 @@ const controls = {
   next: '[data-site-history-next]',
 };
 
-const raster = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOwD40EAAHEAO4Lm0B2AAAAAElFTkSuQmCC';
+const raster = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPw8g0AAAHMAOhFkB6DAAAAAElFTkSuQmCC';
 const providers = [
   'https://tile.openstreetmap.org/*',
   'https://imagery.nationalmap.gov/*',
@@ -49,10 +49,19 @@ const providers = [
 ];
 
 async function isolateTiles(browser) {
-  const counts = { openstreetmap: 0, imagery: 0, rejected: 0 };
+  const counts = { openstreetmap: 0, imagery: 0, rejected: 0, cancelled: 0 };
   let imageryOnline = true;
   await browser.cdp('Network.enable');
   await browser.cdp('Network.setCacheDisabled', { cacheDisabled: true });
+  async function fulfill(response) {
+    try {
+      await browser.cdp('Fetch.fulfillRequest', response);
+    } catch (error) {
+      // A source can be removed between the paused event and its reply.
+      if (!String(error.message).includes('Invalid InterceptionId')) throw error;
+      counts.cancelled++;
+    }
+  }
   browser.on('Fetch.requestPaused', async ({ request, requestId }) => {
     const host = new URL(request.url).hostname;
     const osm = host === 'tile.openstreetmap.org';
@@ -60,10 +69,10 @@ async function isolateTiles(browser) {
     else counts.imagery++;
     if (!imageryOnline && !osm) {
       counts.rejected++;
-      await browser.cdp('Fetch.fulfillRequest', { requestId, responseCode: 503 });
+      await fulfill({ requestId, responseCode: 503 });
       return;
     }
-    await browser.cdp('Fetch.fulfillRequest', {
+    await fulfill({
       requestId, responseCode: 200, body: raster,
       responseHeaders: [
         { name: 'Content-Type', value: 'image/png' },
