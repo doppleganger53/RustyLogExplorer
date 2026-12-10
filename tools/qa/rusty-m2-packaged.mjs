@@ -459,6 +459,7 @@ async function feetAndEmptyMapChecks() {
   await pick('Open log', join(fixtures, 'feet-altitude.csv'));
   await textVisible('feet-altitude.csv');
   await mapCamera('top');
+  if (!await dom(() => document.querySelector('[data-map-altitude]').checked)) await click('[data-map-altitude]');
   await rangeAt(timeline, 0);
   const below = await mapPosition(1);
   await rangeAt(timeline, 0.5);
