@@ -193,6 +193,7 @@ pub(crate) fn scan(
             .ordinal
             .and_then(|_| source::open_zip(&group[0].path).ok());
         let zip = file.as_ref().and_then(|file| source::directory(file).ok());
+        let mut member_dates = None;
         for source in group {
             check_cancel(cancel).map_err(Failure::message)?;
             let previous = previous.get(&source.key).filter(|entry| {
@@ -211,7 +212,14 @@ pub(crate) fn scan(
                 entry.summary.clone()
             } else {
                 scanned += 1;
-                let fallback_date = source.fallback_date(file.as_ref());
+                if member_dates.is_none() {
+                    member_dates = Some(
+                        source::archive_member_dates(file.as_ref(), zip.as_ref(), cancel)
+                            .map_err(Failure::message)?,
+                    );
+                }
+                let fallback_date =
+                    source.fallback_date(member_dates.as_deref().unwrap_or_default());
                 if duplicate {
                     Summary::skipped(source, Status::Duplicate, fallback_date)
                 } else {

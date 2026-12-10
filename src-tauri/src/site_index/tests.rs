@@ -30,6 +30,45 @@ fn flight(latitude: f64) -> String {
 }
 
 #[test]
+fn undated_zip_member_uses_the_central_dos_calendar() {
+    use std::io::Write;
+
+    let fixture = Fixture::new();
+    let db = fixture.0.join("state.sqlite3");
+    let root = fixture.0.join("library");
+    fs::create_dir(&root).unwrap();
+    let mut archive = rawzip::ZipArchiveWriter::new(Vec::new());
+    let (mut entry, config) = archive
+        .new_file("undated.log")
+        .last_modified(rawzip::time::UtcDateTime::from_components(2025, 5, 13, 0, 1, 0, 0).unwrap())
+        .start()
+        .unwrap();
+    let mut writer = config.wrap(&mut entry);
+    writer
+        .write_all(b"Time,GPS Lat,GPS Lon,VFR(%)\n12:00:01,39,-75,90\n12:00:02,39,-75,80\n")
+        .unwrap();
+    let (_, descriptor) = writer.finish().unwrap();
+    entry.finish(descriptor).unwrap();
+    let mut bytes = archive.finish().unwrap();
+    let central = bytes
+        .windows(4)
+        .position(|prefix| prefix == b"PK\x01\x02")
+        .unwrap();
+    let packed_date = |day: u16| (((2025 - 1980) << 9) | (5 << 5) | day).to_le_bytes();
+    bytes[12..14].copy_from_slice(&packed_date(11));
+    bytes[central + 14..central + 16].copy_from_slice(&packed_date(12));
+    fs::write(root.join("archive.zip"), bytes).unwrap();
+
+    let snapshot = scan(&root, &db, false, &|| false).unwrap();
+    let record = &snapshot.sites[0].records[0];
+    assert_eq!(record.date, "2025-05-12");
+    assert!(record.inferred);
+    assert_eq!(record.date_source, "mtime");
+    assert_eq!(record.member_ordinal, Some(0));
+    assert_eq!(load_recording(record).unwrap().gps.len(), 2);
+}
+
+#[test]
 fn refresh_promotes_duplicates_and_retains_the_saved_site() {
     let fixture = Fixture::new();
     let db = fixture.0.join("state.sqlite3");

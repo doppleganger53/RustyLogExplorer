@@ -9,10 +9,7 @@ use std::{
 };
 
 use chrono::{DateTime, Local, NaiveDate};
-use rc_zip_sync::{
-    rc_zip::parse::{LocalFileHeader, MsdosTimestamp},
-    ArchiveHandle, HasCursor, ReadZip,
-};
+use rc_zip_sync::{rc_zip::parse::MsdosTimestamp, ArchiveHandle, ReadZip};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -79,16 +76,15 @@ pub(super) struct Source {
     pub name: String,
     pub model: String,
     pub ordinal: Option<usize>,
-    archive_header_offset: Option<u64>,
     file_date: NaiveDate,
     pub format: Format,
     pub fingerprint: Fingerprint,
 }
 
 impl Source {
-    pub fn fallback_date(&self, archive: Option<&File>) -> NaiveDate {
-        self.archive_header_offset
-            .and_then(|offset| local_zip_date(archive?.cursor_at(offset)))
+    pub fn fallback_date(&self, member_dates: &[Option<NaiveDate>]) -> NaiveDate {
+        self.ordinal
+            .and_then(|ordinal| member_dates.get(ordinal).copied().flatten())
             .unwrap_or(self.file_date)
     }
 
@@ -163,46 +159,52 @@ impl Source {
     }
 }
 
-fn local_zip_date(mut reader: impl Read) -> Option<NaiveDate> {
-    // The archive reader has already located this member by central-directory
-    // ordinal. Its decoded mtime may incorporate a UTC extra field. Use the
-    // legacy DOS wall-clock calendar date for undated reception logs.
-    let mut prefix = [0_u8; 14];
-    reader.read_exact(&mut prefix).ok()?;
-    if &prefix[..4] != LocalFileHeader::SIGNATURE.as_bytes() {
-        return None;
+pub(super) fn archive_member_dates(
+    file: Option<&File>,
+    archive: Option<&Zip<'_>>,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Vec<Option<NaiveDate>>, Failure> {
+    let (Some(file), Some(archive)) = (file, archive) else {
+        return Ok(Vec::new());
+    };
+    check_cancel(cancel)?;
+    // A central record has a fixed header and three variable-length fields.
+    // This also covers an archive with a maximum-length filename or comment.
+    let mut buffer = vec![0_u8; 46 + 3 * usize::from(u16::MAX)];
+    let Ok(file) = file.try_clone() else {
+        return Ok(Vec::new());
+    };
+    let Ok(metadata) = rawzip::ZipArchive::from_file(file, &mut buffer) else {
+        return Ok(Vec::new());
+    };
+    let mut entries = metadata.entries(&mut buffer);
+    let mut dates = Vec::new();
+    for member in archive.entries() {
+        check_cancel(cancel)?;
+        let Ok(Some(entry)) = entries.next_entry() else {
+            break;
+        };
+        // rc-zip owns names, ordinals and payload decoding. Pair the raw DOS
+        // field by central-directory ordinal without merging repeated names.
+        let matched = entry.local_header_offset() == member.header_offset
+            && entry.crc32() == member.crc32
+            && entry.uncompressed_size_hint() == member.uncompressed_size;
+        dates.push(
+            matched
+                .then(|| dos_date(entry.last_modified_dos()))
+                .flatten(),
+        );
     }
+    Ok(dates)
+}
+
+fn dos_date(stamp: rawzip::time::DosDateTime) -> Option<NaiveDate> {
     MsdosTimestamp {
-        time: u16::from_le_bytes([prefix[10], prefix[11]]),
-        date: u16::from_le_bytes([prefix[12], prefix[13]]),
+        time: stamp.packed_time(),
+        date: stamp.packed_date(),
     }
     .to_datetime()
     .map(|stamp| stamp.date_naive())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reads_only_the_dos_calendar_from_a_valid_local_header() {
-        let mut header = [0; 14];
-        header[..4].copy_from_slice(LocalFileHeader::SIGNATURE.as_bytes());
-        let calendar = ((2026 - 1980) << 9) | (1 << 5) | 1_u16;
-        let clock = (23 << 11) | (59 << 5) | 29_u16;
-        header[10..12].copy_from_slice(&clock.to_le_bytes());
-        header[12..14].copy_from_slice(&calendar.to_le_bytes());
-        assert_eq!(
-            local_zip_date(&header[..]),
-            NaiveDate::from_ymd_opt(2026, 1, 1)
-        );
-        assert!(local_zip_date(&header[..13]).is_none());
-        header[12..14].fill(0);
-        assert!(local_zip_date(&header[..]).is_none());
-        header[12..14].copy_from_slice(&calendar.to_le_bytes());
-        header[0] = 0;
-        assert!(local_zip_date(&header[..]).is_none());
-    }
 }
 
 pub(super) fn read_chunks(
@@ -332,7 +334,6 @@ pub(super) fn inventory(root: &Path, cancel: &dyn Fn() -> bool) -> Result<Invent
                                 name: name.to_owned(),
                                 model,
                                 ordinal: Some(ordinal),
-                                archive_header_offset: Some(member.header_offset),
                                 file_date,
                                 format: member_format,
                                 fingerprint: Fingerprint {
@@ -352,7 +353,6 @@ pub(super) fn inventory(root: &Path, cancel: &dyn Fn() -> bool) -> Result<Invent
                 model: model_from_path(&path, root),
                 path,
                 ordinal: None,
-                archive_header_offset: None,
                 file_date,
                 format,
                 fingerprint: Fingerprint {
