@@ -4,7 +4,7 @@ Run each comparison on GitHub-hosted Windows with the generated fixtures. Each b
 
 ## Choose a package
 
-Use a completed, successful [Windows workflow run](https://github.com/doppleganger53/RustyLogExplorer/actions/workflows/windows.yml) with a retained RustyLogExplorer-Windows-x64 artifact. Use the full SHA checked out by the desktop packaging job. The run's headSha works for a main-branch push. In a pull request run, the API can report the branch head while the job builds the merge revision. Read the full SHA following git log -1 --format=%H in the desktop job's checkout log in that case.
+Use a completed, successful [Windows workflow run](https://github.com/doppleganger53/RustyLogExplorer/actions/workflows/windows.yml) with a retained `RustyLogExplorer-Windows-x64-ci-<attempt>` artifact. Earlier runs used `RustyLogExplorer-Windows-x64`. Use the full SHA checked out by the desktop packaging job. The run's headSha works for a main-branch push. In a pull request run, the API can report the branch head while the job builds the merge revision. Use the commit from `ci-provenance.json` or the full SHA following `git log -1 --format=%H` in the desktop job's checkout log.
 
 ```powershell
 $buildRun = '48564761380'

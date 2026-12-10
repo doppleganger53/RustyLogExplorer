@@ -12,6 +12,13 @@ on:
         required: true
         type: string
   workflow_call:
+    inputs:
+      artifact-id:
+        required: true
+        type: string
+      artifact-sha256:
+        required: true
+        type: string
 
 permissions:
   actions: read
@@ -52,7 +59,52 @@ jobs:
           $plan = Get-Content -LiteralPath $planPath -Raw | ConvertFrom-Json
           "commit=$($plan.commit)" >> $env:GITHUB_OUTPUT
           "version=$($plan.version)" >> $env:GITHUB_OUTPUT
+      - name: Verify and reuse the Windows CI installer
+        id: reuse
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_ARTIFACT_ID: ${{ inputs.artifact-id }}
+          CI_ARTIFACT_SHA256: ${{ inputs.artifact-sha256 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $planPath = Join-Path $env:RUNNER_TEMP 'release-plan.json'
+          $plan = Get-Content -LiteralPath $planPath -Raw | ConvertFrom-Json
+          $manual = $env:GITHUB_EVENT_NAME -eq 'workflow_dispatch'
+          if ($manual) {
+            $json = python -B tools/release/ci_installer.py find $env:GITHUB_REPOSITORY $plan.commit
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $artifact = $json | ConvertFrom-Json
+            if ($null -eq $artifact) {
+              Write-Host 'No retained verified installer for this commit. Building the selected source.'
+              exit 0
+            }
+          } else {
+            $artifact = @{
+              id = $env:CI_ARTIFACT_ID
+              runId = $env:GITHUB_RUN_ID
+              sha256 = $env:CI_ARTIFACT_SHA256
+            }
+          }
+          if ($artifact.id -cnotmatch '^[1-9][0-9]*$' -or $artifact.sha256 -cnotmatch '^[0-9a-f]{64}$') {
+            throw 'Missing or invalid Windows CI artifact identity.'
+          }
+          $zip = Join-Path $env:RUNNER_TEMP 'ci-package.zip'
+          $api = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$($artifact.id)"
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          try {
+            Invoke-WebRequest "$api/zip" -Headers $headers -OutFile $zip
+          } catch {
+            if (!$manual -or [int]$_.Exception.Response.StatusCode -notin 404, 410) { throw }
+            Write-Host 'The selected artifact is no longer available. Building the selected source.'
+            exit 0
+          }
+          $root = Join-Path $env:RUNNER_TEMP 'ci-package'
+          python -B tools/release/ci_installer.py verify $zip $root $planPath $artifact.runId $artifact.sha256
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "root=$root" >> $env:GITHUB_OUTPUT
+          "artifact=$($artifact | ConvertTo-Json -Compress)" >> $env:GITHUB_OUTPUT
       - uses: actions/checkout@v4
+        if: ${{ github.event_name == 'workflow_dispatch' && !steps.reuse.outputs.root }}
         with:
           ref: ${{ steps.plan.outputs.commit }}
           path: release-source
@@ -60,9 +112,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: release-source/package-lock.json
       - name: Build the selected Windows x64 installer
+        if: ${{ github.event_name == 'workflow_dispatch' && !steps.reuse.outputs.root }}
         working-directory: release-source
         env:
           SELECTED_COMMIT: ${{ steps.plan.outputs.commit }}
@@ -76,9 +127,12 @@ jobs:
         id: package
         env:
           APP_VERSION: ${{ steps.plan.outputs.version }}
+          CI_PACKAGE_ROOT: ${{ steps.reuse.outputs.root }}
+          CI_ARTIFACT: ${{ steps.reuse.outputs.artifact }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $installers = @(Get-ChildItem 'release-source/src-tauri/target/release/bundle/nsis/*.exe' -File)
+          $root = if ($env:CI_PACKAGE_ROOT) { $env:CI_PACKAGE_ROOT } else { 'release-source/src-tauri/target/release' }
+          $installers = @(Get-ChildItem "$root/bundle/nsis/*.exe" -File)
           if ($installers.Count -ne 1) { throw 'Expected exactly one NSIS installer.' }
           $installer = $installers[0]
           $expectedName = "RustyLogExplorer_${env:APP_VERSION}_x64-setup.exe"
@@ -93,7 +147,7 @@ jobs:
             }
           }
           $candidate = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'release-candidate')
-          $standalone = Get-Item -LiteralPath 'release-source/src-tauri/target/release/rusty-log-explorer.exe'
+          $standalone = Get-Item -LiteralPath "$root/rusty-log-explorer.exe"
           $plan = Get-Content -LiteralPath "$env:RUNNER_TEMP/release-plan.json" -Raw | ConvertFrom-Json
           function Identify($file) {
             @{ name = $file.Name; sha256 = (Get-FileHash -LiteralPath $file.FullName).Hash.ToLowerInvariant() }
@@ -105,6 +159,7 @@ jobs:
             runAttempt = $env:GITHUB_RUN_ATTEMPT
             workflowSha = $env:GITHUB_SHA
             event = $env:GITHUB_EVENT_NAME
+            ciArtifact = if ($env:CI_ARTIFACT) { $env:CI_ARTIFACT | ConvertFrom-Json } else { $null }
             installer = Identify $installer
             extractedExecutable = Identify $payload
             standaloneExecutable = Identify $standalone
@@ -175,12 +230,16 @@ jobs:
             }
           }
           $receipt = Get-Content -LiteralPath "$expanded/provenance.json" -Raw | ConvertFrom-Json
+          $packageSource = if ($receipt.ciArtifact) {
+            "[Windows CI run $($receipt.ciArtifact.runId), artifact $($receipt.ciArtifact.id)]($env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$($receipt.ciArtifact.runId)/artifacts/$($receipt.ciArtifact.id))"
+          } else { 'Fresh build of the selected source' }
           @(
             '## Verified Windows installer'
             ''
             "- Source commit: $($receipt.source.commit)"
             "- Version: $($receipt.source.version)"
             "- Event: $($receipt.event)"
+            "- Installer source: $packageSource"
             "- Installer SHA-256: $($receipt.installer.sha256)"
             "- Artifact ZIP SHA-256: $env:ZIP_SHA"
             "- [Artifact $env:ARTIFACT_ID]($env:ARTIFACT_URL)"

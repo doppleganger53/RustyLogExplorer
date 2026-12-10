@@ -44,7 +44,7 @@ def choose_checks(policy, event, paths):
             jobs = {"documentation"}
             reason = "documentation"
         elif matches(path, policy["release_only"]):
-            jobs = {"release-preview"}
+            jobs = {"desktop", "release-preview"}
             reason = "release tooling"
         else:
             affected = {job for job, patterns in packaged.items() if matches(path, patterns)}

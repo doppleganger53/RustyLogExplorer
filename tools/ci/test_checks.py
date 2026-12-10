@@ -49,7 +49,7 @@ class RoutingTests(unittest.TestCase):
         for path in ("NOTICE.md", "tools/ci/policy.json", ".github/workflows/windows.yml", "package-lock.json"):
             with self.subTest(path=path):
                 self.assertEqual(self.route(path), self.full | {"release-preview"})
-        self.assertEqual(self.route("tools/release/release_gate.py"), {"release-preview"})
+        self.assertEqual(self.route("tools/release/release_gate.py"), {"desktop", "release-preview"})
 
     def test_main_push_keeps_full_windows_suite(self):
         jobs, _ = choose_checks(self.policy, "push", [])
