@@ -1,0 +1,99 @@
+name: Packaged dense log and installed size
+on:
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: Successful Windows CI run ID in this repository
+        required: true
+        type: string
+      build_sha:
+        description: Full Windows desktop checkout SHA (the merge SHA for PR runs)
+        required: true
+        type: string
+  workflow_call:
+    inputs:
+      build_run_id:
+        description: Successful Windows CI run ID in this repository
+        required: true
+        type: string
+      build_sha:
+        description: Full Windows desktop checkout SHA (the merge SHA for PR runs)
+        required: true
+        type: string
+permissions:
+  actions: read
+  contents: read
+jobs:
+  packages:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: doppleganger53/SloppyLogExplorer
+          ref: ba1659f4bf4568e3ec1cee118451005618ed55dc
+          path: sloppy-reference
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify the selected Windows CI package
+        id: rusty
+        uses: ./.github/actions/verified-windows-package
+        with:
+          build_run_id: ${{ inputs.build_run_id }}
+          build_sha: ${{ inputs.build_sha }}
+          evidence: ${{ runner.temp }}/m6-package-evidence
+      - name: Build the pinned Sloppy portable package from an exported copy
+        run: |
+          $evidence = Get-Item -LiteralPath "$env:RUNNER_TEMP/m6-package-evidence"
+          $build = New-Item -ItemType Directory "$env:RUNNER_TEMP/sloppy-build"
+          $archive = "$env:RUNNER_TEMP/sloppy-source.tar"
+          git -C sloppy-reference archive HEAD --output=$archive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          tar -xf $archive -C $build.FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install numpy==2.5.3 pandas==3.0.6 plotly==7.1.0 PyQt6==6.11.0 PyQt6-Qt6==6.11.2 PyQt6-WebEngine==6.11.0 PyQt6-WebEngine-Qt6==6.11.2 pyttsx3==2.99 google-auth-oauthlib keyring pyinstaller
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip freeze | Set-Content "$evidence/sloppy-build-dependencies.txt"
+          Push-Location $build
+          try { python build.py --clean --target minimal --onefile } finally { Pop-Location }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C sloppy-reference diff --exit-code HEAD
+          exit $LASTEXITCODE
+      - name: Measure installed app-owned files
+        env:
+          RUSTY_INSTALLER: ${{ steps.rusty.outputs.installer }}
+        run: |
+          $install = Join-Path $env:LOCALAPPDATA 'RustyLogExplorer'
+          $evidence = "$env:RUNNER_TEMP/m6-package-evidence"
+          $sloppy = "$env:RUNNER_TEMP/sloppy-build"
+          $setup = Start-Process -FilePath $env:RUSTY_INSTALLER -ArgumentList '/S' -PassThru -Wait -WindowStyle Hidden
+          if ($setup.ExitCode -ne 0) { throw "Rusty installer exited with code $($setup.ExitCode)" }
+          $installedApps = @($install, (Join-Path $env:LOCALAPPDATA 'Programs/RustyLogExplorer') | Where-Object { Test-Path (Join-Path $_ 'rusty-log-explorer.exe') })
+          if ($installedApps.Count -ne 1) {
+            Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object DisplayName -eq 'RustyLogExplorer' | Format-List DisplayName, InstallLocation, UninstallString
+            throw 'Expected the Rusty executable in the default current-user installation'
+          }
+          $install = $installedApps[0]
+          "M6_RUSTY_INSTALL=$install" >> $env:GITHUB_ENV
+          python tools/qa/dense-m6-size.py $env:RUSTY_INSTALLER $install $sloppy $evidence
+          exit $LASTEXITCODE
+      - name: Compare packaged dense log loading and cursor readings
+        run: |
+          node tools/qa/dense-m6.mjs "$env:M6_RUSTY_INSTALL/rusty-log-explorer.exe" "$env:RUNNER_TEMP/sloppy-build/dist/SloppyLogExplorer.exe" "$env:RUNNER_TEMP/m6-package-evidence"
+          exit $LASTEXITCODE
+      - name: Retain package measurements
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: RustyLogExplorer-dense-and-installed-size
+          path: ${{ runner.temp }}/m6-package-evidence/

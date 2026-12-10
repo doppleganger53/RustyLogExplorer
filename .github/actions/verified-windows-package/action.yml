@@ -1,0 +1,34 @@
+name: Verify the selected Windows CI package
+description: Download by artifact ID and validate the archive, checkout SHA, and package files.
+inputs:
+  build_run_id:
+    description: Successful Windows CI run in this repository
+    required: true
+  build_sha:
+    description: Full SHA checked out by the Windows desktop job
+    required: true
+  evidence:
+    description: Directory for the package provenance manifest
+    required: true
+outputs:
+  build-sha:
+    description: Verified Windows desktop checkout SHA
+    value: ${{ steps.verify.outputs.build-sha }}
+  installer:
+    description: Path to the verified NSIS installer
+    value: ${{ steps.verify.outputs.installer }}
+  executable:
+    description: Path to the executable extracted from the verified installer
+    value: ${{ steps.verify.outputs.executable }}
+runs:
+  using: composite
+  steps:
+    - id: verify
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+        BUILD_RUN_ID: ${{ inputs.build_run_id }}
+        BUILD_SHA: ${{ inputs.build_sha }}
+        EVIDENCE_DIRECTORY: ${{ inputs.evidence }}
+      run: |
+        & "$env:GITHUB_ACTION_PATH/verify.ps1" -BuildRunId $env:BUILD_RUN_ID -BuildSha $env:BUILD_SHA -EvidenceDirectory $env:EVIDENCE_DIRECTORY

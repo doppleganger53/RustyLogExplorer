@@ -29,14 +29,16 @@ async function availablePort() {
   return port;
 }
 
-export async function createPackagedSession({ executable, profile, output, evidence }) {
+export async function createPackagedSession({ executable, profile, output, evidence,
+  graphicsArguments = '--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader',
+}) {
   assert(process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted' &&
     process.platform === 'win32', 'Use an isolated GitHub-hosted Windows runner');
   const executableName = 'rusty-log-explorer.exe';
   assert.equal(basename(executable), executableName);
   const port = await availablePort();
   const browserArguments = '--remote-debugging-port=' + port +
-    ' --remote-debugging-address=127.0.0.1 --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader';
+    ' --remote-debugging-address=127.0.0.1 ' + graphicsArguments;
   const ownedPolicies = [];
   let app;
   let socket;
@@ -176,11 +178,13 @@ export async function createPackagedSession({ executable, profile, output, evide
     }, selector, label), selector + ' option ' + label);
   }
 
-  async function pick(name, path) {
+  async function pick(name, path, measureConfirmation = false) {
     await button(name);
+    const options = measureConfirmation ? ['-MeasureConfirmation'] : [];
     const { stdout } = await exec('powershell.exe', ['-NoProfile', '-Sta', '-File', nativePicker,
-      '-ProcessId', String(app.pid), '-Selection', path], { timeout: 45000 });
+      '-ProcessId', String(app.pid), '-Selection', path, ...options], { timeout: 45000 });
     console.log(stdout.trim());
+    return stdout;
   }
 
   async function screenshot(name) {
@@ -190,6 +194,7 @@ export async function createPackagedSession({ executable, profile, output, evide
 
   return {
     start, close, cdp, dom, button, click, select, pick, screenshot,
+    get pid() { return app?.pid; },
     isConnected: () => socket?.readyState === WebSocket.OPEN,
     on: (event, listener) => listeners.set(event, listener),
   };
