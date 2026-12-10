@@ -91,12 +91,21 @@ jobs:
           $zip = Join-Path $env:RUNNER_TEMP 'ci-package.zip'
           $api = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$($artifact.id)"
           $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
-          try {
-            Invoke-WebRequest "$api/zip" -Headers $headers -OutFile $zip
-          } catch {
-            if (!$manual -or [int]$_.Exception.Response.StatusCode -notin 404, 410) { throw }
-            Write-Host 'The selected artifact is no longer available. Building the selected source.'
-            exit 0
+          for ($attempt = 1; ; $attempt++) {
+            try {
+              Invoke-WebRequest "$api/zip" -Headers $headers -OutFile $zip
+              break
+            } catch {
+              $status = [int]$_.Exception.Response.StatusCode
+              if ($status -eq 404 -and $attempt -lt 3) {
+                Write-Warning 'The CI artifact is not visible yet. Retrying.'
+                Start-Sleep -Seconds (5 * $attempt)
+                continue
+              }
+              if (!$manual -or $status -notin 404, 410) { throw }
+              Write-Host 'The selected artifact is no longer available. Building the selected source.'
+              exit 0
+            }
           }
           $root = Join-Path $env:RUNNER_TEMP 'ci-package'
           python -B tools/release/ci_installer.py verify $zip $root $planPath $artifact.runId $artifact.sha256
