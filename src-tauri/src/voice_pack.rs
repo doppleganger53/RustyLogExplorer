@@ -1,9 +1,13 @@
+use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
-use crate::voice_synthesis::{self, VoiceGeneration};
+use tauri::{ipc::Channel, State};
+
+use crate::voice_synthesis::{self, VoiceControl, VoiceGeneration, VoiceRenderProgress};
 
 const TEXT: &str = "Text to be Spoken";
 const FILENAME: &str = "Target WAV Filename";
@@ -14,6 +18,50 @@ static NEXT_STAGE_FILE: AtomicU64 = AtomicU64::new(0);
 pub(crate) struct VoiceItem {
     pub(crate) text: String,
     pub(crate) filename: String,
+}
+
+#[derive(Default)]
+pub(crate) struct VoiceSession {
+    next_id: AtomicU64,
+    active: Mutex<HashMap<u64, Arc<VoiceControl>>>,
+}
+
+struct VoiceTask<'a> {
+    session: &'a VoiceSession,
+    id: u64,
+    control: Arc<VoiceControl>,
+}
+
+impl VoiceSession {
+    fn start(&self) -> Result<VoiceTask<'_>, String> {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let control = Arc::new(VoiceControl::default());
+        self.active
+            .lock()
+            .map_err(|_| "Cannot track voice generation")?
+            .insert(id, Arc::clone(&control));
+        Ok(VoiceTask {
+            session: self,
+            id,
+            control,
+        })
+    }
+}
+
+impl Drop for VoiceTask<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut active) = self.session.active.lock() {
+            active.remove(&self.id);
+        }
+    }
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct VoiceProgress {
+    job_id: u64,
+    #[serde(flatten)]
+    render: VoiceRenderProgress,
 }
 
 #[tauri::command]
@@ -39,14 +87,37 @@ pub(crate) async fn save_voice_csv(path: PathBuf, items: Vec<VoiceItem>) -> Resu
 pub(crate) async fn generate_voice_pack(
     output_dir: PathBuf,
     items: Vec<VoiceItem>,
-) -> Result<VoiceGeneration, String> {
+    progress: Channel<VoiceProgress>,
+    state: State<'_, Arc<VoiceSession>>,
+) -> Result<Option<VoiceGeneration>, String> {
     let items = complete_items(&items);
     if items.is_empty() {
         return Err("Add at least one text/filename row.".into());
     }
-    tauri::async_runtime::spawn_blocking(move || voice_synthesis::generate(&items, &output_dir))
-        .await
-        .map_err(|error| format!("Speech generation stopped: {error}"))?
+    let session = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        let task = session.start()?;
+        voice_synthesis::generate(&items, &output_dir, &task.control, |render| {
+            let _ = progress.send(VoiceProgress {
+                job_id: task.id,
+                render,
+            });
+        })
+    })
+    .await
+    .map_err(|error| format!("Speech generation stopped: {error}"))?
+}
+
+#[tauri::command]
+pub(crate) fn cancel_voice_pack(
+    job_id: u64,
+    state: State<'_, Arc<VoiceSession>>,
+) -> Result<bool, String> {
+    let active = state
+        .active
+        .lock()
+        .map_err(|_| "Cannot access the current voice generation")?;
+    Ok(active.get(&job_id).is_some_and(|control| control.cancel()))
 }
 
 fn read_csv(source: impl Read) -> csv::Result<Vec<VoiceItem>> {

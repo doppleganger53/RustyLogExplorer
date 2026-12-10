@@ -136,6 +136,7 @@ fn main() {
         .manage(Session::default())
         .manage(Arc::new(flight_logs::FlightLogSession::default()))
         .manage(Arc::new(sites::SiteSession::default()))
+        .manage(Arc::new(voice_pack::VoiceSession::default()))
         .invoke_handler(tauri::generate_handler![
             open_log,
             map_diagnostics_enabled,
@@ -165,7 +166,8 @@ fn main() {
             sites::site_cancel_query,
             voice_pack::load_voice_csv,
             voice_pack::save_voice_csv,
-            voice_pack::generate_voice_pack
+            voice_pack::generate_voice_pack,
+            voice_pack::cancel_voice_pack
         ])
         .run(tauri::generate_context!())
         .expect("RustyLogExplorer could not start");

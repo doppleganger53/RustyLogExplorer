@@ -93,7 +93,7 @@ async function setText(filename, currentText, editedText) {
   }, rowSelector, textSelector, fileSelector, filename, currentText, editedText), 'Locate the input row before changing it');
 }
 
-async function pick(name, path) {
+async function pick(name, path, readySeconds = 45) {
   try {
     await browser.pick(name, path);
   } catch (error) {
@@ -110,7 +110,7 @@ async function pick(name, path) {
     await ready();
     await browser.pick(name, path);
   }
-  await ready(45);
+  await ready(readySeconds);
 }
 
 async function cancel(selector, title) {
@@ -264,6 +264,54 @@ try {
     assert.deepEqual(after, before, name + ' preserved the previous WAVs and did not escape');
   }
   assert.deepEqual(await hashTree(inputs), evidence.inputSha256, 'The frozen fixture remained unchanged');
+  await markComplete();
+
+  phase = 'cancel active WAV rendering and retry';
+  const cancellationCsv = join(scratch, 'generation-cancel.csv');
+  // Give the WebView time to exercise Cancel after the first progress update
+  // while the real SAPI engine is still rendering the second prompt.
+  const longerPrompt = 'Checking receiver power and the flight control surfaces. '.repeat(60).trim();
+  await writeFile(cancellationCsv, 'Text to be Spoken,Target WAV Filename\r\n' +
+    'Ready for takeoff,keep.wav\r\n' +
+    `${longerPrompt},next.wav\r\n` +
+    'Landing complete,zulu.wav\r\n');
+  await pick('Open CSV', cancellationCsv);
+  const cancelledRows = await sortBy('filename', 'ascending');
+  const cancelOutput = join(scratch, 'generation-cancel-output');
+  await mkdir(cancelOutput);
+  await copyFile(join(wavs, outputFiles[0]), join(cancelOutput, 'keep.wav'));
+  const beforeCancel = await hashTree(cancelOutput);
+  await browser.dom(() => {
+    const status = document.querySelector('[data-voice-status]');
+    const cancel = document.querySelector('[data-voice-cancel]');
+    const observer = new MutationObserver(() => {
+      const message = status.textContent.trim();
+      if (cancel.disabled || cancel.hidden || !message.startsWith('Rendered 1 of 3 prompts')) return;
+      observer.disconnect();
+      window.voiceQaCancelledAt = message;
+      cancel.click();
+    });
+    observer.observe(status, { childList: true });
+  });
+  await pick('Generate WAV Files', cancelOutput, 120);
+  const clickedAt = await browser.dom(() => window.voiceQaCancelledAt ?? null);
+  const cancelledStatus = await status();
+  const afterCancel = await hashTree(cancelOutput);
+  evidence.activeCancellation = { clickedAt, status: cancelledStatus, before: beforeCancel, afterCancel };
+  assert.match(clickedAt ?? '', /Rendered 1 of 3 prompts/);
+  assert.equal(cancelledStatus.state, 'cancelled', cancelledStatus.message);
+  assert.deepEqual(afterCancel, beforeCancel, 'Cancellation preserved the prior WAV and released staging and lock');
+  assert.deepEqual(await rows(), cancelledRows, 'Cancellation preserved entries and sort order');
+  await browser.screenshot('rusty-m5-cancelled');
+
+  await pick('Generate WAV Files', cancelOutput, 120);
+  const retryStatus = await status();
+  const afterRetry = await hashTree(cancelOutput);
+  Object.assign(evidence.activeCancellation, { retry: retryStatus, afterRetry });
+  assert.equal(retryStatus.state, 'success', retryStatus.message);
+  assert.match(retryStatus.message, /Generated 3 WAV files/i);
+  assert.deepEqual(Object.keys(afterRetry).sort(), ['keep.wav', 'next.wav', 'zulu.wav']);
+  assert.notEqual(afterRetry['keep.wav'], beforeCancel['keep.wav']);
   await markComplete();
   console.log('Rusty Voice Pack completed the native workflow. Paired PCM comparison runs separately.');
 } catch (error) {
