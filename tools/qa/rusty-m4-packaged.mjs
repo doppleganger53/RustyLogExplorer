@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, symlink, unlink, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rename, symlink, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -273,8 +273,11 @@ try {
   assert.equal(evidence.reviewCancellation.review, 'Flight review');
   assert.equal(evidence.reviewCancellation.draft, draft);
   assert(evidence.reviewCancellation.cancelledControlHidden);
-  assert.deepEqual(await readCandidates(), evidence.reviewed);
-  assert.equal(await hash(falcon), beforeReview[manifest.falconBook], 'Cancellation wrote no logbook changes');
+  evidence.reviewCancellation.candidates = await readCandidates();
+  assert.deepEqual(evidence.reviewCancellation.candidates, evidence.reviewed);
+  evidence.reviewCancellation.logbookHashes = { before: beforeReview[manifest.falconBook], after: await hash(falcon) };
+  assert.equal(evidence.reviewCancellation.logbookHashes.after, evidence.reviewCancellation.logbookHashes.before,
+    'Cancellation wrote no logbook changes');
   await unlink(large);
   await browser.select(decisionByFilename(paths.reject), 'Pending');
   await ready();
@@ -287,7 +290,8 @@ try {
   assert.equal(await browser.dom(() => document.querySelector('[data-pilot-notes]').value), draft);
   await browser.click('[data-cancel-notes]');
   await review();
-  assert.deepEqual(await readCandidates(), evidence.reviewed, 'Retry retained saved and imported decisions');
+  evidence.reviewCancellation.retryCandidates = await readCandidates();
+  assert.deepEqual(evidence.reviewCancellation.retryCandidates, evidence.reviewed, 'Retry retained saved and imported decisions');
   assert.deepEqual(await hashTree(library), beforeReview, 'Cancellation and retry wrote no library files');
   complete();
 
@@ -528,7 +532,11 @@ try {
   assert(evidence.junction.filenamePrecedence.checkboxes > 0);
   await browser.screenshot('rusty-m6-junction-archive');
   await closeDialog('[data-logbook-dialog-cancel]');
-  assert.deepEqual(await hashTree(external), externalBefore, 'Junction target files stayed in place and byte-identical');
+  evidence.junction.linkStillPresent = (await lstat(alias)).isSymbolicLink();
+  assert(evidence.junction.linkStillPresent, 'The Windows junction was retained');
+  evidence.junction.targetHashes = { before: externalBefore, after: await hashTree(external) };
+  assert.deepEqual(evidence.junction.targetHashes.after, evidence.junction.targetHashes.before,
+    'Junction target files stayed in place and byte-identical');
   assert.deepEqual(await hashTree(library), libraryBefore, 'Junction review and preview made no library changes');
   complete();
 
