@@ -30,6 +30,63 @@ fn flight(latitude: f64) -> String {
 }
 
 #[test]
+fn combined_heatmap_groups_indexed_channels_across_recordings() {
+    use crate::site_aggregate::{combined, CombinedQuery};
+
+    let fixture = Fixture::new();
+    let db = fixture.0.join("state.sqlite3");
+    let root = fixture.0.join("library");
+    fs::create_dir(&root).unwrap();
+    fs::write(
+        root.join("overlap.csv"),
+        "Date,Time,GPS Lat,GPS Lon,Servo Current(A),Servo Current(A).2,Aux.1\n\
+         2026-04-01,12:00:01,39,-75,10,30,11\n\
+         2026-04-01,12:00:02,39,-75,20,40,12\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("suffix-only.csv"),
+        "Date,Time,GPS Lat,GPS Lon,Servo Current(A).12\n\
+         2026-04-02,12:00:01,39,-75,60\n\
+         2026-04-02,12:00:02,39,-75,80\n",
+    )
+    .unwrap();
+    fs::write(root.join("unrelated.csv"), flight(39.0)).unwrap();
+
+    let snapshot = scan(&root, &db, false, &|| false).unwrap();
+    let site = &snapshot.sites[0];
+    assert_eq!(
+        site.combined_channel("Servo Current(A).2"),
+        "Servo Current(A)"
+    );
+    assert_eq!(
+        site.combined_channel("Servo Current(A).12"),
+        "Servo Current(A)"
+    );
+    assert_eq!(site.combined_channel("Aux.1"), "Aux.1");
+    let mut query = CombinedQuery {
+        date_from: "2026-04-01".into(),
+        date_to: "2026-04-02".into(),
+        channel: "Servo Current(A)".into(),
+        edge: 5,
+        reference: None,
+        mode: None,
+        bounds: None,
+        height_source: None,
+    };
+    let all = combined(site, &query, &|| false).unwrap();
+    assert_eq!(all["logs_considered"], 3);
+    assert_eq!(all["logs_used"], 2);
+    assert_eq!(all["cells"][0]["flight_count"], 2);
+    assert_eq!(all["cells"][0]["sample_count"], 4);
+    assert_eq!(all["cells"][0]["value"], 47.5);
+    query.date_from = "2026-04-02".into();
+    let suffix_only = combined(site, &query, &|| false).unwrap();
+    assert_eq!(suffix_only["logs_used"], 1);
+    assert_eq!(suffix_only["cells"][0]["value"], 70.0);
+}
+
+#[test]
 fn undated_zip_member_uses_the_central_dos_calendar() {
     use std::io::Write;
 

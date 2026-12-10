@@ -39,6 +39,15 @@ pub(crate) struct Site {
     pub center: [f64; 2],
     pub origin: [f64; 2],
     pub records: Vec<IndexRecord>,
+    pub combined_channel_aliases: BTreeMap<String, String>,
+}
+
+impl Site {
+    pub(crate) fn combined_channel<'a>(&'a self, name: &'a str) -> &'a str {
+        self.combined_channel_aliases
+            .get(name)
+            .map_or(name, String::as_str)
+    }
 }
 
 #[derive(Clone, Serialize)]

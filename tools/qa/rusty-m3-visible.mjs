@@ -369,6 +369,44 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   evidence.altitude = { feetReadout, trueScale, pick, exaggerated, highPick, rawRise, barometric };
   await screenshot('combined-altitude');
 
+  await select(controls.display, '2d');
+  await setValue(controls.from, '2026-01-31');
+  await setValue(controls.to, '2026-02-02');
+  await select(controls.grid, '5');
+  const { groupedChannel, groupedReference } = input.manifest;
+  const groupOptions = (selector, name) => dom((selector, name) => [...document.querySelector(selector).options]
+    .filter(option => option.value === name || option.value.startsWith(name + '.'))
+    .map(option => [option.value, option.textContent]), selector, name);
+  const sourceOptions = await groupOptions(controls.channel, groupedChannel);
+  assert.deepEqual(sourceOptions, [[groupedChannel, `${groupedChannel} — 2/3 logs`]],
+    'Combined channel lists a single option and counts the overlapping recording once');
+  await select(controls.channel, groupedChannel);
+  const readings = (cells) => cells.map(cell => cell.slice(2));
+  const { state: grouped } = await generate(2);
+  assert.deepEqual(readings(grouped.cells), [[20, 2, 1], [80, 3, 1]],
+    'Combined cells include overlapping variants and the suffix-only recording');
+  await click(controls.normalize);
+  const referenceOptions = await groupOptions(controls.reference, groupedReference);
+  assert.deepEqual(referenceOptions, [[groupedReference, `${groupedReference} — 2/2 source logs`]]);
+  await select(controls.reference, groupedReference);
+  await select(controls.normalizationMode, 'difference');
+  const { state: groupedNormalized } = await generate(2);
+  assert.deepEqual(readings(groupedNormalized.cells), [[14, 2, 1], [70, 3, 1]]);
+  await select(controls.display, '3d');
+  await select(controls.height, 'gps');
+  const groupedVolume = await ready('normalized duplicate channel volume', (state) =>
+    state.displayMode === '3d' && state.heightSource === 'gps' && state.cubes.length === 3);
+  assert.deepEqual(groupedVolume.cubes.map(cube => cube.slice(3)), [[14, 2, 1], [70, 2, 1], [70, 1, 1]]);
+  await select(controls.display, '2d');
+  await click(controls.normalize);
+  await setValue(controls.from, '2026-02-02');
+  const suffixOnlyOptions = await groupOptions(controls.channel, groupedChannel);
+  assert.deepEqual(suffixOnlyOptions, [[groupedChannel, `${groupedChannel} — 1/1 logs`]]);
+  const { state: suffixOnly } = await generate(1);
+  assert.deepEqual(readings(suffixOnly.cells), [[80, 3, 1]]);
+  evidence.groupedChannels = { sourceOptions, referenceOptions, suffixOnlyOptions, cells: grouped.cells,
+    normalizedCells: groupedNormalized.cells, normalizedCubes: groupedVolume.cubes, suffixOnlyCells: suffixOnly.cells };
+
   await select(controls.view, 'history');
   await select(controls.aircraft, 'Aether Glider');
   await select(controls.link, '2.4 GHz + 900 MHz');

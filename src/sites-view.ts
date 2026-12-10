@@ -126,9 +126,11 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
   function syncCombinedChannels() {
     const from = input("from").value, to = input("to").value;
     const records = site?.records.filter(record => (!from || record.date >= from) && (!to || record.date <= to)) ?? [];
+    const aliases = new Map(Object.entries(site?.combinedChannelAliases ?? {}));
+    const recordChannels = records.map(record => new Set(record.channels.map(name => aliases.get(name) ?? name)));
     const counts = new Map<string, number>();
-    for (const record of records) {
-      for (const channel of new Set(record.channels)) counts.set(channel, (counts.get(channel) ?? 0) + 1);
+    for (const channels of recordChannels) {
+      for (const channel of channels) counts.set(channel, (counts.get(channel) ?? 0) + 1);
     }
     const candidates = [...counts.keys()].sort((a, b) => {
       const priority = (value: string) => Number(!/rssi|vfr|snr|link quality/i.test(value));
@@ -139,10 +141,10 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     const source = select("channel").value;
     const references = new Map<string, number>();
     let paired = 0;
-    for (const record of records) {
-      if (!record.channels.includes(source)) continue;
+    for (const channels of recordChannels) {
+      if (!channels.has(source)) continue;
       paired++;
-      for (const channel of new Set(record.channels)) {
+      for (const channel of channels) {
         if (channel !== source) references.set(channel, (references.get(channel) ?? 0) + 1);
       }
     }
