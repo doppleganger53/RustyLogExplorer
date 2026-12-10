@@ -1,94 +1,22 @@
 {
   "metadata_only_names": [".gitignore"],
-  "docs": [
-    "AGENTS.md",
-    "README.md",
-    "ROADMAP.md",
-    "docs/"
-  ],
+  "metadata_only": [".github/ISSUE_TEMPLATE/"],
+  "docs": ["AGENTS.md", "README.md", "ROADMAP.md", "docs/"],
   "packaged": {
-    "packaged-acceptance": [
-      "src/box-zoom.ts",
-      "src/channel-grouping.ts",
-      "tools/qa/rusty-m1-packaged.ps1",
-      "tools/qa/sloppy-m1-reference.json"
-    ],
-    "packaged-milestone-2": [
-      "src/flight-map.ts",
-      "src/flight-map-layer.ts",
-      "src/flight-map-measurement.ts",
-      "src/flight-map-track.ts",
-      "src/flight-map-basemaps.ts",
-      "tools/qa/rusty-m2-packaged.mjs",
-      "src/box-zoom.ts"
-    ],
-    "packaged-openstreetmap": [
-      "src/flight-map-basemaps.ts",
-      "tools/qa/rusty-m6-osm.mjs",
-      "src/flight-map.ts",
-      "src/sites/map.ts",
-      "src/sites-view.ts",
-      "src/sites/controls.ts",
-      "src/sites/reception-cubes.ts"
-    ],
+    "packaged-acceptance": [],
+    "packaged-milestone-2": ["src/sites/"],
+    "packaged-openstreetmap": ["src/sites/"],
     "packaged-milestone-3": [
-      "src/flight-map-basemaps.ts",
-      "src/site-api.ts",
-      "src/sites-view.ts",
       "src/sites/",
-      "src-tauri/src/site_index.rs",
       "src-tauri/src/site_index/",
-      "src-tauri/src/site_aggregate.rs",
-      "src-tauri/src/site_aggregate/",
-      "tools/qa/rusty-m3-packaged.mjs",
-      "tools/qa/rusty-m3-queries.mjs",
-      "tools/qa/rusty-m3-visible.mjs",
-      "tools/qa/site-map-expectations.json"
+      "src-tauri/src/site_aggregate/"
     ],
     "packaged-milestone-4": [
-      "src/flight-logs.ts",
-      "src/flight-log-api.ts",
-      "src-tauri/src/flight_archive.rs",
       "src-tauri/src/flight_archive/",
-      "src-tauri/src/flight_detection.rs",
       "src-tauri/src/flight_detection/",
-      "src-tauri/src/flight_logs.rs",
-      "src-tauri/src/logbook.rs",
-      "src-tauri/src/logbook/",
-      "tools/qa/rusty-m4-packaged.mjs",
-      "tools/qa/rusty-m4-open-source.mjs",
-      "tools/qa/flight-log-expectations.json"
+      "src-tauri/src/logbook/"
     ],
-    "packaged-milestone-5": [
-      "src/voice-pack.ts",
-      "src/voice-pack.css",
-      "src-tauri/src/voice_pack.rs",
-      "src-tauri/src/voice_synthesis.rs",
-      "src-tauri/src/voice_synthesis/",
-      "tools/qa/rusty-m5-packaged.mjs",
-      "tools/qa/make-m5-fixtures.py",
-      "tools/qa/compare-m5-voice.py",
-      "tools/qa/rusty-m5-native-cancel.ps1"
-    ]
+    "packaged-milestone-5": ["src-tauri/src/voice_synthesis/"]
   },
-  "release_only": [
-    "tools/release/"
-  ],
-  "preview_on": [
-    ".github/workflows/windows-release.yml",
-    ".github/workflows/windows.yml",
-    "tools/ci/",
-    "tools/qa/rusty-packaged-session.mjs",
-    "tools/qa/rusty-m2-native-picker.ps1",
-    "fixtures/midnight.csv",
-    "src-tauri/Cargo.toml",
-    "src-tauri/Cargo.lock",
-    "src-tauri/tauri.conf.json",
-    "src-tauri/src/main.rs",
-    "package.json",
-    "package-lock.json",
-    "LICENSE",
-    "NOTICE.md",
-    "licenses/"
-  ]
+  "release_only": ["tools/release/"]
 }

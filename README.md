@@ -70,13 +70,13 @@ Use the [packaged QA guide](tools/qa/README.md) to pick checks for the affected 
 
 ### CI check selection
 
-Pull requests that only change Git ignore rules run check selection and PR verification.
+The [selection policy](tools/ci/policy.json) classifies paths on pull requests and across the entire push to `main`. Git ignore rules and GitHub issue templates run check selection and verification. Standalone Markdown also gets local link and anchor checks. A mixed change combines the checks for all of its paths.
 
-On a PR, the [selection policy](tools/ci/policy.json) maps changed files to checks. Documentation checks local links in changed Markdown. Changes confined to known product areas select their packaged checks and share one Windows build. Shared or unknown paths select the full Windows suite. When selected, the hosted release preview verifies the same installer artifact as the packaged regression jobs.
+On PRs, feature directories select their packaged checks and share one Windows build. Release tooling selects the build and release preview. Shared or unknown inputs select the full Windows suite and the release preview in PRs. Build-affecting pushes to `main` run the full Windows suite. An empty or unavailable diff also selects the full Windows suite.
 
-Edit the policy and its routing tests when code starts serving another workflow. Use a directory rule only when files under that directory belong to the same workflow. Keep shared fixtures, entry points, build configuration, and installer resources on the full Windows path.
+Edit the policy and its routing tests when a feature directory starts serving another workflow. A directory may select multiple packaged checks. Shared fixtures, app entry points, build configuration, and installer resources use the full Windows path.
 
-**PR verification** passes only when every selected check succeeds. The **Select PR checks** job lists the selected jobs and the paths that triggered them. Pushes to `main` run the full Windows suite. The release workflow still accepts manual dispatches from `main`.
+**PR verification** passes when every selected check succeeds and the other checks are skipped. The **Select checks** job lists the selected jobs and the paths that triggered them. The release workflow accepts manual dispatches from `main` and reuses the exact commit's verified installer when available.
 
 ## Release a Windows build
 

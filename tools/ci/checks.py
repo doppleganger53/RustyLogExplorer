@@ -30,30 +30,29 @@ def choose_checks(policy, event, paths):
     if set(packaged) & CONTROL_JOBS:
         raise ValueError("Packaged and control job IDs must be distinct")
     full = {"desktop", *packaged}
-    if event == "push":
-        return sorted(full), {"main push": sorted(full)}
-    if event != "pull_request":
+    if event not in {"pull_request", "push"}:
         raise ValueError(f"Unsupported CI event: {event}")
     if not paths:
-        return sorted(full), {"empty diff": sorted(full)}
+        return sorted(full), {"empty or unavailable diff": sorted(full)}
 
     selected = set()
     reasons = {}
     for path in sorted(set(paths)):
-        if PurePosixPath(path).name in policy["metadata_only_names"]:
+        if (PurePosixPath(path).name in policy["metadata_only_names"]
+                or matches(path, policy["metadata_only"])):
             jobs = set()
             reason = "repository metadata"
         elif documentation(path, policy):
             jobs = {"documentation"}
             reason = "documentation"
         elif matches(path, policy["release_only"]):
-            jobs = {"desktop", "release-preview"}
+            jobs = {"desktop", "release-preview"} if event == "pull_request" else set(full)
             reason = "release tooling"
         else:
             affected = {job for job, patterns in packaged.items() if matches(path, patterns)}
-            jobs = {"desktop", *affected} if affected else set(full)
+            jobs = {"desktop", *affected} if affected and event == "pull_request" else set(full)
             reason = "known workflow" if affected else "shared or unknown input"
-            if matches(path, policy["preview_on"]):
+            if not affected and event == "pull_request":
                 jobs.add("release-preview")
         selected.update(jobs)
         reasons[path] = {"reason": reason, "jobs": sorted(jobs)}
@@ -64,12 +63,28 @@ def git(*arguments):
     return subprocess.check_output(["git", *arguments])
 
 
-def merge_diff(commit):
+def changed_paths(event, commit, before):
+    if event == "push":
+        if git("rev-parse", "HEAD").decode().strip() != commit:
+            raise ValueError("Expected the exact push checkout")
+        if not re.fullmatch(r"[0-9a-f]{40}", before) or before == "0" * 40:
+            return []
+        try:
+            base = git("rev-parse", "--verify", "--quiet", before + "^{commit}").decode().strip()
+        except subprocess.CalledProcessError:
+            return []
+        return diff_paths(base, commit)
+    if event != "pull_request":
+        raise ValueError(f"Unsupported CI event: {event}")
     head, *parents = git("rev-list", "--parents", "-n", "1", "HEAD").decode().split()
     if head != commit or len(parents) != 2:
         raise ValueError("Expected the exact two-parent PR merge checkout")
+    return diff_paths(parents[0], head)
+
+
+def diff_paths(base, head):
     # Treat a rename as removal plus addition so both owners are checked.
-    data = git("diff", "--name-only", "--no-renames", "-z", parents[0], head, "--")
+    data = git("diff", "--name-only", "--no-renames", "-z", base, head, "--")
     return [os.fsdecode(path) for path in data.split(b"\0") if path]
 
 
@@ -158,9 +173,10 @@ def main():
     args = parser.parse_args()
     try:
         policy = json.loads(POLICY.read_text(encoding="utf-8"))
-        if args.operation == "select":
+        if args.operation in {"select", "docs"}:
             event = os.environ["GITHUB_EVENT_NAME"]
-            paths = merge_diff(os.environ["GITHUB_SHA"]) if event == "pull_request" else []
+            paths = changed_paths(event, os.environ["GITHUB_SHA"], os.environ.get("PUSH_BEFORE", ""))
+        if args.operation == "select":
             selected, reasons = choose_checks(policy, event, paths)
             print(json.dumps({"selected": selected, "reasons": reasons}, indent=2))
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
@@ -169,7 +185,7 @@ def main():
             verify(policy, json.loads(os.environ["JOB_RESULTS"]))
             print("Every selected check passed.")
         else:
-            check_docs(policy, merge_diff(os.environ["GITHUB_SHA"]))
+            check_docs(policy, paths)
             print("Local documentation links and Markdown anchors resolve.")
     except (KeyError, OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"CI {args.operation} failed: {error}\n")
