@@ -234,7 +234,7 @@ def run_offscreen(inputs, output, journal):
             try:
                 rendered = render(items, destination)
             except BaseException as error:
-                journal.record("renderError", {"type": type(error).__name__, "message": str(error)})
+                journal.record("renderError", exception_chain(error))
                 raise
             journal.record("renderResult", [path.name for path in rendered])
             return rendered
@@ -273,9 +273,17 @@ def run_source(inputs, output, journal):
     try:
         created = generate_voice_pack(items, output / "wavs")
     except (OSError, RuntimeError, ValueError) as error:
-        journal.record("generation", {"state": "returned", "error": str(error)})
+        journal.record("generation", {"state": "returned", "error": str(error), "causes": exception_chain(error)})
     else:
         journal.record("generation", {"state": "returned", "created": [path.name for path in created]})
+
+
+def exception_chain(error):
+    chain = []
+    while error is not None:
+        chain.append({"type": type(error).__name__, "message": str(error)})
+        error = error.__cause__
+    return chain
 
 
 def child_run(script, source, inputs, output, state, mode, timeout):
