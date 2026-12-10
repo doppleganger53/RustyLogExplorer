@@ -136,11 +136,11 @@ struct Summary {
 }
 
 impl Summary {
-    fn skipped(source: &Source, status: Status) -> Self {
+    fn skipped(source: &Source, status: Status, fallback_date: NaiveDate) -> Self {
         Self {
             status,
             center: None,
-            date: source.fallback_date.to_string(),
+            date: fallback_date.to_string(),
             date_source: "mtime".into(),
             model: source.model.clone(),
             channels: Vec::new(),
@@ -211,12 +211,14 @@ pub(crate) fn scan(
                 entry.summary.clone()
             } else {
                 scanned += 1;
+                let fallback_date = source.fallback_date(file.as_ref());
                 if duplicate {
-                    Summary::skipped(source, Status::Duplicate)
+                    Summary::skipped(source, Status::Duplicate, fallback_date)
                 } else {
-                    match accept_read_failure(inspect(source, zip.as_ref(), cancel))? {
+                    match accept_read_failure(inspect(source, zip.as_ref(), fallback_date, cancel))?
+                    {
                         Ok(summary) => summary,
-                        Err(status) => Summary::skipped(source, status),
+                        Err(status) => Summary::skipped(source, status, fallback_date),
                     }
                 }
             };
@@ -262,6 +264,7 @@ fn accept_read_failure<T>(result: Result<T, Failure>) -> Result<Result<T, Status
 fn inspect(
     source: &Source,
     zip: Option<&ArchiveHandle<'_, fs::File>>,
+    fallback_date: NaiveDate,
     cancel: &dyn Fn() -> bool,
 ) -> Result<Summary, Failure> {
     if source.unavailable() {
@@ -269,7 +272,7 @@ fn inspect(
     }
     let (mut sample, mut model, tlm_date) = source.read(zip, |reader| {
         if source.format == Format::Tlm {
-            let (date, date_source) = tlm::date(&source.name, source.fallback_date);
+            let (date, date_source) = tlm::date(&source.name, fallback_date);
             let (sample, model) = tlm::index(reader, date, cancel)?;
             Ok((sample, model, Some((date, date_source))))
         } else {
@@ -298,7 +301,7 @@ fn inspect(
         Some((date, date_source)) => (date.to_string(), date_source),
         None => match sample.data.date {
             Some(date) => (date, "recorded"),
-            None => (source.fallback_date.to_string(), "mtime"),
+            None => (fallback_date.to_string(), "mtime"),
         },
     };
     Ok(Summary {

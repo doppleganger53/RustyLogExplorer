@@ -9,7 +9,10 @@ use std::{
 };
 
 use chrono::{DateTime, Local, NaiveDate};
-use rc_zip_sync::{ArchiveHandle, ReadZip};
+use rc_zip_sync::{
+    rc_zip::parse::{LocalFileHeader, MsdosTimestamp},
+    ArchiveHandle, HasCursor, ReadZip,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -76,12 +79,19 @@ pub(super) struct Source {
     pub name: String,
     pub model: String,
     pub ordinal: Option<usize>,
-    pub fallback_date: NaiveDate,
+    archive_header_offset: Option<u64>,
+    file_date: NaiveDate,
     pub format: Format,
     pub fingerprint: Fingerprint,
 }
 
 impl Source {
+    pub fn fallback_date(&self, archive: Option<&File>) -> NaiveDate {
+        self.archive_header_offset
+            .and_then(|offset| local_zip_date(archive?.cursor_at(offset)))
+            .unwrap_or(self.file_date)
+    }
+
     pub fn unavailable(&self) -> bool {
         self.fingerprint.file.is_none() || self.format == Format::Zip
     }
@@ -150,6 +160,48 @@ impl Source {
             read_chunks(reader, cancel, |slice| hash.update(slice))?;
             Ok(hash.finalize().into())
         })
+    }
+}
+
+fn local_zip_date(mut reader: impl Read) -> Option<NaiveDate> {
+    // The archive reader has already located this member by central-directory
+    // ordinal. Its decoded mtime may incorporate a UTC extra field. Use the
+    // legacy DOS wall-clock calendar date for undated reception logs.
+    let mut prefix = [0_u8; 14];
+    reader.read_exact(&mut prefix).ok()?;
+    if &prefix[..4] != LocalFileHeader::SIGNATURE.as_bytes() {
+        return None;
+    }
+    MsdosTimestamp {
+        time: u16::from_le_bytes([prefix[10], prefix[11]]),
+        date: u16::from_le_bytes([prefix[12], prefix[13]]),
+    }
+    .to_datetime()
+    .map(|stamp| stamp.date_naive())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_only_the_dos_calendar_from_a_valid_local_header() {
+        let mut header = [0; 14];
+        header[..4].copy_from_slice(LocalFileHeader::SIGNATURE.as_bytes());
+        let calendar = ((2026 - 1980) << 9) | (1 << 5) | 1_u16;
+        let clock = (23 << 11) | (59 << 5) | 29_u16;
+        header[10..12].copy_from_slice(&clock.to_le_bytes());
+        header[12..14].copy_from_slice(&calendar.to_le_bytes());
+        assert_eq!(
+            local_zip_date(&header[..]),
+            NaiveDate::from_ymd_opt(2026, 1, 1)
+        );
+        assert!(local_zip_date(&header[..13]).is_none());
+        header[12..14].fill(0);
+        assert!(local_zip_date(&header[..]).is_none());
+        header[12..14].copy_from_slice(&calendar.to_le_bytes());
+        header[0] = 0;
+        assert!(local_zip_date(&header[..]).is_none());
     }
 }
 
@@ -241,7 +293,7 @@ pub(super) fn inventory(root: &Path, cancel: &dyn Fn() -> bool) -> Result<Invent
             let modified = metadata
                 .and_then(|meta| meta.modified().ok())
                 .unwrap_or(UNIX_EPOCH);
-            let fallback_date = DateTime::<Local>::from(modified).date_naive();
+            let file_date = DateTime::<Local>::from(modified).date_naive();
             let relative = path
                 .strip_prefix(root)
                 .expect("source is inside the library");
@@ -280,11 +332,8 @@ pub(super) fn inventory(root: &Path, cancel: &dyn Fn() -> bool) -> Result<Invent
                                 name: name.to_owned(),
                                 model,
                                 ordinal: Some(ordinal),
-                                fallback_date: if member.modified.timestamp() == 0 {
-                                    fallback_date
-                                } else {
-                                    member.modified.date_naive()
-                                },
+                                archive_header_offset: Some(member.header_offset),
+                                file_date,
                                 format: member_format,
                                 fingerprint: Fingerprint {
                                     file: stamp,
@@ -303,7 +352,8 @@ pub(super) fn inventory(root: &Path, cancel: &dyn Fn() -> bool) -> Result<Invent
                 model: model_from_path(&path, root),
                 path,
                 ordinal: None,
-                fallback_date,
+                archive_header_offset: None,
+                file_date,
                 format,
                 fingerprint: Fingerprint {
                     file: stamp,

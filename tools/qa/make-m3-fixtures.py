@@ -109,7 +109,17 @@ def write_archive(library, *, changed=False):
         filterwarnings("ignore", message="Duplicate name:", category=UserWarning)
         for name, payload in members:
             info = ZipInfo(name, (2025, 5, 12, 12, 0, 0))
+            if name == "Undated/field.log":
+                # Sloppy's fallback uses the central DOS calendar even when
+                # the extended timestamp or local header falls on another day.
+                utc_mtime = int(datetime(2025, 5, 13, 0, 1, tzinfo=timezone.utc).timestamp())
+                info.extra = struct.pack("<HHBI", 0x5455, 5, 1, utc_mtime)
             archive.writestr(info, payload, compress_type=ZIP_DEFLATED)
+            if name == "Undated/field.log":
+                undated_header = info.header_offset
+    with path.open("r+b") as archive:
+        archive.seek(undated_header + 12)  # DOS calendar word in the local header
+        archive.write(struct.pack("<H", ((2025 - 1980) << 9) | (5 << 5) | 11))
     timestamp = BASE_TIME + (7200 if changed else 0)
     os.utime(path, (timestamp, timestamp))
 

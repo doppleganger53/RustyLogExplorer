@@ -16,7 +16,7 @@ use super::{
     Site, Summary,
 };
 
-pub(super) const INDEX_VERSION: i64 = 1;
+pub(super) const INDEX_VERSION: i64 = 2;
 
 pub(super) struct Cached {
     pub fingerprint: Fingerprint,
