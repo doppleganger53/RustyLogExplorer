@@ -187,7 +187,9 @@ try {
   for (let index = 0; index < reference.scans.length; index++) trials.push(await fixtureInput(index));
   const started = performance.now();
   await browser.start();
-  await waitFor(() => browser.dom(() => document.readyState === 'complete'), 'packaged app document');
+  await waitFor(() => browser.dom(() => document.readyState === 'complete' &&
+    Boolean(document.querySelector('[data-nav="sites"]')) &&
+    typeof window.__TAURI_INTERNALS__?.invoke === 'function'), 'packaged site-map app and Tauri bridge');
   evidence.startupMs = performance.now() - started;
   const [width, height] = reference.browser.viewport;
   await browser.cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
