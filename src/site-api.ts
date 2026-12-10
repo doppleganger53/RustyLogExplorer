@@ -45,6 +45,14 @@ export function siteIndex(path: string, retryErrors = false): Promise<SiteSnapsh
   return invoke("site_index", { path, retryErrors });
 }
 
+export function siteCancelScan(): Promise<void> {
+  return invoke("site_cancel_scan");
+}
+
+export function siteCancelQuery(kind: "combined" | "history" | "volume"): Promise<void> {
+  return invoke("site_cancel_query", { kind });
+}
+
 export function siteSave(revision: string, siteId: number, name: string, notes: string): Promise<void> {
   return invoke("site_save", { revision, siteId, name, notes });
 }

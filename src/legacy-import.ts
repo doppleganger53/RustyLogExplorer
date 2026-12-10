@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { describeError } from "./ui";
 
-export function mountLegacyImport(host: HTMLElement, onError: (message: string) => void): void {
+export function mountLegacyImport(host: HTMLElement, onError: (message: string) => void, onImported: () => void): void {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "group-action";
@@ -24,6 +24,7 @@ export function mountLegacyImport(host: HTMLElement, onError: (message: string) 
       const sites = counts.sites === 1 ? "site" : "sites";
       const decisions = counts.decisions === 1 ? "review decision" : "review decisions";
       result.textContent = `Imported ${counts.sites} ${sites} and ${counts.decisions} ${decisions}. ${counts.existing} already existed.`;
+      if (counts.sites || counts.existing) onImported();
     } catch (error) {
       result.textContent = "";
       onError(`Could not import the database. ${describeError(error)}`);

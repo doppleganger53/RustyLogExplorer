@@ -2,6 +2,8 @@ import { isTauri } from "@tauri-apps/api/core";
 import { openLogPath, pickLog, type FlightLog } from "./flight-api";
 import { mountLibrary } from "./library";
 import { mountLegacyImport } from "./legacy-import";
+import { siteCancelScan, siteIndex, type SiteSnapshot } from "./site-api";
+import type { mountSites } from "./sites-view";
 import { describeError, icon, required } from "./ui";
 import { Viewer } from "./viewer";
 import "./style.css";
@@ -9,11 +11,12 @@ import "./style.css";
 const app = required<HTMLDivElement>(document, "#app");
 app.innerHTML = `
   <header class="app-bar">
-    <div class="product"><span class="product-mark">${icon("activity")}</span><span>Rusty Log Explorer</span></div>
+    <div class="product"><span class="product-mark">${icon("activity")}</span><span class="product-wordmark">Rusty Log Explorer</span></div>
     <nav class="app-nav" aria-label="Views">
       <a href="#library" data-nav="library">${icon("folder")} Library</a>
       <a href="#telemetry" data-nav="telemetry">${icon("activity")} Telemetry</a>
       <a href="#flight-map" data-nav="flight-map">${icon("map")} Flight Map</a>
+      <a href="#sites" data-nav="sites">${icon("layers")} Site maps</a>
       <a href="#map-check" data-nav="map-check">${icon("map")} Map check</a>
     </nav>
     <div class="app-actions">
@@ -27,12 +30,14 @@ app.innerHTML = `
     <section class="library-page" aria-label="Library" data-library hidden><div data-library-content></div><div data-import></div></section>
     <section class="telemetry-page" data-telemetry></section>
     <section class="map-page" aria-label="Recorded flight" data-flight-page hidden></section>
+    <section class="site-page" aria-label="Site maps" data-sites hidden></section>
     <section class="map-page" aria-label="Map check" data-map hidden></section>
   </main>`;
 
 const telemetryPage = required<HTMLElement>(app, "[data-telemetry]");
 const libraryPage = required<HTMLElement>(app, "[data-library]");
 const flightPage = required<HTMLElement>(app, "[data-flight-page]");
+const sitePage = required<HTMLElement>(app, "[data-sites]");
 const mapPage = required<HTMLElement>(app, "[data-map]");
 const errorBanner = required<HTMLElement>(app, ".error-banner");
 const errorText = required<HTMLElement>(errorBanner, "[data-error]");
@@ -43,6 +48,11 @@ let browsing = false;
 let routeRevision = 0;
 let exitMap: (() => void) | null = null;
 let currentLog: FlightLog | null = null;
+let libraryRoot: string | null = null;
+let siteSnapshot: SiteSnapshot | null = null;
+let siteRequest = 0;
+let scanningSites = false;
+let siteView: ReturnType<typeof mountSites> | null = null;
 let mountedFlight: { log: FlightLog; host: HTMLElement; dispose?: () => void } | null = null;
 
 const viewer = new Viewer(telemetryPage, () => void browse(), showError);
@@ -56,8 +66,10 @@ mountLibrary(required(libraryPage, "[data-library-content]"), async (path, role)
   } else {
     showRecording(log);
   }
-}, showError);
-mountLegacyImport(required(libraryPage, "[data-import]"), showError);
+}, showError, (path, retryErrors) => void refreshSites(path, retryErrors));
+mountLegacyImport(required(libraryPage, "[data-import]"), showError, () => {
+  if (libraryRoot) void refreshSites(libraryRoot, false);
+});
 openButton.addEventListener("click", () => void browse());
 required(errorBanner, "button").addEventListener("click", clearError);
 window.addEventListener("hashchange", () => void setRoute());
@@ -75,6 +87,54 @@ function showError(message: string): void {
 function clearError(): void {
   errorBanner.hidden = true;
   errorText.textContent = "";
+}
+
+async function refreshSites(path: string, retryErrors: boolean): Promise<void> {
+  const request = ++siteRequest;
+  if (path !== libraryRoot) {
+    siteSnapshot = null;
+    siteView?.setIndex({ revision: "", sites: [], scanned: 0, cached: 0, removed: 0, statusCounts: {} });
+  }
+  libraryRoot = path;
+  scanningSites = true;
+  siteView?.setBusy(true);
+  try {
+    const next = await siteIndex(path, retryErrors);
+    if (request !== siteRequest) return;
+    siteSnapshot = next;
+    siteView?.setIndex(next);
+  } catch (error) {
+    if (request === siteRequest) showError(`Could not index the library. ${describeError(error)}`);
+  } finally {
+    if (request === siteRequest) {
+      scanningSites = false;
+      siteView?.setBusy(false);
+    }
+  }
+}
+
+async function showSites(): Promise<void> {
+  if (!siteView) {
+    const { mountSites } = await import("./sites-view");
+    if (sitePage.hidden) return;
+    if (!siteView) {
+      siteView = mountSites(sitePage, showError);
+      siteView.setRefresh(() => {
+        if (scanningSites) {
+          const request = ++siteRequest;
+          void siteCancelScan().catch(error => showError(describeError(error))).finally(() => {
+            if (request !== siteRequest) return;
+            scanningSites = false;
+            siteView?.setBusy(false);
+          });
+        } else if (libraryRoot) void refreshSites(libraryRoot, true);
+        else location.hash = "library";
+      });
+      if (siteSnapshot) siteView.setIndex(siteSnapshot);
+      siteView.setBusy(scanningSites);
+    }
+  }
+  siteView.activate();
 }
 
 function showRecording(log: FlightLog): void {
@@ -155,7 +215,9 @@ async function setRoute(): Promise<void> {
 
   libraryPage.hidden = route !== "library";
   flightPage.hidden = route !== "flight-map";
-  telemetryPage.hidden = ["library", "flight-map", "map-check"].includes(route);
+  sitePage.hidden = route !== "sites";
+  if (sitePage.hidden) siteView?.deactivate();
+  telemetryPage.hidden = ["library", "flight-map", "map-check", "sites"].includes(route);
   mapPage.hidden = route !== "map-check";
   if (route !== "map-check") {
     exitMap?.();
@@ -164,6 +226,10 @@ async function setRoute(): Promise<void> {
     if (route === "flight-map") {
       try { await showFlightMap(); }
       catch (error) { if (revision === routeRevision) showError(`Could not open Flight Map. ${describeError(error)}`); }
+    }
+    if (route === "sites") {
+      try { await showSites(); }
+      catch (error) { if (revision === routeRevision) showError(`Could not open Site maps. ${describeError(error)}`); }
     }
     return;
   }
