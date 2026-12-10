@@ -63,6 +63,7 @@ interface ChartGesture {
 }
 
 const trackHeight = 160;
+const overlayMinPlotHeight = 190;
 const axisWidth = 66;
 const axisLabelWidth = 18;
 const axisFont = '11px "Cascadia Mono", Consolas, monospace';
@@ -419,7 +420,7 @@ export class TelemetryChart {
   }
 
   private plotHeight(heading: HTMLElement, overlay: boolean): number {
-    return overlay ? Math.max(210, this.container.clientHeight - heading.offsetHeight) : trackHeight;
+    return overlay ? Math.max(overlayMinPlotHeight, this.container.clientHeight - heading.offsetHeight) : trackHeight;
   }
 
   private addPlot(groups: AxisGroup[], overlay: boolean, previousY?: ReadonlyMap<string, WindowBounds>): void {
@@ -453,6 +454,7 @@ export class TelemetryChart {
     }));
     const section = document.createElement("section");
     section.className = overlay ? "chart-track overlay-track" : "chart-track";
+    if (overlay) section.style.setProperty("--overlay-plot-min-height", String(overlayMinPlotHeight) + "px");
     const heading = overlay ? this.overlayHeading(groups) : this.seriesHeading(allSeries[0]);
     const body = document.createElement("div");
     body.className = "track-plot";

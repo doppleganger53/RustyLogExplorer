@@ -413,12 +413,13 @@ kbd {
 .tracks { min-width: 0; min-height: 0; overflow: auto; scrollbar-color: #3a525c transparent; }
 .tracks:focus-visible { outline-offset: -2px; }
 .chart-track + .chart-track { border-top: 1px solid var(--border); }
+.overlay-track { height: 100%; }
 .overlay-legend {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
   gap: 7px;
-  max-height: 127px;
+  max-height: min(127px, max(32px, 100% - var(--overlay-plot-min-height)));
   overflow: auto;
   padding: 9px 12px;
   border-bottom: 1px solid var(--border);
