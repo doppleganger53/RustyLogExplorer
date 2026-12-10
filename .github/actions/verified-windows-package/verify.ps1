@@ -37,24 +37,31 @@ if ($artifact.id -lt 1 -or $artifact.expired -ne $false -or $artifact.digest -cn
 # desktop attempt. Find the upload window for this artifact across attempts.
 $created = [datetimeoffset]$artifact.created_at
 $jobs = Invoke-RestMethod "$api/runs/$BuildRunId/jobs?filter=all&per_page=100" -Headers $headers
-$desktop = @($jobs.jobs | Where-Object {
+$candidates = @($jobs.jobs | Where-Object {
     $_.name -ceq 'desktop' -and $_.conclusion -ceq 'success' -and ($_.labels -like 'windows-*') -and
     ($_.steps | Where-Object {
         $_.name -ceq 'Save Windows installer and executable' -and $_.conclusion -ceq 'success' -and
         [datetimeoffset]$_.started_at -le $created -and $created -le [datetimeoffset]$_.completed_at
     })
-})
-if ($desktop.Count -ne 1) { throw "Run $BuildRunId must include one successful Windows desktop job that uploaded artifact $($artifact.id)." }
-$desktop = $desktop[0]
+} | Sort-Object run_attempt, id)
 
 $scratch = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP "m6-package-$([guid]::NewGuid())")
 $logPath = Join-Path $scratch.FullName 'desktop.log'
-Invoke-WebRequest "$api/jobs/$($desktop.id)/logs" -Headers $headers -OutFile $logPath
-$desktopLog = Get-Content -LiteralPath $logPath -Raw
 $loggedUpload = "Artifact $artifactName.zip successfully finalized. Artifact ID $($artifact.id)"
 $loggedDigest = "SHA256 digest of uploaded artifact zip is $($artifact.digest.Substring(7))"
-if ($desktopLog -cnotmatch ([regex]::Escape($loggedUpload) + '\r?\n') -or !$desktopLog.Contains($loggedDigest)) {
-    throw "The desktop job log does not identify the selected artifact ID and digest."
+$desktop = $null
+# GitHub can mirror the original job and log under later downstream attempts.
+# Use the earliest job whose log identifies this immutable artifact.
+foreach ($candidate in $candidates) {
+    Invoke-WebRequest "$api/jobs/$($candidate.id)/logs" -Headers $headers -OutFile $logPath
+    $desktopLog = Get-Content -LiteralPath $logPath -Raw
+    if ($desktopLog -cmatch ([regex]::Escape($loggedUpload) + '\r?\n') -and $desktopLog.Contains($loggedDigest)) {
+        $desktop = $candidate
+        break
+    }
+}
+if (!$desktop) {
+    throw "Run $BuildRunId has no successful Windows desktop job that identifies artifact $($artifact.id) and its digest."
 }
 # REST run and artifact summaries report the PR head. Check the actual checkout
 # printed by actions/checkout, which reports the merge revision for PR builds.
