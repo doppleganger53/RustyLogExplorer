@@ -292,7 +292,7 @@ function Assert-Row([int]$Index, [string]$Elapsed, [string[]]$Readings) {
         $text = $inspector.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
         $time = $false
         foreach ($element in $text) {
-            if ($element.Current.Name.EndsWith("$Elapsed s elapsed")) { $time = $true; break }
+            if (([string]$element.Current.Name).EndsWith("$Elapsed s elapsed")) { $time = $true; break }
         }
         if (!$time) { return $false }
         foreach ($reading in $Readings) {
