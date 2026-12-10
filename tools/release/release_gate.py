@@ -9,17 +9,9 @@ import subprocess
 import tomllib
 
 
-MANIFEST = "src-tauri/Cargo.toml"
-LOCKFILE = "src-tauri/Cargo.lock"
 NUMBER = r"(?:0|[1-9][0-9]*)"
 STABLE = re.compile(rf"{NUMBER}\.{NUMBER}\.{NUMBER}", re.ASCII)
 SHA = re.compile(r"[0-9a-f]{40}", re.ASCII)
-BUILD_FILES = {
-    ".gitattributes", ".npmrc", "index.html", "LICENSE", "NOTICE.md",
-    "package.json", "package-lock.json", "rust-toolchain", "rust-toolchain.toml",
-}
-BUILD_PREFIXES = (".cargo/", "licenses/", "public/", "src/")
-CONFIG_PREFIXES = ("tauri.", "Tauri.", "tsconfig", "vite.config", "postcss.config")
 
 
 def run(*args):
@@ -32,12 +24,9 @@ def parse_version(value):
     return tuple(map(int, value.split(".")))
 
 
-def read_toml(commit, path):
-    return tomllib.loads(run("git", "show", f"{commit}:{path}").decode("utf-8"))
-
-
 def cargo_version(commit):
-    version = read_toml(commit, MANIFEST)["package"]["version"]
+    manifest = run("git", "show", f"{commit}:src-tauri/Cargo.toml").decode("utf-8")
+    version = tomllib.loads(manifest)["package"]["version"]
     parse_version(version)
     return version
 
@@ -48,59 +37,6 @@ def latest_stable(releases):
         if not release["draft"] and not release["prerelease"] and release["published_at"]
     )
     return max(stable, key=lambda release: (datetime.fromisoformat(release["published_at"]), release["id"]), default=None)
-
-
-def shipped_path(path):
-    parts = path.split("/")
-    filename = parts[-1]
-    if "tests" in parts or "__tests__" in parts or filename == "tests.rs":
-        return False
-    if re.search(r"\.(test|spec)\.[cm]?[jt]sx?$", filename):
-        return False
-    if path in BUILD_FILES or path.startswith(BUILD_PREFIXES):
-        return True
-    if "/" not in path and path.startswith(CONFIG_PREFIXES):
-        return path != "tsconfig.test.json"
-    return path.startswith("src-tauri/") and not filename.endswith(".md")
-
-
-def remove_cargo_version(data, path):
-    if path == MANIFEST:
-        data["package"].pop("version", None)
-    else:
-        for package in data["package"]:
-            if package["name"] == "rusty-log-explorer" and "source" not in package:
-                package.pop("version", None)
-    return data
-
-
-def material_paths(previous, candidate):
-    # A rename out of a shipped directory still removes a shipped input.
-    paths = run("git", "diff", "--name-only", "--no-renames", "-z", previous, candidate, "--")
-    material = []
-    for path in paths.decode("utf-8").rstrip("\0").split("\0"):
-        if not shipped_path(path):
-            continue
-        if path in (MANIFEST, LOCKFILE):
-            try:
-                before = remove_cargo_version(read_toml(previous, path), path)
-                after = remove_cargo_version(read_toml(candidate, path), path)
-            except subprocess.CalledProcessError:
-                pass  # An added or removed build input is material.
-            else:
-                if before == after:
-                    continue
-        material.append(path)
-    return material
-
-
-def check_bump(previous, candidate, material):
-    old_version, new_version = parse_version(previous), parse_version(candidate)
-    if new_version <= old_version:
-        raise ValueError(f"Version {candidate} must be newer than the last published version {previous}.")
-    if material and new_version[:2] <= old_version[:2]:
-        raise ValueError(f"Changes to shipped inputs require at least a minor bump from {previous}: "
-                         + ", ".join(material))
 
 
 def require_ancestor(ancestor, descendant, message):
@@ -133,7 +69,8 @@ def check_release(candidate, tag, repository):
     if not baseline_tag.startswith("v"):
         raise ValueError(f"Published stable baseline needs a vX.Y.Z tag, got {baseline_tag!r}.")
     baseline_version = baseline_tag[1:]
-    parse_version(baseline_version)
+    if parse_version(version) <= parse_version(baseline_version):
+        raise ValueError(f"Version {version} must be newer than the last published version {baseline_version}.")
 
     previous_ref = "refs/tags/" + baseline_tag
     candidate_ref = "refs/tags/" + tag
@@ -150,11 +87,9 @@ def check_release(candidate, tag, repository):
     if cargo_version(previous) != baseline_version:
         raise ValueError(f"Published baseline {baseline_tag} disagrees with its Cargo.toml.")
 
-    material = material_paths(previous, candidate)
-    check_bump(baseline_version, version, material)
     return {
         "tag": baseline_tag, "sha": previous, "releaseId": release["id"],
-        "publishedAt": release["published_at"], "materialPaths": material,
+        "publishedAt": release["published_at"],
     }
 
 

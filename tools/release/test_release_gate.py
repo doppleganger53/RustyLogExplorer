@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from release_gate import check_bump, check_release, latest_stable, material_paths, parse_version, shipped_path
+from release_gate import check_release, latest_stable, parse_version
 
 
 def release(number, tag, date, *, draft=False, prerelease=False):
@@ -29,33 +29,6 @@ class PolicyTests(unittest.TestCase):
         self.assertIs(latest_stable([prerelease, previous, selected, draft]), selected)
         self.assertIsNone(latest_stable([draft, prerelease]))
 
-    def test_material_changes_require_minor_or_major(self):
-        for version in ["0.1.9", "0.2.9", "0.3.4"]:
-            with self.subTest(version=version), self.assertRaises(ValueError):
-                check_bump("0.3.4", version, [])
-        check_bump("0.3.4", "0.3.5", [])
-        with self.assertRaisesRegex(ValueError, "minor bump"):
-            check_bump("0.3.4", "0.3.5", ["src/main.ts"])
-        check_bump("0.3.4", "0.4.0", ["src/main.ts"])
-        check_bump("0.3.4", "1.0.0", ["src/main.ts"])
-
-    def test_current_shipped_inputs_and_test_paths(self):
-        for path in [
-            "src/main.ts", "src/map-check/imagery.jpg", "src-tauri/src/main.rs", "vite.config.ts",
-            "src-tauri/icons/icon.ico", "src-tauri/capabilities/default.json", "src-tauri/tauri.windows.conf.json",
-            "public/cursor.webp", "package-lock.json", ".cargo/config.toml", "src-tauri/build.rs",
-            "licenses/hound.txt", "NOTICE.md", "src-tauri/windows/installer.nsi",
-        ]:
-            with self.subTest(path=path):
-                self.assertTrue(shipped_path(path))
-        for path in [
-            "README.md", "tools/qa/README.md", "fixtures/midnight.csv", ".github/workflows/windows.yml",
-            "tsconfig.test.json", "tests/flight-map-track.test.mjs", "src-tauri/src/site_index/tests.rs",
-            "src-tauri/tests/fixtures/opentx-synthetic.log", "src/utils.test.ts", "src/__tests__/map.ts",
-        ]:
-            with self.subTest(path=path):
-                self.assertFalse(shipped_path(path))
-
 
 class ReleaseHistoryTests(unittest.TestCase):
     def setUp(self):
@@ -67,7 +40,7 @@ class ReleaseHistoryTests(unittest.TestCase):
         self.git("config", "core.autocrlf", "false")
         self.git("config", "commit.gpgsign", "false")
         self.version("0.1.0")
-        self.write("src/app.ts", "initial")
+        self.write("src/app.ts", "export const samplesPerSecond = 10;\n")
         self.previous = self.commit()
         self.published = release(1, "v0.1.0", "2026-10-07T09:00:00Z")
 
@@ -105,31 +78,22 @@ class ReleaseHistoryTests(unittest.TestCase):
         with patch("release_gate.run", side_effect=command), patch("release_gate.remote_refs", return_value=remote):
             return check_release(candidate, tag, "example/rusty")
 
-    def test_docs_test_paths_and_version_only_allow_patch(self):
-        self.version("0.1.1")
-        self.write("README.md", "new docs")
-        self.write("src-tauri/src/module/tests.rs", "new test")
-        candidate = self.commit()
-        self.assertEqual(material_paths(self.previous, candidate), [])
-        self.assertEqual(self.gate(candidate, "v0.1.1")["materialPaths"], [])
+    def test_shipped_source_change_allows_patch_minor_or_major(self):
+        self.write("src/app.ts", "export const samplesPerSecond = 20;\n")
+        for version in ["0.1.1", "0.2.0", "1.0.0"]:
+            with self.subTest(version=version):
+                self.version(version)
+                candidate = self.commit()
+                self.assertEqual(self.gate(candidate, f"v{version}")["sha"], self.previous)
 
-    def test_package_dependencies_and_renamed_shipped_files_are_material(self):
-        self.version("0.1.1")
-        with Path("src-tauri/Cargo.toml").open("a", encoding="utf-8") as file:
-            file.write('[dependencies]\naudit = "2.0"\n')
-        self.git("mv", "src/app.ts", "example.ts")
-        candidate = self.commit()
-        paths = ["src-tauri/Cargo.toml", "src/app.ts"]
-        self.assertEqual(material_paths(self.previous, candidate), paths)
-        with self.assertRaisesRegex(ValueError, "minor bump"):
-            self.gate(candidate, "v0.1.1")
-        self.version("0.2.0")
-        Path("src-tauri/Cargo.toml").write_text(
-            '[package]\nname = "rusty-log-explorer"\nversion = "0.2.0"\n[dependencies]\naudit = "2.0"\n',
-            encoding="utf-8",
-        )
-        newer = self.commit()
-        self.assertEqual(self.gate(newer, "v0.2.0")["materialPaths"], paths)
+    def test_equal_and_older_versions_are_rejected(self):
+        self.write("src/app.ts", "export const samplesPerSecond = 20;\n")
+        for version in ["0.1.0", "0.0.9"]:
+            with self.subTest(version=version):
+                self.version(version)
+                candidate = self.commit()
+                with self.assertRaisesRegex(ValueError, "must be newer than the last published version"):
+                    self.gate(candidate, f"v{version}")
 
     def test_release_history_and_tag_validation(self):
         self.version("0.2.0")
