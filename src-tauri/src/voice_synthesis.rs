@@ -9,6 +9,9 @@ use std::{fs, io};
 #[cfg(windows)]
 mod sapi;
 
+#[cfg(windows)]
+const OUTPUT_LOCK_NAME: &str = ".rusty-voice.lock";
+
 #[derive(Debug, Default, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct VoiceGeneration {
@@ -99,16 +102,10 @@ fn is_device_name(stem: &str) -> bool {
 
 #[cfg(windows)]
 fn render_pack(jobs: &[Job<'_>], output_dir: &Path) -> Result<VoiceGeneration, String> {
-    use std::sync::Mutex;
-
-    // Two commands must not interleave updates to the same pack.
-    static GENERATION: Mutex<()> = Mutex::new(());
-    let _generation = GENERATION
-        .lock()
-        .map_err(|_| "The voice pack writer stopped unexpectedly.")?;
     let destination = fs::create_dir_all(output_dir)
         .and_then(|()| output_dir.canonicalize())
         .map_err(|error| format!("Cannot prepare the voice output folder: {error}"))?;
+    let _output_lock = lock_output(&destination)?;
     check_targets(jobs, &destination)?;
 
     // A staging folder on the same filesystem allows each final replacement to be a rename.
@@ -162,6 +159,28 @@ fn render_pack(jobs: &[Job<'_>], _output_dir: &Path) -> Result<VoiceGeneration, 
         "Windows speech synthesis is unavailable. Could not generate {}.",
         jobs[0].filename
     ))
+}
+
+#[cfg(windows)]
+fn lock_output(destination: &Path) -> Result<fs::File, String> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_DELETE_ON_CLOSE;
+
+    let path = destination.join(OUTPUT_LOCK_NAME);
+    // A newly created, unshared handle excludes other writers across processes.
+    // Windows releases it and removes the file when the handle closes.
+    fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .share_mode(0)
+        .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
+        .open(&path)
+        .map_err(|error| {
+            format!(
+                "Cannot acquire the voice output lock {}: {error}",
+                path.display()
+            )
+        })
 }
 
 #[cfg(windows)]
@@ -419,6 +438,45 @@ mod tests {
         assert!(error.contains("blocked.wav"), "{error}");
         assert_eq!(std::fs::read(&sentinel).unwrap(), b"existing");
         assert_eq!(std::fs::read_dir(output.path()).unwrap().count(), 2);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn excludes_competing_writers_until_the_output_lock_closes() {
+        let output = tempfile::tempdir().unwrap();
+        let other_output = tempfile::tempdir().unwrap();
+        let destination = output.path().canonicalize().unwrap();
+        let lock = lock_output(&destination).unwrap();
+        let other_lock = lock_output(&other_output.path().canonicalize().unwrap()).unwrap();
+
+        let error = generate(
+            &[row("Competing writer", "added.wav")],
+            &output.path().join("."),
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("Cannot acquire the voice output lock"),
+            "{error}"
+        );
+        assert!(!destination.join("added.wav").exists());
+        drop(lock);
+
+        let retry = lock_output(&destination).unwrap();
+        drop(retry);
+        drop(other_lock);
+        assert_eq!(fs::read_dir(&destination).unwrap().count(), 0);
+        assert_eq!(fs::read_dir(other_output.path()).unwrap().count(), 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn preserves_an_existing_file_at_the_output_lock_name() {
+        let output = tempfile::tempdir().unwrap();
+        let destination = output.path().canonicalize().unwrap();
+        let existing = destination.join(OUTPUT_LOCK_NAME);
+        fs::write(&existing, b"existing file").unwrap();
+        assert!(lock_output(&destination).is_err());
+        assert_eq!(fs::read(&existing).unwrap(), b"existing file");
     }
 
     #[cfg(windows)]
