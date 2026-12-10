@@ -125,6 +125,11 @@ fn inspect_sample(
     state.recording(&log_id)?.sample(source_row, &channel_ids)
 }
 
+#[tauri::command]
+fn map_diagnostics_enabled() -> bool {
+    std::env::args_os().any(|arg| arg == "--map-diagnostics")
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -133,6 +138,7 @@ fn main() {
         .manage(Arc::new(sites::SiteSession::default()))
         .invoke_handler(tauri::generate_handler![
             open_log,
+            map_diagnostics_enabled,
             plot_channels,
             inspect_sample,
             gps::flight_map_track,

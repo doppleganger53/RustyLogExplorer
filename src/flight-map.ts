@@ -5,7 +5,9 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import "./flight-map.css";
 import { plotChannels } from "./flight-api";
 import type { FlightLog } from "./flight-api";
-import { creditBasemap, flightMapStyle, registerFlightImagery, showBasemap } from "./flight-map-basemaps";
+import { creditBasemap, flightMapStyle, registerFlightImagery, setRasterBasemap } from "./flight-map-basemaps";
+import type { Basemap } from "./flight-map-basemaps";
+import { ReceptionCubeLayer } from "./sites/reception-cubes.js";
 import { makeFlightCanvas } from "./flight-map-layer";
 import type { FlightGeometry, ProjectFlightPoint } from "./flight-map-layer";
 import { addMeasurement } from "./flight-map-measurement";
@@ -94,6 +96,7 @@ export async function mountFlightMap(
         <label>Basemap <select data-map-basemap>
           <option value="osm">OpenStreetMap</option>
           <option value="imagery">Imagery (NAIP → NASA GIBS)</option>
+          <option value="offline">Offline grid</option>
         </select></label>
         <label>Imagery opacity <input type="range" min="0" max="100" value="100" data-map-opacity disabled></label>
         <output data-map-opacity-value>100%</output>
@@ -125,6 +128,7 @@ export async function mountFlightMap(
         <strong></strong><i aria-hidden="true"></i><div></div>
       </div>
       <p class="flight-map-overlay flight-map-warning" data-map-warning role="status" hidden></p>
+      <p class="flight-map-attribution" aria-label="Active basemap attribution"></p>
     </div>
     <div class="flight-map-playback">
       <button data-map-play disabled>Play</button>
@@ -136,8 +140,7 @@ export async function mountFlightMap(
         <option value="1" selected>1x</option><option value="2">2x</option>
         <option value="5">5x</option><option value="10">10x</option>
       </select>
-    </div>
-    <p class="flight-map-attribution" aria-label="Active basemap attribution"></p>`;
+    </div>`;
   section.prepend(title);
   container.replaceChildren(section);
 
@@ -240,9 +243,24 @@ export async function mountFlightMap(
   map.addControl(new NavigationControl({ visualizePitch: true }), "top-right");
   map.addControl(new ScaleControl({ unit: "metric" }), "bottom-left");
 
+  let grid: ReceptionCubeLayer | undefined;
   const updateBasemap = () => {
-    showBasemap(map, basemap, opacity, opacityValue);
-    creditBasemap(attribution, basemap.value === "imagery");
+    const selected = basemap.value as Basemap;
+    opacity.disabled = selected !== "imagery";
+    opacityValue.value = `${opacity.value}%`;
+    creditBasemap(attribution, selected);
+    if (!renderReady) return;
+    setRasterBasemap(map, selected, opacity.valueAsNumber / 100, "measurement-halo");
+    if (selected === "offline") {
+      grid ??= new ReceptionCubeLayer(map);
+      grid.setFrame({
+        origin: firstCoordinate(), cellSize: 5, ground: true, zScale: 1,
+        colorKey: "", color: () => "", layers: [], offline: true,
+        onError: message => { graphicsError = message; showWarning(); },
+      }, "measurement-halo");
+    } else {
+      grid?.clear();
+    }
   };
   updateBasemap();
   function showWarning() {

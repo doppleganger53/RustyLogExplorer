@@ -100,7 +100,7 @@
 .flight-map-camera label { display: flex; gap: 5px; align-items: center; margin-top: 6px; }
 .flight-map-measure { top: 10px; left: 10px; display: grid; gap: 4px; }
 .flight-map-measure small { color: #c2d0d7; max-width: 180px; }
-.flight-map-legend { right: 10px; bottom: 10px; width: min(230px, 40%); display: grid; gap: 5px; font-size: 12px; }
+.flight-map-legend { right: 10px; bottom: 32px; width: min(230px, 40%); display: grid; gap: 5px; font-size: 12px; }
 .flight-map-legend i { height: 7px; border-radius: 3px; }
 .flight-map-legend > div { display: flex; justify-content: space-between; }
 .flight-map-warning { top: 26%; left: 50%; translate: -50% 0; max-width: min(420px, 75%); font-size: 13px; pointer-events: none; }
@@ -161,5 +161,9 @@
   padding: 0 2px;
 }
 .flight-map-playback output { font-variant-numeric: tabular-nums; }
-.flight-map-attribution { justify-self: end; font-size: 11px; color: var(--muted); }
+.flight-map-attribution {
+  position: absolute; z-index: 2; right: 0; bottom: 0; max-width: 78%;
+  padding: 3px 6px; border-top-left-radius: 5px; background: #17232cea;
+  color: #e0e9ef; font-size: 10px;
+}
 .flight-map-empty { color: var(--muted); padding: 25px 0; }

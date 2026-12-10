@@ -1,5 +1,6 @@
 // Drive the public site controls and send real pointer gestures to the packaged WebView.
 import assert from 'node:assert/strict';
+import { mapPixels, tileGray, tileMagenta } from './map-pixels.mjs';
 import { assertObservations } from './rusty-m3-queries.mjs';
 import { waitFor } from './rusty-packaged-session.mjs';
 
@@ -41,7 +42,6 @@ const controls = {
   next: '[data-site-history-next]',
 };
 
-const raster = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPw8g0AAAHMAOhFkB6DAAAAAElFTkSuQmCC';
 const providers = [
   'https://tile.openstreetmap.org/*',
   'https://imagery.nationalmap.gov/*',
@@ -73,7 +73,7 @@ async function isolateTiles(browser) {
       return;
     }
     await fulfill({
-      requestId, responseCode: 200, body: raster,
+      requestId, responseCode: 200, body: osm ? tileGray : tileMagenta,
       responseHeaders: [
         { name: 'Content-Type', value: 'image/png' },
         { name: 'Cache-Control', value: 'max-age=3600' },
@@ -104,7 +104,7 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
       console.error(description, state && {
         view: state.view, display: state.displayMode, ready: state.ready, camera: state.camera,
         cellCount: state.cells.length, cubeCount: state.cubes.length, pickedCube: state.pickedCube,
-        period: state.periodLabel, pin: state.pin, imagery: state.imagery,
+        period: state.periodLabel, pin: state.pin,
       });
       throw error;
     }
@@ -457,16 +457,24 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
     Math.abs(state.camera.bearing - beforePlayback.camera.bearing) >= 1);
   await select(controls.basemap, 'imagery');
   await rangeFraction(controls.imageryOpacity, 0.41);
-  const warmed = await ready('History synthetic imagery warmed', (state) =>
-    state.basemap === 'imagery' && state.imageryOpacity === 0.41 && state.imagery?.renderedTiles > 0);
+  const imageryPixels = async () => {
+    const pixels = await mapPixels(browser, '[data-sites] .maplibregl-canvas');
+    const count = pixels.filter(([r, g, b]) => r - g > 60 && b - g > 60).length;
+    return count >= 5 ? count : null;
+  };
+  const warmed = await ready('History synthetic imagery selected', (state) =>
+    state.basemap === 'imagery' && state.imageryOpacity === 0.41);
+  const warmImageryPixels = await waitFor(imageryPixels, 'Visible synthetic imagery pixels');
   assert(provider.counts.imagery > 0, 'Synthetic imagery provider was contacted while warming');
   await select(controls.basemap, 'offline');
   await ready('History grid active', (state) => state.basemap === 'offline' && !state.tileSources.length);
   const onlineRequests = provider.counts.imagery;
   provider.setOffline();
   await select(controls.basemap, 'imagery');
-  const cached = await ready('History cached imagery drawn with provider disabled', (state) =>
-    state.basemap === 'imagery' && state.imagery?.renderedTiles > 0);
+  const cached = await ready('History cached imagery selected with provider disabled', (state) =>
+    state.basemap === 'imagery');
+  const cachedImageryPixels = await waitFor(imageryPixels, 'Visible cached imagery pixels');
+  evidence.imageryPaint = { warmImageryPixels, cachedImageryPixels };
   assert.equal(provider.counts.imagery, onlineRequests, 'Cached tile draws caused no provider request');
   assertObservations(cached.camera, rotated.camera, 'Basemap switch preserves 3D camera', 1e-5);
   await select(controls.basemap, 'offline');

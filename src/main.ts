@@ -1,4 +1,4 @@
-import { isTauri } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { openLogPath, pickLog, type FlightLog, type SourceInterval } from "./flight-api";
 import { mountFlightLogs } from "./flight-logs";
 import { mountLibrary } from "./library";
@@ -20,7 +20,6 @@ app.innerHTML = `
       <a href="#flight-logs" data-nav="flight-logs">${icon("file")} Flight Logs</a>
       <a href="#sites" data-nav="sites">${icon("layers")} Site maps</a>
       <a href="#voice-pack" data-nav="voice-pack">${icon("file")} Voice Pack</a>
-      <a href="#map-check" data-nav="map-check">${icon("map")} Map check</a>
     </nav>
     <div class="app-actions">
       <button type="button" class="open-button" data-open aria-keyshortcuts="Control+O">
@@ -50,7 +49,14 @@ const errorBanner = required<HTMLElement>(app, ".error-banner");
 const errorText = required<HTMLElement>(errorBanner, "[data-error]");
 const openButton = required<HTMLButtonElement>(app, "[data-open]");
 const openLabel = required<HTMLElement>(openButton, "[data-open-label]");
-const navigation = app.querySelectorAll<HTMLAnchorElement>("[data-nav]");
+const navigation = required(app, ".app-nav");
+const mapDiagnostics = isTauri()
+  ? invoke<boolean>("map_diagnostics_enabled").catch(() => false)
+  : Promise.resolve(import.meta.env.DEV);
+void mapDiagnostics.then(enabled => {
+  if (enabled) navigation.insertAdjacentHTML("beforeend",
+    `<a href="#map-check" data-nav="map-check">${icon("map")} Map check</a>`);
+});
 let browsing = false;
 let voicePackMounted = false;
 let routeRevision = 0;
@@ -129,9 +135,10 @@ async function refreshSites(path: string, retryErrors: boolean): Promise<void> {
 async function showSites(): Promise<void> {
   if (!siteView) {
     const { mountSites } = await import("./sites-view");
+    const diagnostics = await mapDiagnostics;
     if (sitePage.hidden) return;
     if (!siteView) {
-      siteView = mountSites(sitePage, showError);
+      siteView = mountSites(sitePage, showError, diagnostics);
       siteView.setRefresh(() => {
         if (scanningSites) {
           const request = ++siteRequest;
@@ -219,9 +226,11 @@ async function browse(): Promise<void> {
 
 async function setRoute(): Promise<void> {
   const revision = ++routeRevision;
-  const route = location.hash.slice(1) || "telemetry";
+  let route = location.hash.slice(1) || "telemetry";
+  if (route === "map-check" && !await mapDiagnostics) route = "telemetry";
+  if (revision !== routeRevision) return;
 
-  for (const link of navigation) {
+  for (const link of navigation.querySelectorAll<HTMLAnchorElement>("[data-nav]")) {
     if (link.dataset.nav === route) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
