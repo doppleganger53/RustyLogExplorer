@@ -10,4 +10,6 @@ The site heatmaps and reception history adapt SloppyLogExplorer's `reception_map
 
 Aircraft logbook detection, persistence and archiving adapt SloppyLogExplorer's `_flight_log_engine.py` and `flight_logs.py` at `ba1659f4bf4568e3ec1cee118451005618ed55dc` under GPL-3.0-or-later. The legacy review identity uses Unicode case folding from [caseless](https://crates.io/crates/caseless) (MIT).
 
+The voice-pack CSV and editor follow SloppyLogExplorer's `voice.py` and `main_window.py` at `ba1659f4bf4568e3ec1cee118451005618ed55dc` under GPL-3.0-or-later. Speech generation uses Windows SAPI through the [windows](https://crates.io/crates/windows) crate (MIT or Apache-2.0). Hound checks rendered WAV data ([Apache-2.0 license](licenses/hound.txt)). [tempfile](https://crates.io/crates/tempfile) stages the files before publication (MIT or Apache-2.0).
+
 The distributed viewer includes [MapLibre GL JS](https://github.com/maplibre/maplibre-gl-js) (BSD-3-Clause), [uPlot](https://github.com/leeoniya/uPlot) (MIT), and [Tauri](https://github.com/tauri-apps/tauri) (MIT or Apache-2.0). See the accompanying `licenses/` files for notices. Resolved dependency versions are in `package-lock.json` and `src-tauri/Cargo.lock`.

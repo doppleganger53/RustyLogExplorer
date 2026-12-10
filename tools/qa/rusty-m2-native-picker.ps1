@@ -203,15 +203,31 @@ try {
 
     $address = Focus-Address $handle
     if ([WindowsQa.PickerWindow]::ReadEditText($address, $directory.Length) -ine $directory) {
-        [System.Windows.Forms.Clipboard]::SetText($directory)
-        [System.Windows.Forms.SendKeys]::SendWait('^a')
-        [System.Windows.Forms.SendKeys]::SendWait('^v')
         $verifiedEdit = {
             [WindowsQa.PickerWindow]::GetForegroundWindow() -eq $handle -and
             [WindowsQa.PickerWindow]::GetKeyboardFocus($handle) -eq $address -and
             [WindowsQa.PickerWindow]::ReadEditText($address, $directory.Length) -ceq $directory
         }
-        $null = Wait-Picker 'the exact fixture directory in the native address field' $verifiedEdit 3
+        [System.Windows.Forms.Clipboard]::SetText($directory)
+        for ($paste = 0; $paste -lt 3 -and !(& $verifiedEdit); $paste++) {
+            if ([WindowsQa.PickerWindow]::GetForegroundWindow() -ne $handle) {
+                [void][WindowsQa.PickerWindow]::SetForegroundWindow($handle)
+                if ([WindowsQa.PickerWindow]::GetForegroundWindow() -ne $handle) { continue }
+            }
+            if ($paste -gt 0 -or [WindowsQa.PickerWindow]::GetKeyboardFocus($handle) -ne $address) {
+                $address = Focus-Address $handle
+            }
+            if ([WindowsQa.PickerWindow]::GetForegroundWindow() -ne $handle -or
+                [WindowsQa.PickerWindow]::GetKeyboardFocus($handle) -ne $address) { continue }
+            [System.Windows.Forms.SendKeys]::SendWait('^a')
+            if ([WindowsQa.PickerWindow]::GetForegroundWindow() -ne $handle -or
+                [WindowsQa.PickerWindow]::GetKeyboardFocus($handle) -ne $address) { continue }
+            [System.Windows.Forms.SendKeys]::SendWait('^v')
+            for ($poll = 0; $poll -lt 20 -and !(& $verifiedEdit); $poll++) {
+                Start-Sleep -Milliseconds 100
+            }
+        }
+        if (!(& $verifiedEdit)) { throw 'Timed out waiting for the exact fixture directory in the native address field' }
         $listed = $null
         for ($attempt = 1; $attempt -le 3 -and !$listed; $attempt++) {
             if (& $verifiedEdit) { [System.Windows.Forms.SendKeys]::SendWait('{ENTER}') }

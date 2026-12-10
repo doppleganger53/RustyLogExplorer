@@ -1,0 +1,92 @@
+.voice-pack-page {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 22px var(--app-gutter) 36px;
+}
+
+.voice-pack-heading, .voice-pack-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+
+.voice-pack-heading {
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.voice-pack-heading h1 { font-size: 25px; }
+.voice-pack-tools { padding: 0; margin: 0; border: 0; min-width: 0; }
+.voice-pack-status {
+  min-height: 37px;
+  padding: 8px 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.voice-pack-status[data-state="success"] { color: var(--accent); }
+.voice-pack-status[data-state="error"] { color: #ffcfbd; }
+.voice-pack-editor {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 0 10px;
+}
+
+.voice-pack-editor table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.voice-pack-editor th {
+  padding: 6px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+
+.voice-pack-editor th:first-child { width: 62%; }
+.voice-pack-editor th button {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  width: 100%;
+  padding: 6px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  text-align: left;
+  font-weight: 650;
+}
+
+.voice-pack-editor th button:hover { background: #1a2931; }
+.voice-pack-editor th span { color: var(--muted); }
+.voice-pack-editor th span::after { content: "↕"; }
+.voice-pack-editor th[aria-sort="ascending"] span::after { content: "↑"; color: var(--accent); }
+.voice-pack-editor th[aria-sort="descending"] span::after { content: "↓"; color: var(--accent); }
+
+.voice-pack-editor td {
+  padding: 6px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.voice-pack-editor tbody tr:last-child td { border-bottom: 0; }
+.voice-pack-editor :is(textarea, input) {
+  display: block;
+  width: 100%;
+  min-height: 35px;
+  padding: 7px 8px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  font: inherit;
+}
+
+.voice-pack-editor textarea { resize: vertical; field-sizing: content; max-height: 200px; }
+.voice-pack-editor textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.voice-pack-empty { padding: 18px 10px; color: var(--muted); font-size: 13px; }

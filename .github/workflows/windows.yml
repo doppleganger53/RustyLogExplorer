@@ -209,3 +209,77 @@ jobs:
           name: RustyLogExplorer-milestone-4-comparison
           path: ${{ runner.temp }}/rusty-m4-acceptance/
           if-no-files-found: ignore
+
+  packaged-milestone-5:
+    name: Packaged voice packs and reference evidence
+    needs: desktop
+    runs-on: windows-latest
+    timeout-minutes: 18
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: doppleganger53/SloppyLogExplorer
+          ref: ba1659f4bf4568e3ec1cee118451005618ed55dc
+          path: sloppy-reference
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: RustyLogExplorer-Windows-x64
+          path: ${{ runner.temp }}/rusty-build
+      - name: Install the pinned reference runtime
+        run: >-
+          python -m pip install
+          numpy==2.5.3 pandas==3.0.6 plotly==7.1.0
+          PyQt6==6.11.0 PyQt6-Qt6==6.11.2
+          PyQt6-WebEngine==6.11.0 PyQt6-WebEngine-Qt6==6.11.2
+          pyttsx3==2.99 comtypes==1.4.16 pywin32==312
+      - name: Run matched voice-pack actions
+        shell: pwsh
+        run: |
+          $nsis = @(Get-ChildItem "$env:RUNNER_TEMP/rusty-build/bundle/nsis/*.exe")
+          if ($nsis.Count -ne 1) { throw "Expected a single NSIS installer" }
+          $appDir = Join-Path $env:RUNNER_TEMP 'rusty-m5-extracted'
+          & "$env:ProgramFiles/7-Zip/7z.exe" x -y "-o$appDir" $nsis[0].FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $inputs = Join-Path $env:RUNNER_TEMP 'm5-inputs'
+          $output = Join-Path $env:RUNNER_TEMP 'rusty-m5-acceptance'
+          $reference = Join-Path $output 'sloppy'
+          $packaged = Join-Path $output 'rusty'
+          python tools/qa/make-m5-fixtures.py $inputs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/qa/sloppy-m5-reference.py sloppy-reference $inputs $reference
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tools/qa/rusty-m5-packaged.mjs "$appDir/rusty-log-explorer.exe" $inputs $packaged $env:GITHUB_SHA
+          $packageExitCode = $LASTEXITCODE
+          $referenceResult = Get-Content "$reference/sloppy-m5.json" -Raw | ConvertFrom-Json
+          $controlOptions = @()
+          $emptyFirstWave = @($referenceResult.workflow.renderError).message -contains 'The speech engine produced an empty WAV.'
+          if ($referenceResult.outcome -eq 'synthesis-error' -and $emptyFirstWave) {
+            $control = Join-Path $output 'direct-sapi'
+            python tools/qa/sapi-m5-control.py $inputs $control
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $controlOptions = @('--direct-sapi', $control)
+          }
+          python tools/qa/compare-m5-voice.py $inputs $reference $packaged "$output/paired-m5.json" @controlOptions
+          $comparisonExitCode = $LASTEXITCODE
+          if ($packageExitCode -ne 0) { exit $packageExitCode }
+          if ($comparisonExitCode -ne 0) { exit $comparisonExitCode }
+          $paired = Get-Content "$output/paired-m5.json" -Raw | ConvertFrom-Json
+          if ($paired.result -eq 'review-required') {
+            Write-Warning 'Reference publication or spoken-prompt parity requires a milestone decision. See paired-m5.json.'
+          }
+      - name: Save the paired evidence and WAV files
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: RustyLogExplorer-milestone-5-comparison
+          path: ${{ runner.temp }}/rusty-m5-acceptance/
+          if-no-files-found: ignore

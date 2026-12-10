@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory)][string]$Executable,
     [Parameter(Mandatory)][string]$ExpectedDestination,
-    [Parameter(Mandatory)][string]$EvidenceDirectory
+    [Parameter(Mandatory)][string]$EvidenceDirectory,
+    [string]$Title = 'Export flight log to CSV'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -159,7 +160,7 @@ $all = [System.Windows.Automation.AndCondition]
 $dialogFilter = $all::new(
     $condition::new($element::ProcessIdProperty, [int]$processes[0].Id),
     $condition::new($element::ClassNameProperty, '#32770'),
-    $condition::new($element::NameProperty, 'Export flight log to CSV')
+    $condition::new($element::NameProperty, $Title)
 )
 
 $clock = [Diagnostics.Stopwatch]::StartNew()

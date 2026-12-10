@@ -47,6 +47,12 @@ The viewer remembers explicit channel selections locally. When a new file contai
 - Use **Review rebuild** to review a regenerated table, new metric columns, removed rows and unmatched notes. Approve the rebuild separately. Configure per-aircraft metrics under **Telemetry settings**.
 - Open **Archive non-flight logs** after reviewing flights. Eligible ground recordings appear checked. Uncheck files to keep, then confirm **Archive checked logs**. Moved files retain their relative folders under `non-flight telemetry` in the library.
 
+### Voice packs
+
+Open **Voice Pack** to load or create a two-column CSV of spoken prompts and WAV filenames. Edit either field and select a column heading to sort. **Save CSV** and **Generate WAV Files** use the completed rows in the displayed order. Draft rows stay visible and can be completed later.
+
+Choose an output folder to generate local Windows speech with the default desktop voice. A missing `.wav` extension is added. Rusty validates all names and renders the pack to staging files before replacing existing voice files.
+
 ## Test and package
 
 ```powershell
@@ -65,6 +71,8 @@ Run the matched SloppyLogExplorer and RustyLogExplorer cases from the [milestone
 The [browse, compare and replay checks](tools/qa/milestone-2.md) describe the 605-recording library, the reference capture and the isolated Windows package run. The feet-labeled fixture checks that changing vertical exaggeration changes the 3D path height while preserving the original sensor readout.
 
 The [site-map checks](tools/qa/m3-acceptance.md) generate a mixed loose-file and ZIP library, capture pinned Sloppy results, and repeat the queries and visible map actions in the Windows package. The acceptance job runs the two applications sequentially and records index and generation timings separately from tile loading.
+
+The [voice-pack checks](tools/qa/m5-acceptance.md) compare the CSV editor and Windows speech output with the pinned reference using synthetic prompts. Both apps write to disposable folders, and the packaged check records the WAVs without playing them.
 
 For a repeatable reference baseline, run `tools/qa/sloppy-m1-reference.py <SloppyLogExplorer-checkout> --dense <generated-dense.csv>` using that checkout’s Python environment. To measure zoom behavior, run `tools/qa/sloppy-m1-box-zoom.py <SloppyLogExplorer-checkout>` in the same environment. These helpers use the shared fixtures and disposable reference app state. They report the reference revision, chart behavior and measured bounds. Attach the paired observations from the packaged Rust app to the milestone issue.
 
