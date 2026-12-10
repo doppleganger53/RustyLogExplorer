@@ -210,12 +210,18 @@ try {
         }
         [System.Windows.Forms.Clipboard]::SetText($directory)
         for ($paste = 0; $paste -lt 3 -and !(& $verifiedEdit); $paste++) {
-            if ($paste -gt 0) { $address = Focus-Address $handle }
-            if ([WindowsQa.PickerWindow]::GetForegroundWindow() -ne $handle -or
-                [WindowsQa.PickerWindow]::GetKeyboardFocus($handle) -ne $address) {
-                throw 'Native picker lost its address field before paste'
+            if ([WindowsQa.PickerWindow]::GetForegroundWindow() -ne $handle) {
+                [void][WindowsQa.PickerWindow]::SetForegroundWindow($handle)
+                if ([WindowsQa.PickerWindow]::GetForegroundWindow() -ne $handle) { continue }
             }
+            if ($paste -gt 0 -or [WindowsQa.PickerWindow]::GetKeyboardFocus($handle) -ne $address) {
+                $address = Focus-Address $handle
+            }
+            if ([WindowsQa.PickerWindow]::GetForegroundWindow() -ne $handle -or
+                [WindowsQa.PickerWindow]::GetKeyboardFocus($handle) -ne $address) { continue }
             [System.Windows.Forms.SendKeys]::SendWait('^a')
+            if ([WindowsQa.PickerWindow]::GetForegroundWindow() -ne $handle -or
+                [WindowsQa.PickerWindow]::GetKeyboardFocus($handle) -ne $address) { continue }
             [System.Windows.Forms.SendKeys]::SendWait('^v')
             for ($poll = 0; $poll -lt 20 -and !(& $verifiedEdit); $poll++) {
                 Start-Sleep -Milliseconds 100
