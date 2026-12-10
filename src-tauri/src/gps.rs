@@ -50,15 +50,12 @@ pub(crate) struct GpsReader {
     packed: Option<usize>,
     packed_meters_per_unit: f64,
     split: Option<(usize, usize)>,
-    altitude: Option<(usize, f64)>,
     packed_fixes: Vec<Option<Fix>>,
     split_fixes: Vec<Option<Fix>>,
-    altitudes: Vec<Option<f64>>,
 }
 
 impl GpsReader {
-    pub(crate) fn new(header: &StringRecord) -> Self {
-        let names: Vec<_> = header.iter().map(str::to_ascii_lowercase).collect();
+    pub(crate) fn new(names: &[String]) -> Self {
         let index_of = |aliases: &[&str]| {
             names.iter().position(|name| {
                 name.split(|c: char| !c.is_alphanumeric())
@@ -82,67 +79,42 @@ impl GpsReader {
                 || (name.contains("position") || name.contains("coord")) && !name.contains("alt")
         });
         let split = latitude.zip(longitude).filter(|(lat, lon)| lat != lon);
-        let altitude = names
-            .iter()
-            .position(|name| name.contains("alt"))
-            .or_else(|| index_of(&["height"]))
-            .or_else(|| {
-                names
-                    .iter()
-                    .position(|name| matches!(name.as_str(), "gps z" | "gpsz"))
-            })
-            .map(|index| (index, altitude_scale(&names[index]).unwrap_or(1.0)));
         Self {
             packed,
             packed_meters_per_unit: packed
                 .and_then(|index| altitude_scale(&names[index]))
                 .unwrap_or(1.0),
             split,
-            altitude,
             packed_fixes: Vec::new(),
             split_fixes: Vec::new(),
-            altitudes: Vec::new(),
         }
     }
 
     pub(crate) fn push(&mut self, row: &StringRecord) {
         let field = |index| row.get(index).unwrap_or_default();
-        let altitude = self
-            .altitude
-            .and_then(|(index, scale)| numeric(field(index)).map(|value| value * scale));
         if let Some(index) = self.packed {
             self.packed_fixes
                 .push(parse_packed(field(index), self.packed_meters_per_unit));
-            self.altitudes.push(altitude);
         }
         if let Some((latitude, longitude)) = self.split {
             self.split_fixes.push(
                 coordinate(field(latitude), Hemisphere::Latitude)
                     .zip(coordinate(field(longitude), Hemisphere::Longitude))
-                    .and_then(|(lat, lon)| Fix::new(lat, lon, altitude)),
+                    .and_then(|(lat, lon)| Fix::new(lat, lon, None)),
             );
         }
     }
 
-    pub(crate) fn finish(mut self) -> Vec<Option<Fix>> {
-        if self.packed_fixes.iter().flatten().take(2).count() < 2
-            && self.split_fixes.iter().any(Option::is_some)
-        {
-            return self.split_fixes;
-        }
-        if self
-            .packed_fixes
-            .iter()
-            .flatten()
-            .all(|fix| fix.altitude_meters.is_none())
-        {
-            for (fix, altitude) in self.packed_fixes.iter_mut().zip(self.altitudes) {
-                if let Some(fix) = fix {
-                    fix.altitude_meters = altitude;
-                }
-            }
-        }
-        self.packed_fixes
+    pub(crate) fn finish(self, names: &[String], columns: &[Option<&[f64]>]) -> Vec<Option<Fix>> {
+        let use_split = self.packed_fixes.iter().flatten().take(2).count() < 2
+            && self.split_fixes.iter().any(Option::is_some);
+        let mut fixes = if use_split {
+            self.split_fixes
+        } else {
+            self.packed_fixes
+        };
+        fill_external_altitude(&mut fixes, names, columns, !use_split);
+        fixes
     }
 }
 
@@ -217,6 +189,29 @@ fn altitude_at(
     value.is_finite().then_some(value * scale)
 }
 
+fn fill_external_altitude(
+    fixes: &mut [Option<Fix>],
+    names: &[String],
+    columns: &[Option<&[f64]>],
+    prefer_gps: bool,
+) {
+    if fixes
+        .iter()
+        .flatten()
+        .any(|fix| fix.altitude_meters.is_some())
+    {
+        return;
+    }
+    let Some(source) = available_altitude(names, columns, prefer_gps) else {
+        return;
+    };
+    for (row, fix) in fixes.iter_mut().enumerate() {
+        if let Some(fix) = fix {
+            fix.altitude_meters = altitude_at(columns, Some(source), row);
+        }
+    }
+}
+
 pub(crate) fn packed_from_text(
     names: &[String],
     columns: &[Option<&[f64]>],
@@ -268,18 +263,11 @@ pub(crate) fn packed_from_text(
     else {
         return Ok(None);
     };
-    let external = if best.iter().all(|(_, fix)| fix.altitude_meters.is_none()) {
-        available_altitude(names, columns, true)
-    } else {
-        None
-    };
     let mut fixes = vec![None; row_count];
-    for (row, mut fix) in best {
-        fix.altitude_meters = fix
-            .altitude_meters
-            .or_else(|| altitude_at(columns, external, row));
+    for (row, fix) in best {
         fixes[row] = Some(fix);
     }
+    fill_external_altitude(&mut fixes, names, columns, true);
     Ok(Some(fixes))
 }
 
@@ -592,14 +580,15 @@ mod tests {
 
     #[test]
     fn preserves_source_rows_and_uses_named_external_altitude() {
-        let mut reader = GpsReader::new(&StringRecord::from(vec!["Date", "GPS", "GPS Alt(ft)"]));
+        let names = ["date", "gps", "gps alt(ft)"].map(str::to_owned);
+        let mut reader = GpsReader::new(&names);
         reader.push(&StringRecord::from(vec!["2026-01-12", "", ""]));
         reader.push(&StringRecord::from(vec![
             "2026-01-12",
             "0.125 -140.25",
             "100",
         ]));
-        let rows = reader.finish();
+        let rows = reader.finish(&names, &[None, None, Some(&[f64::NAN, 100.0])]);
         assert!(rows[0].is_none());
         let fix = rows[1].unwrap();
         assert_eq!(fix.longitude, -140.25);
@@ -608,19 +597,15 @@ mod tests {
 
     #[test]
     fn converts_split_feet_to_meters() {
-        let mut reader = GpsReader::new(&StringRecord::from(vec![
-            "Time",
-            "Latitude",
-            "Longitude",
-            "GPS Alt (ft)",
-        ]));
+        let names = ["time", "latitude", "longitude", "gps alt (ft)"].map(str::to_owned);
+        let mut reader = GpsReader::new(&names);
         reader.push(&StringRecord::from(vec![
             "00:00:00", "0.125", "-140.25", "330",
         ]));
         reader.push(&StringRecord::from(vec![
             "00:00:01", "0.126", "-140.25", "340",
         ]));
-        let rows = reader.finish();
+        let rows = reader.finish(&names, &[None, None, None, Some(&[330.0, 340.0])]);
         let rise =
             rows[1].unwrap().altitude_meters.unwrap() - rows[0].unwrap().altitude_meters.unwrap();
         assert!((rise - 3.048).abs() < 1e-9);
