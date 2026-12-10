@@ -32,7 +32,7 @@ Add `--source-only` for a headless check of the pinned CSV reader and WAV helper
 
 `sloppy-m5.json` records the installed voice tokens, OS and SAPI versions, the native defaults and the effective `pyttsx3` settings. On the local Windows source probe, `pyttsx3` 2.99 selected Microsoft David Desktop at 200 WPM, which mapped to SAPI rate 2 at volume 100. A new SAPI voice had native rate 0. Match the effective reference rate on the runner and record its measured defaults there.
 
-The local pinned helper rendered both prompts as non-silent mono 22,050 Hz PCM16, then timed out before publishing either WAV. The worker records progress before synthesis, and the parent inspects staged and published files after the child exits or times out. The hosted reference returned an empty-WAV error on `ALPHA.WAV` in both the Qt and source-only probes. A successful Rusty run can establish that its outputs are usable, while publication and spoken-prompt parity remain pending when the same-runner Sloppy case produces no reference audio.
+The local pinned helper rendered both prompts as non-silent mono 22,050 Hz PCM16, then timed out before publishing either WAV. The worker records progress before synthesis, and the parent inspects staged and published files after the child exits or times out. The hosted reference returned an empty-WAV error on `ALPHA.WAV` in both the Qt and source-only probes. The pilot accepted the direct SAPI comparison for this specific hosted failure.
 
 ## Packaged Rusty comparison
 
@@ -44,3 +44,5 @@ python tools/qa/compare-m5-voice.py $env:RUNNER_TEMP/m5-inputs $env:RUNNER_TEMP/
 ```
 
 The Rusty helper uses the native dialogs, including confirming the suggested `audio_list.csv` in a disposable copy's directory, and retains that CSV as `saved.csv`. It records the actual voice token, rate and volume from the generation result in the application and keeps the generated WAVs. Preserve these files and both apps' JSON evidence with the paired comparison. A `review-required` result leaves the affected checks pending for [milestone 5](https://github.com/doppleganger53/RustyLogExplorer/issues/5).
+
+For the approved empty-first-WAV case, run `python tools/qa/sapi-m5-control.py INPUTS CONTROL_OUTPUT` on the same runner. Pass `--direct-sapi CONTROL_OUTPUT` to the comparison. An `accepted-direct-sapi` result requires the packaged outputs to match the control byte for byte with the same voice, rate and volume. The paired evidence records the empty first WAV and zero Sloppy publications.

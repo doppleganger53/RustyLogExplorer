@@ -259,7 +259,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node tools/qa/rusty-m5-packaged.mjs "$appDir/rusty-log-explorer.exe" $inputs $packaged $env:GITHUB_SHA
           $packageExitCode = $LASTEXITCODE
-          python tools/qa/compare-m5-voice.py $inputs $reference $packaged "$output/paired-m5.json"
+          $referenceResult = Get-Content "$reference/sloppy-m5.json" -Raw | ConvertFrom-Json
+          $controlOptions = @()
+          $emptyFirstWave = @($referenceResult.workflow.renderError).message -contains 'The speech engine produced an empty WAV.'
+          if ($referenceResult.outcome -eq 'synthesis-error' -and $emptyFirstWave) {
+            $control = Join-Path $output 'direct-sapi'
+            python tools/qa/sapi-m5-control.py $inputs $control
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $controlOptions = @('--direct-sapi', $control)
+          }
+          python tools/qa/compare-m5-voice.py $inputs $reference $packaged "$output/paired-m5.json" @controlOptions
           $comparisonExitCode = $LASTEXITCODE
           if ($packageExitCode -ne 0) { exit $packageExitCode }
           if ($comparisonExitCode -ne 0) { exit $comparisonExitCode }
