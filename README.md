@@ -72,6 +72,8 @@ The [browse, compare and replay checks](tools/qa/milestone-2.md) describe the 60
 
 The [site-map checks](tools/qa/m3-acceptance.md) generate a mixed loose-file and ZIP library, capture pinned Sloppy results, and repeat the queries and visible map actions in the Windows package. The acceptance job runs the two applications sequentially and records index and generation timings separately from tile loading.
 
+The [voice-pack checks](tools/qa/m5-acceptance.md) compare the CSV editor and Windows speech output with the pinned reference using synthetic prompts. Both apps write to disposable folders, and the packaged check records the WAVs without playing them.
+
 For a repeatable reference baseline, run `tools/qa/sloppy-m1-reference.py <SloppyLogExplorer-checkout> --dense <generated-dense.csv>` using that checkout’s Python environment. To measure zoom behavior, run `tools/qa/sloppy-m1-box-zoom.py <SloppyLogExplorer-checkout>` in the same environment. These helpers use the shared fixtures and disposable reference app state. They report the reference revision, chart behavior and measured bounds. Attach the paired observations from the packaged Rust app to the milestone issue.
 
 The Windows **Packaged chart comparison** job launches the executable extracted from the NSIS installer on an isolated runner. It exercises the file picker and grouping controls against the recorded [Sloppy reference observations](tools/qa/sloppy-m1-reference.json). The workflow uploads its comparison evidence. Refresh the reference file by running the reference helper and reviewing any changed expectation before replacing it.
