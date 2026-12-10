@@ -37,6 +37,51 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/qa/sloppy-m5-reference.py sloppy-reference $inputs "$output-source" --source-only
           exit $LASTEXITCODE
+      - name: Probe synchronous SAPI file output with the same voice and prompts
+        shell: pwsh
+        run: |
+          @'
+          import csv
+          import hashlib
+          import json
+          import os
+          import wave
+          from pathlib import Path
+          from win32com.client import Dispatch
+
+          runner = Path(os.environ["RUNNER_TEMP"])
+          output = runner / "m5-sapi-control"
+          output.mkdir()
+          voice = Dispatch("SAPI.SpVoice")
+          voice.Rate = 3 if voice.Voice.Id.lower().endswith("\\mssam") else 2
+          voice.Volume = 100
+          results = {"token": voice.Voice.Id, "rate": voice.Rate, "volume": voice.Volume, "files": {}}
+          with (runner / "m5-inputs" / "expected.csv").open(encoding="utf-8-sig", newline="") as source:
+              for item in csv.DictReader(source):
+                  name = item["Target WAV Filename"]
+                  path = output / (name if name.lower().endswith(".wav") else name + ".wav")
+                  stream = Dispatch("SAPI.SpFileStream")
+                  stream.Format.Type = 22
+                  stream.Open(str(path), 3, False)
+                  original = voice.AudioOutputStream
+                  try:
+                      voice.AudioOutputStream = stream
+                      voice.Speak(item["Text to be Spoken"], 0)
+                  finally:
+                      voice.AudioOutputStream = original
+                      stream.Close()
+                  with wave.open(str(path), "rb") as rendered:
+                      frames = rendered.getnframes()
+                      results["files"][path.name] = {
+                          "frames": frames,
+                          "rate": rendered.getframerate(),
+                          "channels": rendered.getnchannels(),
+                          "pcmSha256": hashlib.sha256(rendered.readframes(frames)).hexdigest(),
+                      }
+          (output / "sapi-control.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
+          print(json.dumps(results))
+          '@ | python -
+          exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
@@ -44,4 +89,5 @@ jobs:
           path: |
             ${{ runner.temp }}/m5-sloppy/
             ${{ runner.temp }}/m5-sloppy-source/
+            ${{ runner.temp }}/m5-sapi-control/
           if-no-files-found: ignore
