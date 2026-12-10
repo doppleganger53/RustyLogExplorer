@@ -97,8 +97,6 @@ jobs:
           python tools/qa/make-m2-fixtures.py $inputs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node tools/qa/rusty-m2-packaged.mjs "$appDir/rusty-log-explorer.exe" $inputs "$env:RUNNER_TEMP/rusty-m2-acceptance" $env:GITHUB_SHA
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node tools/qa/rusty-m6-osm.mjs "$appDir/rusty-log-explorer.exe" $inputs "$env:RUNNER_TEMP/rusty-m2-acceptance/osm" $env:GITHUB_SHA
           exit $LASTEXITCODE
       - name: Save comparison results and failure diagnostics
         if: ${{ !cancelled() }}
@@ -106,6 +104,44 @@ jobs:
         with:
           name: RustyLogExplorer-milestone-2-comparison
           path: ${{ runner.temp }}/rusty-m2-acceptance/
+          if-no-files-found: ignore
+
+  packaged-openstreetmap:
+    name: Packaged OpenStreetMap request and cache comparison
+    needs: desktop
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: RustyLogExplorer-Windows-x64
+          path: ${{ runner.temp }}/rusty-build
+      - name: Check normal OpenStreetMap requests and offline behavior
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem "$env:RUNNER_TEMP/rusty-build/bundle/nsis/*.exe")
+          if ($installers.Count -ne 1) { throw 'Expected a single NSIS installer' }
+          $appDir = Join-Path $env:RUNNER_TEMP 'rusty-osm-extracted'
+          & "$env:ProgramFiles/7-Zip/7z.exe" x -y "-o$appDir" $installers[0].FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $inputs = Join-Path $env:RUNNER_TEMP 'rusty-osm-inputs'
+          python tools/qa/make-m2-fixtures.py $inputs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tools/qa/rusty-m6-osm.mjs "$appDir/rusty-log-explorer.exe" $inputs "$env:RUNNER_TEMP/rusty-osm-acceptance" $env:GITHUB_SHA
+          exit $LASTEXITCODE
+      - name: Save request and cache evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: RustyLogExplorer-OpenStreetMap-comparison
+          path: ${{ runner.temp }}/rusty-osm-acceptance/
           if-no-files-found: ignore
 
   packaged-milestone-3:
