@@ -24,6 +24,15 @@ private static extern IntPtr GetParent(IntPtr window);
 [DllImport("user32.dll")]
 private static extern int GetDlgCtrlID(IntPtr window);
 
+[DllImport("user32.dll")]
+private static extern IntPtr GetDlgItem(IntPtr dialog, int identifier);
+
+[DllImport("user32.dll")]
+private static extern bool IsWindowEnabled(IntPtr window);
+
+[DllImport("user32.dll")]
+private static extern bool IsWindowVisible(IntPtr window);
+
 [StructLayout(LayoutKind.Sequential)]
 private struct GuiThreadInfo {
     public uint Size, Flags;
@@ -43,6 +52,34 @@ private static extern int GetClassName(IntPtr window, System.Text.StringBuilder 
 [DllImport("user32.dll", CharSet = CharSet.Unicode)]
 private static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr argument,
     System.Text.StringBuilder text, uint flags, uint milliseconds, out UIntPtr result);
+
+[DllImport("user32.dll")]
+private static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr argument,
+    IntPtr data, uint flags, uint milliseconds, out UIntPtr result);
+
+public static string ConfirmFolder(IntPtr dialog)
+{
+    if (GetForegroundWindow() != dialog) throw new InvalidOperationException("The native folder picker lost foreground");
+    const int confirm = 1; // IDOK, the common dialog's native confirmation command.
+    IntPtr button = GetDlgItem(dialog, confirm);
+    var kind = new System.Text.StringBuilder(32);
+    if (button != IntPtr.Zero) GetClassName(button, kind, kind.Capacity);
+    UIntPtr result;
+    if (button != IntPtr.Zero && kind.ToString() == "Button" && IsWindowEnabled(button) && IsWindowVisible(button)) {
+        string label = ReadEditText(button, 80);
+        if (SendMessageTimeout(button, 0x00F5, UIntPtr.Zero, IntPtr.Zero, 2, 2000, out result) == IntPtr.Zero)
+            throw new TimeoutException("Clicking the native folder confirmation button timed out");
+        return label;
+    }
+    // Some shell dialog versions expose the default command without a separate
+    // child HWND. Query the common dialog's default before issuing that command.
+    bool hasDefault = SendMessageTimeout(dialog, 0x0400, UIntPtr.Zero, IntPtr.Zero, 2, 1000, out result) != IntPtr.Zero;
+    if (!hasDefault || result.ToUInt64() != 0x534B0001UL)
+        throw new InvalidOperationException("The native folder picker has no enabled IDOK button or IDOK default");
+    if (SendMessageTimeout(dialog, 0x0111, (UIntPtr)confirm, button, 2, 2000, out result) == IntPtr.Zero)
+        throw new TimeoutException("Activating the native folder picker default timed out");
+    return "Default confirmation";
+}
 
 public static IntPtr GetKeyboardFocus(IntPtr dialog)
 {
@@ -186,8 +223,8 @@ try {
     $selected.Select()
     $null = Wait-Picker "verified native picker selection '$name'" { $selected.Current.IsSelected }
     if ($path.PSIsContainer) {
-        $open = Wait-Picker 'Select Folder' { Find-NamedControl $dialog 'Select Folder' $control::Button }
-        $open.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        $buttonLabel = [WindowsQa.PickerWindow]::ConfirmFolder($handle)
+        Write-Output "Confirmed folder via native dialog: $buttonLabel"
     } else {
         $item.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     }

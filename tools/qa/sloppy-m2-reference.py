@@ -108,6 +108,7 @@ def measure_map(app, window):
     wait_for(app, lambda: read_map(page)["playback"]["speed"] == 10, "10x playback speed")
     click("#playPauseButton")
     wait_for(app, lambda: not window.gps_playback_playing and window.selected_index == 5, "playback stopping at the final sample")
+    final_row = window.selected_index + 1
 
     camera("top")
     click('[data-measure="toggle"]')
@@ -145,7 +146,7 @@ def measure_map(app, window):
         "points": initial["points"], "segments": initial["segments"], "webgl_path_ready": initial["webglPathReady"],
         "initial_camera": initial["cameraMode"], "initial_playback_speed": initial["playback"]["speed"],
         "cameras": cameras, "exaggerated_altitude": initial["altitude"], "true_altitude": toggled["altitude"],
-        "cursor": cursor, "readout": readout, "final_row": window.selected_index + 1,
+        "cursor": cursor, "readout": readout, "final_row": final_row,
         "measurement": {"input": ground_points, "meters": measurement["meters"], "display": display},
         "basemap_switch": {"before": before["basemap"]["provider"], "after": after["basemap"]["provider"]},
         "chart_scope": [scope["scopeStartSeconds"], scope["scopeEndSeconds"]],

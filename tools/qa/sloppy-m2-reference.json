@@ -69,7 +69,7 @@
       }
     ],
     "total": 605,
-    "open_to_list_ms_single_run": 214.69
+    "open_to_list_ms_single_run": 288.48
   },
   "compare": {
     "default": {
@@ -463,7 +463,7 @@
         "values": 3
       },
       "readout": "0:02 | Row 3\nRSSI(dB)\n75\nVoltage(V)\n16.6\nGPS Alt(m)\n130",
-      "final_row": 5,
+      "final_row": 6,
       "measurement": {
         "input": [
           [
