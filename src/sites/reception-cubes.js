@@ -300,7 +300,9 @@ export const ReceptionCubeLayer = (() => {
                 }
                 gl.depthMask(!ground);
                 gl.uniform1f(this.edge, cellSize);
-                gl.enable(gl.CULL_FACE);
+                // The flattened quad is an overlay and stays visible from either winding.
+                if (ground) gl.disable(gl.CULL_FACE);
+                else gl.enable(gl.CULL_FACE);
                 gl.cullFace(gl.BACK);
                 gl.frontFace(gl.CCW);
                 gl.bindBuffer(gl.ARRAY_BUFFER, this.mesh);

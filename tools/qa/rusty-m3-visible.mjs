@@ -138,6 +138,29 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
     await setValue(selector, value);
   }
 
+  async function groundFill(cell, description, accepts = ([r, g, b]) => r - b > 45 && g - b > 14) {
+    const point = await dom(([x, y]) => window.__rustySitesQa.groundPoint(x, y), cell);
+    assert(point && Number.isFinite(point.x) && Number.isFinite(point.y), description + ' projected cell center');
+    const clip = { x: Math.round(point.x) - 2, y: Math.round(point.y) - 2, width: 5, height: 5, scale: 1 };
+    const { data } = await cdp('Page.captureScreenshot', { format: 'png', clip, captureBeyondViewport: false });
+    const samples = await dom(async (data) => {
+      const image = new Image();
+      image.src = 'data:image/png;base64,' + data;
+      await image.decode();
+      const canvas = new OffscreenCanvas(image.naturalWidth, image.naturalHeight);
+      const context = canvas.getContext('2d');
+      context.drawImage(image, 0, 0);
+      const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+      const rgb = [];
+      for (let offset = 0; offset < pixels.length; offset += 4) rgb.push([...pixels.slice(offset, offset + 3)]);
+      return rgb;
+    }, data);
+    const colored = samples.filter(accepts);
+    assert(colored.length >= 5,
+      description + ' displays filled cell pixels at the projected center: ' + JSON.stringify(samples));
+    return { point, samples, colored: colored.length };
+  }
+
   async function pressPoint(point, button = 'left') {
     assert(point && Number.isFinite(point.x) && Number.isFinite(point.y), 'Map returned an inspectable screen position');
     await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
@@ -196,19 +219,26 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   assertObservations(weighted.cells, reference.combined.weighted5.ground.cells, 'visible Combined weighted cells');
   const automatic = await legend();
   await screenshot('combined-2d');
+  const weightedFill = await groundFill(weighted.cells[0], 'Combined 5 m cell');
   await click(controls.autoRange);
   await setValue(controls.colorMin, 0);
-  await setValue(controls.colorMax, 100);
+  await setValue(controls.colorMax, 200);
   await rangeFraction(controls.opacity, 0.54);
   const manual = await legend();
-  assertObservations(manual, { low: '0 %', high: '100 %', opacity: '54%' }, 'visible manual scale and opacity');
+  assertObservations(manual, { low: '0 %', high: '200 %', opacity: '54%' }, 'visible manual scale and opacity');
   assert.notDeepEqual([manual.low, manual.high], [automatic.low, automatic.high], 'Manual limits update the legend');
+  await ready('manual color range drawn', (state) => state.cells.length === 1);
+  const manualFill = await groundFill(weighted.cells[0], 'Combined cell with manual range',
+    ([r, g]) => r - g >= 30);
   await click(controls.reverse);
   const reversed = await legend();
   assert.notEqual(reversed.ramp, manual.ramp, 'Reverse changes the palette direction');
+  await ready('reverse palette drawn', (state) => state.cells.length === 1);
+  const reversedFill = await groundFill(weighted.cells[0], 'Combined cell with reversed palette',
+    ([r, g]) => g - r >= 12);
   await setValue(controls.colorMax, -1);
   assert.equal(await dom(() => document.querySelector('[data-site-range-error]').hidden), false);
-  assert.equal((await legend()).high, '100 %', 'An invalid range leaves the last valid range active');
+  assert.equal((await legend()).high, '200 %', 'An invalid range leaves the last valid range active');
   await click(controls.reverse);
   await click(controls.autoRange);
   await rangeFraction(controls.opacity, 0.72);
@@ -237,7 +267,7 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
     transforms[mode] = state.cells;
   }
   evidence.combined = { weighted, normalized, normalized3d, restored, clamped, transforms,
-    color: { automatic, manual, reversed } };
+    color: { automatic, manual, reversed, weightedFill, manualFill, reversedFill } };
 
   await click(controls.normalize);
   await select(controls.channel, 'GPS alt(ft)');
@@ -313,6 +343,7 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   const revisit = await ready('Half-life carry updates the pinned cell', (state) => state.revisit?.value === 37.5);
   assertObservations(revisit.revisit, reference.browser.historyCarry.revisit, 'Carried value at revisit');
   await screenshot('history-pinned-january');
+  const pinnedFill = await groundFill([0, 0], 'History January ground cell');
   await select(controls.date, '2026-09-01');
   const carried = await ready('Retained History cell after September', (state) => state.revisit?.carried);
   assertObservations(carried.revisit, reference.browser.historyCarry.later, 'Carried cell last-seen date');
@@ -396,7 +427,7 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   const roundTrip = await ready('History returned to ground without losing selection', (state) => state.displayMode === '2d');
   assertObservations(roundTrip.pin, pinned.pin, 'Pin retained across History dimensions');
   assert.equal(roundTrip.position, missing.position, 'Scrub position retained across History dimensions');
-  evidence.history = { initial, blend, pinned, revisit, carried, monthly, history3d, carried3d, carried3dLater,
+  evidence.history = { initial, blend, pinned, revisit, pinnedFill, carried, monthly, history3d, carried3d, carried3dLater,
     rotated, warmed, cached, missing, roundTrip,
     playback: { before: advancing.position, in3d: duringVolume.position, backIn2d: afterGround.position, pausedPosition } };
   evidence.imagery = { ...provider.counts, onlineRequests };
