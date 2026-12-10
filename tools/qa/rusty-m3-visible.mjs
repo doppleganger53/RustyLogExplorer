@@ -161,12 +161,36 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
     return { point, samples, colored: colored.length };
   }
 
-  async function pressPoint(point, button = 'left') {
-    assert(point && Number.isFinite(point.x) && Number.isFinite(point.y), 'Map returned an inspectable screen position');
-    await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
-    await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button, clickCount: 1 });
-    await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button, clickCount: 1 });
+  async function pickPoint(project, matches, description) {
+    const attempts = [];
+    for (let attempt = 0; attempt < 3; attempt++) {
+      // The zoom control animates. Wait for the last camera frames before
+      // projecting a small cell and sending the real pointer click.
+      await dom(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))));
+      const point = await project();
+      assert(point && Number.isFinite(point.x) && Number.isFinite(point.y), description + ' has a projected point');
+      const onCanvas = await dom(({ x, y }) => document.elementFromPoint(x, y)?.matches('.maplibregl-canvas'), point);
+      assert(onCanvas, description + ' is visible inside the map canvas');
+      await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point, buttons: 0 });
+      await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', buttons: 1, clickCount: 1 });
+      await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', buttons: 0, clickCount: 1 });
+      try {
+        return await waitFor(async () => {
+          const state = await snapshot();
+          return state?.ready && matches(state) ? state : null;
+        }, description, 0.75);
+      } catch (error) {
+        const state = await snapshot();
+        attempts.push({ point, pickedCube: state.pickedCube, pin: state.pin, camera: state.camera });
+        if (attempt === 2) {
+          console.error(description, attempts);
+          throw error;
+        }
+      }
+    }
   }
+
+  const cubePoint = (cube) => dom((cube) => window.__rustySitesQa.cubePoint(...cube.slice(0, 3)), cube);
 
   async function dragMap(from, to, button = 'right') {
     const buttons = button === 'right' ? 2 : 1;
@@ -301,8 +325,8 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   const feetMetric = await ready('Raw feet readings plotted within metre bands', (state) =>
     state.displayMode === '3d' && state.cubes.length === reference.combined.recordedFeet2.gps.cubes.length);
   assertObservations(feetMetric.cubes, reference.combined.recordedFeet2.gps.cubes, 'Raw 100 ft and 110 ft cell values');
-  await pressPoint(await dom((cell) => window.__rustySitesQa.cubePoint(...cell.slice(0, 3)), feetMetric.cubes[1]));
-  await ready('original feet unit shown in the inspected cube', (state) => state.pickedCube?.[3] === 110);
+  await pickPoint(() => cubePoint(feetMetric.cubes[1]), (state) => state.pickedCube?.[3] === 110,
+    'original feet unit shown in the inspected cube');
   const feetReadout = await visibleInspection();
   assert.match(feetReadout, /110 ft/);
   assert.match(feetReadout, /32 to 34 m/);
@@ -322,18 +346,14 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   assertObservations(trueScale.coverage, reference.combined.altitude2.gps.coverage, 'visible GPS height coverage');
   const cube = trueScale.cubes.find((cell) => cell[2] === 16);
   assert(cube, '110 ft reading appears in the 32 to 34 m band');
-  const point = await dom((cell) => window.__rustySitesQa.cubePoint(...cell.slice(0, 3)), cube);
-  await pressPoint(point);
-  const pick = await ready('true-size cuboid inspected at its projected center', (state) => state.pickedCube?.[2] === 16);
+  const pick = await pickPoint(() => cubePoint(cube), (state) => state.pickedCube?.[2] === 16,
+    'true-size cuboid inspected at its projected center');
   assertObservations(pick.pickedBand, { base: 32, top: 34, renderedBase: 32, renderedTop: 34 }, '1× picked height band');
   await screenshot('combined-3d-true-scale');
   await click(controls.verticalScale);
   const exaggerated = await ready('5× altitude scale', (state) => state.verticalScale === 5);
-  const highPoint = await dom((cell) => window.__rustySitesQa.cubePoint(...cell.slice(0, 3)), cube);
-  assert(await dom(({ x, y }) => document.elementFromPoint(x, y)?.matches('.maplibregl-canvas'), highPoint),
-    'The exaggerated band center is in the map canvas at the shared inspection zoom');
-  await pressPoint(highPoint);
-  const highPick = await ready('exaggerated cuboid inspected', (state) => state.pickedCube?.[2] === 16);
+  const highPick = await pickPoint(() => cubePoint(cube), (state) => state.pickedCube?.[2] === 16,
+    'exaggerated cuboid inspected');
   assertObservations(highPick.pickedBand, { base: 32, top: 34, renderedBase: 160, renderedTop: 170 }, '5× picked height band');
   await screenshot('combined-3d-exaggerated');
   assertObservations(exaggerated.cubes, trueScale.cubes, 'Altitude toggle preserves numeric cube bins');
@@ -371,11 +391,15 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   };
   assertObservations(initial.camera, expectedFit, 'History default camera from reference fixed origin and extent', 1e-6);
   const historyFit = await checkFit(expectedFit, 'History ground');
-  const projectedOrigin = await dom(() => window.__rustySitesQa.groundPoint(0, 0));
-  assertObservations(projectedOrigin, {
+  const expectedOrigin = {
     x: bounds.x + bounds.width / 2 - centerX * scale,
     y: bounds.y + bounds.height / 2 + centerY * scale,
-  }, 'History fit projects the same fixed grid origin at this map viewport', 0.5);
+  };
+  const projectedOrigin = await waitFor(async () => {
+    const point = await dom(() => window.__rustySitesQa.groundPoint(0, 0));
+    return point && Math.abs(point.x - expectedOrigin.x) <= 0.5 && Math.abs(point.y - expectedOrigin.y) <= 0.5
+      ? point : null;
+  }, 'History renders the fixed grid origin after Fit site');
   await rangeFraction(controls.scrub, 0.5 / (initial.periods.length - 1));
   const blend = await ready('fractional History scrub', (state) => state.position === 0.5);
   assert.equal(blend.periodLabel, reference.browser.blend.label);
@@ -384,9 +408,8 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   await click(controls.previous);
   assert.equal((await snapshot()).periodLabel, '2026-01-01');
   await select(controls.date, '2026-01-31');
-  const pinAt = await dom(() => window.__rustySitesQa.groundPoint(0, 0));
-  await pressPoint(pinAt);
-  const pinned = await ready('History ground cell pinned', (state) => state.pin?.x === 0 && state.pin?.y === 0);
+  const pinned = await pickPoint(() => dom(() => window.__rustySitesQa.groundPoint(0, 0)),
+    (state) => state.pin?.x === 0 && state.pin?.y === 0, 'History ground cell pinned');
   assertObservations(pinned.trend.map(({ points }) => points), reference.browser.pinTrend.points, 'Pinned per-link trends');
   await click(controls.carry);
   await select(controls.halfLife, '30');
