@@ -26,7 +26,8 @@ $all = [System.Windows.Automation.AndCondition]
 $control = [System.Windows.Automation.ControlType]
 $dialogFilter = $all::new(
     $condition::new($element::ProcessIdProperty, [int]$processes[0].Id),
-    $condition::new($element::ClassNameProperty, '#32770')
+    $condition::new($element::ClassNameProperty, '#32770'),
+    $condition::new($element::NameProperty, 'Export flight log to CSV')
 )
 
 $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -42,25 +43,63 @@ do {
     Start-Sleep -Milliseconds 100
 } while ($clock.Elapsed.TotalSeconds -lt 15)
 
-if (!$dialog -or $dialog.Current.IsOffscreen -or $dialog.Current.Name -ne 'Export flight log to CSV') {
+if (!$dialog -or $dialog.Current.IsOffscreen) {
     throw 'The packaged CSV Save dialog did not open'
 }
 
 $editFilter = $condition::new($element::ControlTypeProperty, $control::Edit)
-$fileFields = @(
-    foreach ($edit in $dialog.FindAll($scope::Descendants, $editFilter)) {
-        $valuePattern = $null
-        if (!$edit.Current.IsOffscreen -and
-            $edit.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$valuePattern) -and
-            !$valuePattern.Current.IsReadOnly -and
-            [IO.Path]::GetFileName($valuePattern.Current.Value) -in @($DefaultName, [IO.Path]::GetFileNameWithoutExtension($DefaultName))) {
-            $valuePattern
+$walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+$expectedNames = @($DefaultName, [IO.Path]::GetFileNameWithoutExtension($DefaultName))
+$clock.Restart()
+do {
+    try {
+        $edits = @(
+            foreach ($edit in $dialog.FindAll($scope::Descendants, $editFilter)) {
+                $field = $edit.Current
+                $parent = $walker.GetParent($edit)
+                $pattern = $null
+                $hasValue = $edit.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)
+                [pscustomobject]@{
+                    Name = $field.Name
+                    AutomationId = $field.AutomationId
+                    Label = if ($field.LabeledBy) { $field.LabeledBy.Current.Name }
+                    ParentName = if ($parent) { $parent.Current.Name }
+                    ParentId = if ($parent) { $parent.Current.AutomationId }
+                    Offscreen = $field.IsOffscreen
+                    ReadOnly = if ($hasValue) { $pattern.Current.IsReadOnly }
+                    Value = if ($hasValue) { $pattern.Current.Value }
+                    Pattern = $pattern
+                }
+            }
+        )
+        $editable = @($edits | Where-Object { $_.Pattern -and !$_.Offscreen -and !$_.ReadOnly })
+        # Common-item dialogs expose the filename edit through its label or the
+        # File name combo box (control 1148). The preset may be blank.
+        $fileFields = @($editable | Where-Object {
+            $_.Name -match '^File name\s*:?$' -or $_.Label -match '^File name\s*:?$' -or
+            $_.ParentName -match '^File name\s*:?$' -or $_.AutomationId -eq '1148' -or $_.ParentId -eq '1148'
+        })
+        if (!$fileFields.Count) {
+            $fileFields = @($editable | Where-Object { ($_.Value.Trim('"') -split '[/\\]')[-1] -in $expectedNames })
         }
+        if ($fileFields.Count -eq 1) { break }
+    } catch [System.Windows.Automation.ElementNotAvailableException] {
+        # Explorer can replace controls while the Save dialog initializes.
+        $fileFields = @()
     }
-)
-if ($fileFields.Count -ne 1) { throw 'The CSV Save dialog did not contain its expected filename' }
-$fileFields[0].SetValue($Destination)
-if ($fileFields[0].Current.Value -cne $Destination) { throw 'The verified native export path changed' }
+    Start-Sleep -Milliseconds 100
+} while ($clock.Elapsed.TotalSeconds -lt 8)
+if ($fileFields.Count -ne 1) {
+    $controls = $edits | Select-Object Name, AutomationId, Label, ParentName, ParentId, Offscreen, ReadOnly, Value |
+        ConvertTo-Json -Compress
+    throw "Expected one editable File name control in the CSV Save dialog. Available edits: $controls"
+}
+$fileField = $fileFields[0]
+$fileField.Pattern.SetValue($Destination)
+if ($fileField.Pattern.Current.Value -cne $Destination) { throw 'The verified native export path changed' }
+$preset = $fileField | Select-Object Name, AutomationId, Label, ParentName, ParentId, Value
+$preset | Add-Member -NotePropertyName ExpectedName -NotePropertyValue $DefaultName
+$preset | ConvertTo-Json | Set-Content -LiteralPath (Join-Path (Split-Path -Parent $Destination) 'rusty-m4-native-save.json')
 
 $saveFilter = $all::new(
     $condition::new($element::NameProperty, 'Save'),
