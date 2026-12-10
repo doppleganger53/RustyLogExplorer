@@ -30,7 +30,7 @@ async function createFixture(directory) {
       active ? 400 - phase * 45 : 0,
       active ? -450 + phase * 48 : 0,
       active ? 200 : -1024,
-      active ? 85 : 0,
+      active ? 80 + phase : 0,
       active ? 35 : 0,
       active ? 50 + phase * 2 : 0,
       81, row === 61 ? '' : 51, 21, 10,

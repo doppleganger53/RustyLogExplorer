@@ -223,7 +223,7 @@ fn reopens_the_detected_source_rows_with_lossy_text_and_reserved_channel_names()
     use crate::telemetry::{decode_text, AxisKind, Recording};
 
     let path = Path::new("Eagle-2026-08-01.log");
-    let text = fixture(&[(30, 110)], Some(35.0), Some(38.0), false);
+    let text = fixture(&[(30, 110)], None, Some(38.0), false);
     let mut lines = text.lines();
     let mut bytes = format!(
         "\u{feff}Date;Time;{};RSSI;RSSI;RSSI.1;Bad",
