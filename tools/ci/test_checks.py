@@ -29,8 +29,12 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(self.route("src/flight-map-basemaps.ts"),
                          {"desktop", "packaged-milestone-2", "packaged-milestone-3", "packaged-openstreetmap"})
 
+    def test_chart_zoom_also_changes_the_replay_scope(self):
+        self.assertEqual(self.route("src/box-zoom.ts"),
+                         {"desktop", "packaged-acceptance", "packaged-milestone-2"})
+
     def test_unknown_shared_and_empty_use_full_windows(self):
-        for path in ("src/new_feature.ts", "src/main.ts", "docs/generator.py"):
+        for path in ("src/new_feature.ts", "src/main.ts", "docs/generator.py", "src/map-check/imagery-cache.ts"):
             with self.subTest(path=path):
                 self.assertEqual(self.route("src/voice-pack.ts", path), self.full)
         self.assertEqual(self.route(), self.full)
