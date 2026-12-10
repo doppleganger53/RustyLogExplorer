@@ -4,8 +4,9 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash, X509Certificate } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:https';
-import { tmpdir } from 'node:os';
+import { createServer as createHttpServer } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
+import { connect } from 'node:net';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
@@ -24,7 +25,7 @@ const etag = '"rusty-osm-fixture"';
 const executable = resolve(executableArg);
 const library = join(resolve(inputsArg), 'Synthetic Library');
 const output = resolve(outputArg);
-const scratch = await mkdtemp(join(tmpdir(), 'rusty-osm-'));
+const scratch = await mkdtemp(join(process.env.RUNNER_TEMP, 'rusty-osm-'));
 const evidence = {
   revision,
   installerExecutableSha256: createHash('sha256').update(await readFile(executable)).digest('hex'),
@@ -44,7 +45,7 @@ async function createFixtureOrigin() {
   const fingerprint = createHash('sha256').update(spki).digest('base64');
   const tile = Buffer.from(tileMagenta, 'base64');
   let maxAge = 3600;
-  const server = createServer({ cert, key }, (request, response) => {
+  const server = createHttpsServer({ cert, key }, (request, response) => {
     const { headers, method, url } = request;
     const entry = { method, url, host: headers.host, userAgent: headers['user-agent'],
       referer: headers.referer, cacheControl: headers['cache-control'], pragma: headers.pragma,
@@ -73,19 +74,53 @@ async function createFixtureOrigin() {
       response.writeHead(entry.status, { 'Content-Type': 'image/png', 'Content-Length': tile.length }).end(tile);
     }
   });
-  await new Promise((done, reject) => server.once('error', reject).listen(0, '127.0.0.1', done));
-  const { port } = server.address();
-  const rules = ['EXCLUDE tauri.localhost', 'EXCLUDE ipc.localhost', 'EXCLUDE localhost', 'EXCLUDE 127.0.0.1',
-    'MAP ' + host + ' 127.0.0.1:' + port, 'MAP * ^NOTFOUND'].join(', ');
+  async function listen(service) {
+    await new Promise((done, reject) => service.once('error', reject).listen(0, '127.0.0.1', done));
+    return service.address().port;
+  }
+  const port = await listen(server);
+  const tunnelHosts = evidence.tunnelHosts = [];
+  const sockets = new Set();
+  const proxy = createHttpServer((_request, response) => response.writeHead(403).end());
+  proxy.on('connect', (request, client, head) => {
+    if (request.url !== host + ':443') {
+      client.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    tunnelHosts.push(request.url);
+    const target = connect(port, '127.0.0.1');
+    sockets.add(client);
+    sockets.add(target);
+    client.on('error', () => target.destroy());
+    target.on('error', () => client.destroy());
+    client.on('close', () => { sockets.delete(client); target.destroy(); });
+    target.on('close', () => { sockets.delete(target); client.destroy(); });
+    target.once('connect', () => {
+      client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+      if (head.length) target.write(head);
+      client.pipe(target).pipe(client);
+    });
+  });
+  function close(service) {
+    return new Promise((done) => {
+      service.close(done);
+      service.closeAllConnections();
+    });
+  }
+  let proxyPort;
+  try {
+    proxyPort = await listen(proxy);
+  } catch (error) {
+    await close(server);
+    throw error;
+  }
   return {
-    networkArguments: '--no-proxy-server --host-resolver-rules="' + rules +
-      '" --ignore-certificate-errors-spki-list=' + fingerprint,
+    networkArguments: '--proxy-server=http://127.0.0.1:' + proxyPort +
+      ' --ignore-certificate-errors-spki-list=' + fingerprint,
     useStaleTiles: () => { maxAge = 0; },
-    close() {
-      return new Promise((done) => {
-        server.close(done);
-        server.closeAllConnections();
-      });
+    async close() {
+      for (const socket of sockets) socket.destroy();
+      await Promise.all([close(proxy), close(server)]);
     },
   };
 }
@@ -188,8 +223,9 @@ async function exercise(browser, origin) {
   await quietTiles();
   const warmed = originGets().length;
   assert(warmed > 0, 'Cold Flight Map loaded OSM tiles from the loopback origin');
-  assert(requests().some((request) => request.address === '127.0.0.1' && request.status === 200),
-    'WebView reported the loopback tile response');
+  assert(evidence.tunnelHosts.includes(host + ':443') &&
+    requests().some((request) => request.url.startsWith('https://' + host + '/') && request.status === 200),
+  'WebView reached the loopback origin through the fixture tunnel');
   await browser.screenshot('flight-osm');
 
   evidence.phase = 'flight-offline-switch';
