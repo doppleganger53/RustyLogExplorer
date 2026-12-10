@@ -4,3 +4,6 @@
 /src-tauri/gen/
 /test-results/
 *.tsbuildinfo
+
+/AGENT-ASSIGNMENTS.md
+.vscode/settings.json
