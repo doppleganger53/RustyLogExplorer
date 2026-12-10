@@ -61,19 +61,19 @@ pub(crate) struct SampleData {
     pub(crate) values: Vec<Option<f64>>,
 }
 
-struct Channel {
-    info: ChannelInfo,
+pub(crate) struct Channel {
+    pub(crate) info: ChannelInfo,
     // Non-finite input and missing fields both use NaN internally. IPC exposes null.
-    values: Vec<f64>,
+    pub(crate) values: Vec<f64>,
 }
 
 pub(crate) struct Recording {
     axis_kind: AxisKind,
     pub(crate) x: Vec<f64>,
-    timestamps: Vec<Option<String>>,
-    clock_seconds: Vec<Option<f64>>,
+    pub(crate) timestamps: Vec<Option<String>>,
+    pub(crate) clock_seconds: Vec<Option<f64>>,
     pub(crate) elapsed_seconds: Vec<Option<f64>>,
-    channels: Vec<Option<Channel>>,
+    pub(crate) channels: Vec<Option<Channel>>,
     pub(crate) gps_fixes: Vec<Option<Fix>>,
 }
 
@@ -93,7 +93,7 @@ impl Recording {
         Self::parse(&text)
     }
 
-    fn parse(text: &str) -> Result<Self, String> {
+    pub(crate) fn parse(text: &str) -> Result<Self, String> {
         let (header, mut reader) = open_table(text.as_bytes())?;
         let labels = unique_labels(&header);
         let mut columns: Vec<_> = header
@@ -276,8 +276,16 @@ fn csv_error(error: csv::Error) -> String {
     format!("Could not parse the telemetry table: {error}")
 }
 
-fn open_table(bytes: &[u8]) -> Result<(StringRecord, Reader<&[u8]>), String> {
-    let mut best: Option<(StringRecord, Reader<&[u8]>)> = None;
+pub(crate) fn open_table(bytes: &[u8]) -> Result<(StringRecord, Reader<&[u8]>), String> {
+    detect_table(bytes).map(|(_, header, reader)| (header, reader))
+}
+
+pub(crate) fn table_header(bytes: &[u8]) -> Result<(u8, StringRecord), String> {
+    detect_table(bytes).map(|(delimiter, header, _)| (delimiter, header))
+}
+
+fn detect_table(bytes: &[u8]) -> Result<(u8, StringRecord, Reader<&[u8]>), String> {
+    let mut best: Option<(u8, StringRecord, Reader<&[u8]>)> = None;
     for delimiter in [b',', b';', b'\t'] {
         let mut reader = ReaderBuilder::new()
             .delimiter(delimiter)
@@ -294,9 +302,9 @@ fn open_table(bytes: &[u8]) -> Result<(StringRecord, Reader<&[u8]>), String> {
         if header.iter().any(is_header_name)
             && best
                 .as_ref()
-                .is_none_or(|(other, _)| header.len() > other.len())
+                .is_none_or(|(_, other, _)| header.len() > other.len())
         {
-            best = Some((header, reader));
+            best = Some((delimiter, header, reader));
         }
     }
     best.ok_or_else(|| "The recording is empty or has no usable delimited telemetry header.".into())
@@ -308,7 +316,7 @@ fn is_header_name(value: &str) -> bool {
         && parse_dated(value).is_none()
 }
 
-fn unique_labels(header: &StringRecord) -> Vec<String> {
+pub(crate) fn unique_labels(header: &StringRecord) -> Vec<String> {
     let reserved: HashSet<_> = header.iter().collect();
     let mut used = HashSet::new();
     let mut next_suffix = HashMap::new();

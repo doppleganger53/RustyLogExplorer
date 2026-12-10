@@ -28,7 +28,15 @@ Use **Open log** to choose a local UTF-8 ETHOS/OpenTX CSV or text LOG recording.
 - In **Library**, choose **Open library**, expand an aircraft, then open a recording. The table shows recording counts, latest modification time and size. It starts sorted by latest modification. Select a column heading to change the sort.
 - In **Telemetry**, choose **Load Compare** to overlay matching channels. **Absolute** aligns full timestamps, including the date. **Relative** aligns the starts of the two recordings. The cursor reports the primary reading minus the nearest comparison reading. With timed recordings, a cursor outside the comparison interval has no counterpart.
 - Open **Flight Map** with a GPS recording loaded. Zoom the telemetry chart to limit the replay interval. Choose a sensor to color the path, scrub or play the recording, switch camera presets, or use the measurement tool to add ground points. **Map check** opens the separate synthetic example.
-- In **Library**, choose **Import Sloppy database** and select the old `state.sqlite3` (normally in `%APPDATA%\SloppyLogExplorer`). Rusty copies site names, notes and remembered review decisions into its own app data. Repeat imports keep already-saved entries. The site and logbook workflows in milestones 3 and 4 will use those records.
+- In **Library**, choose **Import Sloppy database** and select the old `state.sqlite3` (normally in `%APPDATA%\SloppyLogExplorer`). Rusty copies site names, notes and remembered review decisions into its own app data. Repeat imports keep already-saved entries. Site maps use imported site metadata. Remembered review decisions are reserved for the milestone 4 logbook workflow.
+
+### Site heatmaps and reception history
+
+Opening a library starts the site index in the background. **Site maps** includes loose CSV, text LOG and Spektrum TLM recordings, plus supported members inside ZIP archives. Refresh after changing the library. Indexed sites retain their names, notes and history grid origins across refreshes.
+
+- **Combined heatmap.** Choose a site, date range, channel and 2 m or 5 m grid, then choose **Generate Heatmap**. Each recording contributes one median per occupied cell. Choose a reference channel for ratio, difference or dB power correction. The 3D view groups readings into height bands using GPS or barometric altitude.
+- **Reception history.** Choose an aircraft, radio link or channel, step through days or months, and pin a cell to inspect subsequent visits. Carry history forward with the selected half-life. Switch to the offline grid to inspect measurements without downloading tiles.
+- The 1×/5× height control changes how tall the cubes appear. It preserves the recorded units and the membership of each band.
 
 The viewer remembers explicit channel selections locally. When a new file contains any of those labels, it plots the matches. Otherwise it suggests up to five channels using the same priorities as SloppyLogExplorer. Suggestions leave the saved choices intact until you change them.
 
@@ -48,6 +56,8 @@ The NSIS installer is under `src-tauri/target/release/bundle/nsis/`. The same re
 Run the matched SloppyLogExplorer and RustyLogExplorer cases from the [milestone acceptance procedure](ROADMAP.md#like-for-like-milestone-acceptance). Record both builds and outcomes. Refer conflicting evidence or ambiguous expectations to the user before judging the case.
 
 The [browse, compare and replay checks](tools/qa/milestone-2.md) describe the 605-recording library, the reference capture and the isolated Windows package run. The feet-labeled fixture checks that changing vertical exaggeration changes the 3D path height while preserving the original sensor readout.
+
+The [site-map checks](tools/qa/m3-acceptance.md) generate a mixed loose-file and ZIP library, capture pinned Sloppy results, and repeat the queries and visible map actions in the Windows package. The acceptance job runs the two applications sequentially and records index and generation timings separately from tile loading.
 
 For a repeatable reference baseline, run `tools/qa/sloppy-m1-reference.py <SloppyLogExplorer-checkout> --dense <generated-dense.csv>` using that checkout’s Python environment. To measure zoom behavior, run `tools/qa/sloppy-m1-box-zoom.py <SloppyLogExplorer-checkout>` in the same environment. These helpers use the shared fixtures and disposable reference app state. They report the reference revision, chart behavior and measured bounds. Attach the paired observations from the packaged Rust app to the milestone issue.
 

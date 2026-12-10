@@ -3,6 +3,10 @@
 mod gps;
 mod legacy;
 mod library;
+mod site_aggregate;
+mod site_data;
+mod site_index;
+mod sites;
 mod telemetry;
 
 use std::path::PathBuf;
@@ -119,13 +123,21 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Session::default())
+        .manage(Arc::new(sites::SiteSession::default()))
         .invoke_handler(tauri::generate_handler![
             open_log,
             plot_channels,
             inspect_sample,
             gps::flight_map_track,
             library::scan_library,
-            legacy::import_legacy
+            legacy::import_legacy,
+            sites::site_index,
+            sites::site_cancel_scan,
+            sites::site_save,
+            sites::site_combined,
+            sites::site_history,
+            sites::site_volume,
+            sites::site_cancel_query
         ])
         .run(tauri::generate_context!())
         .expect("RustyLogExplorer could not start");

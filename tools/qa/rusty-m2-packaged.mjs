@@ -1,15 +1,12 @@
 // Exercise the NSIS-extracted program on a disposable Windows test runner.
 import assert from 'node:assert/strict';
-import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:net';
-import { basename, dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { setTimeout as sleep } from 'node:timers/promises';
-import { promisify } from 'node:util';
 import { appearanceChecks } from './rusty-m2-appearance.mjs';
+import { createPackagedSession, waitFor } from './rusty-packaged-session.mjs';
 
 const [executableArg, inputsArg, outputArg, revision] = process.argv.slice(2);
 assert(executableArg && inputsArg && outputArg && revision, 'Usage: rusty-m2-packaged.mjs EXE INPUTS OUTPUT REVISION');
@@ -25,7 +22,6 @@ const reference = JSON.parse(await readFile(join(base, 'sloppy-m2-reference.json
 const library = join(inputs, 'Synthetic Library');
 const legacy = join(inputs, 'legacy.sqlite3');
 const legacyBefore = await readFile(legacy);
-const exec = promisify(execFile);
 const evidence = {
   revision, referenceRevision: reference.revision,
   installerExecutableSha256: createHash('sha256').update(await readFile(executable)).digest('hex'),
@@ -33,165 +29,14 @@ const evidence = {
 };
 await mkdir(output, { recursive: true });
 
-async function waitFor(probe, description, seconds = 15) {
-  const until = performance.now() + seconds * 1000;
-  do {
-    const value = await probe();
-    if (value) return value;
-    await sleep(80);
-  } while (performance.now() < until);
-  assert.fail(`Timed out waiting for ${description}`);
-}
-
-async function availablePort() {
-  const server = createServer();
-  await new Promise((done, reject) => server.once('error', reject).listen(0, '127.0.0.1', done));
-  const { port } = server.address();
-  await new Promise((done) => server.close(done));
-  return port;
-}
+const session = await createPackagedSession({
+  executable, profile: join(output, '..', 'm2-webview2'), output, evidence,
+});
+const { cdp, dom, button, click, select, pick, screenshot } = session;
 
 function sameNumber(actual, expected, description, tolerance = 1e-6) {
   if (expected === null) assert.equal(actual, null, description);
   else assert(actual !== null && Math.abs(actual - expected) <= tolerance, `${description}: expected ${expected}, got ${actual}`);
-}
-
-const port = await availablePort();
-const profile = join(output, '..', 'm2-webview2');
-const browserArguments = `--remote-debugging-port=${port} --remote-debugging-address=127.0.0.1 --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader`;
-const executableName = 'rusty-log-explorer.exe';
-const ownedPolicies = [];
-let app;
-
-async function configureWebView() {
-  assert.equal(basename(executable), executableName);
-  // WebView2 Runtime 150+ ignores environment overrides in elevated apps.
-  // Scope these policies to this executable on the disposable runner.
-  // https://github.com/MicrosoftEdge/WebView2Feedback/issues/5645
-  for (const [name, value] of Object.entries({ AdditionalBrowserArguments: browserArguments, UserDataFolder: profile })) {
-    const key = `HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\${name}`;
-    const selectors = [key, '/v', executableName, '/reg:64'];
-    const exists = await exec('reg.exe', ['query', ...selectors]).then(() => true, (error) => {
-      if (error.code !== 1) throw error;
-      return false;
-    });
-    assert(!exists, `Runner already has a policy for ${executableName} under ${name}`);
-    await exec('reg.exe', ['add', ...selectors, '/t', 'REG_SZ', '/d', value, '/f']);
-    ownedPolicies.push({ selectors, value });
-    const current = await exec('reg.exe', ['query', ...selectors]);
-    assert(current.stdout.includes(value), `Expected WebView2 policy under ${name}`);
-  }
-}
-
-async function releaseWebViewPolicies() {
-  for (const { selectors, value } of ownedPolicies.reverse()) {
-    const current = await exec('reg.exe', ['query', ...selectors]);
-    assert(current.stdout.includes(value), 'The runner WebView2 policy changed while the test was running');
-    await exec('reg.exe', ['delete', ...selectors, '/f']);
-  }
-}
-
-let socket;
-let sequence = 0;
-const inflight = new Map();
-const exceptions = [];
-
-async function connect() {
-  const discovery = evidence.webviewDiscovery = { port };
-  const target = await waitFor(async () => {
-    try {
-      const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(500) });
-      discovery.status = response.status;
-      const pages = await response.json();
-      discovery.targets = pages.map(({ type, url }) => ({ type, url }));
-      delete discovery.lastError;
-      return pages.find(({ type, url }) => type === 'page' && /\/\/tauri\.localhost\//.test(url));
-    } catch (error) {
-      discovery.lastError = String(error.cause ?? error);
-      assert.equal(app.exitCode, null, 'Packaged application exited during startup');
-      return null;
-    }
-  }, 'the isolated WebView2 target', 25);
-  socket = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((done, reject) => {
-    socket.addEventListener('open', done, { once: true });
-    socket.addEventListener('error', reject, { once: true });
-  });
-  socket.addEventListener('message', ({ data }) => {
-    const message = JSON.parse(data);
-    if (message.method === 'Runtime.exceptionThrown') exceptions.push(message.params.exceptionDetails.text);
-    const pending = inflight.get(message.id);
-    if (pending) {
-      inflight.delete(message.id);
-      if (message.error) pending.reject(Error(message.error.message));
-      else pending.resolve(message.result);
-    }
-  });
-  await cdp('Runtime.enable');
-}
-
-function cdp(method, params = {}) {
-  return new Promise((resolve, reject) => {
-    const id = ++sequence;
-    const timer = setTimeout(() => {
-      inflight.delete(id);
-      reject(Error(`${method} timed out`));
-    }, 10000);
-    inflight.set(id, {
-      resolve: (value) => { clearTimeout(timer); resolve(value); },
-      reject: (error) => { clearTimeout(timer); reject(error); },
-    });
-    socket.send(JSON.stringify({ id, method, params }));
-  });
-}
-
-async function dom(operation, ...args) {
-  const result = await cdp('Runtime.evaluate', {
-    expression: `(${operation})(${args.map((arg) => JSON.stringify(arg)).join(',')})`,
-    returnByValue: true, awaitPromise: true,
-  });
-  if (result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
-  return result.result.value;
-}
-
-async function button(name, selector = 'button, a[data-nav], [role=button], [role=tab]') {
-  await waitFor(() => dom((name, selector) => {
-    const element = [...document.querySelectorAll(selector)].find((candidate) => {
-      const label = candidate.getAttribute('aria-label') ?? candidate.querySelector('[data-open-label]')?.textContent ?? candidate.textContent.trim();
-      return candidate.getClientRects().length && !candidate.disabled && label === name;
-    });
-    if (!element) return false;
-    element.click();
-    return true;
-  }, name, selector), `button ${name}`);
-}
-
-async function click(selector) {
-  await waitFor(() => dom((selector) => {
-    const element = document.querySelector(selector);
-    if (!element || !element.getClientRects().length || element.disabled) return false;
-    element.click();
-    return true;
-  }, selector), selector);
-}
-
-async function select(selector, label) {
-  await waitFor(() => dom((selector, label) => {
-    const element = document.querySelector(selector);
-    if (!element) return false;
-    const option = [...element.options].find(({ text, value }) => text === label || value === label);
-    if (!option) return false;
-    element.value = option.value;
-    element.dispatchEvent(new Event('change', { bubbles: true }));
-    return true;
-  }, selector, label), `${selector} option ${label}`);
-}
-
-async function pick(name, path) {
-  await button(name);
-  const { stdout } = await exec('powershell.exe', ['-NoProfile', '-Sta', '-File', join(base, 'rusty-m2-native-picker.ps1'),
-    '-ProcessId', String(app.pid), '-Selection', path], { timeout: 45000 });
-  console.log(stdout.trim());
 }
 
 async function readGroups(groups) {
@@ -210,11 +55,6 @@ async function readGroups(groups) {
 
 async function textVisible(text) {
   return waitFor(() => dom((text) => document.body.innerText.includes(text), text), text);
-}
-
-async function screenshot(name) {
-  const { data } = await cdp('Page.captureScreenshot', { format: 'png' });
-  await writeFile(join(output, `${name}.png`), Buffer.from(data, 'base64'));
 }
 
 async function ensurePrimary() {
@@ -654,10 +494,7 @@ async function migrationChecks() {
 }
 
 try {
-  await configureWebView();
-  app = spawn(executable, [], { cwd: dirname(executable), stdio: 'ignore' });
-  app.once('error', (error) => { evidence.launchError = String(error); });
-  await connect();
+  await session.start();
   evidence.errors = {};
   const cases = { library: libraryChecks, compare: compareChecks, flightMap: flightMapChecks,
     feetAndEmptyMap: feetAndEmptyMapChecks, migration: migrationChecks,
@@ -682,7 +519,7 @@ try {
   if (Object.keys(evidence.errors).length) process.exitCode = 1;
 } catch (error) {
   evidence.error = error.stack;
-  if (socket?.readyState === WebSocket.OPEN) {
+  if (session.isConnected()) {
     try {
       const { data } = await cdp('Page.captureScreenshot', { format: 'png' });
       await writeFile(join(output, 'failure.png'), Buffer.from(data, 'base64'));
@@ -694,15 +531,12 @@ try {
   console.error(error);
   process.exitCode = 1;
 } finally {
-  socket?.close();
-  app?.kill();
   try {
-    await releaseWebViewPolicies();
+    await session.close();
   } catch (error) {
     evidence.policyCleanupError = String(error);
     console.error(error);
     process.exitCode = 1;
   }
-  evidence.webviewExceptions = exceptions;
   await writeFile(join(output, 'packaged-m2.json'), `${JSON.stringify(evidence, null, 2)}\n`, 'utf8');
 }

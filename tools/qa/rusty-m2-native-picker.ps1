@@ -31,7 +31,7 @@ private static extern IntPtr GetDlgItem(IntPtr dialog, int identifier);
 private static extern bool IsWindowEnabled(IntPtr window);
 
 [DllImport("user32.dll")]
-private static extern bool IsWindowVisible(IntPtr window);
+public static extern bool IsWindowVisible(IntPtr window);
 
 [StructLayout(LayoutKind.Sequential)]
 private struct GuiThreadInfo {
@@ -42,6 +42,9 @@ private struct GuiThreadInfo {
 
 [DllImport("user32.dll")]
 private static extern uint GetWindowThreadProcessId(IntPtr window, IntPtr processId);
+
+[DllImport("user32.dll")]
+private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
 
 [DllImport("user32.dll")]
 private static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
@@ -57,28 +60,38 @@ private static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UIn
 private static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr argument,
     IntPtr data, uint flags, uint milliseconds, out UIntPtr result);
 
-public static string ConfirmFolder(IntPtr dialog)
+public static string ConfirmFolder(IntPtr dialog, uint expectedProcess)
 {
-    if (GetForegroundWindow() != dialog) throw new InvalidOperationException("The native folder picker lost foreground");
+    uint owner;
+    var kind = new System.Text.StringBuilder(32);
+    if (GetWindowThreadProcessId(dialog, out owner) == 0 || owner != expectedProcess ||
+        GetClassName(dialog, kind, kind.Capacity) == 0 || kind.ToString() != "#32770" ||
+        !IsWindowVisible(dialog) || !IsWindowEnabled(dialog))
+        throw new InvalidOperationException("The original packaged app folder dialog is no longer available");
+
     const int confirm = 1; // IDOK, the common dialog's native confirmation command.
     IntPtr button = GetDlgItem(dialog, confirm);
-    var kind = new System.Text.StringBuilder(32);
-    if (button != IntPtr.Zero) GetClassName(button, kind, kind.Capacity);
     UIntPtr result;
-    if (button != IntPtr.Zero && kind.ToString() == "Button" && IsWindowEnabled(button) && IsWindowVisible(button)) {
-        string label = ReadEditText(button, 80);
-        if (SendMessageTimeout(button, 0x00F5, UIntPtr.Zero, IntPtr.Zero, 2, 2000, out result) == IntPtr.Zero)
-            throw new TimeoutException("Clicking the native folder confirmation button timed out");
-        return label;
+    string label;
+    if (button != IntPtr.Zero) {
+        kind.Clear();
+        if (GetClassName(button, kind, kind.Capacity) == 0 || kind.ToString() != "Button" ||
+            !IsWindowEnabled(button) || !IsWindowVisible(button))
+            throw new InvalidOperationException("The original folder dialog has no enabled IDOK button");
+        label = ReadEditText(button, 80);
+    } else {
+        // Some shell versions expose the default command without a child HWND.
+        bool hasDefault = SendMessageTimeout(dialog, 0x0400, UIntPtr.Zero, IntPtr.Zero, 2, 1000, out result) != IntPtr.Zero;
+        if (!hasDefault || result.ToUInt64() != 0x534B0001UL)
+            throw new InvalidOperationException("The native folder picker has no IDOK default");
+        label = "Default confirmation";
     }
-    // Some shell dialog versions expose the default command without a separate
-    // child HWND. Query the common dialog's default before issuing that command.
-    bool hasDefault = SendMessageTimeout(dialog, 0x0400, UIntPtr.Zero, IntPtr.Zero, 2, 1000, out result) != IntPtr.Zero;
-    if (!hasDefault || result.ToUInt64() != 0x534B0001UL)
-        throw new InvalidOperationException("The native folder picker has no enabled IDOK button or IDOK default");
+
+    // Send the button's WM_COMMAND/BN_CLICKED to its verified parent.
+    // BM_CLICK can fail after the shell moves foreground during UIA selection.
     if (SendMessageTimeout(dialog, 0x0111, (UIntPtr)confirm, button, 2, 2000, out result) == IntPtr.Zero)
-        throw new TimeoutException("Activating the native folder picker default timed out");
-    return "Default confirmation";
+        throw new TimeoutException("Activating the native folder confirmation timed out");
+    return label;
 }
 
 public static IntPtr GetKeyboardFocus(IntPtr dialog)
@@ -223,7 +236,10 @@ try {
     $selected.Select()
     $null = Wait-Picker "verified native picker selection '$name'" { $selected.Current.IsSelected }
     if ($path.PSIsContainer) {
-        $buttonLabel = [WindowsQa.PickerWindow]::ConfirmFolder($handle)
+        $buttonLabel = [WindowsQa.PickerWindow]::ConfirmFolder($handle, [uint32]$ProcessId)
+        $null = Wait-Picker 'the verified native folder dialog to close' {
+            -not [WindowsQa.PickerWindow]::IsWindowVisible($handle)
+        }
         Write-Output "Confirmed folder via native dialog: $buttonLabel"
     } else {
         $item.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()

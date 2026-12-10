@@ -36,6 +36,7 @@ export function mountLibrary(
   host: HTMLElement,
   onOpen: (path: string, role: LogRole) => Promise<void>,
   onError: (message: string) => void,
+  onScanned: (path: string, refresh: boolean) => void,
 ): void {
   host.innerHTML = `
     <div class="library-heading">
@@ -164,7 +165,7 @@ export function mountLibrary(
       : `${count} ${count === 1 ? "log" : "logs"} · ${groups.length} ${groups.length === 1 ? "model" : "models"}`;
   }
 
-  async function browseLibrary(getFolder: () => Promise<string | null>, restore = false): Promise<void> {
+  async function browseLibrary(getFolder: () => Promise<string | null>, restore = false, refreshIndex = false): Promise<void> {
     if (browsing) return;
     browsing = true;
     pick.disabled = true;
@@ -183,6 +184,7 @@ export function mountLibrary(
       table.hidden = groups.length === 0;
       renderRows();
       try { localStorage.setItem(storageKey, path); } catch { /* The folder stays open for this session. */ }
+      onScanned(path, refreshIndex);
     } catch (error) {
       if (!restore) onError(`Could not open the library. ${describeError(error)}`);
     } finally {
@@ -211,7 +213,7 @@ export function mountLibrary(
       return typeof folder === "string" ? folder : null;
     });
   });
-  refresh.addEventListener("click", () => void browseLibrary(async () => root));
+  refresh.addEventListener("click", () => void browseLibrary(async () => root, false, true));
 
   if (isTauri()) {
     try {

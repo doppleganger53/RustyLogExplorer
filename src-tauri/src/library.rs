@@ -100,7 +100,7 @@ fn is_archive_name(name: &OsStr) -> bool {
 }
 
 #[cfg(windows)]
-fn follow_junction(path: &Path, root: &Path, kind: fs::FileType) -> bool {
+pub(crate) fn follow_junction(path: &Path, root: &Path, kind: fs::FileType) -> bool {
     use std::os::windows::fs::FileTypeExt;
 
     // Only resolve actual junctions. Ordinary folders and cloud placeholders
@@ -164,7 +164,7 @@ fn is_junction(path: &Path) -> bool {
 }
 
 #[cfg(not(windows))]
-fn follow_junction(_: &Path, _: &Path, _: fs::FileType) -> bool {
+pub(crate) fn follow_junction(_: &Path, _: &Path, _: fs::FileType) -> bool {
     false
 }
 
@@ -174,7 +174,7 @@ fn supported_extension(path: &Path) -> bool {
     })
 }
 
-fn model_from_path(path: &Path, root: &Path) -> String {
+pub(crate) fn model_from_path(path: &Path, root: &Path) -> String {
     let relative = path
         .strip_prefix(root)
         .expect("scanned path is within its root");
@@ -214,6 +214,7 @@ fn epoch_ms(time: SystemTime) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{Duration, SystemTime};
 
     use super::*;
@@ -222,12 +223,16 @@ mod tests {
 
     impl TestDirectory {
         fn new() -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
             let nonce = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
                 .as_nanos();
-            let path =
-                std::env::temp_dir().join(format!("rusty-library-{}-{nonce}", std::process::id()));
+            let path = std::env::temp_dir().join(format!(
+                "rusty-library-{}-{nonce}-{sequence}",
+                std::process::id()
+            ));
             fs::create_dir(&path).unwrap();
             Self(path)
         }

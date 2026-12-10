@@ -1,0 +1,628 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import { siteCancelQuery, siteCombined, siteHistory, siteSave, siteVolume } from "./site-api";
+import type { CombinedQuery, Site, SiteSnapshot } from "./site-api";
+import { describeError } from "./ui";
+import { options, siteControls } from "./sites/controls";
+import { colorFor, format, groundCells, heightLabels, quantity } from "./sites/data";
+import type {
+  Bounds, CombinedGround, CombinedVolume, Coverage, Cube, Grid, GroundCell,
+  HeightSource, HistoryDataset, HistoryVolume, LngLat, Range,
+} from "./sites/data";
+import { HistoryView, offsetText } from "./sites/history";
+import type { PreparedVolume } from "./sites/history-model.js";
+import { SiteMap } from "./sites/map";
+import type { Basemap, Dimension } from "./sites/map";
+
+type SiteView = "combined" | "history";
+type Mode = NonNullable<CombinedQuery["mode"]>;
+type Settings = {
+  dimension: Dimension; height: HeightSource; scale: 1 | 5;
+  auto: boolean; reverse: boolean; range: Range;
+};
+type CombinedResult = { data: CombinedGround; query: CombinedQuery; cells: GroundCell[]; cubes: Cube[] };
+
+const defaultBounds: Bounds = [0, 0, 0, 0];
+const defaults = (): Settings => ({ dimension: "2d", height: "gps", scale: 1, auto: true, reverse: false, range: [0, 1] });
+
+function coverageText(coverage: Coverage, height: HeightSource) {
+  const { recordings, readings } = coverage[height];
+  return `${heightLabels[height]} ${format(recordings)}/${quantity(coverage.eligibleRecordings, "recording")}, `
+    + `${format(readings)}/${quantity(coverage.eligibleReadings, "reading")}`;
+}
+
+function remember<K, V>(cache: Map<K, V>, key: K, value: V) {
+  if (cache.size >= 8) cache.delete(cache.keys().next().value!);
+  cache.set(key, value);
+}
+
+export function mountSites(host: HTMLElement, onError: (message: string) => void) {
+  const controls = siteControls(host);
+  const { element, select, input, button, query } = controls;
+  const name = input("name");
+  const notes = query<HTMLTextAreaElement>("notes");
+  const mapHost = element("map");
+  const layout = element("map").closest(".sites-layout") as HTMLElement;
+  const settings = { combined: defaults(), history: defaults() };
+  const combinedCache = new Map<string, Promise<CombinedVolume>>();
+  const historyCache = new Map<string, Promise<HistoryVolume>>();
+
+  let snapshot: SiteSnapshot | undefined;
+  let site: Site | undefined;
+  let map: SiteMap | undefined;
+  let view: SiteView = "combined";
+  let active = false, busy = false, saving = false;
+  let onRefresh = () => {};
+  let work = 0, heightWork = 0;
+  let combinedCancellation = Promise.resolve();
+  let pending = false, heightPending = false;
+  let volumeQueryCount = 0, volumeReused = false;
+  let result: CombinedResult | undefined;
+  let combinedVolume: CombinedVolume | undefined;
+  let historyVolume: PreparedVolume | undefined;
+  let picked: Cube | undefined;
+  let failure = "";
+  let heightFailure = "";
+  let edited = false;
+  let keepHistoryPin = false;
+  let preserveHistoryDate: string | undefined;
+  let viewportVersion = 0;
+  let displayedCoverage: Coverage | undefined;
+  const history = new HistoryView(controls, changedFamily => {
+    if (changedFamily) settings.history.auto = true;
+    if (view === "history") {
+      clearPick();
+      selectHeight();
+      paint();
+    }
+  }, () => paint());
+
+  function ensureMap() {
+    if (!active || !site || map) return;
+    mapHost.hidden = false;
+    try {
+      map = new SiteMap(mapHost, element("credits"));
+    } catch (error) {
+      mapHost.hidden = true;
+      failure = `Site map unavailable. ${describeError(error)}`;
+      onError(failure);
+    }
+  }
+
+  function clearPick() {
+    picked = undefined;
+    element("inspection").hidden = true;
+  }
+
+  function setSite(keep = false) {
+    const previous = site;
+    site = snapshot?.sites.find(entry => String(entry.id) === select("select").value);
+    const same = keep && previous?.id === site?.id;
+    keepHistoryPin = !!same;
+    preserveHistoryDate = same ? history.periods[Math.round(history.position)] : undefined;
+    viewportVersion++;
+    work++;
+    heightWork++;
+    pending = heightPending = false;
+    edited = false;
+    failure = heightFailure = "";
+    result = combinedVolume = historyVolume = undefined;
+    combinedCache.clear();
+    historyCache.clear();
+    map?.resetCameras();
+    clearPick();
+    history.setDataset(undefined, same);
+    const dates = site?.records.map(({ date }) => date).filter(Boolean).sort() ?? [];
+    if (!same || !input("from").value) input("from").value = dates[0] ?? "";
+    if (!same || !input("to").value) input("to").value = dates.at(-1) ?? "";
+    name.value = site?.name ?? "";
+    notes.value = site?.notes ?? "";
+    element("metadata").hidden = !site;
+    element("save-status").textContent = "";
+    syncCombinedChannels();
+    if (active && view === "history") void loadHistory();
+    paint();
+  }
+
+  function syncCombinedChannels() {
+    const from = input("from").value, to = input("to").value;
+    const records = site?.records.filter(record => (!from || record.date >= from) && (!to || record.date <= to)) ?? [];
+    const counts = new Map<string, number>();
+    for (const record of records) {
+      for (const channel of new Set(record.channels)) counts.set(channel, (counts.get(channel) ?? 0) + 1);
+    }
+    const candidates = [...counts.keys()].sort((a, b) => {
+      const priority = (value: string) => Number(!/rssi|vfr|snr|link quality/i.test(value));
+      return priority(a) - priority(b) || a.localeCompare(b);
+    });
+    options(select("channel"), candidates.map(channel =>
+      [channel, `${channel} — ${counts.get(channel)}/${records.length} logs`]));
+    const source = select("channel").value;
+    const references = new Map<string, number>();
+    let paired = 0;
+    for (const record of records) {
+      if (!record.channels.includes(source)) continue;
+      paired++;
+      for (const channel of new Set(record.channels)) {
+        if (channel !== source) references.set(channel, (references.get(channel) ?? 0) + 1);
+      }
+    }
+    options(select("reference"), [...references.keys()].sort((a, b) => {
+      const priority = (value: string) => Number(!/power|tpwr/i.test(value));
+      return priority(a) - priority(b) || a.localeCompare(b);
+    }).map(channel => [channel, `${channel} — ${references.get(channel)}/${paired} source logs`]));
+  }
+
+  function currentQuery(): CombinedQuery | undefined {
+    const dateFrom = input("from").value, dateTo = input("to").value, channel = select("channel").value;
+    if (!dateFrom || !dateTo || dateFrom > dateTo || !channel) return;
+    const scope: CombinedQuery = { dateFrom, dateTo, channel, edge: Number(select("grid").value) };
+    if (!input("normalize").checked) return scope;
+    const reference = select("reference").value;
+    const mode = select("normalization-mode").value as Mode;
+    if (!reference) return;
+    if (mode === "ratio" && !input("reference-auto").checked) {
+      const low = input("reference-min").valueAsNumber, high = input("reference-max").valueAsNumber;
+      if (!Number.isFinite(low) || !Number.isFinite(high) || low >= high) return;
+      scope.bounds = [low, high];
+    }
+    return { ...scope, reference, mode };
+  }
+
+  function invalidateCombined(refreshChannels = false) {
+    if (pending && view === "combined") cancelCombinedQuery();
+    work++;
+    heightWork++;
+    pending = heightPending = false;
+    edited = !!result;
+    failure = heightFailure = "";
+    if (refreshChannels) syncCombinedChannels();
+    paint();
+  }
+
+  function cancelCombinedQuery() {
+    combinedCancellation = combinedCancellation.then(() => siteCancelQuery("combined")).catch(() => {});
+  }
+
+  async function generate() {
+    const scope = currentQuery();
+    if (!site || !snapshot || !scope || pending) return;
+    const token = ++work;
+    heightWork++;
+    heightPending = false;
+    pending = true;
+    edited = false;
+    failure = heightFailure = "";
+    clearPick();
+    const { center, id } = site;
+    const { revision } = snapshot;
+    paint();
+    try {
+      await combinedCancellation;
+      if (token !== work) return;
+      const data = await siteCombined<CombinedGround>(revision, id, scope);
+      if (token !== work) return;
+      const cells = groundCells(data, center);
+      const cubes: Cube[] = cells.map(([x, y, value, samples, flights]) => [x, y, 0, value, samples, flights]);
+      result = { data, query: scope, cells, cubes };
+      combinedVolume = undefined;
+      viewportVersion++;
+      if (scope.mode === "ratio" && input("reference-auto").checked) {
+        if (Number.isFinite(data.reference_range_min)) input("reference-min").value = String(data.reference_range_min);
+        if (Number.isFinite(data.reference_range_max)) input("reference-max").value = String(data.reference_range_max);
+      }
+      if (view === "combined") selectHeight();
+    } catch (error) {
+      if (token === work) failure = describeError(error);
+    } finally {
+      if (token === work) {
+        pending = false;
+        paint();
+      }
+    }
+  }
+
+  async function loadHistory() {
+    if (!site || !snapshot || history.dataset || pending) return;
+    const token = ++work;
+    pending = true;
+    paint();
+    try {
+      const data = await siteHistory<HistoryDataset>(snapshot.revision, site.id);
+      if (token !== work) return;
+      history.setDataset(data, keepHistoryPin, preserveHistoryDate);
+      keepHistoryPin = false;
+      preserveHistoryDate = undefined;
+    } catch (error) {
+      if (token === work) failure = describeError(error);
+    } finally {
+      if (token === work) {
+        pending = false;
+        paint();
+      }
+    }
+  }
+
+  function selectHeight() {
+    const token = ++heightWork;
+    heightFailure = "";
+    heightPending = false;
+    combinedVolume = historyVolume = undefined;
+    if (!site || !snapshot || settings[view].dimension !== "3d") {
+      paint();
+      return;
+    }
+    const { id } = site, { revision } = snapshot, height = settings[view].height;
+    volumeReused = false;
+    const succeed = () => {
+      if (token !== heightWork) return;
+      heightPending = false;
+      paint();
+    };
+    const fail = (error: unknown) => {
+      if (token !== heightWork) return;
+      heightFailure = describeError(error);
+      succeed();
+    };
+    if (view === "combined" && result) {
+      const scope = { ...result.query, heightSource: height };
+      const key = JSON.stringify(scope);
+      let promise = combinedCache.get(key);
+      if (promise) volumeReused = true;
+      else {
+        volumeQueryCount++;
+        promise = siteCombined<CombinedVolume>(revision, id, scope);
+        remember(combinedCache, key, promise);
+        promise.catch(() => { if (combinedCache.get(key) === promise) combinedCache.delete(key); });
+      }
+      heightPending = true;
+      void promise.then(data => {
+        if (token === heightWork) combinedVolume = data;
+        succeed();
+      }, fail);
+    } else if (view === "history" && history.prepared && history.selection) {
+      const { prepared, selection, model } = history;
+      const { channel, cellSize } = selection;
+      const ids = [...new Set(prepared.periodGroups.flatMap(group => group.map(record => record.id)))].sort((a, b) => a - b);
+      if (!ids.length) return;
+      const key = JSON.stringify([ids, channel, cellSize, height]);
+      let promise = historyCache.get(key);
+      if (promise) volumeReused = true;
+      else {
+        volumeQueryCount++;
+        promise = siteVolume<HistoryVolume>(revision, id, ids, channel, cellSize, height);
+        remember(historyCache, key, promise);
+        promise.catch(() => { if (historyCache.get(key) === promise) historyCache.delete(key); });
+      }
+      heightPending = true;
+      void promise.then(data => {
+        if (token === heightWork && model) historyVolume = model.prepareVolume(selection, prepared, data.logs);
+        succeed();
+      }, fail).catch(fail);
+    }
+    paint();
+  }
+
+  function syncPresentation() {
+    const current = settings[view];
+    const isHistory = view === "history";
+    const elevated = current.dimension === "3d";
+    const prepared = isHistory ? history.prepared : result?.data;
+    select("display").value = current.dimension;
+    select("height").value = current.height;
+    input("vertical-scale").checked = current.scale === 5;
+    element("height-label").hidden = element("vertical-label").hidden = !elevated;
+    input("auto").checked = current.auto;
+    input("reverse").checked = current.reverse;
+    element("range").hidden = current.auto;
+    query<HTMLFieldSetElement>("presentation").disabled = !site;
+    select("display").disabled = !prepared;
+    input("imagery-opacity").disabled = select("basemap").value !== "imagery";
+    element("imagery-value").textContent = `${input("imagery-opacity").value}%`;
+    element("opacity-value").textContent = `${input("opacity").value}%`;
+    if (document.activeElement !== input("min")) input("min").value = String(current.range[0]);
+    if (document.activeElement !== input("max")) input("max").value = String(current.range[1]);
+    const normalize = input("normalize").checked;
+    element("normalization").hidden = !normalize;
+    element("ratio").hidden = select("normalization-mode").value !== "ratio";
+    element("reference-bounds").hidden = input("reference-auto").checked;
+    button("generate").textContent = pending && view === "combined" ? "Cancel generation" : "Generate Heatmap";
+    button("generate").disabled = !site || (!pending && (!currentQuery() || busy));
+    button("refresh").textContent = busy ? "Cancel scan" : snapshot ? "Refresh site index" : "Open library";
+    button("fit").disabled = !site || !map;
+    button("save").disabled = saving;
+  }
+
+  function paint() {
+    const current = settings[view];
+    const isHistory = view === "history";
+    const prepared = history.prepared;
+    const data = result?.data;
+    const elevated = current.dimension === "3d";
+    const channel = isHistory ? history.selection?.channel : data?.telemetry_label;
+    const unit = (isHistory ? prepared?.unit : data?.telemetry_unit) ?? "";
+    const edge = (isHistory ? history.selection?.cellSize : data?.cell_size_m) ?? 5;
+    if (current.auto) current.range = (isHistory ? prepared?.range : data?.auto_color_range) ?? [0, 1];
+    const reverse = isHistory && prepared?.loss ? !current.reverse : current.reverse;
+    const color = colorFor(current.range, reverse, isHistory);
+    const opacity = input("opacity").valueAsNumber / 100;
+    const period = Math.round(history.position);
+    displayedCoverage = elevated
+      ? isHistory ? historyVolume?.coverageAt(period) : combinedVolume?.coverage
+      : undefined;
+    const cubeCount = elevated ? isHistory ? historyVolume?.frameAt(period).size : combinedVolume?.cubes.length : undefined;
+
+    element("combined").hidden = isHistory;
+    element("history").hidden = !isHistory;
+    element("timeline").hidden = !isHistory || !prepared;
+    query<HTMLFieldSetElement>(isHistory ? "history" : "combined").disabled = !site;
+    element("legend").hidden = !channel;
+    element("low").textContent = `${format(current.range[0])} ${unit}`.trim();
+    element("high").textContent = `${format(current.range[1])} ${unit}`.trim();
+    element("ramp").style.background = `linear-gradient(90deg, ${color(current.range[0])}, ${color((current.range[0] + current.range[1]) / 2)}, ${color(current.range[1])})`;
+    element("title").textContent = channel ?? (isHistory ? "Reception history" : "Combined heatmap");
+    element("status").textContent = [
+      isHistory ? historyStatus() : combinedStatus(),
+      displayedCoverage ? `${coverageText(displayedCoverage, "gps")} · ${coverageText(displayedCoverage, "altitude")}` : "",
+    ].filter(Boolean).join(" · ");
+    const message = failure || heightFailure || (site ? pending ? isHistory ? "Preparing reception history…" : "Generating heatmap…"
+      : heightPending ? `Loading ${heightLabels[current.height]}…`
+      : isHistory && prepared && !prepared.periods.length ? "No paired reception readings match this selection."
+      : !isHistory && !result ? "Choose a channel and generate a heatmap."
+      : !isHistory && data?.status === "empty" ? data.message || "No samples match this selection."
+      : elevated && !cubeCount ? `No paired readings with ${heightLabels[current.height]} in this selection.` : ""
+      : busy ? "Indexing flying sites…" : snapshot ? "No flying sites were found in this library." : "Open a library to find flying sites.");
+    element("message").hidden = !message;
+    element("message").textContent = message;
+    ensureMap();
+    syncPresentation();
+    mapHost.hidden = !site || !map;
+    if (!active || !site || !map) return;
+
+    const origin: LngLat = isHistory
+      ? [site.origin[1], site.origin[0]]
+      : combinedVolume?.origin ?? [site.center[1], site.center[0]];
+    const layers = isHistory
+      ? elevated && !historyVolume ? [] : history.layers(opacity, historyVolume)
+      : [{ cubes: (elevated ? combinedVolume?.cubes : result?.cubes) ?? [], opacity }];
+    // Fit observed bounds once. Pending/empty displays retain the pilot's existing camera.
+    const viewKey = `${site.id}:${view}:${isHistory ? Number(!!history.dataset) : viewportVersion}:${current.dimension}`;
+    map.setBasemap(select("basemap").value as Basemap, input("imagery-opacity").valueAsNumber / 100);
+    map.setViewport(viewKey, origin, isHistory
+      ? { kind: "history", bounds: history.dataset?.siteBounds ?? defaultBounds }
+      : { kind: "combined", result: result?.data }, current.dimension);
+    map.render({
+      origin, cellSize: edge, ground: !elevated, zScale: current.scale, layers, color,
+      pin: isHistory && !picked ? history.selectedPin()
+        : picked ? { x: picked[0], y: picked[1], z: elevated ? picked[2] : undefined } : null,
+      colorKey: `${view}:${current.range.join(",")}:${reverse}`,
+      sourceLabel: heightLabels[current.height],
+      describe: cube => describe(cube, edge, elevated, unit),
+      onPick: cube => {
+        picked = cube;
+        if (isHistory) history.pinCell(cube);
+        else paint();
+      },
+      onError: message => {
+        if (elevated) {
+          current.dimension = "2d";
+          selectHeight();
+          heightFailure = `3D display unavailable. ${message}`;
+          paint();
+        } else {
+          onError(`Site map unavailable. ${message}`);
+        }
+      },
+    });
+    paintInspection(edge, elevated, unit);
+  }
+
+  function combinedStatus() {
+    if (edited) return "Filters changed. Generate Heatmap to apply them.";
+    if (!result) return "";
+    const { data, cells } = result;
+    return [
+      `${quantity(cells.length, `${data.cell_size_m} m cell`)} from ${data.logs_used}/${quantity(data.logs_considered, "recording")}`,
+      data.missing_channel_count ? `${format(data.missing_channel_count)} missing channel` : "",
+      data.missing_reference_count ? `${format(data.missing_reference_count)} missing reference` : "",
+      data.invalid_reference_sample_count ? `${quantity(data.invalid_reference_sample_count, "invalid reference sample")}` : "",
+      data.clamped_reference_sample_count ? `${quantity(data.clamped_reference_sample_count, "clamped reference sample")}` : "",
+      data.off_site_sample_count ? `${quantity(data.off_site_sample_count, "off-site GPS sample")} excluded` : "",
+      data.date_inferred_count ? quantity(data.date_inferred_count, "inferred date") : "",
+      data.error_count ? quantity(data.error_count, "read error") : "",
+      combinedVolume ? quantity(combinedVolume.cubes.length, `${data.cell_size_m} m cube`) : "",
+    ].filter(Boolean).join(" · ");
+  }
+
+  function historyStatus() {
+    if (!history.prepared) return "";
+    const count = history.prepared.recordingCounts[Math.round(history.position)] ?? 0;
+    const skipped = Object.entries(history.dataset?.counts ?? {})
+      .filter(([key, value]) => key !== "included" && value).map(([key, value]) => `${value} ${key.replaceAll("_", " ")}`);
+    return [`${quantity(count, "recording")} with paired reception`, skipped.length ? `Skipped ${skipped.join(", ")}` : ""].filter(Boolean).join(" · ");
+  }
+
+  function describe(cube: Cube, edge: Grid, elevated: boolean, unit: string) {
+    if (view === "history") return history.describe(cube, elevated);
+    const [x, y, z, value, samples, recordings] = cube;
+    const lines = [
+      result?.data.telemetry_label ?? "", offsetText({ x, y }, edge),
+      elevated ? `Height ${format(z * edge)} to ${format((z + 1) * edge)} m` : `${edge} m cell`,
+      `${format(value)} ${unit}`.trim(), `${quantity(samples, "sample")} · ${quantity(recordings, "recording")}`,
+    ];
+    return lines.filter(Boolean).join("\n");
+  }
+
+  function paintInspection(edge: Grid, elevated: boolean, unit: string) {
+    if (view === "history") {
+      const pin = history.selectedPin();
+      const revisit = history.revisit();
+      if (pin && revisit && !Array.isArray(revisit)) {
+        const from = revisit.carried ? "Carried" : "Measured";
+        const lines = [`Pinned cell · ${offsetText(pin, edge)}`, `${from} ${format(revisit.value)} ${unit}`.trim(),
+          `Last measured ${revisit.lastSeen}`];
+        const bands = elevated ? history.revisit(historyVolume) : undefined;
+        if (Array.isArray(bands)) {
+          for (const { z, value, lastSeen } of bands) if (z !== undefined) {
+            lines.push(`${format(z * edge)}–${format((z + 1) * edge)} m · ${format(value)} ${unit} · ${lastSeen}`);
+          }
+        }
+        element("inspected").textContent = lines.join("\n");
+        element("inspection").hidden = false;
+      } else {
+        element("inspection").hidden = true;
+      }
+      return;
+    }
+    if (!picked) return;
+    element("inspected").textContent = describe(picked, edge, elevated, unit);
+    element("inspection").hidden = false;
+  }
+
+  select("select").onchange = () => setSite();
+  select("view").onchange = () => {
+    const next = select("view").value as SiteView;
+    if (next === view) return;
+    if (pending && view === "combined") cancelCombinedQuery();
+    pending = false;
+    work++;
+    view = next;
+    failure = "";
+    history.stopPlayback();
+    clearPick();
+    selectHeight();
+    if (view === "history") void loadHistory();
+  };
+  for (const field of ["from", "to", "channel"]) {
+    element(field).onchange = () => invalidateCombined(true);
+  }
+  for (const field of ["grid", "normalize", "reference", "normalization-mode", "reference-auto", "reference-min", "reference-max"]) {
+    element(field).onchange = () => invalidateCombined();
+  }
+  button("generate").onclick = () => {
+    if (pending && view === "combined") invalidateCombined();
+    else void generate();
+  };
+  button("refresh").onclick = () => onRefresh();
+  button("fit").onclick = () => map?.fit();
+  button("dismiss").onclick = () => {
+    clearPick();
+    if (view === "history") history.clearPin();
+  };
+  query("save").closest("form")!.onsubmit = async event => {
+    event.preventDefault();
+    if (!snapshot || !site || saving) return;
+    saving = true;
+    const target = site, label = name.value.trim(), details = notes.value;
+    button("save").disabled = true;
+    try {
+      await siteSave(snapshot.revision, target.id, label, details);
+      if (site === target) {
+        target.name = label;
+        target.notes = details;
+        const option = select("select").selectedOptions[0];
+        if (option) option.text = label || `Flying site ${target.id}`;
+        element("save-status").textContent = "Saved";
+      }
+    } catch (error) {
+      onError(describeError(error));
+    } finally {
+      saving = false;
+      button("save").disabled = false;
+    }
+  };
+  select("display").onchange = () => {
+    settings[view].dimension = select("display").value as Dimension;
+    clearPick();
+    selectHeight();
+  };
+  select("height").onchange = () => {
+    settings[view].height = select("height").value as HeightSource;
+    clearPick();
+    selectHeight();
+  };
+  input("vertical-scale").onchange = () => {
+    settings[view].scale = input("vertical-scale").checked ? 5 : 1;
+    clearPick();
+    paint();
+  };
+  select("basemap").onchange = () => paint();
+  input("opacity").oninput = input("imagery-opacity").oninput = () => paint();
+  input("auto").onchange = () => {
+    settings[view].auto = input("auto").checked;
+    element("range-error").hidden = true;
+    paint();
+  };
+  input("reverse").onchange = () => { settings[view].reverse = input("reverse").checked; paint(); };
+  input("min").oninput = input("max").oninput = () => {
+    const low = input("min").valueAsNumber, high = input("max").valueAsNumber;
+    const valid = Number.isFinite(low) && Number.isFinite(high) && low < high;
+    element("range-error").hidden = valid;
+    if (valid) {
+      settings[view].range = [low, high];
+      paint();
+    }
+  };
+
+  const diagnostics = Object.freeze({
+    getState: () => {
+      const current = settings[view], mapState = map?.diagnostics();
+      const isHistory = view === "history";
+      const period = Math.round(history.position);
+      const edge = (isHistory ? history.selection?.cellSize : result?.data.cell_size_m) ?? 5;
+      const base = (picked?.[2] ?? 0) * edge, top = base + edge;
+      const cells = isHistory ? [...(history.prepared?.frameAt(period).values() ?? [])]
+        .map(({ x, y, value, samples, logs }) => [x, y, value, samples, logs]) : result?.cells;
+      const cubes = current.dimension === "3d" ? isHistory ? [...(historyVolume?.frameAt(period).values() ?? [])]
+        .map(({ x, y, z, value, samples, logs, lastSeen }) => [x, y, z, value, samples, logs, lastSeen])
+        : combinedVolume?.cubes : undefined;
+      return structuredClone({
+        ...mapState,
+        ready: Boolean(active && mapState?.ready && !pending && !heightPending),
+        view, displayMode: current.dimension, heightSource: current.height, verticalScale: current.scale,
+        basemap: select("basemap").value, imageryOpacity: input("imagery-opacity").valueAsNumber / 100,
+        cells: cells ?? [], cubes: cubes ?? [], coverage: displayedCoverage ?? null,
+        volumeQueryCount, volumeReused,
+        pickedCube: current.dimension === "3d" ? picked ?? null : null,
+        pickedBand: picked && current.dimension === "3d"
+          ? { base, top, renderedBase: base * current.scale, renderedTop: top * current.scale } : null,
+        position: history.position, periods: history.periods, periodLabel: history.periodLabel,
+        pin: history.selectedPin(), revisit: history.revisit(), trend: history.trend,
+      });
+    },
+    cubePoint: (x: number, y: number, z: number) => map?.cellPoint(x, y, z),
+    groundPoint: (x: number, y: number) => map?.cellPoint(x, y),
+  });
+  Object.defineProperty(window, "__rustySitesQa", { configurable: true, get: () => diagnostics });
+  new ResizeObserver(() => { if (active) map?.resize(); }).observe(layout);
+  paint();
+  return {
+    setIndex(index: SiteSnapshot) {
+      const previous = snapshot;
+      snapshot = index;
+      options(select("select"), index.sites.map(site => [String(site.id), site.name || `Flying site ${site.id}`]));
+      element("scan").textContent = [
+        quantity(index.sites.length, "site"), `${format(index.scanned)} scanned`, `${format(index.cached)} cached`,
+        index.removed ? `${format(index.removed)} removed` : "",
+        ...Object.entries(index.statusCounts).filter(([state, count]) => state !== "ok" && count)
+          .map(([state, count]) => `${format(count)} ${state.replaceAll("_", " ")}`),
+      ].filter(Boolean).join(" · ");
+      if (previous?.revision !== index.revision) setSite(!!previous);
+      else paint();
+    },
+    setBusy(value: boolean) {
+      busy = value;
+      paint();
+    },
+    setRefresh(callback: () => void) { onRefresh = callback; },
+    activate() {
+      active = true;
+      if (view === "history") void loadHistory();
+      paint();
+      requestAnimationFrame(() => map?.resize());
+    },
+    deactivate() {
+      active = false;
+      history.stopPlayback();
+    },
+  };
+}

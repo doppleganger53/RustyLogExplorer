@@ -1,0 +1,199 @@
+use super::*;
+use std::{
+    path::PathBuf,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+struct Fixture(PathBuf);
+
+impl Fixture {
+    fn new() -> Self {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("rusty-site-index-{}-{nonce}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        Self(dir)
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn flight(latitude: f64) -> String {
+    format!("Date,Time,GPS Lat,GPS Lon,VFR(%)\n2026-04-01,12:00:01,{latitude},-75,90\n2026-04-01,12:00:02,{latitude},-75,80\n")
+}
+
+#[test]
+fn undated_zip_member_uses_the_central_dos_calendar() {
+    use std::io::Write;
+
+    let fixture = Fixture::new();
+    let db = fixture.0.join("state.sqlite3");
+    let root = fixture.0.join("library");
+    fs::create_dir(&root).unwrap();
+    let mut archive = rawzip::ZipArchiveWriter::new(Vec::new());
+    let (mut entry, config) = archive
+        .new_file("undated.log")
+        .last_modified(rawzip::time::UtcDateTime::from_components(2025, 5, 13, 0, 1, 0, 0).unwrap())
+        .start()
+        .unwrap();
+    let mut writer = config.wrap(&mut entry);
+    writer
+        .write_all(b"Time,GPS Lat,GPS Lon,VFR(%)\n12:00:01,39,-75,90\n12:00:02,39,-75,80\n")
+        .unwrap();
+    let (_, descriptor) = writer.finish().unwrap();
+    entry.finish(descriptor).unwrap();
+    let mut bytes = archive.finish().unwrap();
+    let central = bytes
+        .windows(4)
+        .position(|prefix| prefix == b"PK\x01\x02")
+        .unwrap();
+    let packed_date = |day: u16| (((2025 - 1980) << 9) | (5 << 5) | day).to_le_bytes();
+    bytes[12..14].copy_from_slice(&packed_date(11));
+    bytes[central + 14..central + 16].copy_from_slice(&packed_date(12));
+    fs::write(root.join("archive.zip"), bytes).unwrap();
+
+    let snapshot = scan(&root, &db, false, &|| false).unwrap();
+    let record = &snapshot.sites[0].records[0];
+    assert_eq!(record.date, "2025-05-12");
+    assert!(record.inferred);
+    assert_eq!(record.date_source, "mtime");
+    assert_eq!(record.member_ordinal, Some(0));
+    assert_eq!(load_recording(record).unwrap().gps.len(), 2);
+}
+
+#[test]
+fn refresh_promotes_duplicates_and_retains_the_saved_site() {
+    let fixture = Fixture::new();
+    let db = fixture.0.join("state.sqlite3");
+    let root = fixture.0.join("library");
+    fs::create_dir(&root).unwrap();
+    let archive = root.join("non-flight telemetry");
+    fs::create_dir(&archive).unwrap();
+    fs::write(archive.join("skip.csv"), flight(40.0)).unwrap();
+    let primary = root.join("a.csv");
+    let duplicate = root.join("b.log");
+    let broken = root.join("broken.zip");
+    fs::write(&primary, flight(39.0)).unwrap();
+    fs::write(&duplicate, flight(39.0)).unwrap();
+    fs::write(&broken, b"not a ZIP archive").unwrap();
+
+    let first = scan(&root, &db, false, &|| false).unwrap();
+    assert_eq!((first.scanned, first.cached, first.removed), (3, 0, 0));
+    assert_eq!(
+        first.status_counts,
+        BTreeMap::from([("duplicate", 1), ("io_error", 1), ("ok", 1)])
+    );
+    let site = &first.sites[0];
+    assert_eq!(site.records[0].key, "a.csv");
+    save(&db, &root, site.id, "Field", "First line\nSecond line").unwrap();
+
+    let warm = scan(&root, &db, false, &|| false).unwrap();
+    assert_eq!((warm.scanned, warm.cached, warm.removed), (0, 3, 0));
+    let retried = scan(&root, &db, true, &|| false).unwrap();
+    assert_eq!((retried.scanned, retried.cached), (1, 2));
+    fs::remove_file(&primary).unwrap();
+    fs::write(root.join("new.csv"), flight(39.0005)).unwrap();
+    let changed = scan(&root, &db, false, &|| false).unwrap();
+    assert_eq!(
+        (changed.scanned, changed.cached, changed.removed),
+        (2, 1, 1)
+    );
+    assert_eq!(changed.sites.len(), 1);
+    let updated = &changed.sites[0];
+    assert_eq!(updated.id, site.id);
+    assert_eq!(updated.origin, site.origin);
+    assert!((updated.center[0] - site.center[0]).abs() > 1e-4);
+    assert_eq!(
+        (&*updated.name, &*updated.notes),
+        ("Field", "First line\nSecond line")
+    );
+    assert_eq!(updated.records[0].key, "b.log");
+    assert_eq!(load_recording(&updated.records[0]).unwrap().gps.len(), 2);
+
+    fs::write(&duplicate, flight(39.0007)).unwrap();
+    assert_eq!(
+        load_recording(&updated.records[0]).err().as_deref(),
+        Some("changed_since_index")
+    );
+}
+
+#[test]
+fn canceled_publication_rolls_back_buffers_memberships_and_sites() {
+    let fixture = Fixture::new();
+    let db = fixture.0.join("state.sqlite3");
+    let root = fixture.0.join("library");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("a.csv"), flight(39.0)).unwrap();
+    let initial = scan(&root, &db, false, &|| false).unwrap();
+    let mut connection = store::open(&db).unwrap();
+    let aborted = store::publish(&mut connection, &root_key(&root), &[], Vec::new(), || {
+        Err(Failure::Cancelled.message())
+    });
+    assert!(aborted.is_err());
+    let current = scan(&root, &db, false, &|| false).unwrap();
+    assert_eq!(
+        (current.scanned, current.cached, current.removed),
+        (0, 1, 0)
+    );
+    assert_eq!(initial.sites[0].id, current.sites[0].id);
+}
+
+#[test]
+fn hinted_log_indexes_late_fixes_and_between_sample_channels() {
+    use std::fmt::Write;
+    let mut text = "Date,Time,GPS Lat,GPS Lon,VFR(%)\n".to_owned();
+    for index in 0..500 {
+        let (lat, lon) = if matches!(index, 401 | 421 | 441) {
+            ("39", "-75")
+        } else if index < 400 {
+            ("0", "-75")
+        } else {
+            ("", "")
+        };
+        let reading = if index == 199 { "90" } else { "" };
+        writeln!(
+            text,
+            "2026-04-01,12:{:02}:{:02},{lat},{lon},{reading}",
+            index / 60,
+            index % 60
+        )
+        .unwrap();
+    }
+    let sample = sample::text(&mut text.as_bytes(), false, false, &|| false).unwrap();
+    assert_eq!(sample.channels, ["VFR(%)"]);
+    assert_eq!(sample.data.date.as_deref(), Some("2026-04-01"));
+    assert!((sample::center(&sample.data).unwrap()[0] - 39.0).abs() < 1e-9);
+}
+
+#[test]
+fn unhinted_probe_that_finds_packed_gps_resamples_the_full_recording() {
+    use std::fmt::Write;
+    let fixture = Fixture::new();
+    let db = fixture.0.join("state.sqlite3");
+    let root = fixture.0.join("library");
+    fs::create_dir(&root).unwrap();
+    let mut text = "Date,Time,Track,VFR(%),Late sensor(V)\n".to_owned();
+    for index in 0..400 {
+        let lat = if index < 200 { 39.0 } else { 39.005 };
+        let reading = if index == 299 { "16.7" } else { "" };
+        writeln!(
+            text,
+            "2026-04-01,12:{:02}:{:02},\"{lat},-75\",90,{reading}",
+            index / 60,
+            index % 60
+        )
+        .unwrap();
+    }
+    fs::write(root.join("a.csv"), text).unwrap();
+    let snapshot = scan(&root, &db, false, &|| false).unwrap();
+    let site = &snapshot.sites[0];
+    assert!((site.center[0] - 39.0025).abs() < 1e-7);
+    assert_eq!(site.records[0].channels, ["VFR(%)", "Late sensor(V)"]);
+}

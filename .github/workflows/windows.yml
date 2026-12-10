@@ -105,3 +105,53 @@ jobs:
           name: RustyLogExplorer-milestone-2-comparison
           path: ${{ runner.temp }}/rusty-m2-acceptance/
           if-no-files-found: ignore
+
+  packaged-milestone-3:
+    name: Packaged site heatmap and reception history comparison
+    needs: desktop
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: doppleganger53/SloppyLogExplorer
+          ref: ba1659f4bf4568e3ec1cee118451005618ed55dc
+          path: sloppy-reference
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: RustyLogExplorer-Windows-x64
+          path: ${{ runner.temp }}/rusty-build
+      - name: Install the pinned Sloppy reference runtime
+        run: >-
+          python -m pip install
+          numpy==2.5.3 pandas==3.0.6 plotly==7.1.0
+          PyQt6==6.11.0 PyQt6-Qt6==6.11.2
+          PyQt6-WebEngine==6.11.0 PyQt6-WebEngine-Qt6==6.11.2
+      - name: Measure Sloppy and the extracted Rusty package sequentially
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem "$env:RUNNER_TEMP/rusty-build/bundle/nsis/*.exe")
+          if ($installers.Count -ne 1) { throw "Expected a single NSIS installer" }
+          $appDir = Join-Path $env:RUNNER_TEMP 'rusty-m3-extracted'
+          & "$env:ProgramFiles/7-Zip/7z.exe" x -y "-o$appDir" $installers[0].FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $output = Join-Path $env:RUNNER_TEMP 'rusty-m3-acceptance'
+          $reference = Join-Path $output 'sloppy-m3.json'
+          python tools/qa/sloppy-m3-reference.py sloppy-reference --output $reference --screenshots $output
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tools/qa/rusty-m3-packaged.mjs "$appDir/rusty-log-explorer.exe" $reference $output $env:GITHUB_SHA
+          exit $LASTEXITCODE
+      - name: Save comparison evidence and failure diagnostics
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: RustyLogExplorer-milestone-3-comparison
+          path: ${{ runner.temp }}/rusty-m3-acceptance/
+          if-no-files-found: ignore
