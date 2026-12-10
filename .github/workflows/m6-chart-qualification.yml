@@ -1,0 +1,66 @@
+name: Chart displayed-frame qualification
+on:
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: Successful Windows CI run ID in this repository
+        required: true
+        type: string
+      build_sha:
+        description: Full Windows desktop checkout SHA (the merge SHA for PR runs)
+        required: true
+        type: string
+permissions:
+  actions: read
+  contents: read
+jobs:
+  qualify:
+    # The native DXGI control produced QPC-bearing swapchain statistics on 2022.
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify the selected Windows CI package
+        id: rusty
+        uses: ./.github/actions/verified-windows-package
+        with:
+          build_run_id: ${{ inputs.build_run_id }}
+          build_sha: ${{ inputs.build_sha }}
+          evidence: ${{ runner.temp }}/rusty-chart-m6
+      - name: Qualify displayed events during two packaged chart gestures
+        shell: pwsh
+        env:
+          RUSTY_EXECUTABLE: ${{ steps.rusty.outputs.executable }}
+        run: |
+          $etl = "$env:RUNNER_TEMP/chart-display-events.etl"
+          $providers = "$env:RUNNER_TEMP/chart-display-providers.txt"
+          @(
+            '{802EC45A-1E99-4B83-9920-87C98277BA9D} 0x8000841 4'
+            '{9E9BBA3C-2E38-40CB-99F4-9E8281425164} 0x81 5'
+            '{CA11C036-0102-4A2D-A6AD-F03CFED5D3C9} 0xffffffffffffffff 5'
+          ) | Set-Content -Encoding ascii $providers
+          logman create trace ChartDisplayEvents -ow -o $etl -pf $providers -ets
+          if ($LASTEXITCODE) { throw 'Unable to start independent graphics ETW trace' }
+          $output = "$env:RUNNER_TEMP/rusty-chart-m6"
+          try {
+            node tools/qa/chart-m6.mjs $env:RUSTY_EXECUTABLE $output
+            $chartExit = $LASTEXITCODE
+          } finally {
+            logman stop ChartDisplayEvents -ets
+          }
+          if ($LASTEXITCODE) { throw 'Unable to finish independent graphics ETW trace' }
+          Get-WinEvent -Path $etl -Oldest | Group-Object ProviderName, Id, TaskDisplayName, OpcodeDisplayName |
+            Select-Object Count, Name | Sort-Object Name | Export-Csv "$output/graphics-event-counts.csv" -NoTypeInformation
+          exit $chartExit
+      - name: Save presentation trace and qualification diagnostics
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: RustyLogExplorer-displayed-frame-qualification
+          path: ${{ runner.temp }}/rusty-chart-m6/
+          if-no-files-found: ignore

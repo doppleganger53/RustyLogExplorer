@@ -1,0 +1,58 @@
+name: Native Windows display qualification
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  display:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Measure native flip-model presentation and active display topology
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $proof = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/display-proof"
+          (git rev-parse HEAD).Trim() | Set-Content "$proof/harness-sha.txt"
+          $vs = & "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          & "$vs/Common7/Tools/Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          $source = Resolve-Path tools/qa/chart-m6-display-control.cpp
+          Set-Location $env:RUNNER_TEMP
+          & cl.exe /nologo /EHsc /std:c++17 $source /Fe:display-control.exe /link user32.lib d3d11.lib dxgi.lib
+          if ($LASTEXITCODE) { throw 'DXGI control compilation failed' }
+          $monitor = "$env:RUNNER_TEMP/PresentMon.exe"
+          Invoke-WebRequest 'https://github.com/GameTechDev/PresentMon/releases/download/v2.6.1/PresentMon-2.6.1-x64.exe' -OutFile $monitor
+          if ((Get-FileHash $monitor).Hash -ne '809c339627136cb618b1c702a330045614d90bed42a9a4c74f0d817d8142845a') { throw 'PresentMon SHA256 mismatch' }
+          $trace = Start-Process $monitor -WindowStyle Hidden -PassThru -ArgumentList '--v1_metrics --qpc_time --write_display_time --output_stdout --session_name DisplayControl --timed 20 --terminate_after_timed' -RedirectStandardOutput "$proof/frames.csv" -RedirectStandardError "$proof/monitor.log"
+          $ready = $false
+          for ($i=0; $i -lt 25; $i++) {
+            logman query DisplayControl -ets *> $null
+            if (!$LASTEXITCODE) { $ready = $true; break }
+            Start-Sleep -Milliseconds 200
+          }
+          if (!$ready) { throw 'PresentMon ETW session did not start' }
+          Get-CimInstance Win32_VideoController | Select-Object Name, DriverVersion, CurrentRefreshRate | Format-Table | Out-String | Tee-Object -FilePath "$proof/driver.txt"
+          query session | Out-File "$proof/sessions.txt"
+          & ./display-control.exe | Tee-Object -FilePath "$proof/control.txt"
+          $controlExit = $LASTEXITCODE
+          logman query DisplayControl -ets | Out-File "$proof/trace.txt"
+          $trace.WaitForExit()
+          if ($controlExit -or $trace.ExitCode) { throw "Native program exit $controlExit, PresentMon exit $($trace.ExitCode)" }
+          $rows = @(Get-Content "$proof/frames.csv" | ConvertFrom-Csv)
+          $owned = @($rows | Where-Object Application -eq 'display-control.exe')
+          $displayed = @($owned | Where-Object { $_.Dropped -eq '0' -and $_.PresentMode -ne 'Other' -and $_.msDisplayTime -match '^\d' -and $_.msUntilDisplayed -match '^\d' -and [double]$_.msUntilDisplayed -gt 0 })
+          Write-Output "All PresentMon rows $($rows.Count), control rows $($owned.Count), display-timed control rows $($displayed.Count)"
+          if ($displayed.Count -lt 2) { throw 'Runner did not demonstrate displayed-event attribution for the native positive control' }
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: native-display-${{ matrix.os }}
+          path: ${{ runner.temp }}/display-proof
+          if-no-files-found: ignore

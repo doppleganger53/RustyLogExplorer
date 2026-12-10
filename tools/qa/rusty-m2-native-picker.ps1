@@ -1,7 +1,8 @@
 # Run with Windows PowerShell -Sta on the disposable packaged acceptance runner.
 param(
     [Parameter(Mandatory)][int]$ProcessId,
-    [Parameter(Mandatory)][string]$Selection
+    [Parameter(Mandatory)][string]$Selection,
+    [switch]$MeasureConfirmation
 )
 
 $ErrorActionPreference = 'Stop'
@@ -60,7 +61,7 @@ private static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UIn
 private static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr argument,
     IntPtr data, uint flags, uint milliseconds, out UIntPtr result);
 
-public static string ConfirmFolder(IntPtr dialog, uint expectedProcess)
+public static string ConfirmFolder(IntPtr dialog, uint expectedProcess, out long confirmationMs)
 {
     uint owner;
     var kind = new System.Text.StringBuilder(32);
@@ -89,6 +90,7 @@ public static string ConfirmFolder(IntPtr dialog, uint expectedProcess)
 
     // Send the button's WM_COMMAND/BN_CLICKED to its verified parent.
     // BM_CLICK can fail after the shell moves foreground during UIA selection.
+    confirmationMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     if (SendMessageTimeout(dialog, 0x0111, (UIntPtr)confirm, button, 2, 2000, out result) == IntPtr.Zero)
         throw new TimeoutException("Activating the native folder confirmation timed out");
     return label;
@@ -252,14 +254,18 @@ try {
     $selected.Select()
     $null = Wait-Picker "verified native picker selection '$name'" { $selected.Current.IsSelected }
     if ($path.PSIsContainer) {
-        $buttonLabel = [WindowsQa.PickerWindow]::ConfirmFolder($handle, [uint32]$ProcessId)
+        [long]$confirmationMs = 0
+        $buttonLabel = [WindowsQa.PickerWindow]::ConfirmFolder($handle, [uint32]$ProcessId, [ref]$confirmationMs)
         $null = Wait-Picker 'the verified native folder dialog to close' {
             -not [WindowsQa.PickerWindow]::IsWindowVisible($handle)
         }
         Write-Output "Confirmed folder via native dialog: $buttonLabel"
     } else {
-        $item.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        $invoke = $item.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+        $confirmationMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        $invoke.Invoke()
     }
+    if ($MeasureConfirmation) { Write-Output "ConfirmMs: $confirmationMs" }
     Write-Output "Verified native picker selection: $($path.FullName)"
 } catch {
     $window = $null
