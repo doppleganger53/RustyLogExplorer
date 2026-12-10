@@ -1,54 +1,197 @@
-# Select a synthetic file or folder in the packaged app's native Windows dialog.
+# Run with Windows PowerShell -Sta on the disposable packaged acceptance runner.
 param(
     [Parameter(Mandatory)][int]$ProcessId,
     [Parameter(Mandatory)][string]$Selection
 )
 
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
+
+# Use the same Win32 focus checks as the milestone 1 native picker acceptance.
+Add-Type -Name PickerWindow -Namespace WindowsQa -MemberDefinition @'
+[DllImport("user32.dll")]
+public static extern IntPtr GetForegroundWindow();
+
+[DllImport("user32.dll")]
+public static extern bool SetForegroundWindow(IntPtr window);
+
+[DllImport("user32.dll")]
+private static extern bool IsChild(IntPtr parent, IntPtr window);
+
+[DllImport("user32.dll")]
+private static extern IntPtr GetParent(IntPtr window);
+
+[DllImport("user32.dll")]
+private static extern int GetDlgCtrlID(IntPtr window);
+
+[StructLayout(LayoutKind.Sequential)]
+private struct GuiThreadInfo {
+    public uint Size, Flags;
+    public IntPtr Active, Focus, Capture, MenuOwner, MoveSize, Caret;
+    public int CaretLeft, CaretTop, CaretRight, CaretBottom;
+}
+
+[DllImport("user32.dll")]
+private static extern uint GetWindowThreadProcessId(IntPtr window, IntPtr processId);
+
+[DllImport("user32.dll")]
+private static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
+
+[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+private static extern int GetClassName(IntPtr window, System.Text.StringBuilder name, int capacity);
+
+[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+private static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr argument,
+    System.Text.StringBuilder text, uint flags, uint milliseconds, out UIntPtr result);
+
+public static IntPtr GetKeyboardFocus(IntPtr dialog)
+{
+    uint thread = GetWindowThreadProcessId(dialog, IntPtr.Zero);
+    var info = new GuiThreadInfo();
+    info.Size = (uint)Marshal.SizeOf(typeof(GuiThreadInfo));
+    return thread != 0 && GetGUIThreadInfo(thread, ref info) ? info.Focus : IntPtr.Zero;
+}
+
+public static bool IsPickerAddressEdit(IntPtr dialog, IntPtr edit)
+{
+    if (edit == IntPtr.Zero || !IsChild(dialog, edit)) return false;
+    var name = new System.Text.StringBuilder(32);
+    GetClassName(edit, name, name.Capacity);
+    if (name.ToString() != "Edit") return false;
+    for (IntPtr node = edit; node != IntPtr.Zero && node != dialog; node = GetParent(node)) {
+        if (GetDlgCtrlID(node) == 1148) return false;
+    }
+    return true;
+}
+
+public static string ReadEditText(IntPtr edit, int expectedLength)
+{
+    var text = new System.Text.StringBuilder(expectedLength + 2);
+    UIntPtr result;
+    if (SendMessageTimeout(edit, 0x000D, (UIntPtr)text.Capacity, text, 2, 1000, out result) == IntPtr.Zero)
+        throw new TimeoutException("Could not read the native picker address");
+    return text.ToString();
+}
+'@
 
 $ae = [System.Windows.Automation.AutomationElement]
 $scope = [System.Windows.Automation.TreeScope]
-$condition = [System.Windows.Automation.AndCondition]::new(
+$control = [System.Windows.Automation.ControlType]
+
+function Wait-Picker([string]$Description, [scriptblock]$Probe, [int]$Seconds = 5) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        try {
+            $result = & $Probe
+            if ($result) { return $result }
+        } catch [System.Windows.Automation.ElementNotAvailableException] {
+            # Explorer replaces its controls after navigation.
+        }
+        Start-Sleep -Milliseconds 100
+    } while ($clock.Elapsed.TotalSeconds -lt $Seconds)
+    throw "Timed out waiting for $Description"
+}
+
+function Find-NamedControl($Root, [string]$Name, $Type) {
+    if (!$Root) { return }
+    $condition = [System.Windows.Automation.AndCondition]::new(
+        [System.Windows.Automation.PropertyCondition]::new($ae::NameProperty, $Name),
+        [System.Windows.Automation.PropertyCondition]::new($ae::ControlTypeProperty, $Type)
+    )
+    $Root.FindFirst($scope::Descendants, $condition)
+}
+
+function Focus-Address($Handle) {
+    if ([WindowsQa.PickerWindow]::GetForegroundWindow() -ne $Handle) { throw 'Native picker lost foreground' }
+    [System.Windows.Forms.SendKeys]::SendWait('%d')
+    Wait-Picker 'the native picker address field' {
+        $focus = [WindowsQa.PickerWindow]::GetKeyboardFocus($Handle)
+        if ([WindowsQa.PickerWindow]::GetForegroundWindow() -eq $Handle -and
+            [WindowsQa.PickerWindow]::IsPickerAddressEdit($Handle, $focus)) { $focus }
+    } 3
+}
+
+function Find-SelectedItem {
+    $itemsCondition = [System.Windows.Automation.PropertyCondition]::new($ae::NameProperty, 'Items View')
+    $items = $dialog.FindFirst($scope::Descendants, $itemsCondition)
+    $item = Find-NamedControl $items $name $control::ListItem
+    if ($item) { return $item }
+    if ($display) { Find-NamedControl $items $display $control::ListItem }
+}
+
+$path = Get-Item -LiteralPath $Selection
+$directory = Split-Path -Parent $path.FullName
+$name = $path.Name
+$display = $null
+if (!$path.PSIsContainer) {
+    $stem = $path.BaseName
+    # Explorer may omit extensions. Use the stem only when it is unambiguous.
+    $sameStem = @(Get-ChildItem -LiteralPath $directory -File | Where-Object BaseName -eq $stem)
+    if ($sameStem.Count -eq 1 -and $sameStem[0].Name -ceq $name) { $display = $stem }
+}
+
+$dialogCondition = [System.Windows.Automation.AndCondition]::new(
     [System.Windows.Automation.PropertyCondition]::new($ae::ProcessIdProperty, $ProcessId),
     [System.Windows.Automation.PropertyCondition]::new($ae::ClassNameProperty, '#32770')
 )
-$clock = [Diagnostics.Stopwatch]::StartNew()
-do {
-    $dialog = $ae::RootElement.FindFirst($scope::Children, $condition)
-    if (!$dialog) {
-        $handle = (Get-Process -Id $ProcessId).MainWindowHandle
-        if ($handle) { $dialog = $ae::FromHandle($handle).FindFirst($scope::Descendants, $condition) }
+$dialog = Wait-Picker 'the packaged app native picker' {
+    $candidate = $ae::RootElement.FindFirst($scope::Children, $dialogCondition)
+    if (!$candidate) {
+        $mainHandle = (Get-Process -Id $ProcessId).MainWindowHandle
+        if ($mainHandle) { $candidate = $ae::FromHandle($mainHandle).FindFirst($scope::Descendants, $dialogCondition) }
     }
-    if ($dialog) { break }
-    Start-Sleep -Milliseconds 100
-} while ($clock.Elapsed.TotalSeconds -lt 20)
-if (!$dialog) { throw 'The packaged app did not show a native picker' }
+    if ($candidate -and !$candidate.Current.IsOffscreen) { $candidate }
+} 15
 
 try {
-    $editCondition = [System.Windows.Automation.PropertyCondition]::new($ae::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)
-    $fileNameContainer = $dialog.FindFirst($scope::Descendants, [System.Windows.Automation.PropertyCondition]::new($ae::AutomationIdProperty, '1148'))
-    $edits = @()
-    if ($fileNameContainer) {
-        $edits += $fileNameContainer
-        $edits += @($fileNameContainer.FindAll($scope::Descendants, $editCondition))
+    $handle = [IntPtr]$dialog.Current.NativeWindowHandle
+    if ($handle -eq [IntPtr]::Zero) { throw 'The native picker has no window handle' }
+    [void][WindowsQa.PickerWindow]::SetForegroundWindow($handle)
+    $null = Wait-Picker 'the packaged picker to own the foreground' {
+        [WindowsQa.PickerWindow]::GetForegroundWindow() -eq $handle
     }
-    $edits += @($dialog.FindAll($scope::Descendants, $editCondition) | Where-Object {
-        $_.Current.AutomationId -eq '1001' -or $_.Current.Name -match '^(File name|Folder):?$'
-    })
-    foreach ($edit in $edits) {
-        if (!$edit.Current.IsEnabled -or $edit.Current.IsOffscreen) { continue }
-        $value = $null
-        if (!$edit.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$value) -or $value.Current.IsReadOnly) { continue }
-        $edit.SetFocus()
-        $value.SetValue($Selection)
-        if ($value.Current.Value -cne $Selection) { throw 'Native picker did not accept the exact fixture path' }
-        $ok = $dialog.FindFirst($scope::Descendants, [System.Windows.Automation.PropertyCondition]::new($ae::AutomationIdProperty, '1'))
-        if (!$ok) { throw 'The native picker did not expose its confirmation button' }
-        $ok.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-        exit 0
+
+    $address = Focus-Address $handle
+    if ([WindowsQa.PickerWindow]::ReadEditText($address, $directory.Length) -ine $directory) {
+        [System.Windows.Forms.Clipboard]::SetText($directory)
+        [System.Windows.Forms.SendKeys]::SendWait('^a')
+        [System.Windows.Forms.SendKeys]::SendWait('^v')
+        $verifiedEdit = {
+            [WindowsQa.PickerWindow]::GetForegroundWindow() -eq $handle -and
+            [WindowsQa.PickerWindow]::GetKeyboardFocus($handle) -eq $address -and
+            [WindowsQa.PickerWindow]::ReadEditText($address, $directory.Length) -ceq $directory
+        }
+        $null = Wait-Picker 'the exact fixture directory in the native address field' $verifiedEdit 3
+        $listed = $null
+        for ($attempt = 1; $attempt -le 3 -and !$listed; $attempt++) {
+            if (& $verifiedEdit) { [System.Windows.Forms.SendKeys]::SendWait('{ENTER}') }
+            for ($poll = 0; $poll -lt 15; $poll++) {
+                $listed = Find-SelectedItem
+                if ($listed) { break }
+                Start-Sleep -Milliseconds 100
+            }
+        }
+        if (!$listed) { throw "The native picker did not list '$name' after navigation" }
+        $address = Focus-Address $handle
     }
-    throw 'The native picker did not expose its filename or folder field'
+
+    if ([WindowsQa.PickerWindow]::ReadEditText($address, $directory.Length) -ine $directory -or
+        [WindowsQa.PickerWindow]::GetKeyboardFocus($handle) -ne $address) {
+        throw 'The native picker did not confirm the fixture parent directory'
+    }
+    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+
+    $item = Wait-Picker "native picker item '$name'" { Find-SelectedItem }
+    $selected = $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
+    $selected.Select()
+    $null = Wait-Picker "verified native picker selection '$name'" { $selected.Current.IsSelected }
+    if ($path.PSIsContainer) {
+        $open = Wait-Picker 'Select Folder' { Find-NamedControl $dialog 'Select Folder' $control::Button }
+        $open.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    } else {
+        $item.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    }
+    Write-Output "Verified native picker selection: $($path.FullName)"
 } catch {
     $window = $null
     if ($dialog.TryGetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern, [ref]$window)) { $window.Close() }

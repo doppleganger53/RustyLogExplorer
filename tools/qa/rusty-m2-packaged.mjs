@@ -4,7 +4,7 @@ import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -13,7 +13,8 @@ import { appearanceChecks } from './rusty-m2-appearance.mjs';
 
 const [executableArg, inputsArg, outputArg, revision] = process.argv.slice(2);
 assert(executableArg && inputsArg && outputArg && revision, 'Usage: rusty-m2-packaged.mjs EXE INPUTS OUTPUT REVISION');
-assert(process.env.GITHUB_ACTIONS === 'true' && process.platform === 'win32', 'Use an isolated Windows Actions runner');
+assert(process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted' &&
+  process.platform === 'win32', 'Use an isolated GitHub-hosted Windows runner');
 
 const executable = resolve(executableArg);
 const inputs = resolve(inputsArg);
@@ -57,13 +58,38 @@ function sameNumber(actual, expected, description, tolerance = 1e-6) {
 
 const port = await availablePort();
 const profile = join(output, '..', 'm2-webview2');
-const app = spawn(executable, [], {
-  cwd: dirname(executable),
-  env: { ...process.env, WEBVIEW2_USER_DATA_FOLDER: profile,
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader`,
-  },
-  stdio: 'ignore',
-});
+const browserArguments = `--remote-debugging-port=${port} --remote-debugging-address=127.0.0.1 --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader`;
+const executableName = 'rusty-log-explorer.exe';
+const ownedPolicies = [];
+let app;
+
+async function configureWebView() {
+  assert.equal(basename(executable), executableName);
+  // WebView2 Runtime 150+ ignores environment overrides in elevated apps.
+  // Scope these policies to this executable on the disposable runner.
+  // https://github.com/MicrosoftEdge/WebView2Feedback/issues/5645
+  for (const [name, value] of Object.entries({ AdditionalBrowserArguments: browserArguments, UserDataFolder: profile })) {
+    const key = `HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\${name}`;
+    const selectors = [key, '/v', executableName, '/reg:64'];
+    const exists = await exec('reg.exe', ['query', ...selectors]).then(() => true, (error) => {
+      if (error.code !== 1) throw error;
+      return false;
+    });
+    assert(!exists, `Runner already has a policy for ${executableName} under ${name}`);
+    await exec('reg.exe', ['add', ...selectors, '/t', 'REG_SZ', '/d', value, '/f']);
+    ownedPolicies.push({ selectors, value });
+    const current = await exec('reg.exe', ['query', ...selectors]);
+    assert(current.stdout.includes(value), `Expected WebView2 policy under ${name}`);
+  }
+}
+
+async function releaseWebViewPolicies() {
+  for (const { selectors, value } of ownedPolicies.reverse()) {
+    const current = await exec('reg.exe', ['query', ...selectors]);
+    assert(current.stdout.includes(value), 'The runner WebView2 policy changed while the test was running');
+    await exec('reg.exe', ['delete', ...selectors, '/f']);
+  }
+}
 
 let socket;
 let sequence = 0;
@@ -71,12 +97,17 @@ const inflight = new Map();
 const exceptions = [];
 
 async function connect() {
+  const discovery = evidence.webviewDiscovery = { port };
   const target = await waitFor(async () => {
     try {
       const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(500) });
+      discovery.status = response.status;
       const pages = await response.json();
+      discovery.targets = pages.map(({ type, url }) => ({ type, url }));
+      delete discovery.lastError;
       return pages.find(({ type, url }) => type === 'page' && /\/\/tauri\.localhost\//.test(url));
-    } catch {
+    } catch (error) {
+      discovery.lastError = String(error.cause ?? error);
       assert.equal(app.exitCode, null, 'Packaged application exited during startup');
       return null;
     }
@@ -158,8 +189,9 @@ async function select(selector, label) {
 
 async function pick(name, path) {
   await button(name);
-  await exec('powershell.exe', ['-NoProfile', '-Sta', '-File', join(base, 'rusty-m2-native-picker.ps1'),
-    '-ProcessId', String(app.pid), '-Selection', path], { timeout: 25000 });
+  const { stdout } = await exec('powershell.exe', ['-NoProfile', '-Sta', '-File', join(base, 'rusty-m2-native-picker.ps1'),
+    '-ProcessId', String(app.pid), '-Selection', path], { timeout: 45000 });
+  console.log(stdout.trim());
 }
 
 async function readGroups(groups) {
@@ -531,6 +563,9 @@ async function migrationChecks() {
 }
 
 try {
+  await configureWebView();
+  app = spawn(executable, [], { cwd: dirname(executable), stdio: 'ignore' });
+  app.once('error', (error) => { evidence.launchError = String(error); });
   await connect();
   evidence.errors = {};
   const cases = { library: libraryChecks, compare: compareChecks, flightMap: flightMapChecks,
@@ -569,7 +604,14 @@ try {
   process.exitCode = 1;
 } finally {
   socket?.close();
-  app.kill();
+  app?.kill();
+  try {
+    await releaseWebViewPolicies();
+  } catch (error) {
+    evidence.policyCleanupError = String(error);
+    console.error(error);
+    process.exitCode = 1;
+  }
   evidence.webviewExceptions = exceptions;
   await writeFile(join(output, 'packaged-m2.json'), `${JSON.stringify(evidence, null, 2)}\n`, 'utf8');
 }
