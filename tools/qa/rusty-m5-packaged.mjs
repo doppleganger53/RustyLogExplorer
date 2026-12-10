@@ -97,9 +97,16 @@ async function pick(name, path) {
   try {
     await browser.pick(name, path);
   } catch (error) {
-    // The shared picker rejects and closes a dialog if native address verification fails.
-    if (!error.stderr?.includes('exact fixture directory in the native address field')) throw error;
-    evidence.pickerRetries.push({ name, leaf: relative(dirname(path), path) });
+    // The native helper closes a dialog when its navigation or focus guard fails.
+    const leaf = relative(dirname(path), path);
+    const details = error.stderr ?? '';
+    const reason = [
+      'exact fixture directory in the native address field',
+      'Native picker lost its address field before paste',
+      `The native picker did not list '${leaf}' after navigation`,
+    ].find((message) => details.includes(message));
+    if (!reason) throw error;
+    evidence.pickerRetries.push({ name, leaf, reason });
     await ready();
     await browser.pick(name, path);
   }
@@ -205,29 +212,6 @@ try {
   evidence.missingHeader = { rows: missingRows, generateMessage: emptyError.message };
   await markComplete();
 
-  phase = 'invalid WAV target preservation';
-  const invalid = join(output, 'invalid');
-  const cases = Object.keys(manifest.invalidTargets);
-  await exec('python', ['-c',
-    'from importlib import import_module; from pathlib import Path; import sys; ' +
-    'sys.path.insert(0, sys.argv[1]); fixture = import_module("make-m5-fixtures"); ' +
-    '[fixture.seed_existing_wav(Path(sys.argv[2]) / name) for name in sys.argv[3:]]', tools, invalid, ...cases]);
-  evidence.invalidTargets = {};
-  for (const name of cases) {
-    const target = join(invalid, name);
-    await pick('Open CSV', join(inputs, manifest.invalidTargets[name].input));
-    const before = await hashTree(invalid);
-    await pick('Generate WAV Files', target);
-    const error = await status();
-    const after = await hashTree(invalid);
-    evidence.invalidTargets[name] = { message: error.message, preserved: Object.keys(before).length === Object.keys(after).length &&
-      Object.entries(before).every(([path, digest]) => after[path] === digest) };
-    assert.equal(error.state, 'error', name + ' displays a generation error');
-    assert(error.message, name + ' includes a diagnostic');
-    assert.deepEqual(after, before, name + ' preserved the previous WAVs and did not escape');
-  }
-  await markComplete();
-
   phase = 'reopen and generate spoken WAVs';
   await pick('Open CSV', saved);
   assert.deepEqual(await rows(), manifest.expectedSavedRows, 'Regenerate the exact prompt sequence from the saved CSV');
@@ -242,8 +226,44 @@ try {
   evidence.settings = { voiceToken: generation.voiceToken, rate: Number(generation.voiceRate), volume: Number(generation.voiceVolume) };
   assert(Number.isInteger(evidence.settings.rate) && Number.isFinite(evidence.settings.volume));
   assert.deepEqual(outputFiles, Object.keys(manifest.expectedWavPrompts).sort());
-  assert.deepEqual(await hashTree(inputs), evidence.inputSha256, 'The frozen fixture remained unchanged');
   await browser.screenshot('rusty-m5-generated');
+  await markComplete();
+
+  phase = 'invalid WAV target preservation';
+  const invalid = join(output, 'invalid');
+  const cases = Object.keys(manifest.invalidTargets);
+  await exec('python', ['-c',
+    'from importlib import import_module; from pathlib import Path; import sys; ' +
+    'sys.path.insert(0, sys.argv[1]); fixture = import_module("make-m5-fixtures"); ' +
+    '[fixture.seed_existing_wav(Path(sys.argv[2]) / name) for name in sys.argv[3:]]', tools, invalid, ...cases]);
+  evidence.invalidTargets = {};
+  for (const name of cases) {
+    const target = join(invalid, name);
+    const filename = manifest.invalidTargets[name].input;
+    let csvPath = join(inputs, filename);
+    if (name === 'trailing-dot') {
+      // Explorer failed to list this fixture in the larger directory on two runners.
+      const singleFileDirectory = join(scratch, 'trailing-dot-input');
+      await mkdir(singleFileDirectory);
+      const isolatedCsv = join(singleFileDirectory, filename);
+      await copyFile(csvPath, isolatedCsv);
+      const sha256 = await hash(isolatedCsv);
+      assert.equal(sha256, evidence.inputSha256[filename], 'The isolated CSV matches the frozen fixture');
+      evidence.isolatedTrailingDotInput = { filename, sha256 };
+      csvPath = isolatedCsv;
+    }
+    await pick('Open CSV', csvPath);
+    const before = await hashTree(invalid);
+    await pick('Generate WAV Files', target);
+    const error = await status();
+    const after = await hashTree(invalid);
+    evidence.invalidTargets[name] = { message: error.message, preserved: Object.keys(before).length === Object.keys(after).length &&
+      Object.entries(before).every(([path, digest]) => after[path] === digest) };
+    assert.equal(error.state, 'error', name + ' displays a generation error');
+    assert(error.message, name + ' includes a diagnostic');
+    assert.deepEqual(after, before, name + ' preserved the previous WAVs and did not escape');
+  }
+  assert.deepEqual(await hashTree(inputs), evidence.inputSha256, 'The frozen fixture remained unchanged');
   await markComplete();
   console.log('Rusty Voice Pack completed the native workflow. Paired PCM comparison runs separately.');
 } catch (error) {
