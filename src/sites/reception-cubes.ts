@@ -517,4 +517,3 @@ export class ReceptionCubeLayer implements CustomLayerInterface {
         };
     }
 }
-

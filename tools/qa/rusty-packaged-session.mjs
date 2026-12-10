@@ -38,8 +38,9 @@ export async function createPackagedSession({ executable, profile, output, evide
   const executableName = 'rusty-log-explorer.exe';
   assert.equal(basename(executable), executableName);
   const port = await availablePort();
-  const browserArguments = '--remote-debugging-port=' + port +
-    ' --remote-debugging-address=127.0.0.1 ' + graphicsArguments + ' ' + networkArguments;
+  const browserArguments = [
+    '--remote-debugging-port=' + port, '--remote-debugging-address=127.0.0.1', graphicsArguments, networkArguments,
+  ].filter(Boolean).join(' ');
   const ownedPolicies = [];
   let app;
   let socket;
