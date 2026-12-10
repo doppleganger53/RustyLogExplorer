@@ -1,0 +1,34 @@
+.logbook-page { flex: 1; min-width: 0; overflow: auto; padding: 22px var(--app-gutter) 36px; }
+.logbook-heading, .logbook-section-head, .logbook-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.logbook-heading { gap: 14px; margin-bottom: 8px; }
+.logbook-heading h1 { font-size: 25px; margin-bottom: 3px; }
+.logbook-heading > div, .logbook-section-head h2 { flex: 1; min-width: 140px; overflow-wrap: anywhere; }
+.logbook-heading p, .logbook-path, .logbook-status, .logbook-section p { color: var(--muted); overflow-wrap: anywhere; }
+.logbook-path { font: 12px var(--mono); margin: 0 0 8px; }
+.logbook-status:not(:empty) { margin: 8px 0 13px; color: var(--accent); }
+.logbook-workspace { display: grid; grid-template-columns: minmax(175px, 225px) minmax(0, 1fr); align-items: start; gap: 16px; border: 0; padding: 0; margin: 0; min-width: 0; }
+.logbook-sidebar, .logbook-section { background: var(--panel); border: 1px solid var(--border); border-radius: 9px; padding: 14px; }
+.logbook-sidebar, .logbook-content, .logbook-section, .logbook-notes, .logbook-sidebar form, .logbook-dialog-inner { display: grid; gap: 11px; min-width: 0; }
+.logbook-sidebar h2, .logbook-section h2, .logbook-dialog h2 { font-size: 16px; }
+.logbook-page a.group-action { text-decoration: none; }
+.logbook-aircraft { display: grid; gap: 7px; overflow-wrap: anywhere; max-height: 260px; overflow: auto; }
+.logbook-aircraft label { display: flex; min-width: 0; align-items: start; gap: 6px; }
+.logbook-page input[type=checkbox], .logbook-dialog input[type=checkbox] { accent-color: var(--accent); }
+.logbook-scroll { overflow: auto; max-height: 370px; }
+.logbook-scroll table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.logbook-scroll :is(td, th) { padding: 7px 8px; text-align: left; border-bottom: 1px solid var(--border); }
+.logbook-scroll th { position: sticky; top: 0; background: var(--panel); white-space: nowrap; }
+.logbook-scroll td { vertical-align: top; min-width: 50px; white-space: pre-wrap; }
+.logbook-scroll td:last-child { min-width: 95px; }
+.logbook-scroll td.logbook-tools { min-width: 178px; }
+.logbook-page :is(select, textarea), .logbook-dialog select { min-width: 0; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 5px; padding: 6px; }
+.logbook-page textarea { width: 100%; resize: vertical; }
+.logbook-page details summary { cursor: pointer; color: var(--ink); }
+.logbook-page details p, .logbook-dialog details p, .logbook-page details form, .logbook-page details select { margin-top: 8px; }
+.logbook-page .logbook-blocker { color: #ffcfbd; }
+.logbook-dialog { width: min(760px, calc(100% - 32px)); max-height: 80vh; color: var(--ink); background: var(--panel); border: 1px solid #46606f; border-radius: 9px; padding: 18px; }
+.logbook-dialog::backdrop { background: #06090ccc; }
+.logbook-dialog [data-logbook-dialog-body] { overflow: auto; max-height: 59vh; }
+.logbook-dialog .logbook-aircraft { margin-top: 12px; }
+.logbook-dialog .logbook-tools { justify-content: end; }
+@media (max-width: 700px) { .logbook-workspace { grid-template-columns: minmax(0, 1fr); } }

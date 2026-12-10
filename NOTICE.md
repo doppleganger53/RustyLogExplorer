@@ -8,4 +8,6 @@ The library, comparison and Flight Map workflows follow or adapt SloppyLogExplor
 
 The site heatmaps and reception history adapt SloppyLogExplorer's `reception_map_renderer.py`, `assets/history-model.js`, `assets/history-viewer.html`, and `assets/reception-cubes.js` at `ba1659f4bf4568e3ec1cee118451005618ed55dc` under GPL-3.0-or-later. The index, TLM pairing and aggregation follow `history_sources.py`, `spektrum_history.py`, `storage.py`, `reception.py`, `heatmap_cubes.py`, and `history_cells.py` in that revision. ZIP reading uses [rc-zip](licenses/rc-zip.txt). ZIP central-directory dates use [rawzip](licenses/rawzip.txt) and duplicate detection uses [RustCrypto SHA-2](licenses/sha2.txt).
 
+Aircraft logbook detection, persistence and archiving adapt SloppyLogExplorer's `_flight_log_engine.py` and `flight_logs.py` at `ba1659f4bf4568e3ec1cee118451005618ed55dc` under GPL-3.0-or-later. The legacy review identity uses Unicode case folding from [caseless](https://crates.io/crates/caseless) (MIT).
+
 The distributed viewer includes [MapLibre GL JS](https://github.com/maplibre/maplibre-gl-js) (BSD-3-Clause), [uPlot](https://github.com/leeoniya/uPlot) (MIT), and [Tauri](https://github.com/tauri-apps/tauri) (MIT or Apache-2.0). See the accompanying `licenses/` files for notices. Resolved dependency versions are in `package-lock.json` and `src-tauri/Cargo.lock`.

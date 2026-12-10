@@ -1,0 +1,114 @@
+import { invoke } from "@tauri-apps/api/core";
+import type { SourceInterval } from "./flight-api";
+
+export type Decision = "pending" | "accept" | "reject";
+export interface Candidate extends SourceInterval {
+  id: string;
+  path: string;
+  aircraft: string;
+  start: string;
+  end: string;
+  displayStart: string;
+  duration: string;
+  confidence: "confirmed" | "uncertain";
+  evidence: string;
+  notes: string;
+  metrics: Record<string, number | null>;
+  decision: Decision;
+}
+
+export interface LogEntry { aircraft: string; path: string }
+
+export interface Logbook extends LogEntry {
+  headers: string[];
+  rows: string[][];
+  digest: string;
+}
+
+export interface Catalog {
+  outputDir: string;
+  aircraft: string[];
+  logs: LogEntry[];
+}
+
+export interface SourceReport {
+  path: string;
+  status: string;
+  detail: string;
+  rejectedSegments: { start: string; duration: string; classification: string; evidence: string }[];
+}
+
+interface RemovedFlight { datetime: string; duration: string; notes: string }
+
+export interface LogPlan extends LogEntry {
+  created: boolean;
+  rebuilt: boolean;
+  added: number;
+  retained: number;
+  duplicates: number;
+  late: { datetime: string; source: string }[];
+  removed: RemovedFlight[];
+  unmatchedNotes: RemovedFlight[];
+  headers: string[];
+  rows: string[][];
+  schemaChanges: { before: string[]; after: string[]; added: string[]; removed: string[] };
+}
+
+export interface Review {
+  revision: number;
+  rebuild: boolean;
+  candidates: Candidate[];
+  sources: SourceReport[];
+  plans: LogPlan[];
+  blockers: string[];
+  archive: { path: string; relativePath: string }[];
+  pending: number;
+  canSave: boolean;
+}
+
+export interface MetricOverrides {
+  maxSensors?: string[];
+  excludeSensors?: string[];
+  autoVfr?: boolean;
+  autoTemperatures?: boolean;
+  autoServoCurrents?: boolean;
+}
+
+export interface Settings {
+  policy: {
+    max_sensors: string[];
+    exclude_sensors: string[];
+    auto_vfr: boolean;
+    auto_temperatures: boolean;
+    auto_servo_currents: boolean;
+  };
+  overrides: MetricOverrides;
+  digest: string | null;
+}
+
+export const flightLogs = {
+  catalog: (root: string | null, output: string | null) =>
+    invoke<Catalog>("flight_log_catalog", { root, output }),
+  review: (root: string, output: string, aircraft: string[], rebuild: boolean) =>
+    invoke<Review>("flight_log_review", { root, output, aircraft, rebuild }),
+  decide: (revision: number, candidateId: string, decision: Decision) =>
+    invoke<Review>("flight_log_decide", { revision, candidateId, decision }),
+  save: (revision: number, approveRebuild: boolean) =>
+    invoke<{ changed: string[]; errors: string[] }>("flight_log_save", { revision, approveRebuild }),
+  archive: (revision: number, selection: string[]) =>
+    invoke<{ moved: { source: string; destination: string }[]; errors: string[] }>(
+      "flight_log_archive", { revision, selection },
+    ),
+  read: (output: string, aircraft: string) =>
+    invoke<Logbook>("flight_log_read", { output, aircraft }),
+  notes: (output: string, aircraft: string, rowNumber: number, notes: string, digest: string) =>
+    invoke<Logbook>("flight_log_notes", { output, aircraft, rowNumber, notes, digest }),
+  export: (output: string, aircraft: string, destination: string) =>
+    invoke<void>("flight_log_export", { output, aircraft, destination }),
+  settings: (output: string, aircraft: string) =>
+    invoke<Settings>("flight_log_settings", { output, aircraft }),
+  saveSettings: (output: string, aircraft: string, overrides: MetricOverrides, digest: string | null) =>
+    invoke<Settings>("flight_log_save_settings", { output, aircraft, overrides, digest }),
+  sources: (root: string, aircraft: string, start: string, duration: string) =>
+    invoke<Candidate[]>("flight_log_sources", { root, aircraft, start, duration }),
+};

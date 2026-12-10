@@ -1,5 +1,6 @@
 import { isTauri } from "@tauri-apps/api/core";
-import { openLogPath, pickLog, type FlightLog } from "./flight-api";
+import { openLogPath, pickLog, type FlightLog, type SourceInterval } from "./flight-api";
+import { mountFlightLogs } from "./flight-logs";
 import { mountLibrary } from "./library";
 import { mountLegacyImport } from "./legacy-import";
 import { siteCancelScan, siteIndex, type SiteSnapshot } from "./site-api";
@@ -16,6 +17,7 @@ app.innerHTML = `
       <a href="#library" data-nav="library">${icon("folder")} Library</a>
       <a href="#telemetry" data-nav="telemetry">${icon("activity")} Telemetry</a>
       <a href="#flight-map" data-nav="flight-map">${icon("map")} Flight Map</a>
+      <a href="#flight-logs" data-nav="flight-logs">${icon("file")} Flight Logs</a>
       <a href="#sites" data-nav="sites">${icon("layers")} Site maps</a>
       <a href="#map-check" data-nav="map-check">${icon("map")} Map check</a>
     </nav>
@@ -30,6 +32,7 @@ app.innerHTML = `
     <section class="library-page" aria-label="Library" data-library hidden><div data-library-content></div><div data-import></div></section>
     <section class="telemetry-page" data-telemetry></section>
     <section class="map-page" aria-label="Recorded flight" data-flight-page hidden></section>
+    <section class="logbook-page" aria-label="Flight Logs" data-flight-logs hidden></section>
     <section class="site-page" aria-label="Site maps" data-sites hidden></section>
     <section class="map-page" aria-label="Map check" data-map hidden></section>
   </main>`;
@@ -37,6 +40,7 @@ app.innerHTML = `
 const telemetryPage = required<HTMLElement>(app, "[data-telemetry]");
 const libraryPage = required<HTMLElement>(app, "[data-library]");
 const flightPage = required<HTMLElement>(app, "[data-flight-page]");
+const flightLogsPage = required<HTMLElement>(app, "[data-flight-logs]");
 const sitePage = required<HTMLElement>(app, "[data-sites]");
 const mapPage = required<HTMLElement>(app, "[data-map]");
 const errorBanner = required<HTMLElement>(app, ".error-banner");
@@ -52,11 +56,12 @@ let libraryRoot: string | null = null;
 let siteSnapshot: SiteSnapshot | null = null;
 let siteRequest = 0;
 let scanningSites = false;
+let logbookView: ReturnType<typeof mountFlightLogs> | null = null;
 let siteView: ReturnType<typeof mountSites> | null = null;
 let mountedFlight: { log: FlightLog; host: HTMLElement; dispose?: () => void } | null = null;
 
 const viewer = new Viewer(telemetryPage, () => void browse(), showError);
-mountLibrary(required(libraryPage, "[data-library-content]"), async (path, role) => {
+const library = mountLibrary(required(libraryPage, "[data-library-content]"), async (path, role) => {
   clearError();
   if (role === "compare" && !currentLog) throw new Error("Open the primary recording first.");
   const log = await openLogPath(path, role);
@@ -66,8 +71,12 @@ mountLibrary(required(libraryPage, "[data-library-content]"), async (path, role)
   } else {
     showRecording(log);
   }
-}, showError, (path, retryErrors) => void refreshSites(path, retryErrors));
+}, showError, (path, retryErrors) => {
+  logbookView?.setLibrary(path);
+  void refreshSites(path, retryErrors);
+});
 mountLegacyImport(required(libraryPage, "[data-import]"), showError, () => {
+  logbookView?.invalidateReview();
   if (libraryRoot) void refreshSites(libraryRoot, false);
 });
 openButton.addEventListener("click", () => void browse());
@@ -137,12 +146,12 @@ async function showSites(): Promise<void> {
   siteView.activate();
 }
 
-function showRecording(log: FlightLog): void {
+function showRecording(log: FlightLog, interval?: SourceInterval): void {
   mountedFlight?.dispose?.();
   mountedFlight = null;
   flightPage.replaceChildren();
   currentLog = log;
-  viewer.setLog(log);
+  viewer.setLog(log, interval);
   if (location.hash === "#flight-map") void setRoute();
   else location.hash = "telemetry";
 }
@@ -216,8 +225,9 @@ async function setRoute(): Promise<void> {
   libraryPage.hidden = route !== "library";
   flightPage.hidden = route !== "flight-map";
   sitePage.hidden = route !== "sites";
+  flightLogsPage.hidden = route !== "flight-logs";
   if (sitePage.hidden) siteView?.deactivate();
-  telemetryPage.hidden = ["library", "flight-map", "map-check", "sites"].includes(route);
+  telemetryPage.hidden = ["library", "flight-map", "map-check", "sites", "flight-logs"].includes(route);
   mapPage.hidden = route !== "map-check";
   if (route !== "map-check") {
     exitMap?.();
@@ -226,6 +236,13 @@ async function setRoute(): Promise<void> {
     if (route === "flight-map") {
       try { await showFlightMap(); }
       catch (error) { if (revision === routeRevision) showError(`Could not open Flight Map. ${describeError(error)}`); }
+    }
+    if (route === "flight-logs" && !logbookView) {
+      logbookView = mountFlightLogs(flightLogsPage, async source => {
+        const log = await openLogPath(source.path);
+        showRecording(log, source);
+      }, library.refresh);
+      logbookView.setLibrary(libraryRoot);
     }
     if (route === "sites") {
       try { await showSites(); }

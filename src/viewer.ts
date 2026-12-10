@@ -1,6 +1,6 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { inspectSample, pickLog, plotChannels } from "./flight-api";
-import type { Channel, FlightLog, PlotData, Sample } from "./flight-api";
+import type { Channel, FlightLog, PlotData, Sample, SourceInterval } from "./flight-api";
 import { createGroupingOverrides, groupChannels, resetGrouping, resolveChannelGroups, ungroupChannels } from "./channel-grouping";
 import { ChannelSelection } from "./channel-selection";
 import { createComparison, matchChannels, readingDelta } from "./log-comparison";
@@ -99,6 +99,7 @@ export class Viewer {
   private editingGroups = false;
   private cursorIndex: number | null = null;
   private plotRevision = 0;
+  private sourceInterval: SourceInterval | null = null;
   private sampleRevision = 0;
   private sampleTimer = 0;
   private plotTimer = 0;
@@ -287,8 +288,13 @@ export class Viewer {
     if (button) button.disabled = busy;
   }
 
-  setLog(log: FlightLog): void {
+  setLog(log: FlightLog, interval: SourceInterval | null = null): void {
     this.disposeChart();
+    this.sourceInterval = interval;
+    if (interval) {
+      this.compareToggle.checked = false;
+      this.syncCompareControls();
+    }
     this.log = log;
     this.compareBar.hidden = false;
     this.fileTitle.textContent = log.fileName;
@@ -607,6 +613,11 @@ export class Viewer {
       }
       this.comparison = null;
       this.renderChart(data, selected);
+      const interval = this.sourceInterval;
+      if (interval && log.axisKind === "elapsedSeconds") {
+        this.chart?.showWindow({ min: interval.startSeconds, max: interval.endSeconds });
+        this.sourceInterval = null;
+      }
       void this.refreshCompare();
     } catch (error) {
       if (revision !== this.plotRevision) return;

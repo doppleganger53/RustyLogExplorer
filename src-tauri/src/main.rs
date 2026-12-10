@@ -1,8 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod flight_archive;
+mod flight_detection;
+mod flight_logs;
 mod gps;
 mod legacy;
 mod library;
+mod logbook;
 mod site_aggregate;
 mod site_data;
 mod site_index;
@@ -123,6 +127,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Session::default())
+        .manage(Arc::new(flight_logs::FlightLogSession::default()))
         .manage(Arc::new(sites::SiteSession::default()))
         .invoke_handler(tauri::generate_handler![
             open_log,
@@ -131,6 +136,17 @@ fn main() {
             gps::flight_map_track,
             library::scan_library,
             legacy::import_legacy,
+            flight_logs::flight_log_catalog,
+            flight_logs::flight_log_review,
+            flight_logs::flight_log_decide,
+            flight_logs::flight_log_save,
+            flight_logs::flight_log_archive,
+            flight_logs::flight_log_read,
+            flight_logs::flight_log_notes,
+            flight_logs::flight_log_export,
+            flight_logs::flight_log_settings,
+            flight_logs::flight_log_save_settings,
+            flight_logs::flight_log_sources,
             sites::site_index,
             sites::site_cancel_scan,
             sites::site_save,
