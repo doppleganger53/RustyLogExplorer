@@ -25,7 +25,10 @@
       "src/flight-map-basemaps.ts",
       "tools/qa/rusty-m6-osm.mjs",
       "src/flight-map.ts",
-      "src/sites/map.ts"
+      "src/sites/map.ts",
+      "src/sites-view.ts",
+      "src/sites/controls.ts",
+      "src/sites/reception-cubes.ts"
     ],
     "packaged-milestone-3": [
       "src/flight-map-basemaps.ts",

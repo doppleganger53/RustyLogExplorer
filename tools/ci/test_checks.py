@@ -33,6 +33,12 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(self.route("src/box-zoom.ts"),
                          {"desktop", "packaged-acceptance", "packaged-milestone-2"})
 
+    def test_site_basemap_controls_and_offline_grid_are_shared(self):
+        for path in ("src/sites-view.ts", "src/sites/controls.ts", "src/sites/reception-cubes.ts"):
+            with self.subTest(path=path):
+                self.assertEqual(self.route(path),
+                                 {"desktop", "packaged-milestone-3", "packaged-openstreetmap"})
+
     def test_unknown_shared_and_empty_use_full_windows(self):
         for path in ("src/new_feature.ts", "src/main.ts", "docs/generator.py", "src/map-check/imagery-cache.ts"):
             with self.subTest(path=path):
