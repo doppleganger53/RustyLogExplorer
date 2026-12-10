@@ -6,6 +6,8 @@ use chrono::{DateTime, NaiveDate, NaiveTime, Timelike};
 use csv::{Reader, ReaderBuilder, StringRecord, Trim};
 use serde::Serialize;
 
+use crate::gps::{self, Fix, GpsReader};
+
 const NANOS_PER_SECOND: i128 = 1_000_000_000;
 const NANOS_PER_DAY: i128 = 86_400 * NANOS_PER_SECOND;
 
@@ -44,6 +46,8 @@ pub(crate) struct SeriesData {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PlotData {
     pub(crate) x: Vec<f64>,
+    pub(crate) clock_seconds: Vec<Option<f64>>,
+    pub(crate) elapsed_seconds: Vec<Option<f64>>,
     pub(crate) source_rows: Vec<usize>,
     pub(crate) series: Vec<SeriesData>,
 }
@@ -65,9 +69,12 @@ struct Channel {
 
 pub(crate) struct Recording {
     axis_kind: AxisKind,
-    x: Vec<f64>,
+    pub(crate) x: Vec<f64>,
     timestamps: Vec<Option<String>>,
+    clock_seconds: Vec<Option<f64>>,
+    pub(crate) elapsed_seconds: Vec<Option<f64>>,
     channels: Vec<Option<Channel>>,
+    pub(crate) gps_fixes: Vec<Option<Fix>>,
 }
 
 impl Recording {
@@ -109,18 +116,23 @@ impl Recording {
             })
             .collect();
 
+        let mut gps = GpsReader::new(&header);
+        let mut gps_text_candidates = vec![false; header.len()];
         let mut row_count = 0;
         let mut row = StringRecord::new();
         while reader.read_record(&mut row).map_err(csv_error)? {
+            gps.push(&row);
             for column in &mut columns {
                 if column.channel.info.label.is_empty() {
                     continue;
                 }
-                let field = row.get(column.channel.info.id).unwrap_or_default();
-                column
-                    .channel
-                    .values
-                    .push(number(field).unwrap_or(f64::NAN));
+                let index = column.channel.info.id;
+                let field = row.get(index).unwrap_or_default();
+                let value = number(field);
+                if !gps_text_candidates[index] && column.time.is_none() && value.is_none() {
+                    gps_text_candidates[index] = gps::possible_packed(field);
+                }
+                column.channel.values.push(value.unwrap_or(f64::NAN));
                 if let Some(time) = &mut column.time {
                     time.cells.push(field.to_owned());
                 }
@@ -143,23 +155,52 @@ impl Recording {
                     .then_some(channel)
             })
             .collect();
-        if channels.iter().all(Option::is_none) {
+        let mut gps_fixes = gps.finish();
+        if gps_fixes.iter().flatten().take(2).count() < 2 {
+            let names: Vec<_> = header.iter().map(str::to_ascii_lowercase).collect();
+            let numbers: Vec<_> = channels
+                .iter()
+                .map(|channel| channel.as_ref().map(|channel| channel.values.as_slice()))
+                .collect();
+            let packed = if gps_text_candidates.iter().any(|&found| found) {
+                let (_, mut gps_rows) = open_table(text.as_bytes())?;
+                gps::packed_from_text(
+                    &names,
+                    &numbers,
+                    &gps_text_candidates,
+                    &mut gps_rows,
+                    row_count,
+                )
+                .map_err(csv_error)?
+            } else {
+                None
+            };
+            if let Some(detected) = packed.or_else(|| gps::split_from_numeric(&names, &numbers)) {
+                gps_fixes = detected;
+            }
+        }
+        if channels.iter().all(Option::is_none) && gps_fixes.iter().all(Option::is_none) {
             return Err("The recording has no usable numeric telemetry channels.".into());
         }
 
-        let (axis_kind, x, timestamps) = match timeline {
+        let axes = match timeline {
             Some(timeline) => timeline.axes(),
-            None => (
-                AxisKind::SampleIndex,
-                sample_indices(row_count),
-                vec![None; row_count],
-            ),
+            None => TimeAxes {
+                kind: AxisKind::SampleIndex,
+                x: sample_indices(row_count),
+                timestamps: vec![None; row_count],
+                clock: vec![None; row_count],
+                elapsed: vec![None; row_count],
+            },
         };
         Ok(Self {
-            axis_kind,
-            x,
-            timestamps,
+            axis_kind: axes.kind,
+            x: axes.x,
+            timestamps: axes.timestamps,
+            clock_seconds: axes.clock,
+            elapsed_seconds: axes.elapsed,
             channels,
+            gps_fixes,
         })
     }
 
@@ -189,6 +230,8 @@ impl Recording {
             .collect();
         Ok(PlotData {
             x: self.x.clone(),
+            clock_seconds: self.clock_seconds.clone(),
+            elapsed_seconds: self.elapsed_seconds.clone(),
             source_rows: (0..self.x.len()).collect(),
             series,
         })
@@ -357,11 +400,21 @@ struct Timeline {
     clock_only: bool,
 }
 
+struct TimeAxes {
+    kind: AxisKind,
+    x: Vec<f64>,
+    timestamps: Vec<Option<String>>,
+    clock: Vec<Option<f64>>,
+    elapsed: Vec<Option<f64>>,
+}
+
 impl Timeline {
-    fn axes(self) -> (AxisKind, Vec<f64>, Vec<Option<String>>) {
+    fn axes(self) -> TimeAxes {
         let row_count = self.samples.len();
         let mut timestamps = Vec::with_capacity(row_count);
         let mut x = Vec::with_capacity(row_count);
+        let mut clock = Vec::with_capacity(row_count);
+        let mut elapsed_rows = Vec::with_capacity(row_count);
         let mut day_offset = 0;
         let mut previous_clock_value = None;
         let mut start = None;
@@ -371,6 +424,8 @@ impl Timeline {
             let Some((nanos, timestamp)) = sample else {
                 x.push(last_x);
                 timestamps.push(None);
+                clock.push(None);
+                elapsed_rows.push(None);
                 continue;
             };
             let nanos = i128::from(nanos);
@@ -383,16 +438,25 @@ impl Timeline {
             let absolute_nanos = nanos + day_offset;
             let elapsed = (absolute_nanos - *start.get_or_insert(absolute_nanos)) as f64
                 / NANOS_PER_SECOND as f64;
+            clock.push(Some(absolute_nanos as f64 / NANOS_PER_SECOND as f64));
+            elapsed_rows.push(Some(elapsed));
             nondecreasing &= elapsed >= last_x;
             last_x = elapsed;
             x.push(elapsed);
             timestamps.push(Some(timestamp));
         }
         // Plots need sorted x coordinates. Keep recorded row order and timestamps.
-        if nondecreasing {
-            (AxisKind::ElapsedSeconds, x, timestamps)
+        let (kind, x) = if nondecreasing {
+            (AxisKind::ElapsedSeconds, x)
         } else {
-            (AxisKind::SampleIndex, sample_indices(row_count), timestamps)
+            (AxisKind::SampleIndex, sample_indices(row_count))
+        };
+        TimeAxes {
+            kind,
+            x,
+            timestamps,
+            clock,
+            elapsed: elapsed_rows,
         }
     }
 }
@@ -525,6 +589,65 @@ mod tests {
     use super::*;
 
     #[test]
+    fn finds_packed_fixes_in_text_columns_without_changing_sensor_ids() {
+        for heading in ["Frame data", ""] {
+            let data = format!(
+                "Time,Voltage(V),{heading},RSSI(dB)\n\
+                 0,16.8,,90\n\
+                 1,16.7,\"39.5 -75.1 21 m\",88\n\
+                 2,16.6,,86\n\
+                 3,16.5,\"39.6 -75.2 22 m\",84\n"
+            );
+            let log = Recording::parse(&data).unwrap();
+            if heading.is_empty() {
+                assert!(log.gps_fixes.is_empty());
+                continue;
+            }
+            let fixes = serde_json::to_value(&log.gps_fixes).unwrap();
+            assert!(fixes[0].is_null());
+            assert_eq!(fixes[1]["latitude"].as_f64(), Some(39.5));
+            assert_eq!(fixes[1]["longitude"].as_f64(), Some(-75.1));
+            assert!(fixes[2].is_null());
+            assert_eq!(fixes[3]["altitudeMeters"].as_f64(), Some(22.0));
+            let info = log.info("gps", "packed.csv");
+            let ids: Vec<_> = info.channels.iter().map(|channel| channel.id).collect();
+            assert_eq!(ids, [1, 3]);
+            assert_eq!(
+                log.sample(3, &ids).unwrap().values,
+                [Some(16.5), Some(84.0)]
+            );
+        }
+    }
+
+    #[test]
+    fn accepts_gps_only_with_no_exposed_helper_channels() {
+        let log = Recording::parse("Time,Frame data\n0,39.5 -75.1\n1,39.6 -75.2\n").unwrap();
+        assert!(log.info("gps", "packed.csv").channels.is_empty());
+        assert_eq!(log.gps_fixes.iter().flatten().count(), 2);
+    }
+
+    #[test]
+    fn scores_ambiguous_split_fields_and_rejects_nonposition_and_wide_channels() {
+        let text = "Time,GPS A,GPS B,GPS fix,GPS quality,Altitude(ft)\n\
+                    0,-140.2500,0.1250,1,8,330\n\
+                    1,-140.2498,0.1252,2,9,340\n\
+                    2,-140.2497,0.1254,3,7,350\n";
+        let log = Recording::parse(text).unwrap();
+        let fixes = serde_json::to_value(&log.gps_fixes).unwrap();
+        assert_eq!(fixes[0]["latitude"].as_f64(), Some(0.125));
+        assert_eq!(fixes[0]["longitude"].as_f64(), Some(-140.25));
+        let rise = fixes[1]["altitudeMeters"].as_f64().unwrap()
+            - fixes[0]["altitudeMeters"].as_f64().unwrap();
+        assert!((rise - 3.048).abs() < 1e-9);
+        assert_eq!(log.sample(1, &[5]).unwrap().values, [Some(340.0)]);
+
+        let wide = text.replace("-140.2497", "-132.0");
+        assert!(Recording::parse(&wide).unwrap().gps_fixes.is_empty());
+        let quality = "Time,GPS fix,GPS quality\n0,1,8\n1,2,9\n";
+        assert!(Recording::parse(quality).unwrap().gps_fixes.is_empty());
+    }
+
+    #[test]
     fn opens_a_loose_text_log() {
         let fixture = Path::new(file!())
             .parent()
@@ -610,6 +733,18 @@ mod tests {
         .unwrap();
         let plot = log.plot(&[1, 2]).unwrap();
         assert_eq!(plot.x, [0.0, 0.0, 1.375, 1.375, 1.375, 1.875]);
+        assert_eq!(
+            plot.clock_seconds,
+            [
+                None,
+                Some(86399.125),
+                Some(86400.5),
+                None,
+                Some(86400.5),
+                Some(86401.0)
+            ]
+        );
+        assert_eq!(plot.elapsed_seconds[3], None);
         assert_eq!(plot.source_rows, [0, 1, 2, 3, 4, 5]);
         assert_eq!(
             plot.series[0].values,
@@ -669,6 +804,10 @@ mod tests {
             AxisKind::SampleIndex
         );
         assert_eq!(unordered.plot(&[1]).unwrap().x, [0.0, 1.0, 2.0]);
+        assert_eq!(
+            unordered.plot(&[1]).unwrap().elapsed_seconds,
+            [Some(0.0), Some(5.0), Some(4.0)]
+        );
         assert_eq!(
             unordered.sample(2, &[1]).unwrap().timestamp.as_deref(),
             Some("12:00:04")

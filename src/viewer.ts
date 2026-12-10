@@ -1,12 +1,23 @@
-import { inspectSample, plotChannels } from "./flight-api";
+import { isTauri } from "@tauri-apps/api/core";
+import { inspectSample, pickLog, plotChannels } from "./flight-api";
 import type { Channel, FlightLog, PlotData, Sample } from "./flight-api";
 import { createGroupingOverrides, groupChannels, resetGrouping, resolveChannelGroups, ungroupChannels } from "./channel-grouping";
 import { ChannelSelection } from "./channel-selection";
+import { createComparison, matchChannels, readingDelta } from "./log-comparison";
+import type { Alignment, Comparison } from "./log-comparison";
 import { exactNumber, formatAxisPosition, formatCount, TelemetryChart } from "./telemetry-chart";
 import type { TrackStyle } from "./telemetry-chart";
 import { describeError, icon, required } from "./ui";
+import "./log-comparison.css";
 
 const channelColors = ["#65dfca", "#f4bc72", "#91b8ff", "#f595a9", "#b3dc7c", "#c6a4f3", "#7dd5ef", "#ffa982"];
+
+const deltaFormat = new Intl.NumberFormat("en-US", {
+  minimumFractionDigits: 3,
+  maximumFractionDigits: 3,
+  signDisplay: "always",
+  useGrouping: false,
+});
 
 interface ChannelRow {
   channel: Channel;
@@ -17,7 +28,10 @@ interface ChannelRow {
 }
 
 interface ReadingCell {
+  channelId: number;
   element: HTMLElement;
+  comparison: HTMLElement | null;
+  delta: HTMLElement | null;
   unit: string | null;
   values: PlotData["series"][number]["values"];
 }
@@ -51,6 +65,12 @@ export class Viewer {
   private readonly resetGroupsButton: HTMLButtonElement;
   private readonly chartButtons: HTMLButtonElement[];
   private readonly range: HTMLElement;
+  private readonly compareBar: HTMLElement;
+  private readonly loadCompare: HTMLButtonElement;
+  private readonly compareToggle: HTMLInputElement;
+  private readonly compareAlignment: HTMLSelectElement;
+  private readonly compareFile: HTMLElement;
+  private readonly compareStatus: HTMLElement;
   private readonly axisRanges: HTMLDetailsElement;
   private readonly axisRangeItems: HTMLElement;
   private readonly inspectorStatus: HTMLElement;
@@ -61,6 +81,12 @@ export class Viewer {
   private readonly nextSample: HTMLButtonElement;
 
   private log: FlightLog | null = null;
+  private compareLog: FlightLog | null = null;
+  private comparison: Comparison | null = null;
+  private loadedCompare: { primary: PlotData; data: PlotData; matches: Map<number, number> } | null = null;
+  private compareRevision = 0;
+  private pickingCompare = false;
+  private browsing = false;
   private chart: TelemetryChart | null = null;
   private data: PlotData | null = null;
   private channelStyles = new Map<number, TrackStyle>();
@@ -135,6 +161,18 @@ export class Viewer {
                 <button class="tool-button" type="button" data-chart-action="reset" title="Reset view" aria-label="Reset view" disabled>${icon("reset")}</button>
               </div>
             </div>
+            <div class="compare-bar" data-compare-bar hidden>
+              <button class="chart-layout" type="button" data-load-compare>Load Compare</button>
+              <label class="compare-toggle"><input type="checkbox" data-compare-toggle disabled /> Compare</label>
+              <label class="compare-alignment">Alignment
+                <select class="chart-layout" data-compare-alignment disabled>
+                  <option value="absolute">Absolute (clock)</option>
+                  <option value="relative">Relative (elapsed)</option>
+                </select>
+              </label>
+              <span class="compare-file" data-compare-file>No compare log</span>
+              <span class="compare-status" data-compare-status role="status"></span>
+            </div>
             <div class="chart-frame">
               <div class="chart-prompt" data-prompt>
                 <div class="chart-prompt-content">
@@ -192,6 +230,12 @@ export class Viewer {
     this.resetGroupsButton = required(host, "[data-group-reset]");
     this.chartButtons = [...host.querySelectorAll<HTMLButtonElement>("[data-chart-action]")];
     this.range = required(host, "[data-range]");
+    this.compareBar = required(host, "[data-compare-bar]");
+    this.loadCompare = required(host, "[data-load-compare]");
+    this.compareToggle = required(host, "[data-compare-toggle]");
+    this.compareAlignment = required(host, "[data-compare-alignment]");
+    this.compareFile = required(host, "[data-compare-file]");
+    this.compareStatus = required(host, "[data-compare-status]");
     this.axisRanges = required(host, "[data-axis-ranges]");
     this.axisRangeItems = required(this.axisRanges, "[data-axis-range-items]");
     this.inspectorStatus = required(host, "[data-inspector-status]");
@@ -203,6 +247,9 @@ export class Viewer {
 
     const browseButton = required<HTMLButtonElement>(this.prompt, "[data-browse]");
     browseButton.addEventListener("click", onBrowse);
+    this.loadCompare.addEventListener("click", () => void this.browseCompare());
+    this.compareToggle.addEventListener("change", () => void this.refreshCompare());
+    this.compareAlignment.addEventListener("change", () => this.applyCompare());
     this.filter.addEventListener("input", () => this.filterChannels());
     this.clearButton.addEventListener("click", () => {
       this.selected.clear();
@@ -234,6 +281,8 @@ export class Viewer {
   }
 
   setBrowseBusy(busy: boolean): void {
+    this.browsing = busy;
+    this.syncCompareControls();
     const button = this.prompt.querySelector<HTMLButtonElement>("[data-browse]");
     if (button) button.disabled = busy;
   }
@@ -241,6 +290,7 @@ export class Viewer {
   setLog(log: FlightLog): void {
     this.disposeChart();
     this.log = log;
+    this.compareBar.hidden = false;
     this.fileTitle.textContent = log.fileName;
     this.fileTitle.title = log.fileName;
     this.sourceState.textContent = "Log loaded";
@@ -257,6 +307,125 @@ export class Viewer {
     this.selected = this.channelSelection.initialChannels(log.channels);
     this.buildChannelList(log.channels);
     this.selectionChanged(true);
+  }
+
+  setComparison(log: FlightLog): void {
+    this.compareLog = log;
+    this.loadedCompare = null;
+    this.compareToggle.checked = true;
+    this.compareFile.textContent = log.fileName;
+    this.compareFile.title = log.fileName;
+    void this.refreshCompare();
+  }
+
+  mapSelection(): { range: { min: number; max: number } | null; sourceRow: number | null } {
+    const { chart, data } = this;
+    const sourceRow = this.cursorIndex === null ? null : data?.sourceRows[this.cursorIndex] ?? null;
+    if (!chart || !data) return { range: null, sourceRow };
+
+    const axis = chart.viewState.axis;
+    const x = this.comparison?.primaryX ?? data.x;
+    const { min, max } = chart.visibleBounds;
+
+    if (axis === "elapsedSeconds" && !this.comparison) {
+      return { range: { min: Math.max(min, x[0]), max: Math.min(max, x[x.length - 1]) }, sourceRow };
+    }
+
+    const elapsed = data.elapsedSeconds;
+    if (axis === "sampleIndex" && !elapsed?.some(time => time != null)) {
+      return { range: { min: Math.max(0, min), max: Math.min(x.length - 1, max) }, sourceRow };
+    }
+    if (!elapsed) return { range: null, sourceRow };
+    let start = Infinity;
+    let end = -Infinity;
+    let clockOrigin: number | null = null;
+    for (let row = 0; row < elapsed.length; row += 1) {
+      const time = elapsed[row];
+      if (time === null) continue;
+      if (axis === "clockSeconds") clockOrigin ??= x[row] - time;
+      if (axis === "sampleIndex" && (x[row] < min || x[row] > max)) continue;
+      start = Math.min(start, time);
+      end = Math.max(end, time);
+    }
+    if (axis !== "sampleIndex") {
+      start = Math.max(start, min - (clockOrigin ?? 0));
+      end = Math.min(end, max - (clockOrigin ?? 0));
+    }
+    return { range: start <= end ? { min: start, max: end } : null, sourceRow };
+  }
+
+  selectSourceRow(sourceRow: number): void {
+    const index = this.data?.sourceRows.indexOf(sourceRow) ?? -1;
+    if (index >= 0) this.chart?.setSample(index, true, true);
+  }
+
+  private syncCompareControls(): void {
+    this.loadCompare.disabled = this.browsing || this.pickingCompare;
+    this.compareToggle.disabled = this.compareLog === null;
+    this.compareAlignment.disabled = !this.compareToggle.checked;
+  }
+
+  private async browseCompare(): Promise<void> {
+    if (this.browsing || this.pickingCompare) return;
+    if (!isTauri()) {
+      this.onError("Open the desktop app to choose a comparison log.");
+      return;
+    }
+    this.pickingCompare = true;
+    this.syncCompareControls();
+    try {
+      const log = await pickLog("compare");
+      if (log) this.setComparison(log);
+    } catch (error) {
+      this.onError("Could not open comparison log. " + describeError(error));
+    } finally {
+      this.pickingCompare = false;
+      this.syncCompareControls();
+    }
+  }
+
+  private async refreshCompare(): Promise<void> {
+    const revision = ++this.compareRevision;
+    const { log, compareLog, data } = this;
+    this.syncCompareControls();
+    if (!log || !compareLog || !data || !this.compareToggle.checked || this.loadedCompare?.primary === data) {
+      this.applyCompare();
+      return;
+    }
+
+    this.applyCompare();
+    const selected = new Set(this.renderedSelection);
+    const matches = matchChannels(log.channels, compareLog.channels);
+    for (const channelId of matches.keys()) {
+      if (!selected.has(channelId)) matches.delete(channelId);
+    }
+    this.compareStatus.textContent = "Loading comparison…";
+    try {
+      const compareData = await plotChannels(compareLog.logId, [...matches.values()]);
+      if (revision !== this.compareRevision) return;
+      this.loadedCompare = { primary: data, data: compareData, matches };
+      this.applyCompare();
+    } catch (error) {
+      if (revision !== this.compareRevision) return;
+      this.compareStatus.textContent = "Comparison unavailable";
+      this.onError("Could not plot comparison. " + describeError(error));
+    }
+  }
+
+  private applyCompare(): void {
+    const { data, loadedCompare } = this;
+    const next = data && this.compareToggle.checked && loadedCompare?.primary === data
+      ? createComparison(data, loadedCompare.data, loadedCompare.matches, this.compareAlignment.value as Alignment)
+      : null;
+
+    if (!next) this.compareStatus.textContent = "";
+    else if (next.values.size === 0) this.compareStatus.textContent = "No matching selected channels";
+    else if (next.axis === "sampleIndex") this.compareStatus.textContent = "Dashed · sample index";
+    else this.compareStatus.textContent = "Dashed";
+
+    if (!next && !this.comparison) return;
+    this.comparison = next;
+    if (data) this.renderChart(data, this.renderedSelection);
   }
 
   private buildChannelList(channels: Channel[]): void {
@@ -436,7 +605,9 @@ export class Viewer {
         this.showPrompt("No samples to plot", "The selected channels have no plottable records.");
         return;
       }
+      this.comparison = null;
       this.renderChart(data, selected);
+      void this.refreshCompare();
     } catch (error) {
       if (revision !== this.plotRevision) return;
       this.onError(`Could not plot channels. ${describeError(error)}`);
@@ -467,18 +638,19 @@ export class Viewer {
       this.lastSample = null;
       this.data = data;
       this.renderedSelection = selected;
-      this.buildInspector(data, selected);
     }
+    this.buildInspector(data, selected);
     this.prompt.hidden = true;
     this.chartArea.hidden = false;
     this.chartArea.scrollLeft = 0;
     this.chartArea.scrollTop = 0;
     this.chart = new TelemetryChart(
-      this.chartArea, data, log.axisKind, this.channelStyles, groups,
+      this.chartArea, data, this.comparison?.axis ?? log.axisKind, this.channelStyles, groups,
       (index, isPinned) => this.selectSample(index, isPinned),
       ({ min, max }, full) => this.updateRange(min, max, full),
       position,
       () => this.renderAxisRanges(),
+      this.comparison,
     );
     this.axisRanges.hidden = false;
     this.renderAxisRanges();
@@ -492,6 +664,10 @@ export class Viewer {
     this.chart?.destroy();
     this.chart = null;
     this.data = null;
+    this.comparison = null;
+    this.loadedCompare = null;
+    ++this.compareRevision;
+    this.compareStatus.textContent = "";
     this.chartArea.hidden = true;
     this.range.hidden = true;
     this.axisRanges.hidden = true;
@@ -527,9 +703,12 @@ export class Viewer {
     const data = this.data;
     if (!log || !data) return;
     this.range.hidden = false;
-    const start = formatAxisPosition(Math.max(min, data.x[0]), log.axisKind);
-    const end = formatAxisPosition(Math.min(max, data.x[data.x.length - 1]), log.axisKind);
-    this.range.textContent = `${start} – ${end} ${log.axisKind === "elapsedSeconds" ? "elapsed" : "index"}`;
+    const axis = this.comparison?.axis ?? log.axisKind;
+    const x = this.comparison?.plotX ?? data.x;
+    const start = formatAxisPosition(Math.max(min, x[0]), axis);
+    const end = formatAxisPosition(Math.min(max, x[x.length - 1]), axis);
+    const suffix = axis === "elapsedSeconds" ? " elapsed" : axis === "sampleIndex" ? " index" : "";
+    this.range.textContent = `${start} – ${end}${suffix}`;
     this.range.classList.toggle("is-zoomed", !full);
   }
 
@@ -624,7 +803,25 @@ export class Viewer {
       label.title = style.label;
       const value = document.createElement("dd");
       item.append(label, value);
-      return { item, cell: { element: value, unit: style.unit, values: series.get(channelId) ?? [] } };
+      const comparison = this.comparison ? document.createElement("span") : null;
+      const delta = this.comparison ? document.createElement("span") : null;
+      if (comparison && delta) {
+        comparison.dataset.compareReading = "";
+        delta.dataset.compareDelta = "";
+        const details = document.createElement("dd");
+        details.className = "compare-readings";
+        const compareLabel = document.createElement("span");
+        compareLabel.textContent = "Compare";
+        const deltaLabel = document.createElement("span");
+        deltaLabel.textContent = "Δ";
+        deltaLabel.title = "Primary minus comparison";
+        details.append(compareLabel, comparison, deltaLabel, delta);
+        item.append(details);
+      }
+      return {
+        item,
+        cell: { channelId, element: value, comparison, delta, unit: style.unit, values: series.get(channelId) ?? [] },
+      };
     });
     this.readingCells = slots.map(({ cell }) => cell);
     this.inspectorValues.replaceChildren(...slots.map(({ item }) => item));
@@ -635,11 +832,21 @@ export class Viewer {
     const x = exactNumber(sample?.x ?? this.data.x[index]);
     const position = axisKind === "elapsedSeconds" ? `${x} s elapsed` : `Index ${x}`;
     this.inspectorTime.textContent = sample?.timestamp ? `${sample.timestamp} · ${position}` : position;
-    this.readingCells.forEach(({ element, unit, values }, order) => {
+    const compareRow = this.comparison?.compareRows[index];
+    this.readingCells.forEach(({ channelId, element, comparison, delta, unit, values }, order) => {
       const reading = sample ? sample.values[order] : values[index];
       element.classList.toggle("missing", reading == null);
       const text = reading == null ? "Missing" : `${exactNumber(reading)}${unit ? ` ${unit}` : ""}`;
       if (element.textContent !== text) element.textContent = text;
+      if (comparison && delta) {
+        const paired = compareRow == null ? null : this.comparison?.values.get(channelId)?.[compareRow];
+        const difference = readingDelta(reading, paired);
+        const suffix = unit ? " " + unit : "";
+        comparison.textContent = paired == null ? "—" : exactNumber(paired) + suffix;
+        delta.textContent = difference == null ? "—" : deltaFormat.format(difference) + suffix;
+        comparison.classList.toggle("missing", paired == null);
+        delta.classList.toggle("missing", difference == null);
+      }
     });
     this.inspectorValues.hidden = false;
   }

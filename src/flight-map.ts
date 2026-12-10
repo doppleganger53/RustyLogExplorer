@@ -1,0 +1,554 @@
+import { invoke } from "@tauri-apps/api/core";
+import { LngLatBounds, Map as MapLibreMap, NavigationControl, ScaleControl, setWorkerUrl } from "maplibre-gl";
+import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
+import "maplibre-gl/dist/maplibre-gl.css";
+import "./flight-map.css";
+import { plotChannels } from "./flight-api";
+import type { FlightLog } from "./flight-api";
+import { creditBasemap, flightMapStyle, registerFlightImagery, showBasemap } from "./flight-map-basemaps";
+import { makeFlightCanvas } from "./flight-map-layer";
+import type { FlightGeometry, ProjectFlightPoint } from "./flight-map-layer";
+import { addMeasurement } from "./flight-map-measurement";
+import {
+  altitudeRange, flightPosition, groundPitch, initialBearing, nearestRow, pathFor, playbackTimeline, renderedAltitude,
+  scopeFor, segmentColors, sensorRange,
+} from "./flight-map-track";
+import type { AxisRange, Coordinate, FlightMapTrack, PathPoint } from "./flight-map-track";
+import { describeError, required } from "./ui";
+
+const activeMaps = new WeakMap<HTMLElement, {
+  update: (range: AxisRange | null, row: number | null) => void;
+}>();
+const savedControls = new Map<string, string | boolean>();
+
+export function updateFlightMap(container: HTMLElement, range: AxisRange | null, sourceRow: number | null) {
+  activeMaps.get(container)?.update(range, sourceRow);
+}
+
+const cameraPitches = { top: 0, orbit: 54, ground: groundPitch };
+type Camera = keyof typeof cameraPitches;
+
+function displayTime(seconds: number) {
+  const hundredths = Math.max(0, Math.round(seconds * 100));
+  const whole = Math.floor(hundredths / 100);
+  const clock = `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+  const fraction = String(hundredths % 100).padStart(2, "0").replace(/0+$/, "");
+  return fraction ? `${clock}.${fraction}` : clock;
+}
+
+function fieldNumber(input: HTMLInputElement) {
+  return Number.isFinite(input.valueAsNumber) ? input.valueAsNumber : undefined;
+}
+
+function displayedNumber(number: number) {
+  return Number(number.toPrecision(8)).toString();
+}
+
+function flightMapPanel(): HTMLElement {
+  const section = document.createElement("section");
+  section.className = "flight-map";
+  section.setAttribute("aria-label", "Flight Map");
+  section.dataset.flightMap = "";
+  return section;
+}
+
+export async function mountFlightMap(
+  container: HTMLElement,
+  log: FlightLog,
+  range: AxisRange | null,
+  sourceRow: number | null,
+  onRow: (row: number) => void,
+): Promise<() => void> {
+  const section = flightMapPanel();
+  const title = document.createElement("h2");
+  title.textContent = log.fileName;
+  section.title = log.fileName;
+  const track = await invoke<FlightMapTrack>("flight_map_track", { logId: log.logId });
+  if (!track.fixes.length) {
+    section.innerHTML = '<p class="flight-map-empty">No GPS latitude/longitude coordinates were found in this recording.</p>';
+    section.prepend(title);
+    container.replaceChildren(section);
+    return () => section.remove();
+  }
+
+  section.innerHTML = `
+    <div class="flight-map-settings">
+      <div class="flight-map-row">
+        <label>Color by <select data-map-color></select></label>
+        <label>Start <input type="color" value="#2f80ed" data-map-start></label>
+        <label>End <input type="color" value="#eb5757" data-map-end></label>
+        <label><input type="checkbox" data-map-reverse> Reverse</label>
+        <label><input type="checkbox" data-map-auto checked> Auto range</label>
+        <label>Min <input type="number" step="any" data-map-min></label>
+        <label>Max <input type="number" step="any" data-map-max></label>
+        <label><input type="checkbox" data-map-midpoint-enabled> Midpoint</label>
+        <input type="number" step="any" aria-label="Midpoint value" data-map-midpoint>
+      </div>
+      <div class="flight-map-row">
+        <div class="flight-map-row" role="group" aria-label="Marker values">
+          <span>Marker values</span>
+          <select aria-label="Marker value 1" data-map-marker></select>
+          <select aria-label="Marker value 2" data-map-marker></select>
+          <select aria-label="Marker value 3" data-map-marker></select>
+        </div>
+        <label>Basemap <select data-map-basemap>
+          <option value="osm">OpenStreetMap</option>
+          <option value="imagery">Imagery (NAIP → NASA GIBS)</option>
+        </select></label>
+        <label>Imagery opacity <input type="range" min="0" max="100" value="100" data-map-opacity disabled></label>
+        <output data-map-opacity-value>100%</output>
+      </div>
+    </div>
+    <div class="flight-map-stage">
+      <div class="flight-map-viewport" role="region" aria-label="Recorded GPS path"></div>
+      <canvas class="flight-map-path" aria-hidden="true"></canvas>
+      <div class="flight-map-point" data-map-position aria-hidden="true" hidden></div>
+      <dl class="flight-map-readout" data-map-readout aria-label="Marker readings" hidden></dl>
+      <div class="flight-map-overlay flight-map-measure">
+        <div class="flight-map-row">
+          <button data-measure="toggle" aria-pressed="false" disabled>Measure</button>
+          <button data-measure="undo" disabled>Undo</button>
+          <button data-measure="clear" disabled>Clear</button>
+        </div>
+        <output data-map-measurement aria-label="Measured ground distance">0.0 m / 0.0 ft</output>
+        <small data-measure-hint>Ground distance</small>
+      </div>
+      <div class="flight-map-overlay flight-map-camera">
+        <div class="flight-map-row" role="group" aria-label="Map camera">
+          <button data-camera-mode="top" aria-pressed="false">Top</button>
+          <button data-camera-mode="orbit" aria-pressed="true">3D</button>
+          <button data-camera-mode="ground" aria-pressed="false">Ground</button>
+        </div>
+        <label><input type="checkbox" data-map-altitude checked> Exaggerate altitude (5×)</label>
+      </div>
+      <div class="flight-map-overlay flight-map-legend" aria-label="Sensor color legend" data-map-legend hidden>
+        <strong></strong><i aria-hidden="true"></i><div></div>
+      </div>
+      <p class="flight-map-overlay flight-map-warning" data-map-warning role="status" hidden></p>
+    </div>
+    <div class="flight-map-playback">
+      <button data-map-play disabled>Play</button>
+      <output data-map-elapsed></output>
+      <input type="range" step="any" aria-label="Flight timeline" data-map-time disabled>
+      <output data-map-duration></output>
+      <select aria-label="Playback speed" data-map-speed>
+        <option value="0.25">.25x</option><option value="0.5">.5x</option>
+        <option value="1" selected>1x</option><option value="2">2x</option>
+        <option value="5">5x</option><option value="10">10x</option>
+      </select>
+    </div>
+    <p class="flight-map-attribution" aria-label="Active basemap attribution"></p>`;
+  section.prepend(title);
+  container.replaceChildren(section);
+
+  const find = <T extends Element>(selector: string) => required<T>(section, selector);
+  const viewport = find<HTMLElement>(".flight-map-viewport");
+  const pathCanvas = find<HTMLCanvasElement>(".flight-map-path");
+  const warning = find<HTMLElement>("[data-map-warning]");
+  const color = find<HTMLSelectElement>("[data-map-color]");
+  const marker = [...section.querySelectorAll<HTMLSelectElement>("[data-map-marker]")];
+  const start = find<HTMLInputElement>("[data-map-start]");
+  const end = find<HTMLInputElement>("[data-map-end]");
+  const reverse = find<HTMLInputElement>("[data-map-reverse]");
+  const auto = find<HTMLInputElement>("[data-map-auto]");
+  const min = find<HTMLInputElement>("[data-map-min]");
+  const max = find<HTMLInputElement>("[data-map-max]");
+  const useMidpoint = find<HTMLInputElement>("[data-map-midpoint-enabled]");
+  const midpoint = find<HTMLInputElement>("[data-map-midpoint]");
+  const legend = find<HTMLElement>("[data-map-legend]");
+  const exaggeration = find<HTMLInputElement>("[data-map-altitude]");
+  const basemap = find<HTMLSelectElement>("[data-map-basemap]");
+  const opacity = find<HTMLInputElement>("[data-map-opacity]");
+  const opacityValue = find<HTMLOutputElement>("[data-map-opacity-value]");
+  const attribution = find<HTMLElement>(".flight-map-attribution");
+  const play = find<HTMLButtonElement>("[data-map-play]");
+  const time = find<HTMLInputElement>("[data-map-time]");
+  const speed = find<HTMLSelectElement>("[data-map-speed]");
+  const elapsed = find<HTMLOutputElement>("[data-map-elapsed]");
+  const duration = find<HTMLOutputElement>("[data-map-duration]");
+  const position = find<HTMLElement>("[data-map-position]");
+  const readout = find<HTMLElement>("[data-map-readout]");
+  const cameraButtons = [...section.querySelectorAll<HTMLButtonElement>("[data-camera-mode]")];
+  const channels = new Map(log.channels.map(channel => [channel.id, channel]));
+  const values = new Map<number, (number | null)[]>();
+  const listener = new AbortController();
+  const { signal } = listener;
+  const timeline = playbackTimeline(track);
+  let scope = scopeFor(timeline.rows, range);
+  let parts = pathFor(track.fixes, timeline.x, scope);
+  let geometry: FlightGeometry;
+  let selected = sourceRow;
+  let x = scope.min;
+  let cursor: PathPoint | undefined;
+  let markerValues: number[] = [];
+  let animation = 0;
+  let running = false;
+  let selectionRequest = 0;
+  let camera: Camera = "orbit";
+  let renderReady = false;
+  let graphicsError = "";
+  let basemapError = "";
+  let channelError = "";
+
+  const channelControls = [color, ...marker];
+  channelControls.forEach((select, index) => {
+    select.add(new Option("(none)", ""));
+    for (const channel of log.channels) select.add(new Option(channel.label, String(channel.id)));
+    const label = savedControls.get(`channel${index}`);
+    const channel = log.channels.find(channel => channel.label === label);
+    if (channel) select.value = String(channel.id);
+  });
+  const controls = { start, end, reverse, auto, useMidpoint, basemap, opacity, exaggeration };
+  for (const [name, control] of Object.entries(controls)) {
+    const saved = savedControls.get(name);
+    if (typeof saved === "boolean" && control instanceof HTMLInputElement) control.checked = saved;
+    if (typeof saved === "string") control.value = saved;
+  }
+  const colorId = () => color.value === "" ? undefined : Number(color.value);
+  const hasPath = () => parts.length > 0;
+  const { timed } = timeline;
+  const bearing = () => initialBearing(firstCoordinate(), parts.at(-1)?.at(-1)?.coordinate ?? firstCoordinate());
+  function firstCoordinate(): Coordinate {
+    return parts[0]?.[0].coordinate ?? [track.fixes[0].longitude, track.fixes[0].latitude];
+  }
+
+  setWorkerUrl(workerUrl);
+  registerFlightImagery();
+  let map: MapLibreMap;
+  try {
+    map = new MapLibreMap({
+      container: viewport,
+      style: flightMapStyle(),
+      center: firstCoordinate(),
+      bearing: bearing(),
+      pitch: cameraPitches[camera],
+      zoom: 16,
+      maxZoom: 19,
+      maxPitch: groundPitch,
+      renderWorldCopies: false,
+      attributionControl: false,
+      canvasContextAttributes: { antialias: true },
+    });
+  } catch (error) {
+    warning.textContent = `Flight Map could not start. ${describeError(error)}`;
+    warning.hidden = false;
+    return () => section.remove();
+  }
+
+  const resize = new ResizeObserver(() => map.resize());
+  resize.observe(viewport);
+  map.addControl(new NavigationControl({ visualizePitch: true }), "top-right");
+  map.addControl(new ScaleControl({ unit: "metric" }), "bottom-left");
+
+  const updateBasemap = () => {
+    showBasemap(map, basemap, opacity, opacityValue);
+    creditBasemap(attribution, basemap.value === "imagery");
+  };
+  updateBasemap();
+  function showWarning() {
+    const scopeMessage = hasPath() ? ""
+      : "Fewer than two connected GPS fixes were found in the visible telemetry range.";
+    const message = scopeMessage || graphicsError || channelError || basemapError;
+    warning.textContent = message;
+    warning.hidden = !message;
+  }
+
+  function setCamera(mode: Camera, fit: boolean, animate: boolean) {
+    camera = mode;
+    cameraButtons.forEach(button => button.setAttribute("aria-pressed", String(button.dataset.cameraMode === mode)));
+    const pitch = cameraPitches[mode];
+    const viewBearing = mode === "top" ? 0 : bearing();
+    const bounds = new LngLatBounds(firstCoordinate(), firstCoordinate());
+    for (const part of parts) {
+      for (const point of part) bounds.extend(point.coordinate);
+    }
+    const options = fit && hasPath()
+      ? map.cameraForBounds(bounds, {
+        padding: { top: 86, right: 72, bottom: 132, left: 72 },
+        maxZoom: 17, bearing: viewBearing, pitch,
+      })
+      : undefined;
+    if (mode === "ground") {
+      map.easeTo({ center: firstCoordinate(), pitch, bearing: viewBearing, zoom: Math.max(map.getZoom(), 18.2), duration: animate ? 650 : 0 });
+    } else {
+      map.easeTo({ ...options, pitch, bearing: viewBearing, duration: animate ? 650 : 0 });
+    }
+  }
+
+  function updateGeometry(resetRange = false) {
+    const [base, top] = altitudeRange(parts);
+    section.dataset.altitudeBase = String(base);
+    section.dataset.altitudeMax = String(top);
+    const id = colorId();
+    const series = id == null ? undefined : values.get(id);
+    const autoRange = series && sensorRange(parts, series);
+    if (series && resetRange) {
+      let low = Infinity;
+      let high = -Infinity;
+      for (const value of series) {
+        if (value == null) continue;
+        low = Math.min(low, value);
+        high = Math.max(high, value);
+      }
+      if (low <= high) {
+        min.value = String(low);
+        max.value = String(high);
+        midpoint.value = String(low + (high - low) / 2);
+      }
+    }
+    auto.disabled = reverse.disabled = start.disabled = end.disabled = useMidpoint.disabled = id == null;
+    min.disabled = max.disabled = id == null || auto.checked;
+    midpoint.disabled = id == null || !useMidpoint.checked;
+    const manual = autoRange && [fieldNumber(min) ?? autoRange[0], fieldNumber(max) ?? autoRange[1]];
+    const rampRange: [number, number] | undefined = !auto.checked && manual
+      ? [Math.min(manual[0], manual[1]), Math.max(manual[0], manual[1])]
+      : autoRange;
+    const middle = useMidpoint.checked ? fieldNumber(midpoint) : undefined;
+    const scale = exaggeration.checked;
+    geometry = {
+      parts,
+      altitude: point => renderedAltitude(point, base, scale),
+      color: segmentColors(series, rampRange, middle, start.value, end.value, reverse.checked),
+    };
+    legend.hidden = !rampRange;
+    if (rampRange && id != null) {
+      const [low, high] = rampRange;
+      const gradientStart = reverse.checked ? end.value : start.value;
+      const gradientEnd = reverse.checked ? start.value : end.value;
+      required(legend, "strong").textContent = channels.get(id)!.label;
+      required<HTMLElement>(legend, "i").style.backgroundImage = `linear-gradient(90deg, ${gradientStart}, ${gradientEnd})`;
+      const legendValues = required(legend, "div");
+      legendValues.replaceChildren();
+      for (const value of [low, middle != null && low < middle && middle < high ? middle : null, high]) {
+        const label = document.createElement("span");
+        label.textContent = value == null ? "" : displayedNumber(value);
+        legendValues.append(label);
+      }
+    }
+    map.triggerRepaint();
+    showWarning();
+  }
+
+  function textPair(label: string, value: string) {
+    const title = document.createElement("dt");
+    const content = document.createElement("dd");
+    title.textContent = label;
+    content.textContent = value;
+    return [title, content];
+  }
+
+  function syncReadout() {
+    if (!cursor || selected == null) {
+      readout.hidden = true;
+      return;
+    }
+    const rows = textPair("Source row", selected.toLocaleString());
+    const recordedTime = track.elapsedSeconds[selected];
+    if (recordedTime != null) rows.push(...textPair("Elapsed", `${displayedNumber(recordedTime)} s`));
+    rows.push(...textPair("Altitude", `${displayedNumber(cursor.altitude)} m`));
+    for (const id of markerValues) {
+      const value = values.get(id)?.[selected];
+      rows.push(...textPair(channels.get(id)!.label, value == null ? "—" : displayedNumber(value)));
+    }
+    readout.replaceChildren(...rows);
+  }
+
+  function drawMarker(project: ProjectFlightPoint) {
+    const projected = cursor && project(cursor.coordinate, geometry.altitude(cursor));
+    if (!cursor || !projected || selected == null) {
+      readout.hidden = position.hidden = true;
+      return;
+    }
+    const ground = project(cursor.coordinate, 0);
+    position.dataset.groundX = ground ? String(ground[0]) : "";
+    position.dataset.groundY = ground ? String(ground[1]) : "";
+    const [screenX, screenY] = projected;
+    position.dataset.screenX = String(screenX);
+    position.dataset.screenY = String(screenY);
+    const width = viewport.clientWidth;
+    const height = viewport.clientHeight;
+    readout.hidden = position.hidden = screenX < 0 || screenY < 0 || screenX > width || screenY > height;
+    if (position.hidden) return;
+    position.style.transform = `translate(${screenX}px,${screenY}px)`;
+    const left = Math.max(8, Math.min(width - Math.max(280, readout.offsetWidth + 8), screenX + 12));
+    const top = Math.max(8, Math.min(height - Math.max(160, readout.offsetHeight + 8), screenY - 76));
+    readout.style.transform = `translate(${left}px,${top}px)`;
+  }
+
+  function setPosition(target: number, notify: boolean, exactSourceRow?: number) {
+    x = Math.max(scope.min, Math.min(scope.max, target));
+    const previous = selected;
+    selected = exactSourceRow ?? nearestRow(timeline.rows, x, scope);
+    cursor = flightPosition(parts, x, timeline.monotonic, exactSourceRow);
+    time.value = String(x);
+    elapsed.value = timed ? displayTime(x - scope.min) : `Row ${selected + 1}`;
+    elapsed.dataset.x = String(x);
+    elapsed.dataset.seconds = String(timed ? x : "");
+    if (cursor) {
+      position.dataset.sourceRow = String(selected);
+      position.dataset.lat = String(cursor.coordinate[1]);
+      position.dataset.lon = String(cursor.coordinate[0]);
+      position.dataset.altitude = String(cursor.altitude);
+      position.dataset.renderedAltitude = String(geometry.altitude(cursor));
+    }
+    syncReadout();
+    map.triggerRepaint();
+    if (notify && previous !== selected) onRow(selected);
+  }
+
+  function stop() {
+    running = false;
+    cancelAnimationFrame(animation);
+    play.textContent = "Play";
+  }
+  function setScopePlayback() {
+    section.dataset.rangeMin = String(scope.min);
+    section.dataset.rangeMax = String(scope.max);
+    time.min = String(scope.min);
+    time.max = String(scope.max);
+    time.disabled = play.disabled = scope.max <= scope.min || !hasPath();
+    duration.value = timed ? displayTime(scope.max - scope.min) : `Row ${nearestRow(timeline.rows, scope.max, scope) + 1}`;
+  }
+  function update(nextRange: AxisRange | null, row: number | null) {
+    const incoming = scopeFor(timeline.rows, nextRange);
+    const rangeChanged = scope.min !== incoming.min || scope.max !== incoming.max;
+    if (!rangeChanged && (row == null || row === selected)) return;
+    stop();
+    if (rangeChanged) {
+      scope = incoming;
+      parts = pathFor(track.fixes, timeline.x, scope);
+      updateGeometry();
+      setScopePlayback();
+      if (hasPath() && renderReady && camera !== "ground") setCamera(camera, true, false);
+    }
+    const desired = row == null ? x : timeline.x[row] ?? x;
+    const valid = desired >= scope.min && desired <= scope.max;
+    setPosition(desired, false, valid ? row ?? undefined : undefined);
+  }
+
+  play.addEventListener("click", () => {
+    if (running) { stop(); return; }
+    running = true;
+    if (x >= scope.max) setPosition(scope.min, true);
+    play.textContent = "Pause";
+    let previous = performance.now();
+    const tick = (now: number) => {
+      if (!running) return;
+      const next = x + (now - previous) * Number(speed.value) / 1000;
+      previous = now;
+      setPosition(next, true);
+      if (x >= scope.max) stop();
+      if (running) animation = requestAnimationFrame(tick);
+    };
+    animation = requestAnimationFrame(tick);
+  }, { signal });
+  time.addEventListener("input", () => {
+    stop();
+    setPosition(Number(time.value), true);
+  }, { signal });
+
+  const loadChannels = async (resetRange: boolean) => {
+    const request = ++selectionRequest;
+    const ids = [color, ...marker].filter(control => control.value !== "").map(control => Number(control.value));
+    markerValues = [...new Set(ids)];
+    const missing = markerValues.filter(id => !values.has(id));
+    try {
+      if (missing.length) {
+        const data = await plotChannels(log.logId, missing);
+        if (signal.aborted) return;
+        for (const series of data.series) values.set(series.channelId, series.values);
+      }
+      if (request !== selectionRequest || signal.aborted) return;
+      channelError = "";
+      updateGeometry(resetRange);
+      setPosition(x, false, selected ?? undefined);
+    } catch (error) {
+      if (request === selectionRequest && !signal.aborted) {
+        channelError = `Could not read marker values. ${describeError(error)}`;
+        showWarning();
+      }
+    }
+  };
+  color.addEventListener("change", () => { void loadChannels(true); }, { signal });
+  marker.forEach(select => select.addEventListener("change", () => { void loadChannels(false); }, { signal }));
+  for (const control of [start, end, reverse, auto, min, max, useMidpoint, midpoint, exaggeration]) {
+    control.addEventListener("input", () => {
+      updateGeometry();
+      setPosition(x, false, selected ?? undefined);
+    }, { signal });
+  }
+  basemap.addEventListener("change", () => { basemapError = ""; updateBasemap(); showWarning(); }, { signal });
+  opacity.addEventListener("input", updateBasemap, { signal });
+  cameraButtons.forEach(button => button.addEventListener("click", () => {
+    const mode = button.dataset.cameraMode as Camera;
+    setCamera(mode, mode !== "ground", true);
+  }, { signal }));
+
+  const updateCameraData = () => {
+    section.dataset.pitch = String(map.getPitch());
+    section.dataset.bearing = String(map.getBearing());
+    section.dataset.zoom = String(map.getZoom());
+    const center = map.getCenter();
+    section.dataset.centerLon = String(center.lng);
+    section.dataset.centerLat = String(center.lat);
+  };
+  map.on("move", updateCameraData);
+  updateCameraData();
+  map.on("error", event => {
+    // Basemap outages can leave useful cached tiles. Keep the flight overlay available.
+    const sourceId = "sourceId" in event ? event.sourceId : undefined;
+    if (sourceId === "osm" || sourceId === "nasa-gibs" || sourceId === "usgs-naip") {
+      if (sourceId === "osm" && basemap.value === "osm") {
+        basemapError = "Some basemap tiles are unavailable.";
+      }
+    } else {
+      graphicsError = `Flight Map: ${event.error.message}`;
+    }
+    showWarning();
+  });
+
+  updateGeometry();
+  setScopePlayback();
+  const initialX = sourceRow == null ? scope.min : timeline.x[sourceRow] ?? scope.min;
+  const initialRow = initialX >= scope.min && initialX <= scope.max ? sourceRow : null;
+  setPosition(initialX, false, initialRow ?? undefined);
+  map.once("style.load", () => {
+    try {
+      addMeasurement(map, section, signal);
+      const drawPath = makeFlightCanvas(pathCanvas, bounds => {
+        for (const field of ["minX", "minY", "maxX", "maxY"] as const) {
+          const key = `path${field[0].toUpperCase()}${field.slice(1)}`;
+          if (bounds) section.dataset[key] = String(bounds[field]);
+          else delete section.dataset[key];
+        }
+      });
+      map.on("render", () => drawMarker(drawPath(map, geometry)));
+      renderReady = true;
+      updateBasemap();
+      setCamera(camera, true, false);
+    } catch (error) {
+      graphicsError = describeError(error);
+      showWarning();
+    }
+  });
+  if (channelControls.some(select => select.value)) void loadChannels(true);
+
+  const mounted = { update };
+  activeMaps.set(container, mounted);
+  return () => {
+    if (activeMaps.get(container) === mounted) activeMaps.delete(container);
+    channelControls.forEach((select, index) => {
+      const label = select.value === "" ? "" : channels.get(Number(select.value))?.label ?? "";
+      savedControls.set(`channel${index}`, label);
+    });
+    for (const [name, control] of Object.entries(controls)) {
+      savedControls.set(name, control instanceof HTMLInputElement && control.type === "checkbox"
+        ? control.checked : control.value);
+    }
+    stop();
+    listener.abort();
+    resize.disconnect();
+    map.remove();
+    section.remove();
+  };
+}

@@ -98,6 +98,12 @@ For the three workflows, seek repeatable improvement over SloppyLogExplorer. Use
 
 Profile a repeatable miss after functional parity. If the chart or its data transfer is still responsible after a focused fix, compare egui using the same Rust reader and recordings. Keep MapLibre for both designs.
 
-## Deferred decision
+## Altitude presentation
 
-At the start of milestone 2, decide whether to import user-entered data from SloppyLogExplorer's database, including site names, site notes and remembered flight-review decisions. Record the decision here. Existing recordings and maintained Markdown logbooks with pilot notes are in scope for their respective milestones.
+Convert feet-labeled altitude to meters for 3D rendering. Keep sensor readouts in their recorded units. Every view that renders elevated geometry must let the pilot toggle true scale and vertical exaggeration, including Flight Map and the milestone 3 heatmaps. For a 10 ft rise, verify 3.048 m at true scale and 15.24 m at 5×.
+
+In Flight Map, project the visible path, marker and readout using Sloppy's zoom- and pitch-dependent screen-space altitude rule at the same camera settings. Check the displayed marker position as well as the underlying height. This choice applies specifically to the Flight Map presentation.
+
+## Legacy database import scope
+
+At milestone 2 kickoff the user chose to import SloppyLogExplorer site names, site notes and remembered flight-review decisions. Preserve the site and review identities needed to use them in milestones 3 and 4. Existing recordings and maintained Markdown logbooks with pilot notes remain in scope for their respective milestones.

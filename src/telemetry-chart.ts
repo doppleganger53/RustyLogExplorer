@@ -2,7 +2,9 @@ import uPlot from "uplot";
 import { selectionBox } from "./box-zoom";
 import type { PlotPoint, ZoomBox } from "./box-zoom";
 import type { ChannelGroup } from "./channel-grouping";
-import type { FlightLog, PlotData } from "./flight-api";
+import type { PlotData } from "./flight-api";
+import { alignValues } from "./log-comparison";
+import type { Comparison, HorizontalAxis } from "./log-comparison";
 import "uplot/dist/uPlot.min.css";
 
 export interface TrackStyle {
@@ -18,6 +20,8 @@ interface WindowBounds {
 
 interface ChartViewState {
   x: WindowBounds;
+  axis: HorizontalAxis;
+  full: boolean;
   y: ReadonlyMap<string, WindowBounds>;
 }
 
@@ -36,6 +40,7 @@ interface PlotTrack {
 }
 
 interface PlotSeries extends TrackStyle {
+  channelId: number;
   values: PlotData["series"][number]["values"];
   stats: ReturnType<typeof describeValues>;
 }
@@ -58,6 +63,7 @@ interface ChartGesture {
 }
 
 const trackHeight = 160;
+const overlayMinPlotHeight = 190;
 const axisWidth = 66;
 const axisLabelWidth = 18;
 const axisFont = '11px "Cascadia Mono", Consolas, monospace';
@@ -85,8 +91,13 @@ export function formatElapsed(value: number): string {
   return `${hours ? `${hours}:` : ""}${pad(minutes)}:${pad(seconds)}${fraction}`;
 }
 
-export function formatAxisPosition(value: number, axisKind: FlightLog["axisKind"]): string {
-  return axisKind === "elapsedSeconds" ? formatElapsed(value) : formatCount(value);
+export function formatAxisPosition(value: number, axis: HorizontalAxis): string {
+  if (axis === "clockSeconds") {
+    return new Date(Math.round(value * 1000)).toISOString().slice(0, -1)
+      .replace("T", " ").replace(/\.000$/, "");
+  }
+  if (axis === "elapsedSeconds") return (value < 0 ? "−" : "") + formatElapsed(Math.abs(value));
+  return formatCount(value);
 }
 
 function lowerBound(values: number[], value: number): number {
@@ -151,6 +162,9 @@ export class TelemetryChart {
   private readonly pointerEvents = new AbortController();
   private readonly fixedY = new Map<string, WindowBounds>();
   private readonly x: number[];
+  private readonly sampleX: number[];
+  private readonly sampleOrder: number[] | null;
+  private readonly orderedSampleX: number[];
   private readonly extent: WindowBounds;
   private readonly minimumSpan: number;
   private view: WindowBounds;
@@ -160,27 +174,31 @@ export class TelemetryChart {
   constructor(
     private readonly container: HTMLElement,
     data: PlotData,
-    private readonly axisKind: FlightLog["axisKind"],
+    private readonly axisKind: HorizontalAxis,
     channelStyles: Map<number, TrackStyle>,
     overlayGroups: readonly ChannelGroup[] | null,
     private readonly onSample: (index: number | null, pinned: boolean) => void,
     private readonly onView: (current: WindowBounds, full: boolean) => void,
     previousView: ChartViewState | null,
     private readonly onRangesChanged: () => void,
+    private readonly comparison: Comparison | null,
   ) {
-    this.x = data.x;
+    this.x = comparison?.plotX ?? data.x;
+    this.sampleX = comparison?.primaryX ?? data.x;
+    this.sampleOrder = comparison?.primaryOrder ?? null;
+    this.orderedSampleX = this.sampleOrder?.map((index) => this.sampleX[index]) ?? this.sampleX;
     const first = this.x[0];
     const last = this.x[this.x.length - 1];
     const span = last - first;
     const margin = span > 0 ? span * 0.008 : 0.5;
     this.extent = { min: first - margin, max: last + margin };
-    this.minimumSpan = span > 0 ? Math.min(span, axisKind === "elapsedSeconds" ? 0.02 : 1) : 1;
+    this.minimumSpan = span > 0 ? Math.min(span, axisKind === "sampleIndex" ? 1 : 0.02) : 1;
     this.view = this.extent;
 
     const channelSeries = new Map<number, PlotSeries>();
     for (const { channelId, values } of data.series) {
       const style = channelStyles.get(channelId);
-      if (style) channelSeries.set(channelId, { ...style, values, stats: describeValues(values) });
+      if (style) channelSeries.set(channelId, { ...style, channelId, values, stats: describeValues(values) });
     }
     if (overlayGroups) {
       const axes = overlayGroups.flatMap((group, index) => {
@@ -205,7 +223,8 @@ export class TelemetryChart {
       }
     }
 
-    this.setWindow(previousView?.x ?? this.extent, true);
+    const restoreX = previousView && !previousView.full && previousView.axis === axisKind;
+    this.setWindow(restoreX ? previousView.x : this.extent, true);
     this.resize = new ResizeObserver(() => {
       const width = container.clientWidth;
       if (width < 160) return;
@@ -226,7 +245,11 @@ export class TelemetryChart {
   }
 
   get viewState(): ChartViewState {
-    return { x: this.view, y: new Map(this.fixedY) };
+    return { x: this.view, axis: this.axisKind, full: this.view === this.extent, y: new Map(this.fixedY) };
+  }
+
+  get visibleBounds(): WindowBounds {
+    return this.view;
   }
 
   get axisRanges(): AxisRange[] {
@@ -234,7 +257,8 @@ export class TelemetryChart {
     if (!first) return [];
     const ranges: AxisRange[] = [];
     const x = scaleBounds(first.chart.scales.x);
-    if (x) ranges.push({ name: this.axisKind === "elapsedSeconds" ? "Elapsed time (s)" : "Sample index", ...x });
+    const axisNames = { clockSeconds: "Clock time (s)", elapsedSeconds: "Elapsed time (s)", sampleIndex: "Sample index" };
+    if (x) ranges.push({ name: axisNames[this.axisKind], ...x });
     for (const { chart, axes } of this.tracks) {
       for (const { key, label } of axes) {
         const bounds = scaleBounds(chart.scales[key]);
@@ -249,27 +273,27 @@ export class TelemetryChart {
   }
 
   setSample(index: number | null, pinned = false, reveal = false): void {
-    if (index === this.sampleIndex && pinned === this.pinned) return;
-    this.sampleIndex = index;
-    this.pinned = pinned;
     if (index !== null && reveal) {
-      const x = this.x[index];
+      const x = this.sampleX[index];
       if (x < this.view.min || x > this.view.max) {
         const half = (this.view.max - this.view.min) / 2;
         this.setWindow({ min: x - half, max: x + half });
       }
     }
+    if (index === this.sampleIndex && pinned === this.pinned) return;
+    this.sampleIndex = index;
+    this.pinned = pinned;
     this.renderCursor();
     this.onSample(index, pinned);
   }
 
   step(amount: number): void {
-    const start = this.sampleIndex ?? (amount > 0 ? -1 : this.x.length);
-    this.setSample(clamp(start + amount, 0, this.x.length - 1), true, true);
+    const start = this.sampleIndex ?? (amount > 0 ? -1 : this.sampleX.length);
+    this.setSample(clamp(start + amount, 0, this.sampleX.length - 1), true, true);
   }
 
   goToEdge(last: boolean): void {
-    this.setSample(last ? this.x.length - 1 : 0, true, true);
+    this.setSample(last ? this.sampleX.length - 1 : 0, true, true);
   }
 
   pan(direction: number): void {
@@ -331,7 +355,7 @@ export class TelemetryChart {
   }
 
   private renderCursor(): void {
-    const x = this.sampleIndex === null ? null : this.x[this.sampleIndex];
+    const x = this.sampleIndex === null ? null : this.sampleX[this.sampleIndex];
     const visible = x !== null && x >= this.view.min && x <= this.view.max;
     for (const { line } of this.tracks) {
       line.hidden = !visible;
@@ -396,13 +420,41 @@ export class TelemetryChart {
   }
 
   private plotHeight(heading: HTMLElement, overlay: boolean): number {
-    return overlay ? Math.max(210, this.container.clientHeight - heading.offsetHeight) : trackHeight;
+    return overlay ? Math.max(overlayMinPlotHeight, this.container.clientHeight - heading.offsetHeight) : trackHeight;
   }
 
   private addPlot(groups: AxisGroup[], overlay: boolean, previousY?: ReadonlyMap<string, WindowBounds>): void {
     const allSeries = groups.flatMap(({ series }) => series);
+    const comparison = this.comparison;
+    const chartSeries = groups.flatMap(({ key, series }) => series.flatMap(({ channelId, color, values, stats }) => {
+      const trace = (samples: PlotSeries["values"], isolated: number[], slots?: number[], dash?: number[]) => ({
+        options: {
+          scale: key,
+          stroke: color,
+          width: dash ? 1.35 : 1.55,
+          dash,
+          spanGaps: false,
+          points: {
+            show: false,
+            size: 4.5,
+            fill: color,
+            filter: () => isolated.length ? isolated : null,
+          },
+        } satisfies uPlot.Series,
+        values: slots ? alignValues(samples, slots, this.x.length) : samples,
+      });
+      const mainSlots = comparison?.primarySlots;
+      const mainPoints = mainSlots ? stats.isolated.map((row) => mainSlots[row]) : stats.isolated;
+      const primary = trace(values, mainPoints, mainSlots);
+      const paired = comparison?.values.get(channelId);
+      if (!comparison || !paired) return [primary];
+      const compareSlots = comparison.comparisonSlots;
+      const comparePoints = describeValues(paired).isolated.map((row) => compareSlots[row]);
+      return [primary, trace(paired, comparePoints, compareSlots, [6, 4])];
+    }));
     const section = document.createElement("section");
     section.className = overlay ? "chart-track overlay-track" : "chart-track";
+    if (overlay) section.style.setProperty("--overlay-plot-min-height", String(overlayMinPlotHeight) + "px");
     const heading = overlay ? this.overlayHeading(groups) : this.seriesHeading(allSeries[0]);
     const body = document.createElement("div");
     body.className = "track-plot";
@@ -445,28 +497,19 @@ export class TelemetryChart {
         font: axisFont,
         grid,
         ticks: { show: true, stroke: "#354a56", size: 4 },
-        space: 85,
+        space: this.axisKind === "clockSeconds" ? 164 : 85,
         size: 27,
         values: (_chart, splits) => splits.map((value) => {
-          if (value < 0 || (this.axisKind === "sampleIndex" && !Number.isInteger(value))) return "";
+          if (this.axisKind === "sampleIndex" && (value < 0 || !Number.isInteger(value))) return "";
+          if (value < 0 && !comparison) return "";
           return formatAxisPosition(value, this.axisKind);
         }),
       }, ...axes],
-      series: [{}, ...groups.flatMap(({ key, series }) => series.map(({ color, stats }): uPlot.Series => ({
-        scale: key,
-        stroke: color,
-        width: 1.55,
-        spanGaps: false,
-        points: {
-          show: false,
-          size: 4.5,
-          fill: color,
-          filter: () => stats.isolated.length ? stats.isolated : null,
-        },
-      })))],
-    }, [this.x, ...allSeries.map(({ values }) => values)], body);
+      series: [{}, ...chartSeries.map(({ options }) => options)],
+    }, [this.x, ...chartSeries.map(({ values }) => values)], body);
 
-    if (allSeries.every(({ stats }) => stats.min === null)) {
+    if (allSeries.every(({ stats, channelId }) => stats.min === null
+      && !comparison?.values.get(channelId)?.some((value) => value !== null))) {
       const missing = document.createElement("div");
       missing.className = "track-no-values";
       missing.textContent = "No numeric values";
@@ -511,6 +554,12 @@ export class TelemetryChart {
       const fraction = clamp(point(event, bounds).x / bounds.width, 0, 1);
       return this.view.min + fraction * (this.view.max - this.view.min);
     };
+    const sampleAt = (event: MouseEvent): number | null => {
+      const index = nearestIndex(this.orderedSampleX, xAt(event));
+      const x = this.orderedSampleX[index];
+      if (this.comparison && (x < this.view.min || x > this.view.max)) return null;
+      return this.sampleOrder?.[index] ?? index;
+    };
     const finish = () => {
       gesture = null;
       brush.hidden = true;
@@ -541,7 +590,7 @@ export class TelemetryChart {
 
     over.addEventListener("pointermove", (event) => {
       if (!gesture) {
-        if (!this.pinned) this.setSample(nearestIndex(this.x, xAt(event)));
+        if (!this.pinned) this.setSample(sampleAt(event));
         return;
       }
       if (gesture.pointerId !== event.pointerId) return;
@@ -572,8 +621,8 @@ export class TelemetryChart {
       const box = gesture.mode === "zoom" ? selectionBox(gesture.start, end, width, height) : null;
       if (box) this.applyBox(track, box, gesture);
       else if (!gesture.moved) {
-        const index = nearestIndex(this.x, xAt(event));
-        this.setSample(index, !(this.pinned && index === this.sampleIndex));
+        const index = sampleAt(event);
+        this.setSample(index, index !== null && !(this.pinned && index === this.sampleIndex));
       }
       finish();
     }, { signal });

@@ -17,6 +17,8 @@ export interface FlightLog {
 
 export interface PlotData {
   x: number[];
+  clockSeconds?: (number | null)[];
+  elapsedSeconds?: (number | null)[];
   sourceRows: number[];
   series: { channelId: number; values: (number | null)[] }[];
 }
@@ -28,15 +30,21 @@ export interface Sample {
   values: (number | null)[];
 }
 
-export async function pickLog(): Promise<FlightLog | null> {
+type RecordingRole = "primary" | "compare";
+
+export function openLogPath(path: string, role: RecordingRole = "primary"): Promise<FlightLog> {
+  return invoke<FlightLog>("open_log", { path, role });
+}
+
+export async function pickLog(role: RecordingRole = "primary"): Promise<FlightLog | null> {
   const path = await open({
-    title: "Open telemetry log",
+    title: role === "primary" ? "Open telemetry log" : "Load comparison recording",
     multiple: false,
     directory: false,
     filters: [{ name: "Telemetry logs", extensions: ["csv", "log"] }],
   });
 
-  return typeof path === "string" ? invoke<FlightLog>("open_log", { path }) : null;
+  return typeof path === "string" ? openLogPath(path, role) : null;
 }
 
 export function plotChannels(logId: string, channelIds: number[]): Promise<PlotData> {

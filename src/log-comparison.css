@@ -1,0 +1,32 @@
+.compare-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 13px;
+  min-height: 37px;
+  padding: 5px 14px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11px;
+}
+.compare-bar [data-load-compare] { padding-inline: 9px; }
+.compare-toggle, .compare-alignment { display: inline-flex; align-items: center; gap: 5px; }
+.compare-toggle input { margin: 0; accent-color: var(--accent); }
+.compare-file { min-width: 0; max-width: 34%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.compare-status { margin-inline-start: auto; color: var(--ink); white-space: nowrap; }
+.compare-status:empty { display: none; }
+
+.sample-value:has(.compare-readings) { padding-block-end: 7px; }
+.sample-value .compare-readings {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 7px;
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+  align-items: baseline;
+  font-size: 11px;
+}
+.compare-readings > :nth-child(odd) { color: var(--muted); font-weight: 400; }
+.compare-readings .missing { color: var(--muted); font-weight: 400; }
+
