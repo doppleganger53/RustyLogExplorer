@@ -66,6 +66,8 @@ The NSIS installer is under `src-tauri/target/release/bundle/nsis/`. The same re
 
 ### Packaged acceptance checks
 
+The [performance checks](tools/qa/m6-performance.md) explain how to select a verified Windows build for paired library, dense-log, installed-size and 3D heatmap benchmarks.
+
 Run the matched SloppyLogExplorer and RustyLogExplorer cases from the [milestone acceptance procedure](ROADMAP.md#like-for-like-milestone-acceptance). Record both builds and outcomes. Refer conflicting evidence or ambiguous expectations to the user before judging the case.
 
 The [browse, compare and replay checks](tools/qa/milestone-2.md) describe the 605-recording library, the reference capture and the isolated Windows package run. The feet-labeled fixture checks that changing vertical exaggeration changes the 3D path height while preserving the original sensor readout.

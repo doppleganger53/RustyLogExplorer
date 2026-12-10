@@ -1,4 +1,4 @@
-name: Matched 3D heatmap benchmark
+name: Matched 2D and 3D heatmap benchmark
 on:
   workflow_dispatch:
     inputs:
@@ -58,7 +58,7 @@ jobs:
           numpy==2.5.3 pandas==3.0.6 plotly==7.1.0
           PyQt6==6.11.0 PyQt6-Qt6==6.11.2
           PyQt6-WebEngine==6.11.0 PyQt6-WebEngine-Qt6==6.11.2
-      - name: Measure matched fresh and reused 3D overlays
+      - name: Measure matched 2D and 3D overlays
         shell: pwsh
         env:
           RUSTY_EXECUTABLE: ${{ steps.rusty.outputs.executable }}
