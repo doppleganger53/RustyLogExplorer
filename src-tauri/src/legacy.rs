@@ -22,6 +22,112 @@ fn has_table(source: &Connection, table: &str) -> rusqlite::Result<bool> {
     )
 }
 
+fn site_columns(db: &Connection) -> rusqlite::Result<Vec<String>> {
+    let mut stmt = db.prepare("PRAGMA table_info(flying_sites)")?;
+    let columns = stmt.query_map([], |row| row.get(1))?.collect();
+    columns
+}
+
+// Call inside the caller's write transaction so old metadata and its replacement
+// are committed together. The M2 schema used the Sloppy id as part of its primary key.
+pub(crate) fn ensure_flying_sites(db: &Connection) -> rusqlite::Result<()> {
+    let columns = site_columns(db)?;
+    let old = !columns.is_empty() && !columns.iter().any(|c| c == "id");
+    if old {
+        db.execute_batch("ALTER TABLE flying_sites RENAME TO m2_flying_sites")?;
+    }
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS flying_sites (
+        id INTEGER PRIMARY KEY, library_root TEXT NOT NULL, legacy_id INTEGER,
+        name TEXT NOT NULL, notes TEXT NOT NULL, active INTEGER NOT NULL,
+        center_latitude REAL NOT NULL, center_longitude REAL NOT NULL,
+        grid_latitude REAL, grid_longitude REAL, UNIQUE (library_root, legacy_id)
+    )",
+    )?;
+    if old {
+        let mut query = db.prepare("SELECT DISTINCT library_root FROM m2_flying_sites")?;
+        for original in query.query_map([], |r| r.get::<_, String>(0))? {
+            let original = original?;
+            db.execute(
+                "INSERT INTO flying_sites
+                (library_root,legacy_id,name,notes,active,center_latitude,center_longitude)
+                SELECT ?1,legacy_id,name,notes,active,center_latitude,center_longitude
+                FROM m2_flying_sites WHERE library_root=?2",
+                params![crate::site_data::root_key(Path::new(&original)), original],
+            )?;
+        }
+        drop(query);
+        db.execute_batch("DROP TABLE m2_flying_sites")?;
+    }
+    Ok(())
+}
+
+fn import_sites(
+    source: &Connection,
+    target: &Connection,
+    counts: &mut Imported,
+) -> rusqlite::Result<()> {
+    let columns = site_columns(source)?;
+    let origins = if ["grid_latitude", "grid_longitude"]
+        .iter()
+        .all(|col| columns.iter().any(|c| c == col))
+    {
+        "grid_latitude, grid_longitude"
+    } else {
+        "NULL, NULL"
+    };
+    let mut query = source.prepare(&format!("SELECT library_root,id,name,notes,active,
+        center_latitude,center_longitude,{origins} FROM flying_sites WHERE name<>'' OR notes<>'' ORDER BY id"))?;
+    let mut rows = query.query([])?;
+    while let Some(row) = rows.next()? {
+        let root = crate::site_data::root_key(Path::new(&row.get::<_, String>(0)?));
+        let legacy_id: i64 = row.get(1)?;
+        let (name, notes, active): (String, String, i64) = (row.get(2)?, row.get(3)?, row.get(4)?);
+        let center = [row.get::<_, f64>(5)?, row.get(6)?];
+        let grid_lat: Option<f64> = row.get(7)?;
+        let grid_lon: Option<f64> = row.get(8)?;
+        if target.execute(
+            "UPDATE flying_sites SET grid_latitude=coalesce(grid_latitude,?3),
+                grid_longitude=coalesce(grid_longitude,?4) WHERE library_root=?1 AND legacy_id=?2",
+            params![root, legacy_id, grid_lat, grid_lon],
+        )? > 0
+        {
+            counts.existing += 1;
+            continue;
+        }
+        // A library may already have been scanned before the pilot chooses to import.
+        let mut nearest = None;
+        if active != 0 {
+            let mut candidates = target.prepare(
+                "SELECT id,center_latitude,center_longitude FROM flying_sites
+                WHERE library_root=?1 AND active=1 AND legacy_id IS NULL ORDER BY id",
+            )?;
+            let mut candidates = candidates.query([&root])?;
+            let mut limit = 2000.0;
+            while let Some(candidate) = candidates.next()? {
+                let distance =
+                    crate::site_data::distance_m(center, [candidate.get(1)?, candidate.get(2)?]);
+                if distance < limit {
+                    limit = distance;
+                    nearest = Some(candidate.get::<_, i64>(0)?);
+                }
+            }
+        }
+        if let Some(id) = nearest {
+            target.execute("UPDATE flying_sites SET legacy_id=?2,
+                name=CASE WHEN name='' THEN ?3 ELSE name END, notes=CASE WHEN notes='' THEN ?4 ELSE notes END,
+                grid_latitude=coalesce(?5,grid_latitude), grid_longitude=coalesce(?6,grid_longitude)
+                WHERE id=?1", params![id,legacy_id,name,notes,grid_lat,grid_lon])?;
+        } else {
+            target.execute("INSERT INTO flying_sites (library_root,legacy_id,name,notes,active,center_latitude,
+                center_longitude,grid_latitude,grid_longitude) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                params![root,legacy_id,name,notes,active,center[0],center[1],grid_lat,grid_lon])?;
+        }
+        counts.sites += 1;
+    }
+    Ok(())
+}
+
 fn import(source_path: &Path, destination: &Path) -> Result<Imported, Box<dyn Error>> {
     if destination.exists() && source_path.canonicalize()? == destination.canonicalize()? {
         return Err("Choose the SloppyLogExplorer database as the source.".into());
@@ -36,42 +142,16 @@ fn import(source_path: &Path, destination: &Path) -> Result<Imported, Box<dyn Er
 
     let mut target = Connection::open(destination)?;
     let tx = target.transaction()?;
+    ensure_flying_sites(&tx)?;
     tx.execute_batch(
-        "CREATE TABLE IF NOT EXISTS flying_sites (
-            library_root TEXT NOT NULL, legacy_id INTEGER NOT NULL,
-            name TEXT NOT NULL, notes TEXT NOT NULL, active INTEGER NOT NULL,
-            center_latitude REAL NOT NULL, center_longitude REAL NOT NULL,
-            PRIMARY KEY (library_root, legacy_id)
-        );
-        CREATE TABLE IF NOT EXISTS review_decisions (
+        "CREATE TABLE IF NOT EXISTS review_decisions (
             output_dir TEXT NOT NULL, candidate_id TEXT NOT NULL, decision TEXT NOT NULL,
             PRIMARY KEY (output_dir, candidate_id)
         );",
     )?;
     let mut imported = Imported::default();
     if sites_table {
-        let mut query = snapshot.prepare(
-            "SELECT library_root, id, name, notes, active, center_latitude, center_longitude
-             FROM flying_sites WHERE name <> '' OR notes <> ''",
-        )?;
-        let mut rows = query.query([])?;
-        let mut insert = tx.prepare(
-            "INSERT INTO flying_sites VALUES (?1,?2,?3,?4,?5,?6,?7)
-             ON CONFLICT (library_root, legacy_id) DO NOTHING",
-        )?;
-        while let Some(row) = rows.next()? {
-            let added = insert.execute(params![
-                row.get::<_, String>(0)?,
-                row.get::<_, i64>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, i64>(4)?,
-                row.get::<_, f64>(5)?,
-                row.get::<_, f64>(6)?
-            ])?;
-            imported.sites += added;
-            imported.existing += 1 - added;
-        }
+        import_sites(&snapshot, &tx, &mut imported)?;
     }
     if settings_table {
         let text: Option<String> = snapshot

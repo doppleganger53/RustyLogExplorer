@@ -3,6 +3,7 @@
 mod gps;
 mod legacy;
 mod library;
+mod site_data;
 mod telemetry;
 
 use std::path::PathBuf;

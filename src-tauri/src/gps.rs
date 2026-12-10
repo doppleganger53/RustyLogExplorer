@@ -25,9 +25,11 @@ const NON_POSITION_FIELDS: &[&str] = &[
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Fix {
-    latitude: f64,
-    longitude: f64,
+    pub(crate) latitude: f64,
+    pub(crate) longitude: f64,
     altitude_meters: Option<f64>,
+    #[serde(skip)]
+    pub(crate) packed_altitude_meters: Option<f64>,
 }
 
 impl Fix {
@@ -39,6 +41,7 @@ impl Fix {
                 latitude,
                 longitude,
                 altitude_meters,
+                packed_altitude_meters: None,
             })
     }
 }
@@ -151,7 +154,7 @@ fn coordinate_hint(name: &str) -> bool {
     .any(|hint| name.contains(hint))
 }
 
-fn is_position_field(name: &str) -> bool {
+pub(crate) fn is_position_field(name: &str) -> bool {
     coordinate_hint(name)
         && !(name.contains("gps") && NON_POSITION_FIELDS.iter().any(|hint| name.contains(hint)))
 }
@@ -468,7 +471,7 @@ fn altitude_scale(text: &str) -> Option<f64> {
         })
 }
 
-fn parse_packed(text: &str, meters_per_unit: f64) -> Option<Fix> {
+pub(crate) fn parse_packed(text: &str, meters_per_unit: f64) -> Option<Fix> {
     let cleaned = text
         .trim()
         .trim_matches(|c| "()[]{}".contains(c))
@@ -510,7 +513,9 @@ fn parse_packed(text: &str, meters_per_unit: f64) -> Option<Fix> {
         let amount = numeric(value.trim_end_matches(|c: char| c.is_ascii_alphabetic()))?;
         Some(amount * altitude_scale(&cleaned).unwrap_or(meters_per_unit))
     });
-    Fix::new(latitude, longitude, altitude)
+    let mut fix = Fix::new(latitude, longitude, altitude)?;
+    fix.packed_altitude_meters = altitude;
+    Some(fix)
 }
 
 #[derive(Serialize)]
