@@ -52,9 +52,15 @@ const evidence = {
   host: { windows: release(), cpu: cpus()[0]?.model, logicalCores: cpus().length, node: process.version },
   settings: { ...scope, mapViewport, devicePixelRatio: 1, gpsScale: 1, opacity: 0.72, basemap: 'OpenStreetMap',
     tileMode: 'identical synthetic replay, no upstream basemap traffic', gpuFlags,
-    index: 'warm, 0 read/scanned and 135 cached per leg', groundStart: 'painted and settled 2D heatmap',
+    index: 'warm, 0 read/scanned and 135 cached per leg', groundStart: 'no generated result in either app',
+    volumeStart: 'painted and settled 2D heatmap',
     cache: 'fresh process and first GPS request each leg, followed by a 2D round trip in the same process' },
   boundaries: {
+    ground: {
+      start: 'Activate the visible Generate Heatmap button after selecting the same filters',
+      draw: 'First ground-layer draw with cells (Rusty) or completed MapLibre render with the central cell (Sloppy)',
+      paintAndPick: 'First following animation callback with a matching hover readout at the same central cell',
+    },
     start: 'Dispatch normal Display 3D change to visible app (native Qt combo or web select)',
     draw: 'First instanced WebGL draw for all eight cubes after selection',
     paintAndPick: 'First following animation callback with a ready overlay and a matching MapLibre hover readout',
@@ -66,6 +72,8 @@ const evidence = {
     'Overlay draw and hover prove in-app rendering and interaction. Browser frames do not establish Windows presentation times.',
     'Both WebGL canvases and drawing buffers are 1100×700 at DPR 1. Browser document and outer-window sizes are recorded separately.',
     'Tile bytes match. Qt reads from a loopback HTTP server. WebView2 reads from a local CDP response.',
+    'The first Generate activation loads a new Qt map document. The Rusty app draws into an already mounted map.',
+    'Ground raster request counts are sampled when the host retrieves the browser timing result.',
     'Qt browser/host clock alignment is bounded by half the best local callback round trip. Rusty uses one browser clock.',
     'Result delivery is observed at two app-specific handoff points. A cached transition executes no query.',
   ],
@@ -148,21 +156,18 @@ async function rustLeg(trial, fixture, screenshots) {
       }
     }, scope);
     assert.equal(await browser.dom(() => document.querySelector('[data-site-normalize]').checked), false);
-    await browser.button('Generate Heatmap');
 
     const ground = () => browser.dom(() => {
       const state = window.__rustySitesQa?.getState();
       return state?.ready && state.view === 'combined' && state.displayMode === '2d' && state.cells.length && state;
     });
-    const groundState = await waitFor(ground, 'painted Rusty Combined ground heatmap', 25);
-    leg.groundCount = groundState.cells.length;
-    assert.equal(groundState.volumeQueryCount, 0);
-
     const settle = (delay) => browser.dom((ms) => new Promise((done) => {
       setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(() => done(true))), ms);
     }), delay);
     // Adjust the outer web document to compensate for Rusty's actual toolbars and sidebar.
     const metrics = { ...initialMetrics };
+    await waitFor(() => browser.dom(() => Boolean(document.querySelector('[data-sites] .maplibregl-canvas'))),
+      'Rusty base map before first Generate');
     for (let attempt = 0; attempt < 5; attempt++) {
       const actual = await browser.dom(() => {
         const canvas = document.querySelector('[data-sites] .maplibregl-canvas');
@@ -175,9 +180,40 @@ async function rustLeg(trial, fixture, screenshots) {
       await browser.cdp('Emulation.setDeviceMetricsOverride', metrics);
       await settle(120);
     }
-    await settle(1100);
-    await waitFor(ground, 'painted Rusty Combined ground after resize');
+    await settle(250);
     await browser.cdp('Runtime.evaluate', { expression: await readFile(local('./paint-m6.js'), 'utf8') });
+
+    const paintResult = (name) => waitFor(async () => {
+      const status = await browser.dom(() => window.heatmapM6.status());
+      assert(!status.error, status.error);
+      return status.result;
+    }, name, 25);
+
+    const groundRequestsBefore = rasterRequests.length;
+    const groundStart = await browser.dom(() => {
+      const button = document.querySelector('[data-site-generate]');
+      const state = window.__rustySitesQa.getState();
+      if (!button?.getClientRects().length || button.disabled || button.textContent !== 'Generate Heatmap'
+        || state.displayMode !== '2d' || state.cells.length) throw new Error('Expected first visible 2D Generate');
+      const start = window.heatmapM6.armGround();
+      button.click();
+      return start;
+    });
+    const groundResult = await paintResult('painted and pickable Rusty Combined ground heatmap');
+    const groundRequests = rasterRequests.length - groundRequestsBefore;
+    const recordings = await browser.dom(() => {
+      const status = document.querySelector('[data-site-status]').textContent;
+      return status.match(/ from ([\d,]+)\/([\d,]+) recording/)?.slice(1).map(value => Number(value.replaceAll(',', '')));
+    });
+    assert.equal(groundResult.volumeQueryCount, 0);
+    leg.groundCount = groundResult.cells.length;
+    leg.ground = {
+      drawMs: groundResult.drawEpoch - groundStart, paintAndPickMs: groundResult.epoch - groundStart,
+      pick: groundResult.pick, camera: groundResult.camera, renderSettings: groundResult.renderSettings,
+      cells: groundResult.cells, recordings, rasterRequests: groundRequests,
+      rasterRequestsBeforeGenerate: groundRequestsBefore,
+    };
+    await settle(1100);
 
     async function transition(phase, fresh) {
       const requestsBefore = rasterRequests.length;
@@ -189,11 +225,7 @@ async function rustLeg(trial, fixture, screenshots) {
         display.dispatchEvent(new Event('change', { bubbles: true }));
         return start;
       });
-      const result = await waitFor(async () => {
-        const status = await browser.dom(() => window.heatmapM6.status());
-        assert(!status.error, status.error);
-        return status.result;
-      }, `${phase} painted and pickable WebView2 overlay`, 25);
+      const result = await paintResult(`${phase} painted and pickable WebView2 overlay`);
       const transitionRequests = rasterRequests.length - requestsBefore;
       assert.equal(result.queryCount, 1, 'One 3D query across both passes');
       assert.equal(result.reused, !fresh, 'Rusty 3D cache behavior');
@@ -259,9 +291,27 @@ function cubeValues(cubes) {
   return cubes.map(cube => cube.slice(0, 6)).sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
 }
 
+function verifyRenderer({ mapViewport: actual, drawingBuffer, dpr, visibility, gpu }) {
+  assert.deepEqual(actual, mapViewport, 'Map viewport in CSS pixels');
+  assert.deepEqual(drawingBuffer, mapViewport, 'WebGL drawing buffer in pixels');
+  assert.equal(dpr, initialMetrics.deviceScaleFactor);
+  assert.equal(visibility, 'visible');
+  assert.match(gpu ?? '', /ANGLE.*Microsoft Basic Render Driver.*D3D11/i);
+}
+
 function verify(pair) {
   assert.equal(pair.sloppy.groundCount, pair.rusty.groundCount, 'Same number of ground cells');
   for (const app of ['sloppy', 'rusty']) {
+    const ground = pair[app].ground;
+    verifyRenderer(ground.renderSettings);
+    assert(ground.drawMs > 0 && ground.paintAndPickMs >= ground.drawMs, 'Ground draw and pick occur after Generate');
+    assert.deepEqual(ground.pick.cell, [0, 0, 66, 2, 1], 'Hover reads the same central ground cell');
+    assert.deepEqual(ground.recordings, [7, 10], 'Same used and eligible recording counts');
+    assert.deepEqual(ground.camera.pitch, 0);
+    assert.deepEqual(ground.camera.bearing, 0);
+    assert.deepEqual([...ground.cells].sort((a, b) => a[0] - b[0] || a[1] - b[1]),
+      [[-2, 0, 37.5, 112, 4], [-1, 0, 88, 2, 1], [0, 0, 66, 2, 1], [2, 0, 20, 3, 1]],
+      'Same ground cells, aggregate values and sample/recording counts');
     for (const phase of ['fresh', 'reused']) {
       const result = pair[app][phase];
       assert.equal(result.cubes.length, 8);
@@ -272,12 +322,7 @@ function verify(pair) {
         assert(result.resultDeliveredMs > 0 && result.resultDeliveredMs <= result.paintAndPickMs,
           'Fresh delivery occurs after selection and before the matching pick');
       } else assert.equal(result.resultDeliveredMs, null);
-      const { mapViewport: actual, drawingBuffer, dpr, visibility, gpu } = result.renderSettings;
-      assert.deepEqual(actual, mapViewport, 'Map viewport in CSS pixels');
-      assert.deepEqual(drawingBuffer, mapViewport, 'WebGL drawing buffer in pixels');
-      assert.equal(dpr, initialMetrics.deviceScaleFactor);
-      assert.equal(visibility, 'visible');
-      assert.match(gpu ?? '', /ANGLE.*Microsoft Basic Render Driver.*D3D11/i);
+      verifyRenderer(result.renderSettings);
       assert.deepEqual(cubeValues(result.cubes), cubeValues(evidence.pairs[0].sloppy.fresh.cubes),
         'All eight GPS bands, signal values and sample/recording counts agree across applications and trials');
     }
@@ -308,18 +353,20 @@ try {
     const pair = { trial, order };
     evidence.pairs.push(pair);
     for (const app of order) {
-      console.log(`${trial}: running ${app} fresh and cached transitions`);
+      console.log(`${trial}: running ${app} 2D Generate and fresh and cached 3D transitions`);
       pair[app] = app === 'sloppy' ? await sloppyLeg(trial, index === 0) : await rustLeg(trial, fixture, index === 0);
       await waitForDesktopExit();
     }
     verify(pair);
-    const describe = (app) => `${app} ${pair[app].fresh.paintAndPickMs.toFixed(2)} ms fresh, `
+    const describe = (app) => `${app} ${pair[app].ground.paintAndPickMs.toFixed(2)} ms ground, `
+      + `${pair[app].fresh.paintAndPickMs.toFixed(2)} ms fresh, `
       + `${pair[app].reused.paintAndPickMs.toFixed(2)} ms reused`;
     console.log(`${trial}: ${describe('sloppy')} | ${describe('rusty')}`);
   }
   assert.equal(hash(await readFile(fixture.legacy)), legacyHash, 'Original metadata remained unchanged');
   assert.deepEqual(await libraryDigest(fixture.library), digest, 'Every original fixture file remained unchanged');
   evidence.medians = Object.fromEntries(['sloppy', 'rusty'].map((app) => [app, {
+    groundPaintAndPickMs: median(evidence.pairs.map(pair => pair[app].ground.paintAndPickMs)),
     freshDrawMs: median(evidence.pairs.map(pair => pair[app].fresh.drawMs)),
     freshPaintAndPickMs: median(evidence.pairs.map(pair => pair[app].fresh.paintAndPickMs)),
     freshResultDeliveredMs: median(evidence.pairs.map(pair => pair[app].fresh.resultDeliveredMs)),

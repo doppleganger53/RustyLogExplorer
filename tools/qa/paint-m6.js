@@ -8,6 +8,7 @@
   const layer = () => map()?.getLayer('reception-cubes')?.implementation;
   const overlay = (s) => rusty ? s.cubes : layer()?.frame?.layers[0]?.cubes;
   const tooltip = () => canvas()?.closest('.maplibregl-map')?.querySelector('[role=status]');
+  const groundCell = [0, 0, 66, 2, 1]; // Shared fixture's cell at the site center.
   let active;
 
   function point(cube, offset) {
@@ -22,15 +23,64 @@
     return w > 0 ? { x: left + width * (1 + dot(0) / w) / 2, y: top + height * (1 - dot(1) / w) / 2 } : null;
   }
 
-  function hover(location) {
+  function movePointer(location) {
     const target = canvas();
-    const tip = tooltip();
-    if (!location || !tip || document.elementFromPoint(location.x, location.y) !== target) return null;
-    tip.hidden = true;
+    if (!target || !location || document.elementFromPoint(location.x, location.y) !== target) return false;
     target.dispatchEvent(new MouseEvent('mousemove', {
       view: window, bubbles: true, clientX: location.x, clientY: location.y,
     }));
+    return true;
+  }
+
+  function hover(location) {
+    const tip = tooltip();
+    if (!tip) return null;
+    tip.hidden = true;
+    if (!movePointer(location)) return null;
     return tip.hidden ? null : tip.textContent;
+  }
+
+  function groundPick(trial, snapshot) {
+    const [x, y, value, samples, recordings] = groundCell;
+    if (rusty) {
+      const cell = snapshot.cells.find(cell => cell[0] === x && cell[1] === y);
+      if (!cell?.every((field, i) => field === groundCell[i])) return null;
+      const location = window.__rustySitesQa.groundPoint(x, y);
+      const readout = hover(location);
+      if (readout?.split('\n').includes(`${value} %`) && readout.includes(`${samples} samples · ${recordings} recording`)) {
+        return { cell, location, readout };
+      }
+      return null;
+    }
+    const projected = map().project(trial.center);
+    const { left, top } = canvas().getBoundingClientRect();
+    const location = { x: left + projected.x, y: top + projected.y };
+    if (!movePointer(location)) return null;
+    const readout = map().getContainer().querySelector('.maplibregl-popup-content')?.innerText;
+    if (readout?.includes(`Value: ${value} %`) && readout.includes(`Samples: ${samples}`)
+      && readout.includes(`Flights: ${recordings}`)) return { cell: groundCell, location, readout };
+    return null;
+  }
+
+  function afterGroundDraw(trial) {
+    if (trial !== active || trial.result || trial.error) return;
+    try {
+      const snapshot = state();
+      if (snapshot.ready && snapshot.displayMode === '2d' && (!rusty || snapshot.view === 'combined')) {
+        const pick = groundPick(trial, snapshot);
+        if (pick) {
+          trial.result = {
+            epoch: time(), drawEpoch: trial.draw, pick, camera: snapshot.camera,
+            cells: snapshot.cells, volumeQueryCount: snapshot.volumeQueryCount,
+            renderSettings: window.heatmapM6.settings(),
+          };
+          return;
+        }
+      }
+      requestAnimationFrame(() => afterGroundDraw(trial));
+    } catch (error) {
+      trial.error = String(error.stack || error);
+    }
   }
 
   function readoutMatches(cube, readout) {
@@ -76,10 +126,17 @@
   const originalDraw = WebGL2RenderingContext.prototype.drawArraysInstanced;
   WebGL2RenderingContext.prototype.drawArraysInstanced = function(mode, start, vertices, count) {
     originalDraw.call(this, mode, start, vertices, count);
-    // Eight cubes issue a 36-vertex triangle draw. The basemap uses regular tile draws.
-    if (!active || active.draw || this.canvas !== canvas() || mode !== this.TRIANGLES
-      || start !== 0 || vertices !== 36 || count !== active.count) return;
+    if (!active || active.draw || this.canvas !== canvas() || mode !== this.TRIANGLES) return;
     const trial = active;
+    // Rusty's flattened ground layer draws one six-vertex quad per occupied cell.
+    if (trial.ground) {
+      if (!rusty || start !== 6 || vertices !== 6 || !count) return;
+      trial.draw = time();
+      requestAnimationFrame(() => afterGroundDraw(trial));
+      return;
+    }
+    // Eight cubes issue a 36-vertex triangle draw. The basemap uses regular tile draws.
+    if (start !== 0 || vertices !== 36 || count !== trial.count) return;
     trial.draw = time();
     requestAnimationFrame(() => afterDraw(trial));
   };
@@ -88,7 +145,7 @@
     // The message is rewritten synchronously when the query result becomes available to the UI.
     const message = document.querySelector('[data-site-message]');
     new MutationObserver(() => {
-      if (!active || active.delivery) return;
+      if (!active || active.ground || active.delivery) return;
       const snapshot = state();
       if (snapshot.displayMode === '3d' && snapshot.cubes.length === active.count && !snapshot.volumeReused) {
         active.delivery = time();
@@ -97,6 +154,29 @@
   }
 
   window.heatmapM6 = {
+    armGround(center) {
+      const trial = active = { ground: true, center, draw: 0 };
+      if (!rusty) {
+        // The native button creates a new document. Subscribe as its renderer publishes the map.
+        Object.defineProperty(window, '__sloppyReceptionDebugMap', {
+          configurable: true,
+          set(instance) {
+            Object.defineProperty(window, '__sloppyReceptionDebugMap',
+              { configurable: true, enumerable: true, writable: true, value: instance });
+            const rendered = () => {
+              if (!state().ready || !instance.queryRenderedFeatures(instance.project(center), {
+                layers: ['reception-cells-fill'],
+              }).length) return;
+              instance.off('render', rendered);
+              trial.draw = time();
+              requestAnimationFrame(() => afterGroundDraw(trial));
+            };
+            instance.on('render', rendered);
+          },
+        });
+      }
+      return time();
+    },
     arm(count) {
       active = { count, draw: 0, delivery: 0 };
       return time();

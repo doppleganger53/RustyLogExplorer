@@ -13,7 +13,7 @@ from time import perf_counter, perf_counter_ns
 from unittest.mock import patch
 
 from PyQt6.QtCore import PYQT_VERSION_STR, QDate, QEventLoop, QTimer, qVersion
-from PyQt6.QtWebEngineCore import QWebEngineProfile, QWebEngineUrlRequestInterceptor
+from PyQt6.QtWebEngineCore import QWebEngineProfile, QWebEngineScript, QWebEngineUrlRequestInterceptor
 from PyQt6.QtWidgets import QApplication
 
 
@@ -67,6 +67,7 @@ def exercise(source, fixture, trial, output, tile_port, screenshots):
     window.raise_()
     window.activateWindow()
     page = window.reception_view._page
+    paint_script = Path(__file__).with_name('paint-m6.js').read_text(encoding='utf-8')
 
     def js(expression):
         return probe.run_js(page, expression)
@@ -107,7 +108,7 @@ def exercise(source, fixture, trial, output, tile_port, screenshots):
         return offset, round_trip / 2
 
     def paint_result():
-        status = js('window.heatmapM6.status()')
+        status = js('window.heatmapM6?.status()') or {}
         assert not status.get('error'), status
         return status.get('result')
 
@@ -128,6 +129,36 @@ def exercise(source, fixture, trial, output, tile_port, screenshots):
     def observe_delivery(payload):
         deliveries.append(epoch_ms())
         return original_delivery(payload)
+
+    def generate_ground(site):
+        assert window.reception_generate_button.isVisible() and window.reception_generate_button.isEnabled()
+        assert not (window._reception_map_payload or {}).get('cells'), 'Expected no previous ground result'
+        center = (site['center_latitude'], site['center_longitude'])
+        script = QWebEngineScript()
+        script.setName('M6 first Combined ground draw')
+        script.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
+        script.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
+        script.setSourceCode(paint_script + '\nwindow.heatmapM6.armGround(' + json.dumps(center[::-1]) + ');')
+        page.scripts().insert(script)
+        prior_tiles = len(tile_requests)
+        try:
+            start = epoch_ms()
+            window.reception_generate_button.click()
+            result = wait(paint_result, 'painted and pickable Qt Combined ground heatmap')
+        finally:
+            page.scripts().remove(script)
+        raster_requests = len(tile_requests) - prior_tiles
+        offset, uncertainty = clock_offset()
+        payload = window._reception_map_payload
+        summary = helper.summarize_ground(payload, center)
+        return {
+            'drawMs': result['drawEpoch'] - offset - start,
+            'paintAndPickMs': result['epoch'] - offset - start,
+            'clockUncertaintyMs': uncertainty, 'pick': result['pick'], 'camera': result['camera'],
+            'cells': summary['cells'], 'recordings': [payload['logs_used'], payload['logs_considered']],
+            'renderSettings': result['renderSettings'], 'rasterRequests': raster_requests,
+            'rasterRequestsBeforeGenerate': prior_tiles,
+        }
 
     def transition(phase, fresh):
         offset, uncertainty = clock_offset()
@@ -184,15 +215,13 @@ def exercise(source, fixture, trial, output, tile_port, screenshots):
             select(window.reception_height_combo, 'gps')
             assert window._reception_date_bounds() == (from_date, to_date)
             assert not window.reception_normalize_check.isChecked()
-            assert window.reception_generate_button.isEnabled()
-            window.reception_generate_button.click()
+            ground_timing = generate_ground(site)
             ground = wait(lambda: window.reception_view.ready and js(
                 'window.sloppyReceptionMap.getState().ready && window.sloppyReceptionMap.getState()'
             ), 'painted Qt Combined ground heatmap')
             assert ground['displayMode'] == '2d' and ground['renderedCellCount'] > 0
             # The pinned renderer has deferred viewport refreshes at 250 and 900 ms.
             settle_renderer(1100)
-            js(Path(__file__).with_name('paint-m6.js').read_text(encoding='utf-8'))
             fresh = transition('fresh', True)
             select(window.reception_display_combo, '2d')
             wait(lambda: js("window.sloppyReceptionMap.getState().displayMode === '2d' && "
@@ -203,7 +232,7 @@ def exercise(source, fixture, trial, output, tile_port, screenshots):
             return {'python': sys.version, 'qt': qVersion(), 'pyQt': PYQT_VERSION_STR,
                     'platform': app.platformName(), 'warmIndex': scan, 'groundCount': ground['cellCount'],
                     'outerWindow': {'width': outer.width(), 'height': outer.height(), 'source': 'Qt frame geometry'},
-                    'fresh': fresh, 'reused': reused}
+                    'ground': ground_timing, 'fresh': fresh, 'reused': reused}
     finally:
         window.close()
         app.processEvents()
