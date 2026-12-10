@@ -460,21 +460,22 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
     const { samples } = await groundFill([0, 0], name, () => true);
     return [0, 1, 2].map(channel => samples.reduce((sum, pixel) => sum + pixel[channel], 0) / samples.length);
   };
-  const freshPixel = await meanPixel('January 31 at the observation');
+  const shortFreshPixel = await meanPixel('January 31 with a 30-day half-life');
   await setValue(controls.opacity, 0);
   await ready('History transparent baseline', (state) => state.position === 1);
   const basePixel = await meanPixel('January 31 without overlay');
   await setValue(controls.opacity, historyOpacity);
-  const contrast = freshPixel.map((value, index) => value - basePixel[index]);
-  const contrastSquared = contrast.reduce((sum, value) => sum + value ** 2, 0);
-  assert(contrastSquared > 2500, 'The fresh overlay is measurable against the basemap');
   const seekQuarter = () => rangeFraction(controls.scrub, 1.25 / (initial.periods.length - 1));
   const elapsedDays = (Date.parse('2026-09-01') - Date.parse('2026-01-31')) / 86400000 / 4;
-  const paintedAge = async (halfLife, direction) => {
+  const paintedAge = async (halfLife, direction, freshPixel) => {
     const state = await ready('History elapsed-time fade', (state) =>
       state.position === 1.25 && state.revisit?.lastSeen === '2026-01-31');
     assert.equal(state.periodLabel, '2026-03-25');
     const pixel = await meanPixel(halfLife + '-day half-life, ' + direction);
+    // A different half-life also changes the weighted value and therefore the fresh color.
+    const contrast = freshPixel.map((value, index) => value - basePixel[index]);
+    const contrastSquared = contrast.reduce((sum, value) => sum + value ** 2, 0);
+    assert(contrastSquared > 2500, 'The fresh overlay is measurable against the basemap');
     const opacity = pixel.reduce((sum, value, index) =>
       sum + (value - basePixel[index]) * contrast[index], 0) / contrastSquared;
     assert(Math.abs(opacity - 2 ** (-elapsedDays / halfLife)) < 0.04,
@@ -482,18 +483,24 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
     return { pixel, opacity };
   };
   await seekQuarter();
-  const shortForward = await paintedAge(30, 'forward');
+  const shortForward = await paintedAge(30, 'forward', shortFreshPixel);
   await select(controls.date, '2026-09-01');
   await seekQuarter();
-  const shortBackward = await paintedAge(30, 'backward');
+  const shortBackward = await paintedAge(30, 'backward', shortFreshPixel);
   assertObservations(shortBackward, shortForward, 'Short decay agrees in both directions');
   await select(controls.halfLife, '365');
-  const longBackward = await paintedAge(365, 'after changing half-life');
+  await ready('Changing half-life retains the scrub date', (state) => state.position === 1.25);
+  await select(controls.date, '2026-01-31');
+  await ready('January 31 with a 365-day half-life', (state) => state.position === 1);
+  const longFreshPixel = await meanPixel('January 31 with a 365-day half-life');
+  await select(controls.date, '2026-09-01');
+  await seekQuarter();
+  const longBackward = await paintedAge(365, 'backward', longFreshPixel);
   await select(controls.date, '2026-01-31');
   await seekQuarter();
-  const longForward = await paintedAge(365, 'forward');
+  const longForward = await paintedAge(365, 'forward', longFreshPixel);
   assertObservations(longForward, longBackward, 'Long decay agrees in both directions');
-  const fade = { elapsedDays, freshPixel, basePixel, shortForward, shortBackward, longForward, longBackward };
+  const fade = { elapsedDays, shortFreshPixel, longFreshPixel, basePixel, shortForward, shortBackward, longForward, longBackward };
   await select(controls.halfLife, '30');
   await select(controls.date, '2026-09-01');
   const carried = await ready('Retained History cell after September', (state) => state.revisit?.carried);
