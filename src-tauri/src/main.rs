@@ -140,11 +140,12 @@ fn main() {
                 .iter()
                 .find(|window| window.label == "main")
                 .expect("main window configuration");
+            let version = &app.package_info().version;
             let user_agent = format!(
-                "RustyLogExplorer/{} (+https://github.com/doppleganger53/RustyLogExplorer)",
-                app.package_info().version,
+                "RustyLogExplorer/{version} (+https://github.com/doppleganger53/RustyLogExplorer)"
             );
             tauri::WebviewWindowBuilder::from_config(app, window)?
+                .title(format!("{} v{version}", window.title))
                 .user_agent(&user_agent)
                 .build()?;
             Ok(())
