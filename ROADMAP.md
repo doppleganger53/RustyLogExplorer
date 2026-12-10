@@ -13,7 +13,7 @@ GitHub issues carry the current status, verification and next task for each mile
 | [3. Site heatmaps and reception history](https://github.com/doppleganger53/RustyLogExplorer/issues/3) | Index the library, combine flights, switch 2D and 3D views and scrub reception history. Match grid results and map controls, then record scan, refresh and generation times. |
 | [4. Flight logbooks and non-flight archives](https://github.com/doppleganger53/RustyLogExplorer/issues/4) | Independently test detection, pilot review, append, notes, rebuild review, CSV export and file moves on disposable copies. |
 | [5. Voice packs](https://github.com/doppleganger53/RustyLogExplorer/issues/5) | Load and save a voice-pack CSV and generate playable WAV files on Windows. This work can proceed independently once packaging exists. |
-| [6. Performance tuning](https://github.com/doppleganger53/RustyLogExplorer/issues/6) | Compare correct workflows with the reference app, prioritize measured slow operations and verify identical outputs after each change. |
+| [6. Performance tuning](https://github.com/doppleganger53/RustyLogExplorer/issues/6) | Compare correct workflows with the reference app, prioritize measured slow operations and verify original outputs. Close the independent review findings for source reopening, aircraft identity and junctions, OpenStreetMap, workflow progress and packaged QA. |
 
 ## Parallel implementation from milestone 2
 
