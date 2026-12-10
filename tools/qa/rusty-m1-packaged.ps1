@@ -621,6 +621,7 @@ public static string ReadEditText(IntPtr edit, int expectedLength)
     Invoke-Button 'Done'
 
     Invoke-Button 'Clear selection'
+    Assert-Selection -Available $all -Selected @()
     Set-Check 'Show Pack (V)' $true
     Set-Check 'Show Motor Current (A)' $true
     Assert-Selection $all $pair

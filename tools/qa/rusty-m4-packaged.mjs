@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFile, mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -180,7 +180,16 @@ try {
   assert.equal(await hash(legacy), legacyBefore, 'Import preserved its source database');
   await browser.click('[data-nav="flight-logs"]');
   await ready();
-  await browser.pick('Choose output folder…', logbooks);
+  try {
+    await browser.pick('Choose output folder…', logbooks);
+  } catch (error) {
+    // The native helper cancels this dialog if its address does not read back
+    // exactly. Wait for that cancellation before opening it once more.
+    if (!error.stderr?.includes('exact fixture directory in the native address field')) throw error;
+    evidence.outputPickerRetried = true;
+    await ready();
+    await browser.pick('Choose output folder…', logbooks);
+  }
   await ready();
   evidence.defaults = await browser.dom(() => [...document.querySelectorAll('[data-log-aircraft] label')]
     .filter((label) => label.querySelector('input').checked).map((label) => label.textContent.trim()).sort());
@@ -265,12 +274,16 @@ try {
   assert(editedRow && editedRow !== previousRow);
   assert.equal(edited.replace(editedRow, previousRow), appended, 'Only the selected notes row changed');
   assert.deepEqual(await displayedBook('Falcon'), sloppy.csv, 'Visible table shows the saved note');
+  const defaultExport = join(dirname(falcon), basename(falcon, '.md') + '.csv');
   const csvPath = join(output, 'rusty-m4-export.csv');
   await browser.click('[data-logbook-export]');
   await exec('powershell.exe', ['-NoProfile', '-Sta', '-File', join(tools, 'rusty-m4-native-save.ps1'),
-    '-Executable', executable, '-DefaultName', basename(falcon, '.md') + '.csv', '-Destination', csvPath],
+    '-Executable', executable, '-ExpectedDestination', defaultExport, '-EvidenceDirectory', output],
   { timeout: 30000 });
   await ready();
+  evidence.exportNotice = await browser.dom(() => document.querySelector('[data-log-status]').textContent);
+  assert.equal(evidence.exportNotice, 'Exported ' + basename(defaultExport) + '.');
+  await rename(defaultExport, csvPath);
   const csvRows = await exec('python', ['-c',
     'import csv,json,sys; print(json.dumps(list(csv.reader(open(sys.argv[1],encoding="utf-8-sig",newline="")))))', csvPath]);
   evidence.csv = JSON.parse(csvRows.stdout);
