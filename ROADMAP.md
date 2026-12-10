@@ -1,8 +1,8 @@
 # RustyLogExplorer roadmap
 
-Build a Windows x64 Rust desktop app that lets pilots inspect their telemetry, review flights and generate voice packs. Match the selected SloppyLogExplorer workflows first. Improve performance before reducing installed size and keep the desktop interface modern and maintainable.
+RustyLogExplorer is a Windows x64 desktop app for telemetry, flight review, and voice packs. The initial rewrite matched selected SloppyLogExplorer workflows and measured performance across both apps. All six rewrite milestones are complete. The linked issues hold their verification and scope decisions.
 
-GitHub issues carry the current status, verification and next task for each milestone. The README and [agent instructions](AGENTS.md) explain how to contribute from a fresh checkout.
+Use [GitHub Issues](https://github.com/doppleganger53/RustyLogExplorer/issues) and [the contributor workflow](AGENTS.md) for ongoing fixes and features. For current procedures, see the [packaged QA guide](tools/qa/README.md) and [Windows release instructions](README.md#release-a-windows-build).
 
 ## Milestones
 
@@ -17,7 +17,7 @@ GitHub issues carry the current status, verification and next task for each mile
 
 ## Parallel implementation from milestone 2
 
-At kickoff, record the dependency order, workstream owners, shared interfaces and acceptance cases in the milestone issue. Run independent work together when it shortens delivery. One agent owns each shared contract. QA can establish Sloppy’s behavior and fixtures during implementation, then test the combined Rust build. Keep the model and reasoning assignments in [AGENTS.md](AGENTS.md).
+The completed rewrite used the following workstreams. The milestone issues and linked PRs hold their dependencies, acceptance cases, and results.
 
 - **Milestone 2.** Run library browsing, recording comparison/alignment and GPS replay as separate implementation workstreams once the shared recording/selection contracts are clear. The migration decision gates persistence work; independent replay or fixture work can proceed.
 - **Milestone 3.** Separate index and site discovery, heatmap aggregation and rendering/history controls once the index and grid payloads are agreed. Integrate indexing and aggregation changes in dependency order.
@@ -27,11 +27,9 @@ At kickoff, record the dependency order, workstream owners, shared interfaces an
 
 ## Like-for-like milestone acceptance
 
-For every milestone, independent QA inventories the SloppyLogExplorer controls, defaults and edge cases for the retained workflow. Run the same user actions against the same files and starting state in both apps. Use disposable copies for writes. For performance comparisons also match hardware, viewport, build mode, cache state and start/stop points.
+The rewrite inventory covered SloppyLogExplorer controls, defaults and edge cases. Paired checks used the same actions, inputs and starting state in both apps and disposable copies for writes. Performance comparisons matched hardware, viewport, build mode, cache state and timing boundaries.
 
-Record both revisions/builds, repeatable inputs and settings, and paired observations (`Sloppy | Rusty | difference`) in the tracking issue or PR. Check visible behavior as well as numerical and file outputs. Mark mismatched measurements and untested cases explicitly. Fix and rerun unintended differences in retained behavior, or obtain an explicit decision to accept or defer them before closing the milestone.
-
-**Ask the user when the acceptance verdict is ambiguous.** If two interpretations are plausible, the reference behavior conflicts with another requirement, or the evidence disagrees, pause the affected check and ask the user to review it. Show the fixture, actions, observed behavior in both apps, alternatives and their practical impact. Keep the check pending until the user answers. Continue independent work, record the decision in the issue and rerun the affected comparison.
+The milestone issues and PRs record revisions, inputs and outcomes, including mismatched measurements and cases requiring a maintainer decision. These cases provide a baseline for future compatibility questions.
 
 | Milestone | Matched comparison |
 |---|---|
@@ -44,7 +42,7 @@ Record both revisions/builds, repeatable inputs and settings, and paired observa
 
 ## First runnable milestone
 
-Open one loose ETHOS/OpenTX CSV or text LOG file in the packaged Windows app, choose telemetry channels, pan or zoom, and inspect original recorded samples with the cursor. One agent owns the reader and another owns the viewer. An independent tester checks the packaged app against known source rows.
+The first packaged Windows milestone accepted loose ETHOS/OpenTX CSV and text LOG files, channel selection, pan and zoom, and inspection of original samples. The cases below were checked against the source rows and the reference viewer.
 
 - A time-only log that crosses midnight retains its fractional seconds. At 1.5 seconds the example reads 16.7 V and at 2 seconds it reads 16.6 V.
 - Duplicate sensor names remain individually selectable. Missing data, a voltage dip and a current spike remain visible and traceable to the correct source rows.
@@ -52,7 +50,7 @@ Open one loose ETHOS/OpenTX CSV or text LOG file in the packaged Windows app, ch
 - Automatically share a Y axis for channels with the same unit and compatible ranges. Check two temperatures, cell and pack voltage, a manual mixed-unit group, forced separation and reset. Compare actual trace membership, scales and cursor readings in both viewers using the same file.
 - Match the reference box-zoom gesture in milestone 1. A shallow drag zooms time while keeping the current Y scales; a taller box narrows both time and values. Verify grouped and independent axes, reverse drags, exact pinned readings and reset using the same fixture on both sides.
 - Exercise MapLibre in WebView2 with the same standalone track and cells as the reference comparison. Check elevated track and playback, two cells at different heights, camera and overlays across basemap switches, and persistence of previously cached raster imagery when offline. The user chose shared map behaviors for milestone 1. Match the full Flight Map view and altitude presentation in milestone 2 and the heatmap views and altitude presentation in milestone 3.
-- Record the packaged checks, initial timings and repeatable workload in the implementation PR and [milestone issue](https://github.com/doppleganger53/RustyLogExplorer/issues/1).
+- The implementation PR and [milestone issue](https://github.com/doppleganger53/RustyLogExplorer/issues/1) record the packaged checks, initial timings and repeatable workload.
 
 ## Retained features
 

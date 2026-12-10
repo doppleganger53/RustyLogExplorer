@@ -1,5 +1,9 @@
 # Voice-pack acceptance
 
+The standard Windows job runs the packaged RustyLogExplorer workflow and
+checks the saved CSV and generated WAV data against the synthetic fixture.
+For a voice or behavior compatibility investigation, run the paired procedure below.
+
 Run SloppyLogExplorer at [`ba1659f`](https://github.com/doppleganger53/SloppyLogExplorer/tree/ba1659f4bf4568e3ec1cee118451005618ed55dc)
 and the RustyLogExplorer executable extracted from its NSIS installer sequentially on the same isolated Windows runner.
 Capture both revisions, the executable hash and the shared input hashes. Use a separate output folder for each app.

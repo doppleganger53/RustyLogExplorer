@@ -1,4 +1,4 @@
-// Exercise the NSIS-extracted app and compare its visible workflow and files with pinned Sloppy.
+// Exercise the NSIS-extracted app against recorded or freshly generated expectations.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -9,9 +9,9 @@ import { fileURLToPath } from 'node:url';
 import { createPackagedSession, waitFor } from './rusty-packaged-session.mjs';
 import { verifyOpenSource } from './rusty-m4-open-source.mjs';
 
-const [executableArg, frozenArg, outputArg, revision] = process.argv.slice(2);
+const [executableArg, frozenArg, outputArg, revision, expectationsArg] = process.argv.slice(2);
 assert(executableArg && frozenArg && outputArg && revision,
-  'Usage: rusty-m4-packaged.mjs EXE FROZEN OUTPUT REVISION');
+  'Usage: rusty-m4-packaged.mjs EXE FROZEN OUTPUT REVISION [EXPECTATIONS_JSON]');
 const executable = resolve(executableArg);
 const frozen = resolve(frozenArg);
 const output = resolve(outputArg);
@@ -144,12 +144,12 @@ async function startSession(label, profile) {
 try {
   const manifestPath = join(frozen, 'manifest.json');
   const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
-  const sloppy = JSON.parse(await readFile(join(output, 'sloppy-m4.json'), 'utf8'));
+  const expected = JSON.parse(await readFile(expectationsArg ?? join(output, 'sloppy-m4.json'), 'utf8'));
   const fixtureHash = await hash(manifestPath);
-  assert.equal(sloppy.error, undefined, 'Sloppy reference completed');
-  assert.equal(sloppy.revision, manifest.referenceRevision);
-  assert.equal(sloppy.fixtureManifestSha256, fixtureHash);
-  evidence.referenceRevision = sloppy.revision;
+  assert.equal(expected.error, undefined, 'Expectation capture completed');
+  assert.equal(expected.revision, manifest.referenceRevision);
+  if (!expectationsArg) assert.equal(expected.fixtureManifestSha256, fixtureHash);
+  evidence.referenceRevision = expected.revision;
   evidence.fixtureManifestSha256 = fixtureHash;
   evidence.executableSha256 = await hash(executable);
   const run = await mkdtemp(join(dirname(output), 'rusty-m4-writer-'));
@@ -194,7 +194,7 @@ try {
   await ready();
   evidence.defaults = await browser.dom(() => [...document.querySelectorAll('[data-log-aircraft] label')]
     .filter((label) => label.querySelector('input').checked).map((label) => label.textContent.trim()).sort());
-  assert.deepEqual(evidence.defaults, sloppy.controls.defaultAircraft.slice().sort());
+  assert.deepEqual(evidence.defaults, expected.controls.defaultAircraft.slice().sort());
   await browser.click('[data-metric-settings] summary');
   await waitUi('default telemetry policy', () => !document.querySelector('[data-metric-form]').hidden);
   await ready();
@@ -205,7 +205,7 @@ try {
     maxSensors: document.querySelector('[data-max-items]').value.split('\n').filter(Boolean),
     exclusions: document.querySelector('[data-exclude-items]').value.split('\n').filter(Boolean),
   }));
-  assert.deepEqual(evidence.metricDefaults, sloppy.controls.metricDefaults);
+  assert.deepEqual(evidence.metricDefaults, expected.controls.metricDefaults);
   await browser.click('[data-metric-settings] summary');
   complete();
 
@@ -214,10 +214,10 @@ try {
   await review();
   assert(await browser.dom(() => document.querySelector('[data-pending-only]').checked &&
     document.querySelector('[data-save-flights]').disabled));
-  assert.deepEqual(await readCandidates(), expectedCandidates(sloppy.initialReview.filter((row) => row.decision === 'pending')));
+  assert.deepEqual(await readCandidates(), expectedCandidates(expected.initialReview.filter((row) => row.decision === 'pending')));
   await showAllCandidates();
   evidence.initialReview = await readCandidates();
-  assert.deepEqual(evidence.initialReview, expectedCandidates(sloppy.initialReview));
+  assert.deepEqual(evidence.initialReview, expectedCandidates(expected.initialReview));
   assert.deepEqual(await hashTree(library), beforeReview, 'Review and import wrote no library files');
   await browser.screenshot('rusty-m4-review');
   await browser.select(decisionByFilename(paths.accept), 'Accept');
@@ -227,7 +227,7 @@ try {
   await ready();
   assert(await browser.dom(() => !document.querySelector('[data-save-flights]').disabled));
   evidence.reviewed = await readCandidates();
-  assert.deepEqual(evidence.reviewed, expectedCandidates(sloppy.reviewed));
+  assert.deepEqual(evidence.reviewed, expectedCandidates(expected.reviewed));
   complete();
 
   phase = 'cancel a rebuild and keep the previous review';
@@ -307,7 +307,7 @@ try {
     }
     return report;
   });
-  assert.deepEqual(evidence.appendPlan, sloppy.appendPlan);
+  assert.deepEqual(evidence.appendPlan, expected.appendPlan);
   await browser.click('[data-save-flights]');
   await ready();
   const appended = await readFile(falcon, 'utf8');
@@ -319,7 +319,7 @@ try {
     quill: await displayedBook('Quill'),
     preservedExistingBytes: true,
   };
-  assert.deepEqual(evidence.append, sloppy.append);
+  assert.deepEqual(evidence.append, expected.append);
   complete();
 
   phase = 'notes and CSV export';
@@ -339,7 +339,7 @@ try {
   const editedRow = lines(edited).find((line) => line.includes('| 7 |'));
   assert(editedRow && editedRow !== previousRow);
   assert.equal(edited.replace(editedRow, previousRow), appended, 'Only the selected notes row changed');
-  assert.deepEqual(await displayedBook('Falcon'), sloppy.csv, 'Visible table shows the saved note');
+  assert.deepEqual(await displayedBook('Falcon'), expected.csv, 'Visible table shows the saved note');
   const defaultExport = join(dirname(falcon), basename(falcon, '.md') + '.csv');
   const csvPath = join(output, 'rusty-m4-export.csv');
   await browser.click('[data-logbook-export]');
@@ -353,7 +353,7 @@ try {
   const csvRows = await exec('python', ['-c',
     'import csv,json,sys; print(json.dumps(list(csv.reader(open(sys.argv[1],encoding="utf-8-sig",newline="")))))', csvPath]);
   evidence.csv = JSON.parse(csvRows.stdout);
-  assert.deepEqual(evidence.csv, sloppy.csv);
+  assert.deepEqual(evidence.csv, expected.csv);
   complete();
 
   phase = 'reopen maintained flight';
@@ -370,9 +370,9 @@ try {
   await browser.click('[data-axis-ranges] summary');
   const chartRange = await waitUi('exact chart elapsed range', () =>
     document.querySelector('[data-axis-range-items] [aria-label^="Elapsed time (s):"]')?.getAttribute('aria-label'));
-  assert.equal(chartRange, 'Elapsed time (s): ' + sloppy.reopen.elapsedSeconds.join(' to '));
-  assert.equal(paths.append, sloppy.reopen.source[0]);
-  evidence.reopen = { recording: paths.append, displayedRange: reopenedRange, elapsedSeconds: sloppy.reopen.elapsedSeconds };
+  assert.equal(chartRange, 'Elapsed time (s): ' + expected.reopen.elapsedSeconds.join(' to '));
+  assert.equal(paths.append, expected.reopen.source[0]);
+  evidence.reopen = { recording: paths.append, displayedRange: reopenedRange, elapsedSeconds: expected.reopen.elapsedSeconds };
   await browser.screenshot('rusty-m4-reopen');
   complete();
 
@@ -393,7 +393,7 @@ try {
   await selectAircraft(['Falcon', 'Quill']);
   await review();
   evidence.restartReview = await readCandidates();
-  assert.deepEqual(evidence.restartReview, expectedCandidates(sloppy.restartReview));
+  assert.deepEqual(evidence.restartReview, expectedCandidates(expected.restartReview));
   assert.equal(await readFile(falcon, 'utf8'), edited, 'Restart and preview made no logbook changes');
   complete();
 
@@ -407,7 +407,7 @@ try {
   await review();
   evidence.schemaGate = await browser.dom(() => [...document.querySelectorAll('[data-review-plans] .logbook-blocker')]
     .map((blocker) => blocker.textContent));
-  assert(evidence.schemaGate.some((error) => sloppy.schemaGate.some((reference) => error.includes(reference))));
+  assert(evidence.schemaGate.some((error) => expected.schemaGate.some((reference) => error.includes(reference))));
   assert(await browser.dom(() => document.querySelector('[data-save-flights]').disabled));
   assert.equal(await readFile(falcon, 'utf8'), edited);
   await review('[data-review-rebuild]');
@@ -415,14 +415,14 @@ try {
   const rebuildSelector = '[data-approve-rebuild]';
   await openDialog(rebuildSelector, 'Review flight-log rebuild', 'Approve and rebuild');
   evidence.proposedSchema = await browser.dom(() => document.querySelector('[data-logbook-dialog-body]').innerText);
-  for (const header of sloppy.proposedSchema.added) assert(evidence.proposedSchema.includes(header));
+  for (const header of expected.proposedSchema.added) assert(evidence.proposedSchema.includes(header));
   await browser.screenshot('rusty-m4-rebuild');
   await closeDialog('[data-logbook-dialog-cancel]');
   assert.equal(await readFile(falcon, 'utf8'), edited, 'Cancelled rebuild preserved the original file');
   await openDialog(rebuildSelector, 'Review flight-log rebuild', 'Approve and rebuild');
   await closeDialog('[data-logbook-dialog-confirm]');
   evidence.rebuild = await displayedBook('Falcon');
-  assert.deepEqual(evidence.rebuild, sloppy.rebuild);
+  assert.deepEqual(evidence.rebuild, expected.rebuild);
   const rebuilt = await readFile(falcon, 'utf8');
   assert(rebuilt.includes(manifest.maintainedProse.replaceAll('\n', '\r\n')));
   complete();
@@ -440,8 +440,8 @@ try {
     return { eligible: labels.map(path).sort(),
       checkedByDefault: labels.filter((label) => label.querySelector('input').checked).map(path).sort() };
   });
-  assert.deepEqual(evidence.archive.eligible, sloppy.archive.eligible.slice().sort());
-  assert.deepEqual(evidence.archive.checkedByDefault, sloppy.archive.checkedByDefault.slice().sort());
+  assert.deepEqual(evidence.archive.eligible, expected.archive.eligible.slice().sort());
+  assert.deepEqual(evidence.archive.checkedByDefault, expected.archive.checkedByDefault.slice().sort());
   const selectOnly = async () => {
     assert(await browser.dom((selected) => {
       let selectedCount = 0;
@@ -462,14 +462,14 @@ try {
   await browser.screenshot('rusty-m4-archive');
   await closeDialog('[data-logbook-dialog-confirm]');
   const archiveOutput = await hashTree(library);
-  assert.equal(archiveOutput[sloppy.archive.moved], archiveInput[paths.archive], 'Moved data is byte-identical');
+  assert.equal(archiveOutput[expected.archive.moved], archiveInput[paths.archive], 'Moved data is byte-identical');
   delete archiveInput[paths.archive];
-  delete archiveOutput[sloppy.archive.moved];
+  delete archiveOutput[expected.archive.moved];
   assert.deepEqual(archiveOutput, archiveInput, 'Only the selected active source moved');
-  evidence.archive.moved = sloppy.archive.moved;
+  evidence.archive.moved = expected.archive.moved;
   evidence.archive.retainedAndUnmodified = Object.keys(archiveOutput).sort();
   assert.deepEqual(evidence.archive.retainedAndUnmodified.map((path) => path.toLowerCase()).sort(),
-    sloppy.archive.retainedAndUnmodified.map((path) => path.toLowerCase()).sort());
+    expected.archive.retainedAndUnmodified.map((path) => path.toLowerCase()).sort());
   await browser.click('[data-nav="library"]');
   const retainedActiveRecordings = Object.keys(archiveOutput).filter((path) =>
     /\.(csv|log)$/i.test(path) && !path.startsWith(manifest.archiveFolder + '/')).length;
@@ -562,5 +562,5 @@ try {
   }
   await writeFile(join(output, 'packaged-m4.json'), JSON.stringify(evidence, null, 2) + '\n');
   if (evidence.error || evidence.cleanupError) process.exitCode = 1;
-  else console.log('Verified packaged milestone 4 against pinned SloppyLogExplorer');
+  else console.log('Verified packaged flight logbook and archive cases');
 }

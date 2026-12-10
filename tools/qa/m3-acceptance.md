@@ -1,10 +1,10 @@
 # Site heatmap and reception history acceptance
 
-The **Packaged site heatmap and reception history comparison** Windows job runs SloppyLogExplorer at
-[`ba1659f`](https://github.com/doppleganger53/SloppyLogExplorer/tree/ba1659f4bf4568e3ec1cee118451005618ed55dc), then
-runs the RustyLogExplorer executable extracted from the build's NSIS installer on the same runner.
-Download `RustyLogExplorer-milestone-3-comparison` from that job for `sloppy-m3.json`, `packaged-m3.json`, and screenshots.
-The ordinary build and unit tests run independently of SloppyLogExplorer.
+The **Packaged site heatmap and reception history** Windows job runs the executable extracted from the NSIS
+installer with [recorded expectations](site-map-expectations.json). The job uploads `packaged-m3.json`
+and screenshots in `RustyLogExplorer-site-map`. For a compatibility investigation, run a fresh reference
+capture at [`ba1659f`](https://github.com/doppleganger53/SloppyLogExplorer/tree/ba1659f4bf4568e3ec1cee118451005618ed55dc)
+and pass its JSON to the packaged runner.
 
 ## Inputs and expected observations
 
@@ -39,11 +39,13 @@ runs execute sequentially.
   alongside the measured values. Treat device and display outcomes separately when viewport or runtime
   conditions differ.
 
-For a local reference-only capture, use the pinned checkout's Python environment.
+For reference capture, use the pinned checkout's Python environment. Run the packaged leg on an
+isolated GitHub-hosted Windows runner.
 
 ```powershell
-python tools/qa/sloppy-m3-reference.py <path-to-SloppyLogExplorer> --output <path-to-results.json>
+python tools/qa/sloppy-m3-reference.py $sloppyCheckout --output $resultsJson
+node tools/qa/rusty-m3-packaged.mjs $packagedExe $resultsJson $output $buildSha
 ```
 
-The helper archives the pinned source into a temporary directory, uses disposable app state, and
-opens Qt offscreen. Run the packaged leg on an isolated GitHub-hosted Windows runner.
+The reference helper archives the pinned source into a temporary directory, uses disposable app state,
+and opens Qt offscreen.
