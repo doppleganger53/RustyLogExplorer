@@ -47,6 +47,7 @@ jobs:
           import os
           import wave
           from pathlib import Path
+          from pywintypes import com_error
           from win32com.client import Dispatch
 
           runner = Path(os.environ["RUNNER_TEMP"])
@@ -56,6 +57,11 @@ jobs:
           voice.Rate = 3 if voice.Voice.Id.lower().endswith("\\mssam") else 2
           voice.Volume = 100
           results = {"token": voice.Voice.Id, "rate": voice.Rate, "volume": voice.Volume, "files": {}}
+          try:
+              original = voice.AudioOutputStream
+          except com_error as error:
+              original = None
+              results["defaultPlaybackStreamError"] = str(error)
           with (runner / "m5-inputs" / "expected.csv").open(encoding="utf-8-sig", newline="") as source:
               for item in csv.DictReader(source):
                   name = item["Target WAV Filename"]
@@ -63,12 +69,12 @@ jobs:
                   stream = Dispatch("SAPI.SpFileStream")
                   stream.Format.Type = 22
                   stream.Open(str(path), 3, False)
-                  original = voice.AudioOutputStream
                   try:
                       voice.AudioOutputStream = stream
                       voice.Speak(item["Text to be Spoken"], 0)
                   finally:
-                      voice.AudioOutputStream = original
+                      if original is not None:
+                          voice.AudioOutputStream = original
                       stream.Close()
                   with wave.open(str(path), "rb") as rendered:
                       frames = rendered.getnframes()
