@@ -34,10 +34,14 @@ jobs:
           python tools/qa/make-m5-fixtures.py $inputs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/qa/sloppy-m5-reference.py sloppy-reference $inputs $output
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/qa/sloppy-m5-reference.py sloppy-reference $inputs "$output-source" --source-only
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
           name: SloppyLogExplorer-voice-reference
-          path: ${{ runner.temp }}/m5-sloppy/
+          path: |
+            ${{ runner.temp }}/m5-sloppy/
+            ${{ runner.temp }}/m5-sloppy-source/
           if-no-files-found: ignore

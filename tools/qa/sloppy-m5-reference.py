@@ -223,7 +223,24 @@ def run_offscreen(inputs, output, journal):
         assert table_rows(table) == fixture.SAVED
         journal.record("generation", {"state": "started", "visibleRows": table_rows(table)})
         num_dialogs = len(dialogs)
-        generate(output / "wavs")
+        module = sys.modules[type(window).__module__]
+        render = module.generate_voice_pack
+
+        def record_render(items, destination):
+            journal.record("renderCall", {
+                "items": [(item.text, item.filename) for item in items],
+                "destination": str(destination),
+            })
+            try:
+                rendered = render(items, destination)
+            except BaseException as error:
+                journal.record("renderError", {"type": type(error).__name__, "message": str(error)})
+                raise
+            journal.record("renderResult", [path.name for path in rendered])
+            return rendered
+
+        with patch.object(module, "generate_voice_pack", side_effect=record_render):
+            generate(output / "wavs")
         journal.record("generation", {
             "state": "returned", "status": window.status.currentMessage(), "dialogs": dialogs[num_dialogs:],
         })
