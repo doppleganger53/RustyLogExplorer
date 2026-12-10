@@ -70,7 +70,7 @@ Use the [packaged QA guide](tools/qa/README.md) to pick checks for the affected 
 
 ### CI check selection
 
-Pull requests that only change `.gitignore` run check selection and PR verification.
+Pull requests that only change Git ignore rules run check selection and PR verification.
 
 On a PR, the [selection policy](tools/ci/policy.json) maps changed files to checks. Documentation checks local links in changed Markdown. Changes confined to known product areas select their packaged checks and share one Windows build. Shared or unknown paths select the full Windows suite. When selected, the hosted release preview verifies the same installer artifact as the packaged regression jobs.
 

@@ -40,7 +40,7 @@ def choose_checks(policy, event, paths):
     selected = set()
     reasons = {}
     for path in sorted(set(paths)):
-        if matches(path, policy["metadata_only"]):
+        if PurePosixPath(path).name in policy["metadata_only_names"]:
             jobs = set()
             reason = "repository metadata"
         elif documentation(path, policy):

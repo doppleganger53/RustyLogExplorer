@@ -19,7 +19,7 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(self.route("README.md", "docs/future-runbook.md"), {"documentation"})
 
     def test_ignore_only_runs_no_optional_jobs(self):
-        self.assertEqual(self.route(".gitignore"), set())
+        self.assertEqual(self.route(".gitignore", "src-tauri/.gitignore"), set())
         self.assertEqual(self.route(".gitignore", "README.md"), {"documentation"})
         self.assertEqual(self.route(".gitignore", "src/voice-pack.ts"),
                          {"desktop", "packaged-milestone-5"})
@@ -46,7 +46,8 @@ class RoutingTests(unittest.TestCase):
                                  {"desktop", "packaged-milestone-3", "packaged-openstreetmap"})
 
     def test_unknown_shared_and_empty_use_full_windows(self):
-        for path in ("src/new_feature.ts", "src/main.ts", "docs/generator.py", "src/map-check/imagery-cache.ts"):
+        for path in (".gitattributes", "src/new_feature.ts", "src/main.ts",
+                     "docs/generator.py", "src/map-check/imagery-cache.ts"):
             with self.subTest(path=path):
                 self.assertEqual(self.route("src/voice-pack.ts", path), self.full)
         self.assertEqual(self.route(), self.full)

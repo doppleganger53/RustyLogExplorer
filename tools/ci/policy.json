@@ -1,5 +1,5 @@
 {
-  "metadata_only": [".gitignore"],
+  "metadata_only_names": [".gitignore"],
   "docs": [
     "AGENTS.md",
     "README.md",
