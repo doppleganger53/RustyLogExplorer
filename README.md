@@ -68,6 +68,14 @@ The NSIS installer is under `src-tauri/target/release/bundle/nsis/`. The same re
 
 Use the [packaged QA guide](tools/qa/README.md) to pick checks for the affected workflow. See the [Windows workflow](.github/workflows/windows.yml) for the CI jobs and the evidence they upload.
 
+### CI check selection
+
+On a PR, the [selection policy](tools/ci/policy.json) maps changed files to checks. Documentation runs the local link check. Changes confined to known product areas select their packaged checks and share one Windows build. Shared or unknown paths select the full Windows suite. Changes to release tooling select the hosted release preview.
+
+Edit the policy and its routing tests when code starts serving another workflow. Use a directory rule only when files under that directory belong to the same workflow. Keep shared fixtures, entry points, build configuration, and installer resources on the full Windows path.
+
+**PR verification** passes only when every selected check succeeds. The **Select PR checks** job lists the selected jobs and the paths that triggered them. Pushes to `main` run the full Windows suite. The release workflow still accepts manual dispatches from `main`.
+
 ## Release a Windows build
 
 Set `[package].version` in [Cargo.toml](src-tauri/Cargo.toml) and refresh `Cargo.lock` with `cargo check --manifest-path src-tauri/Cargo.toml`. Tauri uses the Cargo version for the app, the NSIS installer and the WebView User-Agent.

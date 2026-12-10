@@ -11,18 +11,7 @@ on:
         description: Stable release tag matching Cargo.toml (vX.Y.Z)
         required: true
         type: string
-  pull_request:
-    paths:
-      - '.github/workflows/windows-release.yml'
-      - 'tools/release/**'
-      - 'tools/qa/rusty-packaged-session.mjs'
-      - 'fixtures/midnight.csv'
-      - 'src-tauri/Cargo.toml'
-      - 'src-tauri/Cargo.lock'
-      - 'src-tauri/tauri.conf.json'
-      - 'src-tauri/src/main.rs'
-      - 'package.json'
-      - 'package-lock.json'
+  workflow_call:
 
 permissions:
   actions: read
