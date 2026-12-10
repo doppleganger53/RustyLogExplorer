@@ -68,6 +68,8 @@ pub(crate) struct Candidate {
     pub(crate) end: String,
     pub(crate) start_seconds: f64,
     pub(crate) end_seconds: f64,
+    pub(crate) start_source_row: usize,
+    pub(crate) end_source_row: usize,
     pub(crate) display_start: String,
     pub(crate) duration: String,
     pub(crate) confidence: String,
@@ -316,6 +318,16 @@ fn summarize(
         end: end.isoformat(),
         start_seconds: start.seconds_since(origin),
         end_seconds: end.seconds_since(origin),
+        start_source_row: interval
+            .iter()
+            .map(|bucket| bucket.first_source_row)
+            .min()
+            .unwrap(),
+        end_source_row: interval
+            .iter()
+            .map(|bucket| bucket.last_source_row)
+            .max()
+            .unwrap(),
         display_start: start.display(),
         duration: display_duration(interval),
         confidence: classification.label().into(),

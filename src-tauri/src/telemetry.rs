@@ -1,12 +1,17 @@
+pub(crate) mod time;
+
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
-use chrono::{DateTime, NaiveDate, NaiveTime, Timelike};
+use chrono::{NaiveTime, Timelike};
 use csv::{Reader, ReaderBuilder, StringRecord, Trim};
 use serde::Serialize;
 
 use crate::gps::{self, Fix, GpsReader};
+
+use self::time::{parse_split_timestamp, parse_timestamp};
 
 const NANOS_PER_SECOND: i128 = 1_000_000_000;
 const NANOS_PER_DAY: i128 = 86_400 * NANOS_PER_SECOND;
@@ -88,9 +93,9 @@ impl Recording {
         if !supported {
             return Err("Choose a .csv or text .log telemetry recording.".into());
         }
-        let text = fs::read_to_string(path)
+        let bytes = fs::read(path)
             .map_err(|error| format!("Could not read the telemetry text: {error}"))?;
-        Self::parse(&text)
+        Self::parse(&decode_text(&bytes))
     }
 
     pub(crate) fn parse(text: &str) -> Result<Self, String> {
@@ -270,6 +275,10 @@ impl Recording {
             })
             .collect()
     }
+}
+
+pub(crate) fn decode_text(bytes: &[u8]) -> Cow<'_, str> {
+    String::from_utf8_lossy(bytes)
 }
 
 fn csv_error(error: csv::Error) -> String {
@@ -493,10 +502,7 @@ fn detect_timeline(columns: &[InputColumn], row_count: usize) -> Option<Timeline
             .iter()
             .zip(&times.cells)
             .map(|(date, time)| {
-                let nanos = parse_date(date)?
-                    .and_time(parse_clock(time)?)
-                    .and_utc()
-                    .timestamp_nanos_opt()?;
+                let nanos = parse_split_timestamp(date, time)?.utc_nanos()?;
                 Some((nanos, format!("{date} {time}")))
             })
             .collect();
@@ -555,13 +561,6 @@ fn single_field_timeline(id: usize, field: &TimeField, minimum: usize) -> Option
     })
 }
 
-fn parse_date(value: &str) -> Option<NaiveDate> {
-    let formats = ["%Y-%m-%d", "%Y/%m/%d", "%Y.%m.%d", "%m/%d/%Y"];
-    formats
-        .iter()
-        .find_map(|format| NaiveDate::parse_from_str(value, format).ok())
-}
-
 fn parse_clock(value: &str) -> Option<NaiveTime> {
     NaiveTime::parse_from_str(value, "%H:%M:%S%.f").ok()
 }
@@ -575,15 +574,7 @@ fn parse_clock_nanos(value: &str) -> Option<i64> {
 }
 
 fn parse_dated(value: &str) -> Option<i64> {
-    if let Ok(datetime) = DateTime::parse_from_rfc3339(value) {
-        return datetime.timestamp_nanos_opt();
-    }
-    let datetime = if let Some((date, time)) = value.split_once(['T', ' ']) {
-        parse_date(date)?.and_time(parse_clock(time.trim())?)
-    } else {
-        parse_date(value)?.and_hms_opt(0, 0, 0)?
-    };
-    datetime.and_utc().timestamp_nanos_opt()
+    parse_timestamp(value)?.utc_nanos()
 }
 
 fn parse_numeric_seconds(value: &str) -> Option<i64> {
@@ -595,6 +586,7 @@ fn parse_numeric_seconds(value: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::NaiveDate;
 
     #[test]
     fn finds_packed_fixes_in_text_columns_without_changing_sensor_ids() {

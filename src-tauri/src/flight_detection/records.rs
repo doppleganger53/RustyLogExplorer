@@ -1,11 +1,15 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::LazyLock;
 
-use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
+use chrono::{NaiveDateTime, Timelike};
 use csv::StringRecord;
 use regex::Regex;
 
-use crate::telemetry::open_table;
+use crate::telemetry::{
+    decode_text, open_table,
+    time::{parse_split_timestamp, parse_timestamp},
+    unique_labels,
+};
 
 use super::{MetricPolicy, BUCKET_SECONDS, VFR_NAMES};
 
@@ -130,6 +134,8 @@ pub(super) struct Bucket {
     pub(super) index: i64,
     pub(super) first: Stamp,
     pub(super) last: Stamp,
+    pub(super) first_source_row: usize,
+    pub(super) last_source_row: usize,
     pub(super) controls: [RangeStats; CONTROL_NAMES.len()],
     pub(super) vfr: [RangeStats; VFR_NAMES.len()],
     pub(super) output_vfr: [RangeStats; VFR_NAMES.len()],
@@ -144,11 +150,13 @@ pub(super) struct Bucket {
 }
 
 impl Bucket {
-    fn new(index: i64, stamp: Stamp) -> Self {
+    fn new(index: i64, stamp: Stamp, source_row: usize) -> Self {
         Self {
             index,
             first: stamp,
             last: stamp,
+            first_source_row: source_row,
+            last_source_row: source_row,
             controls: [RangeStats::default(); CONTROL_NAMES.len()],
             vfr: [RangeStats::default(); VFR_NAMES.len()],
             output_vfr: [RangeStats::default(); VFR_NAMES.len()],
@@ -224,7 +232,7 @@ pub(super) fn load(
     max_sensors: &[&str],
     excluded: &HashSet<String>,
 ) -> Result<Telemetry, String> {
-    let text = String::from_utf8_lossy(bytes);
+    let text = decode_text(bytes);
     if text.trim_start_matches('\u{feff}').trim().is_empty() {
         return Ok(Telemetry::unusable(Vec::new(), "empty file"));
     }
@@ -252,10 +260,13 @@ pub(super) fn load(
     let mut buckets = BTreeMap::new();
     let mut complete = true;
     let mut row = StringRecord::new();
+    let mut rows_read = 0;
     while reader
         .read_record(&mut row)
         .map_err(|error| error.to_string())?
     {
+        let source_row = rows_read;
+        rows_read += 1;
         complete &= row.len() == headers.len();
         let Some(stamp) = timestamp(&row, &columns) else {
             complete = false;
@@ -270,7 +281,8 @@ pub(super) fn load(
         let index = elapsed / (1_000_000 * BUCKET_SECONDS);
         let bucket = buckets
             .entry(index)
-            .or_insert_with(|| Bucket::new(index, stamp));
+            .or_insert_with(|| Bucket::new(index, stamp, source_row));
+        bucket.last_source_row = source_row;
         if stamp.microseconds_since(bucket.first) < 0 {
             bucket.first = stamp;
         }
@@ -302,129 +314,37 @@ pub(super) fn normalize_header(value: &str) -> String {
 }
 
 fn deduplicate_headers(header: &StringRecord) -> Vec<String> {
-    let mut counts: HashMap<String, usize> = HashMap::new();
-    header
+    // Preserve the detector's names for blank columns before reserving literal names.
+    let names = header
         .iter()
         .enumerate()
         .map(|(index, name)| {
             let raw = name.replace('\u{feff}', "");
             let name = raw.trim();
-            let name = if name.is_empty() {
+            if name.is_empty() {
                 format!("Unnamed: {index}")
             } else {
                 name.to_owned()
-            };
-            let count = counts.entry(name.clone()).or_default();
-            let unique = if *count == 0 {
-                name
-            } else {
-                format!("{name}.{count}")
-            };
-            *count += 1;
-            unique
+            }
         })
-        .collect()
+        .collect::<StringRecord>();
+    unique_labels(&names)
 }
 
 fn timestamp(row: &StringRecord, columns: &Columns) -> Option<Stamp> {
-    if let Some((date, time)) = columns
+    let split = columns
         .date
         .and_then(|i| row.get(i))
-        .zip(columns.time.and_then(|i| row.get(i)))
-    {
-        if !date.is_empty() && !time.is_empty() {
-            if let Some(stamp) = parse_timestamp(&format!("{date} {time}")) {
-                return Some(stamp);
-            }
-        }
-    }
-    columns
-        .timestamp
-        .and_then(|i| row.get(i))
-        .and_then(parse_timestamp)
-}
-
-fn parse_timestamp(value: &str) -> Option<Stamp> {
-    let value = value.trim();
-    if let Ok(stamp) = DateTime::parse_from_rfc3339(value) {
-        return Some(Stamp::new(
-            stamp.naive_local(),
-            Some(stamp.offset().local_minus_utc()),
-        ));
-    }
-    for format in ["%Y-%m-%d", "%Y%m%d", "%G-W%V-%u", "%GW%V%u"] {
-        if let Ok(date) = NaiveDate::parse_from_str(value, format) {
-            return Some(Stamp::new(date.and_hms_opt(0, 0, 0)?, None));
-        }
-    }
-    // ISO timestamps permit a single date/time separator. The two slash date
-    // forms are accepted by the reference detector's strptime fallback.
-    for date_length in [10, 8] {
-        let Some(date_text) = value.get(..date_length) else {
-            continue;
-        };
-        let Some(separator_and_time) = value.get(date_length..) else {
-            continue;
-        };
-        let mut parts = separator_and_time.chars();
-        let Some(separator) = parts.next() else {
-            continue;
-        };
-        let formats: &[&str] = if date_text.contains('/') && separator == ' ' {
-            &["%Y/%m/%d", "%m/%d/%Y"]
-        } else {
-            &["%Y-%m-%d", "%Y%m%d", "%G-W%V-%u", "%GW%V%u"]
-        };
-        let Some(date) = formats
-            .iter()
-            .find_map(|format| NaiveDate::parse_from_str(date_text, format).ok())
-        else {
-            continue;
-        };
-        let time = parts.as_str();
-        if let Some((clock, offset)) = parse_clock(time) {
-            return Some(Stamp::new(date.and_time(clock), offset));
-        }
-    }
-    None
-}
-
-fn parse_clock(value: &str) -> Option<(NaiveTime, Option<i32>)> {
-    let (clock, offset) = if let Some(value) = value.strip_suffix('Z') {
-        (value, Some(0))
-    } else if let Some(index) = value.find(['+', '-']) {
-        let (clock, timezone) = value.split_at(index);
-        let digits = timezone[1..].replace(':', "");
-        let hours: i32 = digits.get(..2)?.parse().ok()?;
-        let minutes: i32 = if digits.len() >= 4 {
-            digits.get(2..4)?.parse().ok()?
-        } else {
-            0
-        };
-        let seconds: i32 = if digits.len() == 6 {
-            digits.get(4..6)?.parse().ok()?
-        } else {
-            0
-        };
-        if !matches!(digits.len(), 2 | 4 | 6) || hours >= 24 || minutes >= 60 || seconds >= 60 {
-            return None;
-        }
-        let sign = if timezone.starts_with('-') { -1 } else { 1 };
-        (clock, Some(sign * (hours * 3600 + minutes * 60 + seconds)))
-    } else {
-        (value, None)
-    };
-    let clock = clock.replace(',', ".");
-    let time = ["%H:%M:%S%.f", "%H:%M", "%H%M%S%.f", "%H%M"]
-        .iter()
-        .find_map(|format| NaiveTime::parse_from_str(&clock, format).ok())
+        .zip(columns.time.and_then(|i| row.get(i)));
+    let parsed = split
+        .and_then(|(date, time)| parse_split_timestamp(date, time))
         .or_else(|| {
-            (clock.len() == 2)
-                .then(|| clock.parse().ok())
-                .flatten()
-                .and_then(|hour| NaiveTime::from_hms_opt(hour, 0, 0))
+            columns
+                .timestamp
+                .and_then(|i| row.get(i))
+                .and_then(parse_timestamp)
         })?;
-    Some((time, offset))
+    Some(Stamp::new(parsed.local, parsed.offset))
 }
 
 fn temperature_unit(header: &str) -> Option<Temperature> {

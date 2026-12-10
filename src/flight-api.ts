@@ -16,8 +16,8 @@ export interface FlightLog {
 }
 
 export interface SourceInterval {
-  startSeconds: number;
-  endSeconds: number;
+  startSourceRow: number;
+  endSourceRow: number;
 }
 
 export interface PlotData {
