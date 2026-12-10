@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  altitudeRange, flightPosition, groundDistance, nearestRow, pathFor, playbackTimeline,
+  altitudePixels, altitudeRange, flightPosition, groundDistance, nearestRow, pathFor, playbackTimeline,
   renderedAltitude, scopeFor, segmentColors, sensorRange,
 } from "../test-results/js/flight-map-track.js";
 
@@ -13,6 +13,16 @@ const track = {
     [4, 0.1256, -140.2492, 125], [5, 0.126, -140.249, 105]]
     .map(([sourceRow, latitude, longitude, altitudeMeters]) => ({ sourceRow, latitude, longitude, altitudeMeters })),
 };
+
+test("the visible height matches the reference projection at the same zoom and pitch", () => {
+  const groundY = 222.324;
+  const zoom = 16.784184138;
+  const raisedY = groundY - altitudePixels(162, zoom, 54);
+  assert.ok(Math.abs(raisedY - 160.256) < 0.001);
+  assert.ok(Math.abs(altitudePixels(100, 17, 0) - 13.75) < 1e-10);
+  assert.equal(altitudePixels(100, 0, 0), 3);
+  assert.ok(Math.abs(altitudePixels(100, 25, 89.9) - 199.9997) < 0.001);
+});
 
 test("scope restricts fixes and playback keeps source-row identity across a missing GPS fix", () => {
   const timeline = playbackTimeline(track);

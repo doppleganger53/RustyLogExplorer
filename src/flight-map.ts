@@ -6,8 +6,8 @@ import "./flight-map.css";
 import { plotChannels } from "./flight-api";
 import type { FlightLog } from "./flight-api";
 import { creditBasemap, flightMapStyle, registerFlightImagery, showBasemap } from "./flight-map-basemaps";
-import { flightLayer } from "./flight-map-layer";
-import type { FlightGeometry } from "./flight-map-layer";
+import { makeFlightCanvas } from "./flight-map-layer";
+import type { FlightGeometry, ProjectFlightPoint } from "./flight-map-layer";
 import { addMeasurement } from "./flight-map-measurement";
 import {
   altitudeRange, flightPosition, groundPitch, initialBearing, nearestRow, pathFor, playbackTimeline, renderedAltitude,
@@ -101,9 +101,8 @@ export async function mountFlightMap(
     </div>
     <div class="flight-map-stage">
       <div class="flight-map-viewport" role="region" aria-label="Recorded GPS path"></div>
+      <canvas class="flight-map-path" aria-hidden="true"></canvas>
       <div class="flight-map-point" data-map-position aria-hidden="true" hidden></div>
-      <div class="flight-map-endpoint is-start" data-map-path-start aria-hidden="true" hidden>Start</div>
-      <div class="flight-map-endpoint is-end" data-map-path-end aria-hidden="true" hidden>End</div>
       <dl class="flight-map-readout" data-map-readout aria-label="Marker readings" hidden></dl>
       <div class="flight-map-overlay flight-map-measure">
         <div class="flight-map-row">
@@ -144,6 +143,7 @@ export async function mountFlightMap(
 
   const find = <T extends Element>(selector: string) => required<T>(section, selector);
   const viewport = find<HTMLElement>(".flight-map-viewport");
+  const pathCanvas = find<HTMLCanvasElement>(".flight-map-path");
   const warning = find<HTMLElement>("[data-map-warning]");
   const color = find<HTMLSelectElement>("[data-map-color]");
   const marker = [...section.querySelectorAll<HTMLSelectElement>("[data-map-marker]")];
@@ -167,8 +167,6 @@ export async function mountFlightMap(
   const elapsed = find<HTMLOutputElement>("[data-map-elapsed]");
   const duration = find<HTMLOutputElement>("[data-map-duration]");
   const position = find<HTMLElement>("[data-map-position]");
-  const startMarker = find<HTMLElement>("[data-map-path-start]");
-  const endMarker = find<HTMLElement>("[data-map-path-end]");
   const readout = find<HTMLElement>("[data-map-readout]");
   const cameraButtons = [...section.querySelectorAll<HTMLButtonElement>("[data-camera-mode]")];
   const channels = new Map(log.channels.map(channel => [channel.id, channel]));
@@ -355,32 +353,26 @@ export async function mountFlightMap(
     readout.replaceChildren(...rows);
   }
 
-  function drawMarker(element: HTMLElement, point: PathPoint | undefined,
-      project: (coordinate: Coordinate, altitude: number) => [number, number] | null) {
-    const projected = point && project(point.coordinate, geometry.altitude(point));
-    element.hidden = !projected;
-    if (projected) element.style.transform = `translate(${projected[0]}px,${projected[1]}px)`;
-    return projected;
-  }
-
-  function drawMarkers(project: (coordinate: Coordinate, altitude: number) => [number, number] | null) {
-    drawMarker(startMarker, parts[0]?.[0], project);
-    drawMarker(endMarker, parts.at(-1)?.at(-1), project);
-    const projected = drawMarker(position, cursor, project);
+  function drawMarker(project: ProjectFlightPoint) {
+    const projected = cursor && project(cursor.coordinate, geometry.altitude(cursor));
     if (!cursor || !projected || selected == null) {
-      readout.hidden = true;
+      readout.hidden = position.hidden = true;
       return;
     }
     const ground = project(cursor.coordinate, 0);
     position.dataset.groundX = ground ? String(ground[0]) : "";
     position.dataset.groundY = ground ? String(ground[1]) : "";
-    readout.hidden = projected[0] < 0 || projected[1] < 0
-      || projected[0] > viewport.clientWidth || projected[1] > viewport.clientHeight;
-    if (!readout.hidden) {
-      const left = Math.max(8, Math.min(viewport.clientWidth - readout.offsetWidth - 8, projected[0] + 12));
-      const top = Math.max(8, Math.min(viewport.clientHeight - readout.offsetHeight - 8, projected[1] + 12));
-      readout.style.transform = `translate(${left}px,${top}px)`;
-    }
+    const [screenX, screenY] = projected;
+    position.dataset.screenX = String(screenX);
+    position.dataset.screenY = String(screenY);
+    const width = viewport.clientWidth;
+    const height = viewport.clientHeight;
+    readout.hidden = position.hidden = screenX < 0 || screenY < 0 || screenX > width || screenY > height;
+    if (position.hidden) return;
+    position.style.transform = `translate(${screenX}px,${screenY}px)`;
+    const left = Math.max(8, Math.min(width - Math.max(280, readout.offsetWidth + 8), screenX + 12));
+    const top = Math.max(8, Math.min(height - Math.max(160, readout.offsetHeight + 8), screenY - 76));
+    readout.style.transform = `translate(${left}px,${top}px)`;
   }
 
   function setPosition(target: number, notify: boolean, exactSourceRow?: number) {
@@ -495,6 +487,10 @@ export async function mountFlightMap(
   const updateCameraData = () => {
     section.dataset.pitch = String(map.getPitch());
     section.dataset.bearing = String(map.getBearing());
+    section.dataset.zoom = String(map.getZoom());
+    const center = map.getCenter();
+    section.dataset.centerLon = String(center.lng);
+    section.dataset.centerLat = String(center.lat);
   };
   map.on("move", updateCameraData);
   updateCameraData();
@@ -519,7 +515,14 @@ export async function mountFlightMap(
   map.once("style.load", () => {
     try {
       addMeasurement(map, section, signal);
-      map.addLayer(flightLayer(firstCoordinate(), () => geometry, drawMarkers));
+      const drawPath = makeFlightCanvas(pathCanvas, bounds => {
+        for (const field of ["minX", "minY", "maxX", "maxY"] as const) {
+          const key = `path${field[0].toUpperCase()}${field.slice(1)}`;
+          if (bounds) section.dataset[key] = String(bounds[field]);
+          else delete section.dataset[key];
+        }
+      });
+      map.on("render", () => drawMarker(drawPath(map, geometry)));
       renderReady = true;
       updateBasemap();
       setCamera(camera, true, false);

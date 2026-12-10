@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Adapts the Mercator ribbons from SloppyLogExplorer's gps_map_renderer.py at ba1659f
-// and the local-origin buffer from this project's map check.
-import { MercatorCoordinate } from "maplibre-gl";
-import type { CustomLayerInterface } from "maplibre-gl";
+// Screen projection, guides and path accent adapt SloppyLogExplorer's
+// gps_map_renderer.py at ba1659f.
+import type { Map as MapLibreMap } from "maplibre-gl";
+import { altitudePixels } from "./flight-map-track";
 import type { Coordinate, PathPoint, Rgba } from "./flight-map-track";
 
-type Position = [number, number, number];
-type Project = (coordinate: Coordinate, altitude: number) => [number, number] | null;
-export const trackLayerId = "recorded-flight-path";
+export type ScreenPosition = [x: number, y: number];
+export type ProjectFlightPoint = (coordinate: Coordinate, altitude: number) => ScreenPosition | null;
 
 export interface FlightGeometry {
   parts: readonly PathPoint[][];
@@ -15,179 +14,147 @@ export interface FlightGeometry {
   color: (left: PathPoint, right: PathPoint) => Rgba;
 }
 
-const stride = 7;
-const guideColor: Rgba = [1, 1, 1, 0.35];
-
-function localPosition(origin: MercatorCoordinate, coordinate: Coordinate, altitude: number): Position {
-  const point = MercatorCoordinate.fromLngLat(coordinate, altitude);
-  return [point.x - origin.x, point.y - origin.y, point.z];
+interface ScreenPoint {
+  ground: ScreenPosition | null;
+  air: ScreenPosition | null;
+  point: PathPoint;
 }
 
-function ribbon(data: number[], start: Position, end: Position, color: Rgba, halfWidth: number) {
-  const dx = end[0] - start[0];
-  const dy = end[1] - start[1];
-  const length = Math.hypot(dx, dy);
-  if (length === 0) return;
-  const scale = halfWidth / length;
-  const vertex = (point: Position, side: number) => {
-    data.push(point[0] - side * dy * scale, point[1] + side * dx * scale, point[2], ...color);
-  };
-  vertex(start, 1);
-  vertex(start, -1);
-  vertex(end, 1);
-  vertex(start, -1);
-  vertex(end, -1);
-  vertex(end, 1);
+interface PathBounds {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
 }
 
-function vertices(origin: MercatorCoordinate, geometry: FlightGeometry) {
-  const path: number[] = [];
-  const guides: number[] = [];
-  const shadow: number[] = [];
-  const guideStride = Math.max(1, Math.floor(geometry.parts.reduce((n, part) => n + part.length, 0) / 24));
-  let index = 0;
-  for (const part of geometry.parts) {
-    let previous: { point: PathPoint; ground: Position; air: Position } | undefined;
-    for (const point of part) {
-      const ground = localPosition(origin, point.coordinate, 0);
-      const air = localPosition(origin, point.coordinate, geometry.altitude(point));
-      if (index % guideStride === 0) guides.push(...ground, ...guideColor, ...air, ...guideColor);
-      index += 1;
-      if (previous) {
-        const halfWidth = MercatorCoordinate.fromLngLat(point.coordinate).meterInMercatorCoordinateUnits() * 12;
-        const color = geometry.color(previous.point, point);
-        ribbon(shadow, previous.ground, ground, [color[0], color[1], color[2], 0.24], halfWidth);
-        ribbon(path, previous.air, air, color, halfWidth);
-      }
-      previous = { point, ground, air };
+function colorString([red, green, blue]: Rgba) {
+  return `rgb(${Math.round(red * 255)}, ${Math.round(green * 255)}, ${Math.round(blue * 255)})`;
+}
+
+function stroke(context: CanvasRenderingContext2D, positions: readonly (ScreenPosition | null)[],
+    color: string, width: number, opacity: number) {
+  context.strokeStyle = color;
+  context.globalAlpha = opacity;
+  context.lineWidth = width;
+  context.beginPath();
+  let started = false;
+  for (const point of positions) {
+    if (!point) {
+      started = false;
+    } else if (started) {
+      context.lineTo(...point);
+    } else {
+      context.moveTo(...point);
+      started = true;
     }
   }
-  const data = new Float32Array(shadow.length + guides.length + path.length);
-  data.set(shadow);
-  data.set(guides, shadow.length);
-  data.set(path, shadow.length + guides.length);
-  return {
-    data,
-    shadowCount: shadow.length / stride,
-    guideCount: guides.length / stride,
-    pathCount: path.length / stride,
-  };
+  context.stroke();
 }
 
-const vertexShader = `#version 300 es
-layout(location = 0) in vec3 position;
-layout(location = 1) in vec4 color;
-uniform mat4 matrix;
-out vec4 vertexColor;
-void main() {
-  gl_Position = matrix * vec4(position, 1.0);
-  vertexColor = color;
-}`;
-
-const fragmentShader = `#version 300 es
-precision highp float;
-in vec4 vertexColor;
-out vec4 pixel;
-void main() {
-  pixel = vec4(vertexColor.rgb * vertexColor.a, vertexColor.a);
-}`;
-
-function compile(gl: WebGL2RenderingContext, type: number, source: string) {
-  const shader = gl.createShader(type);
-  if (!shader) throw new Error("Could not allocate a Flight Map shader");
-  gl.shaderSource(shader, source);
-  gl.compileShader(shader);
-  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-    const reason = gl.getShaderInfoLog(shader);
-    gl.deleteShader(shader);
-    throw new Error(`Flight Map shader: ${reason}`);
-  }
-  return shader;
+function endpoint(context: CanvasRenderingContext2D, point: ScreenPosition | null, color: string, label: string) {
+  if (!point) return;
+  const [x, y] = point;
+  context.globalAlpha = 1;
+  context.fillStyle = color;
+  context.strokeStyle = "#fff";
+  context.lineWidth = 2;
+  context.beginPath();
+  context.arc(x, y, 7, 0, 2 * Math.PI);
+  context.fill();
+  context.stroke();
+  context.font = "13px Arial, sans-serif";
+  context.textAlign = "center";
+  context.textBaseline = "bottom";
+  context.lineWidth = 4;
+  context.strokeStyle = "#111827";
+  context.fillStyle = "#fff";
+  context.strokeText(label, x, y - 10);
+  context.fillText(label, x, y - 10);
 }
 
-export function flightLayer(
-  coordinate: Coordinate,
-  geometry: () => FlightGeometry,
-  drawMarkers: (project: Project) => void,
-): CustomLayerInterface {
-  const origin = MercatorCoordinate.fromLngLat(coordinate);
-  const matrix = new Float32Array(16);
-  const translate = new Float64Array(4);
-  let program: WebGLProgram;
-  let buffer: WebGLBuffer;
-  let attributes: WebGLVertexArrayObject;
-  let matrixUniform: WebGLUniformLocation | null;
-  let uploaded: FlightGeometry | undefined;
-  let counts = { shadowCount: 0, guideCount: 0, pathCount: 0 };
+export function makeFlightCanvas(
+  canvas: HTMLCanvasElement,
+  updateBounds: (bounds: PathBounds | null) => void,
+) {
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Could not start the GPS path canvas.");
+  let lastView = "";
+  let lastGeometry: FlightGeometry | undefined;
 
-  return {
-    id: trackLayerId,
-    type: "custom",
-    renderingMode: "3d",
-    onAdd(_map, gl) {
-      const vertex = compile(gl, gl.VERTEX_SHADER, vertexShader);
-      const fragment = compile(gl, gl.FRAGMENT_SHADER, fragmentShader);
-      program = gl.createProgram();
-      gl.attachShader(program, vertex);
-      gl.attachShader(program, fragment);
-      gl.linkProgram(program);
-      gl.deleteShader(vertex);
-      gl.deleteShader(fragment);
-      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-        const reason = gl.getProgramInfoLog(program);
-        gl.deleteProgram(program);
-        throw new Error(`Flight Map layer: ${reason}`);
-      }
-      matrixUniform = gl.getUniformLocation(program, "matrix");
-      buffer = gl.createBuffer();
-      attributes = gl.createVertexArray();
-      gl.bindVertexArray(attributes);
-      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-      gl.enableVertexAttribArray(0);
-      gl.enableVertexAttribArray(1);
-      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, stride * 4, 0);
-      gl.vertexAttribPointer(1, 4, gl.FLOAT, false, stride * 4, 12);
-      gl.bindVertexArray(null);
-      uploaded = undefined;
-    },
-    render(gl, { defaultProjectionData: { mainMatrix: world } }) {
-      // Subtract the Mercator origin before Float32 conversion to preserve short segments.
-      matrix.set(world);
-      for (let row = 0; row < 4; row += 1) {
-        translate[row] = world[12 + row] + world[row] * origin.x + world[4 + row] * origin.y;
-        matrix[12 + row] = translate[row];
-      }
-      const next = geometry();
-      if (uploaded !== next) {
-        const { data, ...nextCounts } = vertices(origin, next);
-        counts = nextCounts;
-        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-        gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
-        uploaded = next;
-      }
-      gl.bindVertexArray(attributes);
-      gl.useProgram(program);
-      gl.uniformMatrix4fv(matrixUniform, false, matrix);
-      gl.drawArrays(gl.TRIANGLES, 0, counts.shadowCount);
-      gl.drawArrays(gl.LINES, counts.shadowCount, counts.guideCount);
-      gl.drawArrays(gl.TRIANGLES, counts.shadowCount + counts.guideCount, counts.pathCount);
-      gl.bindVertexArray(null);
+  return (map: MapLibreMap, geometry: FlightGeometry): ProjectFlightPoint => {
+    const width = map.getCanvas().clientWidth;
+    const height = map.getCanvas().clientHeight;
+    const zoom = map.getZoom();
+    const pitch = map.getPitch();
+    const groundProject = (coordinate: Coordinate): ScreenPosition | null => {
+      const { x, y } = map.project(coordinate);
+      return Number.isFinite(x) && Number.isFinite(y) ? [x, y] : null;
+    };
+    const pixelScale = altitudePixels(1, zoom, pitch);
+    const raise = (ground: ScreenPosition, altitude: number): ScreenPosition => [ground[0], ground[1] - altitude * pixelScale];
+    const project: ProjectFlightPoint = (coordinate, altitude) => {
+      const ground = groundProject(coordinate);
+      return ground && raise(ground, altitude);
+    };
+    const center = map.getCenter();
+    const ratio = window.devicePixelRatio || 1;
+    const view = [width, height, zoom, pitch, map.getBearing(), center.lng, center.lat, ratio].join();
+    if (lastGeometry === geometry && lastView === view) return project;
+    lastView = view;
+    lastGeometry = geometry;
 
-      const width = (gl.canvas as HTMLCanvasElement).clientWidth;
-      const height = (gl.canvas as HTMLCanvasElement).clientHeight;
-      drawMarkers((coordinate, altitude) => {
-        const [x, y, z] = localPosition(origin, coordinate, altitude);
-        const w = world[3] * x + world[7] * y + world[11] * z + translate[3];
-        if (w <= 0) return null;
-        const horizontal = (world[0] * x + world[4] * y + world[8] * z + translate[0]) / w;
-        const vertical = (world[1] * x + world[5] * y + world[9] * z + translate[1]) / w;
-        return [(horizontal + 1) * width / 2, (1 - vertical) * height / 2];
-      });
-    },
-    onRemove(_map, gl) {
-      gl.deleteVertexArray(attributes);
-      gl.deleteBuffer(buffer);
-      gl.deleteProgram(program);
-    },
+    const targetWidth = Math.max(1, Math.floor(width * ratio));
+    const targetHeight = Math.max(1, Math.floor(height * ratio));
+    if (canvas.width !== targetWidth) canvas.width = targetWidth;
+    if (canvas.height !== targetHeight) canvas.height = targetHeight;
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    context.clearRect(0, 0, width, height);
+    context.lineCap = "round";
+    context.lineJoin = "round";
+
+    const parts = geometry.parts.map(part => part.map<ScreenPoint>(point => {
+      const ground = groundProject(point.coordinate);
+      return { ground, air: ground && raise(ground, geometry.altitude(point)), point };
+    }));
+    const count = parts.reduce((total, part) => total + part.length, 0);
+    const guideStride = Math.max(1, Math.floor(count / 24));
+    const bounds = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+    let index = 0;
+    for (const part of parts) {
+      stroke(context, part.map(({ ground }) => ground), "#111827", 3, 0.16);
+      for (let i = 1; i < part.length; i += 1) {
+        const left = part[i - 1];
+        const right = part[i];
+        const color = colorString(geometry.color(left.point, right.point));
+        stroke(context, [left.ground, right.ground], color, 2, 0.22);
+      }
+    }
+    for (const part of parts) {
+      for (const { ground, air } of part) {
+        if (index % guideStride === 0 || index === count - 1) {
+          stroke(context, [ground, air], "#fff", 1.5, 0.28);
+        }
+        index += 1;
+      }
+      stroke(context, part.map(({ air }) => air), "#111827", 7, 0.45);
+    }
+    for (const part of parts) {
+      for (let i = 1; i < part.length; i += 1) {
+        const left = part[i - 1];
+        const right = part[i];
+        if (!left.air || !right.air) continue;
+        stroke(context, [left.air, right.air], colorString(geometry.color(left.point, right.point)), 4, 0.92);
+        for (const [x, y] of [left.air, right.air]) {
+          bounds.minX = Math.min(bounds.minX, x);
+          bounds.minY = Math.min(bounds.minY, y);
+          bounds.maxX = Math.max(bounds.maxX, x);
+          bounds.maxY = Math.max(bounds.maxY, y);
+        }
+      }
+    }
+    endpoint(context, parts[0]?.[0].air ?? null, "#27ae60", "Start");
+    endpoint(context, parts.at(-1)?.at(-1)?.air ?? null, "#eb5757", "End");
+    updateBounds(bounds.minX <= bounds.maxX ? bounds : null);
+    return project;
   };
 }

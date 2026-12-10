@@ -17,6 +17,7 @@ from zipfile import ZipFile
 
 
 PIN = "ba1659f4bf4568e3ec1cee118451005618ed55dc"
+MAP_VIEWPORT = (1028, 445)
 
 
 def fixture_builder():
@@ -51,11 +52,80 @@ def wait_for(app, probe, description, seconds=15):
     raise AssertionError(f"Timed out waiting for {description}")
 
 
-def measure_map(app, window):
+def capture_map_projection(app, page, view, points, bearing, screenshot):
+    # The pinned renderer queues viewport refreshes up to 1000 ms after map
+    # initialization. Let those finish before observing the explicit 3D fit.
+    deadline = time.monotonic() + 1.1
+    while time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.03)
+
+    run_js(page, """(() => {
+        const map = window.__sloppyDebugMap;
+        const context = document.querySelector('#flightCanvas').getContext('2d');
+        const originalArc = context.arc;
+        context.arc = function (x, y, radius, ...rest) {
+            if (radius === 9) window.qaMarkerCenter = [x, y];
+            return originalArc.call(this, x, y, radius, ...rest);
+        };
+        map.addLayer({
+            id: 'qa-projection-observer', type: 'custom', renderingMode: '3d',
+            render(_gl, args) {
+                window.qaProjectionMatrices = {
+                    reference: Array.from(args.modelViewProjectionMatrix),
+                    physical: Array.from(args.defaultProjectionData.mainMatrix),
+                };
+            },
+        });
+        window.sloppyGpsMap.setCameraMode('orbit', {animate:false,fit:true});
+        window.sloppyGpsMap.refresh({fit:false});
+    })()""")
+
+    state_script = """((points, bearing) => {
+        const map = window.__sloppyDebugMap, state = window.sloppyGpsMap.getState();
+        const matrices = window.qaProjectionMatrices, marker = window.qaMarkerCenter;
+        const readout = document.querySelector('#currentPointReadout');
+        if (!matrices || !marker || map.isMoving() || Math.abs(map.getBearing() - bearing) > 0.01 ||
+            readout.hidden || !readout.innerText.includes('Row 3')) return null;
+        const viewport = [map.getCanvas().clientWidth, map.getCanvas().clientHeight];
+        const zoom = map.getZoom(), pitch = map.getPitch(), pixelsPerMeter =
+            Math.max(0.12, Math.min(2, 2 ** (zoom - 17) * 0.55)) * Math.max(0.25, Math.sin(pitch * Math.PI / 180));
+        function project(matrix, coordinate, altitude) {
+            const {x, y, z} = maplibregl.MercatorCoordinate.fromLngLat(coordinate, altitude);
+            const w = matrix[3]*x + matrix[7]*y + matrix[11]*z + matrix[15];
+            return [viewport[0]*(1+(matrix[0]*x+matrix[4]*y+matrix[8]*z+matrix[12])/w)/2,
+                viewport[1]*(1-(matrix[1]*x+matrix[5]*y+matrix[9]*z+matrix[13])/w)/2];
+        }
+        const positions = points.map(point => {
+            const coordinate = [point.lon, point.lat], {x, y} = map.project(coordinate);
+            const altitude = (point.alt - state.altitude.baseMeters) * state.altitude.scale + state.altitude.floorMeters;
+            return {row:point.row, ground:[x,y], visiblePath:[x,y-altitude*pixelsPerMeter],
+                referenceMatrix:project(matrices.reference,coordinate,altitude),
+                physicalMatrix:project(matrices.physical,coordinate,altitude)};
+        });
+        const box = readout.getBoundingClientRect();
+        return {viewport, center:map.getCenter().toArray(), zoom, pitch, bearing:map.getBearing(),
+            scale:state.altitude.scale, marker, row3:positions.find(point => point.row === 3),
+            bounds:Object.fromEntries(['visiblePath','referenceMatrix','physicalMatrix'].map(kind => {
+                const xs = positions.map(point => point[kind][0]), ys = positions.map(point => point[kind][1]);
+                return [kind, [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]];
+            })), readout:{text:readout.innerText, box:[box.x,box.y,box.width,box.height]}};
+    })"""
+    result = wait_for(app, lambda: run_js(page, f"{state_script}({json.dumps(points)},{bearing})"),
+                      "settled 3D camera, recorded cursor and projection")
+    assert result["viewport"] == list(MAP_VIEWPORT)
+    assert math.dist(result["marker"], result["row3"]["visiblePath"]) < 0.5
+    if screenshot:
+        assert view.grab().save(str(screenshot)), "Could not write the reference viewport screenshot"
+    return result
+
+
+def measure_map(app, window, points, screenshot):
     def ready():
         state = read_map(page)
         return state if state and state["ready"] and state["cursor"]["values"] == 3 else None
 
+    window.gps_view._view.setFixedSize(*MAP_VIEWPORT)
     window.tabs.setCurrentWidget(window.gps_tab)
     window.gps_color_combo.setCurrentText("RSSI(dB)")
     for combo, channel in zip(window.gps_marker_value_combos, ["Voltage(V)", "RSSI(dB)", "GPS Alt(m)"]):
@@ -104,6 +174,7 @@ def measure_map(app, window):
         return text if text and "Row 3" in text else None
 
     readout = wait_for(app, third_readout, "Flight Map marker readout for source row 3")
+    presentation = capture_map_projection(app, page, window.gps_view._view, points, cameras["orbit"]["bearing"], screenshot)
     set_control("#playbackSpeed", "10", "change")
     wait_for(app, lambda: read_map(page)["playback"]["speed"] == 10, "10x playback speed")
     click("#playPauseButton")
@@ -150,10 +221,11 @@ def measure_map(app, window):
         "measurement": {"input": ground_points, "meters": measurement["meters"], "display": display},
         "basemap_switch": {"before": before["basemap"]["provider"], "after": after["basemap"]["provider"]},
         "chart_scope": [scope["scopeStartSeconds"], scope["scopeEndSeconds"]],
+        "settled_presentation": presentation,
     }
 
 
-def check(scratch, fixtures, with_map):
+def check(scratch, fixtures, with_map, screenshot):
     from PyQt6.QtCore import QCoreApplication, QEvent, Qt
     from PyQt6.QtWidgets import QApplication, QFileDialog
     from sloppy_log_explorer import qt_plot
@@ -184,7 +256,7 @@ def check(scratch, fixtures, with_map):
     window.show()
     window.start_reception_scan = lambda *_: None  # Site indexing belongs to milestone 3.
     try:
-        return check_window(window, app, fixtures, library, with_map, QFileDialog, Qt, cursor_values,
+        return check_window(window, app, fixtures, library, with_map, screenshot, QFileDialog, Qt, cursor_values,
                             build_telemetry_figure, build_gps_map_payload, load_log, GpsGradientOptions)
     finally:
         window.close()
@@ -193,7 +265,7 @@ def check(scratch, fixtures, with_map):
         app.processEvents()
 
 
-def check_window(window, app, fixtures, library, with_map, QFileDialog, Qt, cursor_values,
+def check_window(window, app, fixtures, library, with_map, screenshot, QFileDialog, Qt, cursor_values,
                  build_telemetry_figure, build_gps_map_payload, load_log, GpsGradientOptions):
     def inventory():
         tree = window.library_tree
@@ -266,7 +338,7 @@ def check_window(window, app, fixtures, library, with_map, QFileDialog, Qt, curs
                 "feet": {"label": feet_payload["altitudeLabel"], "points": [point["alt"] for point in feet_payload["points"]],
                          "base_meters": feet_payload["altitudeStats"]["baseMeters"],
                          "exaggerated10ft_rise_render_meters": 10 * feet_payload["altitudeScale"]},
-                "no_gps": no_gps["message"], "runtime": measure_map(app, window) if with_map else None},
+                "no_gps": no_gps["message"], "runtime": measure_map(app, window, payload["points"], screenshot) if with_map else None},
     }
 
 
@@ -274,6 +346,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reference", type=Path, help="A SloppyLogExplorer checkout containing the pinned revision")
     parser.add_argument("--skip-webengine", action="store_true", help="Capture only Qt controls and map inputs")
+    parser.add_argument("--screenshot", type=Path, help="Optional settled reference Flight Map screenshot")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     reference = args.reference.resolve()
@@ -293,7 +366,7 @@ def main():
         os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (
             "--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader --disable-gpu-compositing"
         )
-        results = check(scratch, fixture_builder(), not args.skip_webengine)
+        results = check(scratch, fixture_builder(), not args.skip_webengine, args.screenshot)
     args.output.write_text(json.dumps({"revision": PIN, "tree": tree, **results}, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 
 

@@ -202,6 +202,12 @@ export function renderedAltitude(point: PathPoint, base: number, exaggerated: bo
   return Math.max(0, (point.altitude - base) * (exaggerated ? 5 : 1) + altitudeFloor);
 }
 
+export function altitudePixels(meters: number, zoom: number, pitch: number): number {
+  const pixelsPerMeter = Math.max(0.12, Math.min(2, 2 ** (zoom - 17) * 0.55));
+  const pitchFactor = Math.max(0.25, Math.sin(pitch * Math.PI / 180));
+  return meters * pixelsPerMeter * pitchFactor;
+}
+
 export function sensorRange(parts: readonly PathPoint[][], values: readonly (number | null)[]): [number, number] | undefined {
   let min = Infinity;
   let max = -Infinity;

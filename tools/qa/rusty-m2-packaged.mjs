@@ -372,6 +372,80 @@ async function mapCamera(mode) {
   }, mapSelector, expected), `${mode} camera at ${expected.pitch}° pitch and ${expected.bearing}° bearing`);
 }
 
+async function settleFrames() {
+  await dom(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+}
+
+async function matchMapViewport([width, height]) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const size = await dom(() => {
+      const canvas = document.querySelector('.flight-map-viewport .maplibregl-canvas');
+      return { pageWidth: innerWidth, pageHeight: innerHeight, width: canvas.clientWidth, height: canvas.clientHeight };
+    });
+    if (size.width === width && size.height === height) return;
+    await cdp('Emulation.setDeviceMetricsOverride', {
+      width: size.pageWidth + width - size.width, height: size.pageHeight + height - size.height,
+      deviceScaleFactor: 1, mobile: false,
+    });
+    await settleFrames();
+  }
+  assert.fail(`Could not establish the reference Flight Map viewport ${width}×${height}`);
+}
+
+async function matchedMapPresentation() {
+  const expected = reference.map.runtime.settled_presentation;
+  const pixelTolerance = 1.5;
+  let observed;
+  try {
+    await matchMapViewport(expected.viewport);
+    await mapCamera('orbit');
+    await rangeAt(timeline, 2 / reference.map.timeline.durationSeconds);
+    await waitFor(async () => {
+      observed = await dom((selector) => {
+        const map = document.querySelector(selector);
+        const canvas = map.querySelector('.maplibregl-canvas');
+        const marker = map.querySelector('[data-map-position]');
+        const readout = map.querySelector('[data-map-readout]');
+        const stageRect = canvas.getBoundingClientRect();
+        const markerRect = marker.getBoundingClientRect();
+        const readoutRect = readout.getBoundingClientRect();
+        const readoutLabels = [...readout.querySelectorAll('dt')];
+        const fields = Object.fromEntries(readoutLabels.map((label) => [label.textContent, label.nextElementSibling.textContent]));
+        return {
+          viewport: [canvas.clientWidth, canvas.clientHeight], zoom: Number(map.dataset.zoom),
+          center: [Number(map.dataset.centerLon), Number(map.dataset.centerLat)],
+          pitch: Number(map.dataset.pitch), bearing: Number(map.dataset.bearing),
+          bounds: ['pathMinX', 'pathMinY', 'pathMaxX', 'pathMaxY'].map((key) => Number(map.dataset[key])),
+          marker: [markerRect.left + markerRect.width / 2 - stageRect.left, markerRect.top + markerRect.height / 2 - stageRect.top],
+          projectedMarker: [Number(marker.dataset.screenX), Number(marker.dataset.screenY)],
+          sourceRow: Number(marker.dataset.sourceRow), exaggerated: map.querySelector('[data-map-altitude]').checked,
+          readoutVisible: !readout.hidden && readoutRect.width > 0 && readoutRect.height > 0,
+          readoutBox: [readoutRect.left - stageRect.left, readoutRect.top - stageRect.top, readoutRect.width, readoutRect.height],
+          fields,
+        };
+      }, mapSelector);
+      const close = (values, targets, tolerance) => values.every((value, index) => Math.abs(value - targets[index]) <= tolerance);
+      return observed.sourceRow === expected.row3.row - 1 && observed.readoutVisible && observed.exaggerated &&
+        close(observed.viewport, expected.viewport, 0) && close(observed.center, expected.center, 1e-6) &&
+        close([observed.zoom, observed.pitch, observed.bearing], [expected.zoom, expected.pitch, expected.bearing], 0.01) &&
+        close(observed.bounds, expected.bounds.visiblePath, pixelTolerance) && close(observed.marker, expected.marker, pixelTolerance) &&
+        close(observed.projectedMarker, observed.marker, 0.75);
+    }, 'settled 3D 5× camera, visible path bounds, and matching row-3 marker placement').catch((error) => {
+      throw Error(`${error.message}. Observed: ${JSON.stringify(observed)}`);
+    });
+    const labels = { 'Source row': '2', Elapsed: '2 s', Altitude: '130 m', 'GPS Alt(m)': '130', 'Voltage(V)': '16.6', 'RSSI(dB)': '75' };
+    for (const [label, value] of Object.entries(labels)) assert.equal(observed.fields[label], value, `3D readout ${label}`);
+    const [x, y, width, height] = observed.readoutBox;
+    assert(x >= 0 && y >= 0 && x + width <= expected.viewport[0] && y + height <= expected.viewport[1],
+      'The 3D readout stays wholly inside the map stage');
+    await screenshot('flight-map-3d-matched');
+    return observed;
+  } finally {
+    await cdp('Emulation.clearDeviceMetricsOverride');
+    await settleFrames();
+  }
+}
+
 async function clickGround(x, y) {
   const rect = await dom((selector) => {
     const { x, y, width, height } = document.querySelector(`${selector} .maplibregl-canvas`).getBoundingClientRect();
@@ -439,7 +513,7 @@ async function flightMapChecks() {
   sameNumber((await mapPosition(3)).renderedAltitude, trueAltitude, 'True-scale height is retained across cameras');
   await mapCamera('orbit');
   await click('[data-map-altitude]');
-  await screenshot('flight-map-3d');
+  const settledPresentation = await matchedMapPresentation();
 
   await button('Telemetry');
   const expectedSourceRow = reference.map.runtime.cursor.row - 1;
@@ -456,7 +530,7 @@ async function flightMapChecks() {
   for (const row of [1, 3, 5]) {
     const point = reference.map.points.find((candidate) => candidate.row === row);
     await rangeAt(timeline, point.elapsedSeconds / reference.map.timeline.durationSeconds);
-    await dom(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await settleFrames();
     const position = await mapPosition(row);
     ground.push([position.groundX, position.groundY]);
   }
@@ -479,7 +553,7 @@ async function flightMapChecks() {
   assert.equal(await dom((selector) => Number(document.querySelector(selector).dataset.pitch), mapSelector), 0);
 
   evidence.checks.flightMap = { initial, cameras, third, trueAltitude, readout, distance,
-    measurementReference: reference.map.runtime.measurement.meters, afterBasemap };
+    measurementReference: reference.map.runtime.measurement.meters, afterBasemap, settledPresentation };
 
   await button('Telemetry');
   const chart = await waitFor(() => dom(() => {
@@ -508,26 +582,43 @@ async function feetAndEmptyMapChecks() {
   await button('Flight Map');
   await pick('Open log', join(fixtures, 'feet-altitude.csv'));
   await textVisible('feet-altitude.csv');
-  await click('[data-flight-map] [data-camera-mode=top]');
+  await mapCamera('top');
   await rangeAt(timeline, 0);
   const below = await mapPosition(1);
   await rangeAt(timeline, 0.5);
+  await settleFrames();
   const above = await mapPosition(2);
   const exaggeratedRise = above.renderedAltitude - below.renderedAltitude;
   sameNumber(exaggeratedRise, 15.24, '10 ft rise normalized to meters and exaggerated 5×');
+
+  async function checkScreenHeight(sample, description) {
+    const [zoom, pitch] = await dom((selector) => {
+      const map = document.querySelector(selector);
+      return [Number(map.dataset.zoom), Number(map.dataset.pitch)];
+    }, mapSelector);
+    const pixelsPerMeter = Math.max(0.12, Math.min(2, 2 ** (zoom - 17) * 0.55)) * Math.max(0.25, Math.sin(pitch * Math.PI / 180));
+    const actual = sample.groundY - sample.screenY;
+    sameNumber(actual, sample.renderedAltitude * pixelsPerMeter, description, 0.75);
+    return actual;
+  }
+  const exaggeratedScreenHeight = await checkScreenHeight(above, '5× screen height uses meters after converting the source feet');
   await select(markerSelect(1), 'GPS Alt(ft)');
   await waitFor(() => dom(() => {
-    const readout = document.querySelector('[data-map-readout]')?.innerText;
-    return readout?.includes('340') && /ft/i.test(readout);
+    const readout = document.querySelector('[data-map-readout]');
+    const feet = [...readout.querySelectorAll('dt')].find((label) => label.textContent === 'GPS Alt(ft)');
+    return !readout.hidden && feet?.nextElementSibling.textContent === '340';
   }), 'original feet in the map readout');
   await click('[data-map-altitude]');
+  await settleFrames();
   const trueRise = await waitFor(async () => {
     const sample = await mapPosition(2);
     const rise = sample.renderedAltitude - below.renderedAltitude;
     return Math.abs(rise - 3.048) < 1e-6 ? rise : null;
   }, '10 ft rise normalized to meters at true scale');
+  const trueScreenHeight = await checkScreenHeight(await mapPosition(2), '1× screen height uses meters after converting the source feet');
   evidence.checks.feet = { rawValues: reference.map.feet.points, rustyExaggeratedRiseMeters: exaggeratedRise,
-    rustyTrueRiseMeters: trueRise, sloppyExaggeratedRiseMeters: reference.map.feet.exaggerated10ft_rise_render_meters };
+    rustyTrueRiseMeters: trueRise, sloppyExaggeratedRiseMeters: reference.map.feet.exaggerated10ft_rise_render_meters,
+    exaggeratedScreenHeight, trueScreenHeight };
 
   await pick('Open log', join(library, 'Beacon Trainer', 'no-gps.csv'));
   await textVisible('no-gps.csv');
