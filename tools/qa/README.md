@@ -4,7 +4,7 @@ Use the [Windows workflow](../../.github/workflows/windows.yml) to exercise the 
 
 | Workflow | What the check exercises | Entry point |
 | --- | --- | --- |
-| Telemetry charts | Native file picker, channel grouping in Overlay and Tracks, pinned sample readings, zoom and reset | [Chart check](chart/check.ps1) |
+| Telemetry charts | Native file picker, channel grouping in Overlay and Tracks, pinned sample readings, zoom and reset, and stable geometry and scrolling at 150% scale | [Chart check](chart/check.ps1), [Overlay layout check](chart/overlay-layout.mjs) |
 | Library, comparison and Flight Map | Library layout and sort, scan and open progress, absolute and relative comparison, GPS replay, altitude, measurement and legacy import | [Library check](library/check.mjs) |
 | Map tiles | Requests and attribution in Flight Map and Site maps, cache reuse, revalidation and offline behavior | [Map tile check](map-tiles/check.mjs) |
 | Site maps | Index refresh, ground cells and height bands, grid changes during generation, progress, cancellation, history and cache reuse | [Site map check](site-maps/check.mjs) |

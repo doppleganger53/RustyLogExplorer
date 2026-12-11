@@ -93,6 +93,9 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - uses: actions/download-artifact@v4
         with:
           name: ${{ needs.desktop.outputs.artifact-name }}
@@ -109,6 +112,11 @@ jobs:
           node tools/make-qa-log.mjs $dense
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           powershell.exe -NoProfile -Sta -File tools/qa/chart/check.ps1 -Executable "$appDir/rusty-log-explorer.exe" -ReferenceJson tools/qa/chart/expectations.json -OutputDirectory "$env:RUNNER_TEMP/rusty-acceptance" -Dense $dense
+          exit $LASTEXITCODE
+      - name: Check Overlay layout at native 150% scale
+        shell: pwsh
+        run: |
+          node tools/qa/chart/overlay-layout.mjs "$env:RUNNER_TEMP/rusty-extracted/rusty-log-explorer.exe" "$env:RUNNER_TEMP/rusty-acceptance" $env:GITHUB_SHA
           exit $LASTEXITCODE
       - name: Save comparison results and failure diagnostics
         if: ${{ !cancelled() }}
