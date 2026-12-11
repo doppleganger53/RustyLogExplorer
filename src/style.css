@@ -449,6 +449,7 @@ kbd {
 .overlay-axis .track-header h3 { font-size: 11px; }
 .overlay-axis[data-group-kind="single"] h3 { color: var(--axis-color); }
 .overlay-axis .track-metrics { padding-left: 8px; }
+.track-channels { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); }
 .track-header { display: flex; align-items: center; gap: 6px; padding: 9px 14px 3px; min-width: 0; }
 .track-header h3 { display: flex; align-items: center; gap: 7px; min-width: 0; overflow: hidden; white-space: nowrap; font-size: 12px; font-weight: 650; }
 .track-header h3::before { content: ""; width: 10px; height: 2px; flex: none; border-radius: 2px; background: var(--track-color); }

@@ -132,7 +132,7 @@ export class Viewer {
             <span data-group-count hidden></span>
           </div>
           <div class="grouping-panel" id="axis-group-tools" hidden>
-            <p>Use the right-hand boxes to choose channels for a shared axis in Overlay.</p>
+            <p>Use the right-hand boxes to choose channels for a shared axis in Overlay and a shared track in Tracks.</p>
             <div class="grouping-actions" role="group" aria-label="Edit axis groups">
               <button type="button" class="group-action primary" data-group>Group</button>
               <button type="button" class="group-action" data-ungroup>Ungroup</button>
@@ -650,7 +650,7 @@ export class Viewer {
     const focusChart = this.chartArea.contains(document.activeElement);
     const channelIds = new Set(selected);
     const channels = log.channels.filter(({ id }) => channelIds.has(id));
-    const groups = this.layout.value === "overlay" ? resolveChannelGroups(channels, data.series, this.grouping) : null;
+    const groups = resolveChannelGroups(channels, data.series, this.grouping);
 
     this.chart?.destroy();
     this.chart = null;
@@ -665,7 +665,7 @@ export class Viewer {
     this.chartArea.scrollLeft = 0;
     this.chartArea.scrollTop = 0;
     this.chart = new TelemetryChart(
-      this.chartArea, data, this.comparison?.axis ?? log.axisKind, this.channelStyles, groups,
+      this.chartArea, data, this.comparison?.axis ?? log.axisKind, this.channelStyles, groups, this.layout.value === "overlay",
       (index, isPinned) => this.selectSample(index, isPinned),
       ({ min, max }, full) => this.updateRange(min, max, full),
       position,

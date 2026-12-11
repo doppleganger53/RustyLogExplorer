@@ -252,23 +252,43 @@ function Assert-Selection([string[]]$Available, [string[]]$Selected) {
     Write-Evidence ("Selected: " + ($Selected -join ', '))
 }
 
-function Assert-Axes($Expected) {
+function Set-ChartLayout([ValidateSet('Overlay', 'Tracks')][string]$Layout) {
+    $combo = Wait-For 'enabled Chart layout' {
+        $control = Find-Name $script:window 'Chart layout' ([System.Windows.Automation.ControlType]::ComboBox)
+        if ($control -and $control.Current.IsEnabled) { $control }
+    }
+    $combo.SetFocus()
+    $key = if ($Layout -eq 'Tracks') { '{END}' } else { '{HOME}' }
+    [System.Windows.Forms.SendKeys]::SendWait($key)
+}
+
+function Assert-ChartGroups($Expected, [switch]$Tracks) {
     $groups = @($Expected.PSObject.Properties | Group-Object Value)
-    $null = Wait-For ('overlay axis groups: ' + (($groups | ForEach-Object { $_.Group.Name -join '+' }) -join ' | ')) {
-        $legend = Find-Name $script:window 'Chart axes and channels'
-        if (!$legend) { return $false }
-        $axisType = [System.Windows.Automation.PropertyCondition]::new(
+    $layout = if ($Tracks) { 'Tracks' } else { 'Overlay' }
+    $containerName = if ($Tracks) { 'Telemetry charts' } else { 'Chart axes and channels' }
+    $memberships = ($groups | ForEach-Object { $_.Group.Name -join '+' }) -join ' | '
+    $null = Wait-For "$layout groups: $memberships" {
+        $container = Find-Name $script:window $containerName
+        if (!$container) { return $false }
+        $groupType = [System.Windows.Automation.PropertyCondition]::new(
             [System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Group
         )
-        $axes = $legend.FindAll([System.Windows.Automation.TreeScope]::Children, $axisType)
-        if ($axes.Count -ne $groups.Count) { return $false }
+        $plotType = [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Image
+        )
+        $chartGroups = $container.FindAll([System.Windows.Automation.TreeScope]::Children, $groupType)
+        if ($chartGroups.Count -ne $groups.Count) { return $false }
         $matched = @()
         foreach ($group in $groups) {
             $found = $false
-            for ($index = 0; $index -lt $axes.Count; $index++) {
+            for ($index = 0; $index -lt $chartGroups.Count; $index++) {
                 if ($matched -contains $index) { continue }
+                $element = $chartGroups[$index]
+                if ($Tracks -and $element.FindAll([System.Windows.Automation.TreeScope]::Descendants, $plotType).Count -ne 1) {
+                    return $false
+                }
                 $missing = @($group.Group | Where-Object {
-                    !(Find-Name $axes[$index] (Format-Channel $_.Name))
+                    !(Find-Name $element (Format-Channel $_.Name))
                 })
                 if ($missing.Count -eq 0) {
                     $matched += $index
@@ -280,7 +300,7 @@ function Assert-Axes($Expected) {
         }
         $true
     }
-    Write-Evidence ('Overlay: ' + (($groups | ForEach-Object { $_.Group.Name -join '+' }) -join ' | '))
+    Write-Evidence ('{0}: {1}' -f $layout, $memberships)
 }
 
 function Assert-Row([int]$Index, [string]$Elapsed, [string[]]$Readings) {
@@ -591,7 +611,7 @@ public static string ReadEditText(IntPtr edit, int expectedLength)
     Assert-Selection $all $reference.initial_channels
     Set-Check 'Show Motor Current (A)' $true
     Assert-Selection $all $all
-    Assert-Axes $reference.automatic
+    Assert-ChartGroups $reference.automatic
     $legend = Find-Name $script:window 'Chart axes and channels'
     Assert-Names $legend @('1 missing')
     foreach ($step in 0..3) {
@@ -603,21 +623,38 @@ public static string ReadEditText(IntPtr edit, int expectedLength)
     Assert-Row 4 '2' @('3.98 V', '32.5 A')
     Assert-BoxZoom
 
+    $regroupReadings = @("44.5 $degree", 'Missing', '4.08 V', '16.34 V', '14 A', '15.25 A')
+    Set-ChartLayout Tracks
+    Assert-ChartGroups $reference.automatic -Tracks
+    Invoke-Button 'Previous sample'
+    Assert-Row 3 '1.5' $regroupReadings
     Invoke-Button 'Edit groups'
     Set-Check 'Choose Pack (V) for axis grouping' $true
     Set-Check 'Choose Motor Current (A) for axis grouping' $true
     Invoke-Button 'Group'
-    Assert-Axes $reference.mixed
-    Assert-Row 4 '2' @('3.98 V', '32.5 A')
+    Assert-ChartGroups $reference.mixed -Tracks
+    Assert-Row 3 '1.5' $regroupReadings
+    Set-ChartLayout Overlay
+    Assert-ChartGroups $reference.mixed
+    Assert-Row 3 '1.5' $regroupReadings
+    Set-ChartLayout Tracks
+    Assert-ChartGroups $reference.mixed -Tracks
     Invoke-Button 'Ungroup'
-    Assert-Axes $reference.force_ungrouped
+    Assert-ChartGroups $reference.force_ungrouped -Tracks
+    Assert-Row 3 '1.5' $regroupReadings
+    Set-ChartLayout Overlay
+    Assert-ChartGroups $reference.force_ungrouped
     Open-Recording $second
-    Assert-Axes $reference.force_ungrouped
+    Assert-ChartGroups $reference.force_ungrouped
     Assert-Names $script:window @('Move over the timeline to inspect a sample.')
     Write-Evidence 'Force separation survived opening an identically headed second file.'
     Invoke-Button 'Edit groups'
+    Set-ChartLayout Tracks
+    Assert-ChartGroups $reference.force_ungrouped -Tracks
     Invoke-Button 'Reset'
-    Assert-Axes $reference.automatic
+    Assert-ChartGroups $reference.automatic -Tracks
+    Set-ChartLayout Overlay
+    Assert-ChartGroups $reference.automatic
     Invoke-Button 'Done'
 
     Invoke-Button 'Clear selection'
@@ -642,14 +679,14 @@ public static string ReadEditText(IntPtr edit, int expectedLength)
     Set-Check 'Choose Motor Current (A) for axis grouping' $true
     Invoke-Button 'Group'
     $mixedPair = [PSCustomObject]@{'Pack(V)' = 'y'; 'Motor Current(A)' = 'y'}
-    Assert-Axes $mixedPair
+    Assert-ChartGroups $mixedPair
     Stop-Viewer
 
     Start-Viewer
     Open-Recording $grouping
     Assert-Selection $all $pair
     $separatePair = [PSCustomObject]@{'Pack(V)' = 'y'; 'Motor Current(A)' = 'y2'}
-    Assert-Axes $separatePair
+    Assert-ChartGroups $separatePair
     Open-Recording $partial
     Assert-Selection $partialHeaders $reference.partial_and_fresh_window
     Invoke-Button 'Clear selection'
@@ -667,7 +704,7 @@ public static string ReadEditText(IntPtr edit, int expectedLength)
         Assert-Row 12003 '600.15' @('16.443 V', '130 A')
     }
     Stop-Viewer
-    Write-Evidence 'PASS: installed-payload chart grouping, box zoom, original rows, and selection match the pinned reference.'
+    Write-Evidence 'PASS: installed-payload chart grouping in both layouts, box zoom, original rows, and selection.'
 } catch {
     Write-Evidence "FAIL: $_"
     Write-Evidence $_.ScriptStackTrace
