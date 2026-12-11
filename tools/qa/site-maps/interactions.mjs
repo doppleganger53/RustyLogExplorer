@@ -85,7 +85,7 @@ async function isolateTiles(browser) {
   return { counts, setOffline: () => { imageryOnline = false; } };
 }
 
-export async function readVisibleSiteMaps({ browser, input, reference, evidence }) {
+export async function readVisibleSiteMaps({ browser, input, reference, siteId, evidence }) {
   const { button, click, select, dom, cdp, screenshot } = browser;
   const provider = await isolateTiles(browser);
 
@@ -124,15 +124,14 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
     opacity: document.querySelector('[data-site-opacity-value]').textContent,
   }));
 
-  async function setValue(selector, value) {
-    await waitFor(() => dom((selector, value) => {
+  async function setValue(selector, value, events = ['input', 'change']) {
+    await waitFor(() => dom((selector, value, events) => {
       const control = document.querySelector(selector);
       if (!control?.getClientRects().length || control.matches(':disabled')) return false;
       control.value = String(value);
-      control.dispatchEvent(new Event('input', { bubbles: true }));
-      control.dispatchEvent(new Event('change', { bubbles: true }));
+      for (const event of events) control.dispatchEvent(new Event(event, { bubbles: true }));
       return true;
-    }, selector, value), selector + ' enabled');
+    }, selector, value, events), selector + ' enabled');
   }
 
   async function rangeFraction(selector, fraction) {
@@ -290,6 +289,28 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
     'Task progress clears after completion or failure');
   }
 
+  const filterStatus = () => dom(() => {
+    const generate = document.querySelector('[data-site-generate]');
+    return {
+      disabled: generate.disabled,
+      button: generate.textContent,
+      status: document.querySelector('[data-site-status]').innerText,
+      notice: document.querySelector('[data-site-notice]').hidden ? '' : document.querySelector('[data-site-message]').innerText,
+    };
+  });
+
+  async function invalidFilters(reason, previousCells = []) {
+    const state = await filterStatus();
+    assert.equal(state.disabled, true, 'Invalid filters disable generation');
+    assert.equal(state.button, 'Generate Heatmap');
+    assert.match(state.status, reason);
+    assert.equal(state.status.includes('Showing the heatmap from the last valid run.'), previousCells.length > 0);
+    assert.doesNotMatch(state.status + state.notice, /Generate Heatmap|generate a heatmap/i);
+    assert.deepEqual((await snapshot()).cells, previousCells, 'Invalid filters preserve the last rendered cells');
+    await progressCleared();
+    return state.status;
+  }
+
   async function readyGrid(edge, expectedCells) {
     const state = await ready(`generated Combined ${edge} m grid`, state =>
       state.view === 'combined' && state.displayMode === '2d' && state.cells.length === expectedCells.length);
@@ -304,11 +325,16 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   await waitFor(() => dom(() => document.querySelector('[data-library-status]')?.textContent.match(/\d+ logs? ·/)),
     'native library picker returned and browsing is ready');
   await button('Site maps');
-  await select(controls.site, input.manifest.site.name);
+  await select(controls.site, String(siteId));
   evidence.site = await dom((selector) => ({ notes: document.querySelector(selector)?.value }), controls.notes);
   assert.equal(evidence.site.notes, input.manifest.site.notes);
   await select(controls.view, 'combined');
   await select(controls.channel, input.manifest.channel);
+
+  const validation = evidence.filterValidation = {};
+  await setValue(controls.to, '2026-10-01', ['input']);
+  await setValue(controls.from, '2026-10-02', ['input']);
+  validation.beforeFirstResult = await invalidFilters(/From must be on or before To/);
 
   const timings = evidence.generation = { ground: [], volume: [] };
   const broadScope = reference.generation;
@@ -355,6 +381,25 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   assert.deepEqual((await snapshot()).cells, [], 'A failed grid change clears the obsolete grid');
   await button('Generate Heatmap');
   const weighted = await readyGrid(5, reference.combined.weighted5.ground.cells);
+  await setValue(controls.to, '2026-01-31');
+  await withHeldSiteResponse('site_combined', async received => {
+    await button('Generate Heatmap');
+    assert.equal(await received(), 'ok');
+    await visibleProgress('Generating heatmap…');
+    await setValue(controls.from, '2026-02-01', ['input']);
+    validation.duringGeneration = await invalidFilters(/From must be on or before To/, weighted.cells);
+    await screenshot('combined-invalid-date-last-run');
+  });
+  await dom(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))));
+  validation.afterCancelledResponse = await invalidFilters(/From must be on or before To/, weighted.cells);
+  assert.equal(await dom(selector => document.querySelector(selector).value, controls.channel), input.manifest.channel);
+  await setValue(controls.from, '2026-01-01', ['input']);
+  await setValue(controls.to, '2026-01-01', ['input']);
+  const corrected = await filterStatus();
+  assert.equal(corrected.disabled, false);
+  assert.match(corrected.status, /Generate Heatmap to apply them\. Showing the heatmap from the last valid run\./);
+  await button('Generate Heatmap');
+  await readyGrid(5, reference.combined.weighted5.ground.cells);
   const combinedCamera = reference.browser.combinedWeighted.camera;
   assertObservations(weighted.camera, combinedCamera, 'Combined default camera', 1e-6);
   const combinedFit = await checkFit(combinedCamera, 'Combined ground');
@@ -408,7 +453,10 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   assertObservations(restored.cells, normalized.cells, 'Combined ground cells restored');
   await click(controls.referenceAuto);
   await setValue(controls.referenceMin, 25);
-  await setValue(controls.referenceMax, 40);
+  await setValue(controls.referenceMax, 20, ['input']);
+  validation.manualReference = await invalidFilters(/Reference max must be greater than Reference min/, normalized.cells);
+  await setValue(controls.referenceMax, 40, ['input']);
+  assert.equal((await filterStatus()).disabled, false);
   const { state: clamped } = await generate(1);
   assertObservations(clamped.cells, reference.combined.ratioClamped5.ground.cells, 'visible clamped ratio');
   await setValue(controls.to, '2026-01-31');
@@ -420,14 +468,17 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   assert.equal(await checked(controls.referenceAuto), true, 'A different reference gets automatic bounds');
   assert.match(await notice('[data-site-reference-notice]'), /auto reference range/i);
   await select(controls.reference, input.manifest.reference);
-  const transforms = {};
-  for (const [mode, key] of [['difference', 'difference5'], ['db_power', 'power5']]) {
-    await select(controls.normalizationMode, mode);
-    const { state } = await generate(1);
-    assertObservations(state.cells, reference.combined[key].ground.cells, 'visible ' + mode);
-    transforms[mode] = state.cells;
-  }
-  evidence.combined = { weighted, combinedFit, normalized, normalized3d, restored, clamped, transforms,
+  await select(controls.normalizationMode, 'difference');
+  const { state: difference } = await generate(1);
+  assertObservations(difference.cells, reference.combined.difference5.ground.cells, 'visible difference');
+  await select(controls.normalizationMode, 'db_power');
+  assert.equal(await dom(() => document.querySelector('[data-site-generate]').disabled), true);
+  const incompatibleSource = await notice('[data-site-status]');
+  assert.match(incompatibleSource, /source channel measured in dB or dBm/);
+  assert.deepEqual((await snapshot()).cells, difference.cells, 'Invalid correction preserves the last generated cells');
+  await screenshot('combined-power-correction-invalid-source');
+  evidence.combined = { weighted, combinedFit, normalized, normalized3d, restored, clamped,
+    transforms: { difference: difference.cells, incompatibleSource },
     color: { automatic, manual, reversed, weightedFill, manualFill, reversedFill } };
 
   await click(controls.normalize);
@@ -770,7 +821,7 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   await ready('History for the second site', state => state.periods.includes('2026-04-05'));
   assert.equal(await checked(controls.autoRange), false, 'History retained the same sensor scale at another site');
   assertObservations(await legend(), { low: '0 %', high: '200 %' }, 'Fixed History scale after changing sites');
-  await select(controls.site, input.manifest.site.name);
+  await select(controls.site, String(siteId));
   await ready('History for the original site', state => state.periods.includes('2026-01-01'));
   assert.equal(await checked(controls.autoRange), false);
   await select(controls.historyChannel, 'Spektrum RSSI (dBm)');
@@ -785,9 +836,12 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   evidence.savedSite = await waitFor(() => dom(() => {
     if (document.querySelector('[data-site-save-status]').textContent !== 'Saved') return null;
     return {
-      name: document.querySelector('[data-site-select]').selectedOptions[0].text,
+      name: document.querySelector('[data-site-name]').value,
       notes: document.querySelector('[data-site-notes]').value,
+      label: document.querySelector('[data-site-select]').selectedOptions[0].text,
     };
   }), 'saved site name and notes');
-  assert.deepEqual(evidence.savedSite, { name: input.manifest.site.updatedName, notes: input.manifest.site.updatedNotes });
+  assert.equal(evidence.savedSite.name, input.manifest.site.updatedName);
+  assert.equal(evidence.savedSite.notes, input.manifest.site.updatedNotes);
+  assert.equal(evidence.savedSite.label, input.manifest.site.updatedName + ' — 10 recordings · latest 2026-10-01');
 }

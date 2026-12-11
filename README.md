@@ -34,7 +34,9 @@ Use **Open log** to choose a local UTF-8 ETHOS/OpenTX CSV or text LOG recording.
 
 Opening a library starts the site index in the background. **Site maps** includes loose CSV, text LOG and Spektrum TLM recordings, plus supported members inside ZIP archives. Refresh after changing the library. Indexed sites retain their names, notes and history grid origins across refreshes.
 
-- **Combined heatmap.** Choose a site, date range and channel, then choose **Generate Heatmap**. Changing the grid between 2 m and 5 m regenerates the heatmap automatically. Each recording contributes one median per occupied cell. Choose a reference channel for ratio, difference or dB power correction. The 3D view groups readings into height bands using GPS or barometric altitude.
+- **Flying site.** The picker shows how many recordings each site contains and the latest indexed date. If your open recording belongs to an indexed site, you can jump directly to it.
+- **Combined heatmap.** Choose a date range and channel, then choose **Generate Heatmap**. If a filter is invalid, the status explains how to fix it and identifies the last generated map. Changing the grid between 2 m and 5 m regenerates the heatmap automatically. Each recording contributes one median per occupied cell. The 3D view groups readings into height bands using GPS or barometric altitude.
+- **Normalize.** Choose a second channel for ratio or difference. For dB power correction, choose a signal in dB or dBm and a power reference in mW or W. The map shows the corrected value in dB.
 - **Reception history.** Choose an aircraft, radio link or channel, step through days or months, and pin a cell to inspect subsequent visits. Carry history forward with the selected half-life. Switch to the offline grid to inspect measurements without downloading tiles.
 - The 1×/5× height control changes how tall the cubes appear. It preserves the recorded units and the membership of each band.
 

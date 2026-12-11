@@ -85,7 +85,6 @@ export const combinedCases = {
   ratio5: ratio,
   ratioClamped5: { ...ratio, bounds: [25, 40] },
   difference5: { ...ratio, mode: 'difference' },
-  power5: { ...ratio, mode: 'db_power' },
   recordedFeet2: { ...weighted, channel: 'GPS alt(ft)', edge: 2 },
 };
 
@@ -109,6 +108,15 @@ export async function readCombined(invoke, snapshot, site, reference) {
       checks[name][heightSource] = volume;
     }
   }
+  // Sloppy generated cells for this percentage input. Rusty now rejects it in both dimensions.
+  for (const heightSource of [undefined, 'gps']) {
+    await assert.rejects(() => invoke('site_combined', {
+      ...args, query: { ...ratio, mode: 'db_power', heightSource },
+    }), /source channel measured in dB or dBm/);
+  }
+  checks.incompatiblePowerCorrection = {
+    referenceCells: reference.combined.power5.ground.cells.length, rejected: ['2d', '3d'],
+  };
   return checks;
 }
 

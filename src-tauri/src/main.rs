@@ -177,6 +177,7 @@ fn main() {
             flight_logs::flight_log_sources,
             sites::site_index,
             sites::site_cancel_scan,
+            sites::site_for_recording,
             sites::site_save,
             sites::site_combined,
             sites::site_history,

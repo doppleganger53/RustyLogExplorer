@@ -347,7 +347,7 @@ pub(crate) fn unique_labels(header: &StringRecord) -> Vec<String> {
         .collect()
 }
 
-fn header_unit(header: &str) -> Option<&str> {
+pub(crate) fn header_unit(header: &str) -> Option<&str> {
     let (name, unit) = header
         .strip_suffix(')')
         .and_then(|header| header.rsplit_once('('))

@@ -10,6 +10,8 @@ import { promisify } from 'node:util';
 import { createPackagedSession, waitFor } from '../shared/packaged-session.mjs';
 import { measureAggregate, observeIndex, readCombined, readHistory } from './queries.mjs';
 import { readVisibleSiteMaps } from './interactions.mjs';
+import { readVisibleSitePicker } from './picker.mjs';
+import { checkPowerCorrection } from './power-correction.mjs';
 
 const [executableArg, referenceArg, outputArg, revision] = process.argv.slice(2);
 assert(executableArg && referenceArg && outputArg && revision,
@@ -52,7 +54,9 @@ async function hashLibrary(root, directory = root) {
 function invokeTimed(command, args) {
   return browser.dom(async (command, args) => {
     const start = performance.now();
-    const result = await window.__TAURI_INTERNALS__.invoke(command, args);
+    const result = await window.__TAURI_INTERNALS__.invoke(command, args).catch(error => {
+      throw Error(String(error));
+    });
     return { result, elapsedMs: performance.now() - start };
   }, command, args);
 }
@@ -146,7 +150,7 @@ async function runTrial(input, index) {
     });
     await runCase('generation-timing', () => benchmarkCommands(unchanged, initialSite));
     await runCase('visible-site-workflow', async () => {
-      await readVisibleSiteMaps({ browser, input, reference, evidence: evidence.visibleWorkflow });
+      await readVisibleSiteMaps({ browser, input, reference, siteId: initialSite.id, evidence: evidence.visibleWorkflow });
     });
   }
   assert.deepEqual(await hashLibrary(input.root), originals, 'Indexing and rendering preserved every recording');
@@ -175,9 +179,11 @@ async function runTrial(input, index) {
         const ready = document.querySelector('[data-site-refresh]').textContent === 'Refresh site index';
         const options = [...document.querySelector('[data-site-history-date]').options].map(({ value }) => value);
         const displayedNotes = document.querySelector('[data-site-notes]').value;
-        if (!ready || site.text !== name || displayedNotes !== notes || !options.includes('2026-11-05')) return null;
-        return { status, name: site.text, notes: displayedNotes, dates: options.filter(Boolean) };
+        const displayedName = document.querySelector('[data-site-name]').value;
+        if (!ready || displayedName !== name || displayedNotes !== notes || !options.includes('2026-11-05')) return null;
+        return { status, name: displayedName, label: site.text, notes: displayedNotes, dates: options.filter(Boolean) };
       }, name, notes), 'visible refresh retains notes and adds November to the timeline');
+      assert.equal(evidence.visibleWorkflow.refreshed.label, name + ' — 11 recordings · latest 2026-11-05');
     });
   }
 }
@@ -197,6 +203,13 @@ try {
   for (const [index, input] of trials.entries()) {
     await runCase('index-trial-' + index, () => runTrial(input, index));
   }
+  await runCase('visible-site-picker', async () => {
+    evidence.sitePicker = {};
+    await readVisibleSitePicker({ browser, input: trials[0], evidence: evidence.sitePicker });
+  });
+  await runCase('power-correction', async () => {
+    evidence.powerCorrection = await checkPowerCorrection(browser, invoke, join(output, '..', 'site-maps-power-correction'));
+  });
 } catch (error) {
   evidence.errors.runner = error.stack ?? String(error);
   console.error(error);

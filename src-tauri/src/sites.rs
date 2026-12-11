@@ -90,6 +90,24 @@ pub(crate) fn site_cancel_scan(state: State<'_, Arc<SiteSession>>) {
 }
 
 #[tauri::command]
+pub(crate) async fn site_for_recording(
+    revision: String,
+    path: PathBuf,
+    state: State<'_, Arc<SiteSession>>,
+) -> Result<Option<i64>, String> {
+    let (root, data) = {
+        let current = lock(&state.current)?;
+        let Some(index) = current.as_ref().filter(|index| index.revision == revision) else {
+            return Ok(None);
+        };
+        (index.root.clone(), Arc::clone(&index.data))
+    };
+    tauri::async_runtime::spawn_blocking(move || site_index::recording_site(&data, &root, &path))
+        .await
+        .map_err(|error| format!("Could not locate the recording's site: {error}"))
+}
+
+#[tauri::command]
 pub(crate) async fn site_save(
     revision: String,
     site_id: i64,

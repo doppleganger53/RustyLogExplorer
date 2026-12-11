@@ -17,7 +17,7 @@ use chrono::NaiveDate;
 use rc_zip_sync::ArchiveHandle;
 use serde::{Deserialize, Serialize};
 
-use crate::site_data::{root_key, SiteData};
+use crate::site_data::{path_key, root_key, SiteData};
 use source::{Format, Source};
 
 #[derive(Clone, Serialize)]
@@ -334,6 +334,25 @@ fn inspect(
         channels: sample.channels,
         hash: None,
     })
+}
+
+pub(crate) fn recording_site(snapshot: &IndexSnapshot, root: &Path, path: &Path) -> Option<i64> {
+    let find = |root: &str, path: &str| {
+        let relative = Path::new(path).strip_prefix(root).ok()?;
+        let key = source::source_key(relative);
+        snapshot
+            .sites
+            .iter()
+            .find(|site| {
+                site.records
+                    .iter()
+                    .any(|record| record.member_ordinal.is_none() && record.key == key)
+            })
+            .map(|site| site.id)
+    };
+    // Try the library's logical path first so junctions browsed as part of it
+    // retain their indexed membership. Resolve the two paths for alias opens.
+    find(&path_key(root), &path_key(path)).or_else(|| find(&root_key(root), &root_key(path)))
 }
 
 pub(crate) fn save(db: &Path, root: &Path, id: i64, name: &str, notes: &str) -> Result<(), String> {

@@ -30,6 +30,55 @@ fn flight(latitude: f64) -> String {
 }
 
 #[test]
+fn recording_site_matches_indexed_path_in_its_library() {
+    let fixture = Fixture::new();
+    let root = fixture.0.join("library");
+    let db = fixture.0.join("state.sqlite3");
+    let first = root.join("First").join("flight.csv");
+    let second = root.join("Second").join("flight.csv");
+    let outside = fixture
+        .0
+        .join("library-other")
+        .join("First")
+        .join("flight.csv");
+    for (path, latitude) in [(&first, 39.0), (&second, 41.0), (&outside, 39.0)] {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, flight(latitude)).unwrap();
+    }
+    let excluded = root.join("no-gps.csv");
+    fs::write(&excluded, "Time,Voltage(V)\n12:00:01,12\n").unwrap();
+
+    let snapshot = scan(&root, &db, false, &|| false).unwrap();
+    let first_id = recording_site(&snapshot, &root, &first).unwrap();
+    let second_id = recording_site(&snapshot, &root, &second).unwrap();
+    assert_ne!(first_id, second_id);
+    assert_eq!(recording_site(&snapshot, &root, &outside), None);
+    assert_eq!(recording_site(&snapshot, &root, &excluded), None);
+    assert_eq!(
+        recording_site(
+            &snapshot,
+            &root,
+            &root
+                .join("Second")
+                .join("..")
+                .join("First")
+                .join("flight.csv")
+        ),
+        Some(first_id)
+    );
+    #[cfg(windows)]
+    assert_eq!(
+        recording_site(&snapshot, &root, &root.join("FIRST").join("FLIGHT.CSV")),
+        Some(first_id)
+    );
+
+    fs::remove_file(&first).unwrap();
+    let refreshed = scan(&root, &db, false, &|| false).unwrap();
+    assert_eq!(recording_site(&refreshed, &root, &first), None);
+    assert_eq!(recording_site(&refreshed, &root, &second), Some(second_id));
+}
+
+#[test]
 fn combined_heatmap_groups_indexed_channels_across_recordings() {
     use crate::site_aggregate::{combined, CombinedQuery};
 
