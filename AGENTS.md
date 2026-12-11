@@ -8,7 +8,7 @@ The standalone GitHub repository is the source of truth. Check the Git root and 
 | --- | --- |
 | Build, test, or package the app | [Windows build prerequisites](README.md#build-from-source) and [test commands](README.md#test-and-package) |
 | Verify a changed desktop workflow or check Sloppy compatibility | [Packaged QA by workflow](tools/qa/README.md) |
-| Investigate a performance change | [Windows benchmark procedures](tools/qa/m6-performance.md) |
+| Investigate a performance change | [Windows benchmark procedures](tools/qa/benchmarks/README.md) |
 | Publish an installer | [Release a Windows build](README.md#release-a-windows-build) |
 | Look up an existing compatibility decision or rewrite result | [Completed rewrite](ROADMAP.md) |
 

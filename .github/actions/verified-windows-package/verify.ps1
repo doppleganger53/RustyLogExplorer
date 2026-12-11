@@ -5,14 +5,14 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$api = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/actions"
+$repoApi = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY"
+$api = "$repoApi/actions"
 $headers = @{
     Authorization = "Bearer $env:GH_TOKEN"
     Accept = 'application/vnd.github+json'
     'X-GitHub-Api-Version' = '2022-11-28'
 }
 $workflowPath = '.github/workflows/windows.yml'
-$artifactName = 'RustyLogExplorer-Windows-x64'
 $desktopRun = Invoke-RestMethod "$api/runs/$BuildRunId" -Headers $headers
 if ([string]$desktopRun.id -cne $BuildRunId -or $desktopRun.path -cne $workflowPath -or
     $desktopRun.status -cne 'completed' -or $desktopRun.conclusion -cne 'success' -or
@@ -22,67 +22,53 @@ if ([string]$desktopRun.id -cne $BuildRunId -or $desktopRun.path -cne $workflowP
     throw "Run $BuildRunId is not a successful Windows CI build from $env:GITHUB_REPOSITORY."
 }
 
-$artifacts = Invoke-RestMethod "$api/runs/$BuildRunId/artifacts?name=$artifactName" -Headers $headers
-$matchesByName = @($artifacts.artifacts | Where-Object name -CEQ $artifactName)
-if ($matchesByName.Count -ne 1) { throw "Run $BuildRunId must contain exactly one $artifactName artifact." }
-$artifact = $matchesByName[0]
-if ($artifact.id -lt 1 -or $artifact.expired -ne $false -or $artifact.digest -cnotmatch '^sha256:[0-9a-f]{64}$' -or
+$artifacts = Invoke-RestMethod "$api/runs/$BuildRunId/artifacts?per_page=100" -Headers $headers
+$artifact = $artifacts.artifacts | Where-Object {
+    $_.name -cmatch '^RustyLogExplorer-Windows-x64-ci-[1-9][0-9]*$' -and $_.expired -eq $false
+} | Sort-Object id -Descending | Select-Object -First 1
+if (!$artifact) { throw "Run $BuildRunId has no retained Windows CI package with a provenance receipt." }
+if ($artifact.id -lt 1 -or $artifact.digest -cnotmatch '^sha256:[0-9a-f]{64}$' -or
     $artifact.workflow_run.id -ne $desktopRun.id -or $artifact.workflow_run.head_sha -cne $desktopRun.head_sha -or
     $artifact.workflow_run.repository_id -ne $desktopRun.repository.id -or
     $artifact.workflow_run.head_repository_id -ne $desktopRun.head_repository.id) {
     throw "Artifact $($artifact.id) does not match the selected Windows CI run."
 }
 
-# A rerun of downstream jobs can retain the package from an earlier successful
-# desktop attempt. Find the upload window for this artifact across attempts.
+$attempt = [int]($artifact.name -split '-ci-')[-1]
 $created = [datetimeoffset]$artifact.created_at
-$jobs = Invoke-RestMethod "$api/runs/$BuildRunId/jobs?filter=all&per_page=100" -Headers $headers
+$jobs = Invoke-RestMethod "$api/runs/$BuildRunId/attempts/$attempt/jobs?per_page=100" -Headers $headers
 $candidates = @($jobs.jobs | Where-Object {
     $_.name -ceq 'desktop' -and $_.conclusion -ceq 'success' -and ($_.labels -like 'windows-*') -and
     ($_.steps | Where-Object {
         $_.name -ceq 'Save Windows installer and executable' -and $_.conclusion -ceq 'success' -and
         [datetimeoffset]$_.started_at -le $created -and $created -le [datetimeoffset]$_.completed_at
     })
-} | Sort-Object run_attempt, id)
+})
+if ($candidates.Count -ne 1) { throw "Expected one successful desktop job that uploaded artifact $($artifact.id)." }
+$desktop = $candidates[0]
 
-$scratch = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP "m6-package-$([guid]::NewGuid())")
-$logPath = Join-Path $scratch.FullName 'desktop.log'
-$loggedUpload = "Artifact $artifactName.zip successfully finalized. Artifact ID $($artifact.id)"
-$loggedDigest = "SHA256 digest of uploaded artifact zip is $($artifact.digest.Substring(7))"
-$desktop = $null
-# GitHub can mirror the original job and log under later downstream attempts.
-# Use the earliest job whose log identifies this immutable artifact.
-foreach ($candidate in $candidates) {
-    Invoke-WebRequest "$api/jobs/$($candidate.id)/logs" -Headers $headers -OutFile $logPath
-    $desktopLog = Get-Content -LiteralPath $logPath -Raw
-    if ($desktopLog -cmatch ([regex]::Escape($loggedUpload) + '\r?\n') -and $desktopLog.Contains($loggedDigest)) {
-        $desktop = $candidate
-        break
-    }
+if ($desktopRun.event -ceq 'push' -and $BuildSha -cne $desktopRun.head_sha) {
+    throw "Expected the Windows push build SHA $($desktopRun.head_sha), got $BuildSha."
 }
-if (!$desktop) {
-    throw "Run $BuildRunId has no successful Windows desktop job that identifies artifact $($artifact.id) and its digest."
-}
-# REST run and artifact summaries report the PR head. Check the actual checkout
-# printed by actions/checkout, which reports the merge revision for PR builds.
-$checkout = @([regex]::Matches($desktopLog,
-    '(?m)^\S+Z \[command\][^\r\n]+git\.exe"? log -1 --format=%H\r?\n\S+Z ([0-9a-f]{40})\r?$'))
-if ($checkout.Count -ne 1) { throw "The Windows desktop log does not identify exactly one checkout SHA." }
-$actualSha = $checkout[0].Groups[1].Value
-if ($actualSha -ine $BuildSha -or ($desktopRun.event -ceq 'push' -and $actualSha -cne $desktopRun.head_sha)) {
-    throw "Expected Windows build SHA $BuildSha but the desktop job checked out $actualSha."
-}
+$commit = Invoke-RestMethod "$repoApi/git/commits/$BuildSha" -Headers $headers
+$manifest = Invoke-RestMethod "$repoApi/contents/src-tauri/Cargo.toml?ref=$BuildSha" -Headers $headers
 
+$scratch = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP "benchmark-package-$([guid]::NewGuid())")
+$manifestPath = Join-Path $scratch.FullName 'Cargo.toml'
+[IO.File]::WriteAllBytes($manifestPath, [Convert]::FromBase64String($manifest.content))
+$version = python -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["package"]["version"])' $manifestPath
+if ($LASTEXITCODE) { throw "Could not read the benchmark package version from $BuildSha." }
+$plan = Join-Path $scratch.FullName 'plan.json'
+@{ commit = $commit.sha; tree = $commit.tree.sha; version = $version } | ConvertTo-Json | Set-Content -LiteralPath $plan
 $archive = Join-Path $scratch.FullName 'package.zip'
 Invoke-WebRequest "$api/artifacts/$($artifact.id)/zip" -Headers $headers -OutFile $archive
 function Get-Sha256([string]$Path) {
     (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
 }
-$archiveSha = Get-Sha256 $archive
-if ("sha256:$archiveSha" -cne $artifact.digest) { throw "Artifact $($artifact.id) archive SHA-256 mismatch." }
-
+$archiveSha = $artifact.digest.Substring(7)
 $package = Join-Path $scratch.FullName 'package'
-Expand-Archive -LiteralPath $archive -DestinationPath $package
+python -B tools/release/ci_installer.py verify $archive $package $plan $BuildRunId $archiveSha
+if ($LASTEXITCODE) { throw "Artifact $($artifact.id) failed CI package verification." }
 $installers = @(Get-ChildItem -Path "$package/bundle/nsis/*.exe" -File)
 if ($installers.Count -ne 1) { throw "Expected a single NSIS installer in the verified archive." }
 $installer = $installers[0]
@@ -96,12 +82,12 @@ if ($LASTEXITCODE -or $harnessSha -cne $env:GITHUB_SHA) { throw "The harness che
 
 $provenance = [ordered]@{
     harnessSha = $harnessSha
-    buildSha = $actualSha
+    buildSha = $BuildSha
     repository = $desktopRun.repository.full_name
     workflow = $workflowPath
     workflowId = $desktopRun.workflow_id
     runId = $desktopRun.id
-    runAttempt = $desktop.run_attempt
+    runAttempt = $attempt
     desktopJobId = $desktop.id
     event = $desktopRun.event
     runHeadSha = $desktopRun.head_sha
@@ -113,7 +99,7 @@ $provenance = [ordered]@{
 New-Item -ItemType Directory -Force $EvidenceDirectory | Out-Null
 $provenance | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $EvidenceDirectory 'package-provenance.json')
 @(
-    "build-sha=$actualSha"
+    "build-sha=$BuildSha"
     "installer=$($installer.FullName)"
     "executable=$($payload.FullName)"
 ) | Add-Content -LiteralPath $env:GITHUB_OUTPUT

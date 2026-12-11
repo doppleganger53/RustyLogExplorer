@@ -23,7 +23,7 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(self.route(".gitignore", "src-tauri/.gitignore"), set())
         self.assertEqual(self.route(".gitignore", "README.md"), {"documentation"})
         self.assertEqual(self.route(".gitignore", "src-tauri/src/voice_synthesis/new_engine.rs"),
-                         {"desktop", "packaged-milestone-5"})
+                         {"desktop", "packaged-voice-pack"})
 
     def test_project_metadata_on_pr_and_main(self):
         for event in ("pull_request", "push"):
@@ -35,21 +35,28 @@ class RoutingTests(unittest.TestCase):
 
     def test_new_file_in_owned_directory(self):
         self.assertEqual(self.route("src-tauri/src/voice_synthesis/new_engine.rs"),
-                         {"desktop", "packaged-milestone-5"})
+                         {"desktop", "packaged-voice-pack"})
+
+    def test_qa_fixtures_and_helpers_select_their_consumers(self):
+        self.assertEqual(self.route("tools/qa/chart/check.ps1"), {"desktop", "packaged-chart"})
+        self.assertEqual(self.route("tools/qa/library/fixtures.py"),
+                         {"desktop", "packaged-library", "packaged-openstreetmap"})
+        self.assertEqual(self.route("tools/qa/shared/native-picker.ps1"), self.full | {"release-preview"})
+        self.assertEqual(self.route("tools/qa/README.md"), {"documentation"})
 
     def test_union_of_independent_and_shared_routes(self):
         self.assertEqual(self.route("AGENTS.md", "src-tauri/src/voice_synthesis/new_engine.rs",
                                     "src-tauri/src/flight_archive/new_writer.rs"),
-                         {"documentation", "desktop", "packaged-milestone-4", "packaged-milestone-5"})
+                         {"documentation", "desktop", "packaged-flight-logs", "packaged-voice-pack"})
 
     def test_site_frontend_directory_includes_replay_and_offline_maps(self):
         for path in ("src/sites/new_layer.ts", "src/sites/reception-cubes.ts"):
             with self.subTest(path=path):
                 self.assertEqual(self.route(path),
-                                 {"desktop", "packaged-milestone-2", "packaged-milestone-3",
+                                 {"desktop", "packaged-library", "packaged-site-maps",
                                   "packaged-openstreetmap"})
         self.assertEqual(self.route("src-tauri/src/site_index/new_source.rs"),
-                         {"desktop", "packaged-milestone-3"})
+                         {"desktop", "packaged-site-maps"})
 
     def test_unknown_shared_and_empty_use_full_windows(self):
         for path in (".gitattributes", "src/new_feature.ts", "src/main.ts",
@@ -80,7 +87,7 @@ class RoutingTests(unittest.TestCase):
             b"src-tauri/src/voice_synthesis/old.rs\0src-tauri/src/flight_archive/new_writer.rs\0",
         ]
         self.assertEqual(self.route(*changed_paths("pull_request", "merge", "")),
-                         {"desktop", "packaged-milestone-4", "packaged-milestone-5"})
+                         {"desktop", "packaged-flight-logs", "packaged-voice-pack"})
         git.assert_called_with("diff", "--name-only", "--no-renames", "-z", "base", "merge", "--")
 
     @patch("checks.git", return_value=b"head base\n")

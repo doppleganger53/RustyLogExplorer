@@ -176,7 +176,8 @@ export class TelemetryChart {
     data: PlotData,
     private readonly axisKind: HorizontalAxis,
     channelStyles: Map<number, TrackStyle>,
-    overlayGroups: readonly ChannelGroup[] | null,
+    channelGroups: readonly ChannelGroup[],
+    overlay: boolean,
     private readonly onSample: (index: number | null, pinned: boolean) => void,
     private readonly onView: (current: WindowBounds, full: boolean) => void,
     previousView: ChartViewState | null,
@@ -200,27 +201,26 @@ export class TelemetryChart {
       const style = channelStyles.get(channelId);
       if (style) channelSeries.set(channelId, { ...style, channelId, values, stats: describeValues(values) });
     }
-    if (overlayGroups) {
-      const axes = overlayGroups.flatMap((group, index) => {
-        const series = group.channelIds.flatMap((id) => channelSeries.get(id) ?? []);
-        if (!series.length) return [];
-        const label = group.kind === "single" ? series[0].label : group.title;
-        return { key: `group${index}`, identity: `overlay:${group.id}`, label, kind: group.kind, series };
-      });
-      const labelCounts = new Map<string, number>();
-      for (const axis of axes) labelCounts.set(axis.label, (labelCounts.get(axis.label) ?? 0) + 1);
-      const numbered = new Map<string, number>();
-      for (const axis of axes) {
-        if (labelCounts.get(axis.label) === 1) continue;
-        const sequence = (numbered.get(axis.label) ?? 0) + 1;
-        numbered.set(axis.label, sequence);
-        axis.label = `${axis.label} ${sequence}`;
-      }
+    const layout = overlay ? "overlay" : "track";
+    const axes = channelGroups.flatMap((group, index) => {
+      const series = group.channelIds.flatMap((id) => channelSeries.get(id) ?? []);
+      if (!series.length) return [];
+      const label = group.kind === "single" ? series[0].label : group.title;
+      return { key: overlay ? `group${index}` : "y", identity: `${layout}:${group.id}`, label, kind: group.kind, series };
+    });
+    const labelCounts = new Map<string, number>();
+    for (const axis of axes) labelCounts.set(axis.label, (labelCounts.get(axis.label) ?? 0) + 1);
+    const numbered = new Map<string, number>();
+    for (const axis of axes) {
+      if (labelCounts.get(axis.label) === 1) continue;
+      const sequence = (numbered.get(axis.label) ?? 0) + 1;
+      numbered.set(axis.label, sequence);
+      axis.label = `${axis.label} ${sequence}`;
+    }
+    if (overlay) {
       if (axes.length) this.addPlot(axes, true, previousView?.y);
     } else {
-      for (const [id, series] of channelSeries) {
-        this.addPlot([{ key: "y", identity: `track:${id}`, label: series.label, kind: "single", series: [series] }], false, previousView?.y);
-      }
+      for (const axis of axes) this.addPlot([axis], false, previousView?.y);
     }
 
     const restoreX = previousView && !previousView.full && previousView.axis === axisKind;
@@ -427,6 +427,14 @@ export class TelemetryChart {
     return overlay ? Math.max(overlayMinPlotHeight, this.container.clientHeight - heading.offsetHeight) : trackHeight;
   }
 
+  private trackHeading(group: AxisGroup): HTMLElement {
+    if (group.series.length === 1) return this.seriesHeading(group.series[0]);
+    const heading = document.createElement("div");
+    heading.className = "track-channels";
+    heading.append(...group.series.map((series) => this.seriesHeading(series)));
+    return heading;
+  }
+
   private addPlot(groups: AxisGroup[], overlay: boolean, previousY?: ReadonlyMap<string, WindowBounds>): void {
     const allSeries = groups.flatMap(({ series }) => series);
     const comparison = this.comparison;
@@ -458,8 +466,13 @@ export class TelemetryChart {
     }));
     const section = document.createElement("section");
     section.className = overlay ? "chart-track overlay-track" : "chart-track";
-    if (overlay) section.style.setProperty("--overlay-plot-min-height", String(overlayMinPlotHeight) + "px");
-    const heading = overlay ? this.overlayHeading(groups) : this.seriesHeading(allSeries[0]);
+    if (overlay) {
+      section.style.setProperty("--overlay-plot-min-height", String(overlayMinPlotHeight) + "px");
+    } else {
+      section.setAttribute("role", "group");
+      section.setAttribute("aria-label", `${groups[0].label} track`);
+    }
+    const heading = overlay ? this.overlayHeading(groups) : this.trackHeading(groups[0]);
     const body = document.createElement("div");
     body.className = "track-plot";
     section.append(heading, body);
@@ -527,7 +540,7 @@ export class TelemetryChart {
     gesture.className = "track-gesture";
     gesture.hidden = true;
     chart.over.setAttribute("role", "img");
-    chart.over.setAttribute("aria-label", overlay ? "Telemetry plot area" : `${allSeries[0].label} plot area`);
+    chart.over.setAttribute("aria-label", overlay ? "Telemetry plot area" : `${groups[0].label} plot area`);
     chart.over.append(line, gesture);
     const track = { chart, line, gesture, heading, minimumWidth, overlay, axes: groups };
     this.tracks.push(track);

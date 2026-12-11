@@ -1,22 +1,24 @@
 {
   "metadata_only_names": [".gitignore"],
   "metadata_only": [".github/ISSUE_TEMPLATE/"],
-  "docs": ["AGENTS.md", "README.md", "ROADMAP.md", "docs/"],
+  "docs": ["AGENTS.md", "README.md", "ROADMAP.md", "docs/", "tools/qa/"],
   "packaged": {
-    "packaged-acceptance": [],
-    "packaged-milestone-2": ["src/sites/"],
-    "packaged-openstreetmap": ["src/sites/"],
-    "packaged-milestone-3": [
+    "packaged-chart": ["tools/qa/chart/"],
+    "packaged-library": ["src/sites/", "tools/qa/library/"],
+    "packaged-openstreetmap": ["src/sites/", "tools/qa/library/fixtures.py", "tools/qa/map-tiles/"],
+    "packaged-site-maps": [
+      "tools/qa/site-maps/",
       "src/sites/",
       "src-tauri/src/site_index/",
       "src-tauri/src/site_aggregate/"
     ],
-    "packaged-milestone-4": [
+    "packaged-flight-logs": [
+      "tools/qa/flight-logs/",
       "src-tauri/src/flight_archive/",
       "src-tauri/src/flight_detection/",
       "src-tauri/src/logbook/"
     ],
-    "packaged-milestone-5": ["src-tauri/src/voice_synthesis/"]
+    "packaged-voice-pack": ["src-tauri/src/voice_synthesis/", "tools/qa/voice-pack/"]
   },
   "release_only": ["tools/release/"]
 }

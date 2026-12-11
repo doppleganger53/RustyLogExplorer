@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process';
 import { resolve } from 'node:path';
 import { writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
-import { createPackagedSession, waitFor } from '../qa/rusty-packaged-session.mjs';
+import { createPackagedSession, waitFor } from '../qa/shared/packaged-session.mjs';
 
 const exec = promisify(execFile);
 const [executable, fixture, version, output, profile] = process.argv.slice(2);

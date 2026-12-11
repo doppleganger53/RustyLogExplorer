@@ -41,10 +41,14 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
   const name = input("name");
   const notes = query<HTMLTextAreaElement>("notes");
   const mapHost = element("map");
-  const layout = element("map").closest(".sites-layout") as HTMLElement;
+  const layout = mapHost.closest(".sites-layout") as HTMLElement;
+  const notice = element("notice");
+  const noticeMessage = element("message");
+  const progress = query<HTMLProgressElement>("progress");
   const settings = { combined: defaults(), history: defaults() };
   const combinedCache = new Map<string, Promise<CombinedVolume>>();
   const historyCache = new Map<string, Promise<HistoryVolume>>();
+  const combinedRequests = new Set<Promise<unknown>>();
 
   let snapshot: SiteSnapshot | undefined;
   let site: Site | undefined;
@@ -55,6 +59,7 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
   let work = 0, heightWork = 0;
   let combinedCancellation = Promise.resolve();
   let pending = false, heightPending = false;
+  let retryGrid = false;
   let volumeQueryCount = 0, volumeReused = false;
   let result: CombinedResult | undefined;
   let combinedVolume: CombinedVolume | undefined;
@@ -94,6 +99,7 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
   }
 
   function setSite(keep = false) {
+    cancelCombinedQuery();
     const previous = site;
     site = snapshot?.sites.find(entry => String(entry.id) === select("select").value);
     const same = keep && previous?.id === site?.id;
@@ -102,7 +108,7 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     viewportVersion++;
     work++;
     heightWork++;
-    pending = heightPending = false;
+    pending = heightPending = retryGrid = false;
     edited = false;
     failure = heightFailure = "";
     result = combinedVolume = historyVolume = undefined;
@@ -174,7 +180,7 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     if (pending && view === "combined") cancelCombinedQuery();
     work++;
     heightWork++;
-    pending = heightPending = false;
+    pending = heightPending = retryGrid = false;
     edited = !!result;
     failure = heightFailure = "";
     if (refreshChannels) syncCombinedChannels();
@@ -182,26 +188,47 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
   }
 
   function cancelCombinedQuery() {
+    if (!combinedRequests.size) return;
     combinedCancellation = combinedCancellation.then(() => siteCancelQuery("combined")).catch(() => {});
   }
 
-  async function generate() {
+  function queryCombined<T>(revision: string, id: number, scope: CombinedQuery) {
+    const request = siteCombined<T>(revision, id, scope);
+    combinedRequests.add(request);
+    const remove = () => combinedRequests.delete(request);
+    void request.then(remove, remove);
+    return request;
+  }
+
+  async function generate(fromGrid = false) {
+    if (fromGrid && result && result.query.edge !== Number(select("grid").value)) {
+      result = combinedVolume = undefined;
+      clearPick();
+    }
     const scope = currentQuery();
-    if (!site || !snapshot || !scope || pending) return;
+    if (!site || !snapshot || !scope || busy) {
+      invalidateCombined();
+      return;
+    }
+    cancelCombinedQuery();
     const token = ++work;
     heightWork++;
     heightPending = false;
     pending = true;
+    retryGrid = fromGrid;
     edited = false;
     failure = heightFailure = "";
     clearPick();
     const { center, id } = site;
     const { revision } = snapshot;
     paint();
+    let generated = false;
     try {
-      await combinedCancellation;
+      // Ground and 3D share a native query slot. Retire queued IPC before
+      // starting the latest grid so an older request cannot cancel it.
+      await Promise.allSettled([combinedCancellation, ...combinedRequests]);
       if (token !== work) return;
-      const data = await siteCombined<CombinedGround>(revision, id, scope);
+      const data = await queryCombined<CombinedGround>(revision, id, scope);
       if (token !== work) return;
       const cells = groundCells(data, center);
       const cubes: Cube[] = cells.map(([x, y, value, samples, flights]) => [x, y, 0, value, samples, flights]);
@@ -212,13 +239,14 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
         if (Number.isFinite(data.reference_range_min)) input("reference-min").value = String(data.reference_range_min);
         if (Number.isFinite(data.reference_range_max)) input("reference-max").value = String(data.reference_range_max);
       }
-      if (view === "combined") selectHeight();
+      generated = true;
     } catch (error) {
       if (token === work) failure = describeError(error);
     } finally {
       if (token === work) {
-        pending = false;
-        paint();
+        pending = retryGrid = false;
+        if (generated) selectHeight();
+        else paint();
       }
     }
   }
@@ -265,14 +293,14 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
       heightFailure = describeError(error);
       succeed();
     };
-    if (view === "combined" && result) {
+    if (view === "combined" && result && !pending) {
       const scope = { ...result.query, heightSource: height };
       const key = JSON.stringify(scope);
       let promise = combinedCache.get(key);
       if (promise) volumeReused = true;
       else {
         volumeQueryCount++;
-        promise = siteCombined<CombinedVolume>(revision, id, scope);
+        promise = queryCombined<CombinedVolume>(revision, id, scope);
         remember(combinedCache, key, promise);
         promise.catch(() => { if (combinedCache.get(key) === promise) combinedCache.delete(key); });
       }
@@ -329,6 +357,7 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     element("reference-bounds").hidden = input("reference-auto").checked;
     button("generate").textContent = pending && view === "combined" ? "Cancel generation" : "Generate Heatmap";
     button("generate").disabled = !site || (!pending && (!currentQuery() || busy));
+    select("grid").disabled = busy;
     button("refresh").textContent = busy ? "Cancel scan" : snapshot ? "Refresh site index" : "Open library";
     button("fit").disabled = !site || !map;
     button("save").disabled = saving;
@@ -366,15 +395,19 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
       isHistory ? historyStatus() : combinedStatus(),
       displayedCoverage ? `${coverageText(displayedCoverage, "gps")} · ${coverageText(displayedCoverage, "altitude")}` : "",
     ].filter(Boolean).join(" · ");
-    const message = failure || heightFailure || (site ? pending ? isHistory ? "Preparing reception history…" : "Generating heatmap…"
-      : heightPending ? `Loading ${heightLabels[current.height]}…`
-      : isHistory && prepared && !prepared.periods.length ? "No paired reception readings match this selection."
+    const working = busy ? "Indexing flying sites…"
+      : pending ? isHistory ? "Preparing reception history…" : "Generating heatmap…"
+      : heightPending ? `Loading ${heightLabels[current.height]}…` : "";
+    const message = working || failure || heightFailure || (site
+      ? isHistory && prepared && !prepared.periods.length ? "No paired reception readings match this selection."
       : !isHistory && !result ? "Choose a channel and generate a heatmap."
       : !isHistory && data?.status === "empty" ? data.message || "No samples match this selection."
       : elevated && !cubeCount ? `No paired readings with ${heightLabels[current.height]} in this selection.` : ""
-      : busy ? "Indexing flying sites…" : snapshot ? "No flying sites were found in this library." : "Open a library to find flying sites.");
-    element("message").hidden = !message;
-    element("message").textContent = message;
+      : snapshot ? "No flying sites were found in this library." : "Open a library to find flying sites.");
+    notice.hidden = !message;
+    if (noticeMessage.textContent !== message) noticeMessage.textContent = message;
+    progress.hidden = !working;
+    mapHost.setAttribute("aria-busy", String(Boolean(working)));
     ensureMap();
     syncPresentation();
     mapHost.hidden = !site || !map;
@@ -420,6 +453,7 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
   }
 
   function combinedStatus() {
+    if (pending) return "";
     if (edited) return "Filters changed. Generate Heatmap to apply them.";
     if (!result) return "";
     const { data, cells } = result;
@@ -492,13 +526,17 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     failure = "";
     history.stopPlayback();
     clearPick();
-    selectHeight();
-    if (view === "history") void loadHistory();
+    if (view === "combined" && retryGrid && !busy) void generate(true);
+    else {
+      selectHeight();
+      if (view === "history") void loadHistory();
+    }
   };
   for (const field of ["from", "to", "channel"]) {
     element(field).onchange = () => invalidateCombined(true);
   }
-  for (const field of ["grid", "normalize", "reference", "normalization-mode", "reference-auto", "reference-min", "reference-max"]) {
+  select("grid").onchange = () => void generate(true);
+  for (const field of ["normalize", "reference", "normalization-mode", "reference-auto", "reference-min", "reference-max"]) {
     element(field).onchange = () => invalidateCombined();
   }
   button("generate").onclick = () => {
@@ -613,7 +651,8 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     },
     setBusy(value: boolean) {
       busy = value;
-      paint();
+      if (!busy && view === "combined" && retryGrid && !pending) void generate(true);
+      else paint();
     },
     setRefresh(callback: () => void) { onRefresh = callback; },
     activate() {

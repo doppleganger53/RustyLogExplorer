@@ -1,38 +1,26 @@
 # Packaged Windows QA
 
-Choose the checks for the behavior you changed. Test the Windows package from the revision under review. Record the build, inputs, actions and results in the PR. Use synthetic fixtures and disposable copies for write tests. For a specific SloppyLogExplorer compatibility question, use the same inputs and starting state in both apps and record both revisions. See the [completed rewrite acceptance record](../../ROADMAP.md#like-for-like-milestone-acceptance) for the original expectations.
+Use the [Windows workflow](../../.github/workflows/windows.yml) to exercise the app extracted from its NSIS installer. Pick the row for the behavior you changed. Each check runs on an isolated Windows runner with synthetic recordings or disposable copies.
 
-## Choose a workflow
+| Workflow | What the check exercises | Entry point |
+| --- | --- | --- |
+| Telemetry charts | Native file picker, channel grouping in Overlay and Tracks, pinned sample readings, zoom and reset | [Chart check](chart/check.ps1) |
+| Library, comparison and Flight Map | Library layout and sort, scan and open progress, absolute and relative comparison, GPS replay, altitude, measurement and legacy import | [Library check](library/check.mjs) |
+| Map tiles | Requests and attribution in Flight Map and Site maps, cache reuse, revalidation and offline behavior | [Map tile check](map-tiles/check.mjs) |
+| Site maps | Index refresh, ground cells and height bands, grid changes during generation, progress, cancellation, history and cache reuse | [Site map check](site-maps/check.mjs) |
+| Flight logs and archive | Review and cancel, append and rebuild, notes and CSV export, reopening sources, archive moves and junction exclusions | [Flight log check](flight-logs/check.mjs) |
+| Voice packs | CSV editing, native dialogs, filename validation, generated WAV contents, progress, cancellation and retry | [Voice pack check](voice-pack/check.mjs) |
 
-The [Windows workflow](../../.github/workflows/windows.yml) runs RustyLogExplorer against synthetic inputs and checked-in expectations. The [release candidate workflow](../../.github/workflows/windows-release.yml) builds the selected source, checks the installer and launches its extracted app for a startup and telemetry smoke test. See the [release procedure](../../README.md#release-a-windows-build) for the version gate and publication review.
+## Run and inspect a check
 
-| Changed workflow | Procedure or Windows CI job |
-| --- | --- |
-| Telemetry chart, native picker, or axis grouping | [Chart and map diagnostics](#chart-and-map-diagnostics) and **Packaged chart comparison** |
-| Library, comparison, and Flight Map replay | [Browse, compare and replay checks](milestone-2.md) and **Packaged library, compare and replay** |
-| Map requests, attribution, cache, and offline behavior | **Packaged OpenStreetMap request and cache comparison**, which exercises Flight Map and Site maps with [controlled tiles](rusty-m6-osm.mjs) |
-| Site heatmaps and reception history | **Packaged site heatmap and reception history** checks indexed sources, values, painted views and cache behavior with the [site-map expectations](site-map-expectations.json). |
-| Flight logbooks, archive, and junctions | **Packaged flight logbook and archive** uses [flight-log expectations](flight-log-expectations.json) and disposable data to verify logbook changes, archive moves and junction exclusions. See the [archive test](rusty-m4-packaged.mjs) and [source reopening test](rusty-m4-open-source.mjs). |
-| Voice packs and WAV generation | **Packaged voice packs** checks the native workflow, output CSV, distinct and playable WAV data, and cancellation and retry. |
-| Performance claim or regression | [Windows performance checks](m6-performance.md). Match the workload and timing boundaries and record cache and display conditions. |
+Open a PR to run the [checks selected for its changed files](../../README.md#ci-check-selection). The workflow contains the exact commands and arguments for each check. Run the native picker, map gesture and write checks on a disposable Windows desktop. Use the [release candidate workflow](../../README.md#release-a-windows-build) to verify a distributable installer.
 
-## Optional compatibility checks
+In the Actions run, open the job for the workflow you changed. Download its artifact to inspect the observations, screenshots and failure diagnostics. Record the tested revision, fixture, actions and result in the PR. A frontend unit test, a packaged interaction and a benchmark measure different things.
 
-The site-map and flight-log expectations record synthetic observations from the pinned Sloppy revision `ba1659f4bf4568e3ec1cee118451005618ed55dc` in [Windows run 48609482449](https://github.com/doppleganger53/RustyLogExplorer/actions/runs/48609482449). The site-map fixture retains deterministic index, value, viewport and control expectations and enough repeated queries to check cache reuse. The flight-log fixture retains the reviewed rows, schema and archive outcomes. Review any changes to those expectations against the synthetic fixture or reproduce them with the reference app.
+## Fixtures and expected results
 
-For a fresh side-by-side comparison, use the [site-map](m3-acceptance.md) or [voice-pack](m5-acceptance.md) recipes. For flight logs, run `make-m4-fixtures.py`, then `sloppy-m4-reference.py` on that fixture followed by `rusty-m4-packaged.mjs` with the same output directory and the optional expectations argument omitted. The reference scripts and [matched benchmarks](m6-performance.md) are available for targeted investigations.
+Each workflow directory contains its check. Most keep their own fixture generator or expected values. Map tile checks reuse the [library fixture](library/fixtures.py). Shared helpers drive [packaged sessions](shared/packaged-session.mjs) and [controlled map tiles](shared/map-pixels.mjs). The [source fixtures](../../fixtures) include small recordings with known readings and missing values.
 
-## Chart and map diagnostics
+Check a changed expectation against the synthetic input. When investigating compatibility with SloppyLogExplorer, run both apps with the same inputs and starting state, then record both revisions and the observed difference. The [completed rewrite record](../../ROADMAP.md#like-for-like-milestone-acceptance) links the original comparisons.
 
-Run these commands and cases from the repository root.
-
-For a repeatable reference baseline, run `tools/qa/sloppy-m1-reference.py <SloppyLogExplorer-checkout> --dense <generated-dense.csv>` using that checkout’s Python environment. To measure zoom behavior, run `tools/qa/sloppy-m1-box-zoom.py <SloppyLogExplorer-checkout>` in the same environment. These helpers use the shared fixtures and disposable reference app state. They report the reference revision, chart behavior and measured bounds. Record the two revisions, inputs and paired observations in the PR.
-
-The Windows **Packaged chart comparison** job launches the executable extracted from the NSIS installer on an isolated runner. It exercises the file picker and grouping controls against the recorded [Sloppy reference observations](sloppy-m1-reference.json). The workflow uploads its comparison evidence. Refresh the reference file by running the reference helper and reviewing any changed expectation before replacing it.
-
-1. Open `fixtures/midnight.csv` via the native picker. Inspect both voltage channels. The second sample is 1.5 s, 16.7 V and 11.3 V, with missing current. The next sample is 2 s, 16.6 V and 11.2 V.
-2. Generate a larger fixture at a new path with `node tools/make-qa-log.mjs dense.csv`. Inspect zero-based rows 12001, 12002 and 12003 for a 4.2 V dip, a missing voltage reading and a 130 A current spike. Supply a larger row count as the second argument for repeatable timing runs.
-3. Start the executable with `--map-diagnostics` to show **Map check**. Open it, play the elevated sensor-colored path, and rotate or pitch the map to pick each of the two vertically stacked reception cells. Switch basemaps and confirm the camera and overlays persist. Warm the synthetic imagery tile, enable offline mode, restart the app and return to the map. Verify a persistent cache hit with zero provider requests.
-4. If the change concerns performance, time opening a recording through its first inspectable chart. For pan and zoom record the revision, release profile, viewport, channels, row count and method. Browser animation callback intervals are a proxy for presented frames. Record measurements and limitations in the PR.
-5. Open `fixtures/grouping.csv` in both apps and select all six sensors. Confirm two shared Y axes (temperature and current) and independent cell/pack voltage axes. Manually group pack voltage and motor current, ungroup motor current, then reset. Compare axis membership, scale and each sensor's reading at 1.5 s throughout. Check another filename with the same headers for session override behavior.
-6. On those same four axes, compare a shallow horizontal drag, a taller rectangle in both directions, and a vertical drag. Check the time scale and each value scale against its previous range. Verify a shallow drag after a taller box keeps the narrowed value ranges, and **Reset view** restores every scale.
+For a performance question, use the [benchmark guide](benchmarks/README.md) to select a workload and a verified package.
