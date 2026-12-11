@@ -47,6 +47,7 @@ export function mountFlightLogs(
     <p class="logbook-path" data-log-output-path></p>
     <div class="logbook-tools">
       <p role="status" class="logbook-status" data-log-status></p>
+      <progress aria-label="Flight review progress" data-review-progress hidden></progress>
       <button type="button" class="group-action" data-cancel-review hidden disabled>Cancel review</button>
     </div>
     <fieldset class="logbook-workspace" data-log-workspace>
@@ -131,6 +132,7 @@ export function mountFlightLogs(
   const workspace = find<HTMLFieldSetElement>("[data-log-workspace]");
   const status = find("[data-log-status]");
   const cancelReview = button("[data-cancel-review]");
+  const reviewProgress = required<HTMLProgressElement>(host, "[data-review-progress]");
   const bookSelect = select("[data-logbook-select]");
   const metricAircraft = select("[data-metric-aircraft]");
   const pendingOnly = input("[data-pending-only]");
@@ -434,6 +436,8 @@ export function mountFlightLogs(
     if (!root || !output) return;
     const job = { request: ++reviewRequest, revision: contextRevision, started: false, cancelling: false };
     reviewing = job;
+    reviewProgress.removeAttribute("value");
+    reviewProgress.hidden = false;
     cancelReview.hidden = false;
     try {
       const next = await flightLogs.review(root, output, [...selected], rebuild, job.request, progress => {
@@ -449,9 +453,12 @@ export function mountFlightLogs(
             notice("Finding recordings for the review…");
             break;
           case "analyzing":
+            reviewProgress.max = progress.total;
+            reviewProgress.value = progress.completed;
             notice(`Analyzing recording ${progress.completed + 1} of ${progress.total} · ${fileName(progress.path)}`);
             break;
           case "preparing":
+            reviewProgress.removeAttribute("value");
             notice("Preparing logbook changes and archive choices…");
             break;
         }
@@ -465,6 +472,7 @@ export function mountFlightLogs(
       }
     } finally {
       reviewing = null;
+      reviewProgress.hidden = true;
       cancelReview.hidden = true;
       cancelReview.disabled = true;
     }

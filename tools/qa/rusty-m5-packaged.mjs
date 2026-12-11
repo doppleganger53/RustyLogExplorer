@@ -289,6 +289,8 @@ try {
       if (cancel.disabled || cancel.hidden || !message.startsWith('Rendered 1 of 3 prompts')) return;
       observer.disconnect();
       window.voiceQaCancelledAt = message;
+      const bar = document.querySelector('[data-voice-progress]');
+      window.voiceQaProgress = { visible: Boolean(bar.getClientRects().length), value: bar.value, total: bar.max };
       cancel.click();
     });
     observer.observe(status, { childList: true });
@@ -299,6 +301,9 @@ try {
   const afterCancel = await hashTree(cancelOutput);
   evidence.activeCancellation = { clickedAt, status: cancelledStatus, before: beforeCancel, afterCancel };
   assert.match(clickedAt ?? '', /Rendered 1 of 3 prompts/);
+  evidence.activeCancellation.progress = await browser.dom(() => window.voiceQaProgress);
+  assert.deepEqual(evidence.activeCancellation.progress, { visible: true, value: 1, total: 3 });
+  assert(await browser.dom(() => document.querySelector('[data-voice-progress]').hidden));
   assert.equal(cancelledStatus.state, 'cancelled', cancelledStatus.message);
   assert.deepEqual(afterCancel, beforeCancel, 'Cancellation preserved the prior WAV and released staging and lock');
   assert.deepEqual(await rows(), cancelledRows, 'Cancellation preserved entries and sort order');

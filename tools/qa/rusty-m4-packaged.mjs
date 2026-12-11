@@ -251,6 +251,8 @@ try {
       if (!cancel.hidden && !cancel.disabled && /^Analyzing recording \d+ of \d+/.test(status.textContent)) {
         observe.disconnect();
         status.dataset.cancelledAt = status.textContent;
+        const bar = document.querySelector('[data-review-progress]');
+        status.dataset.progressCount = bar.getClientRects().length ? `${bar.value + 1} of ${bar.max}` : 'hidden';
         cancel.click();
       }
     });
@@ -262,6 +264,8 @@ try {
     const status = document.querySelector('[data-log-status]');
     return {
       progress: status.dataset.cancelledAt,
+      count: status.dataset.progressCount,
+      progressHidden: document.querySelector('[data-review-progress]').hidden,
       result: status.textContent,
       review: document.querySelector('[data-review-heading]').textContent,
       draft: document.querySelector('[data-pilot-notes]').value,
@@ -269,6 +273,8 @@ try {
     };
   });
   assert.match(evidence.reviewCancellation.progress, /Analyzing recording \d+ of \d+/);
+  assert(evidence.reviewCancellation.progress.startsWith('Analyzing recording ' + evidence.reviewCancellation.count + ' ·'));
+  assert(evidence.reviewCancellation.progressHidden);
   assert.match(evidence.reviewCancellation.result, /cancelled.*previous review is still open/i);
   assert.equal(evidence.reviewCancellation.review, 'Flight review');
   assert.equal(evidence.reviewCancellation.draft, draft);

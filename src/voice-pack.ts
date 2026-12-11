@@ -52,6 +52,7 @@ export function mountVoicePack(host: HTMLElement): void {
     </header>
     <div class="voice-pack-feedback">
       <p class="voice-pack-status" role="status" data-voice-status></p>
+      <progress aria-label="WAV generation progress" data-voice-progress hidden></progress>
       <button class="group-action" type="button" data-voice-cancel hidden>Cancel generation</button>
     </div>
     <div class="voice-pack-editor" data-voice-editor>
@@ -70,6 +71,7 @@ export function mountVoicePack(host: HTMLElement): void {
   const button = (selector: string) => required<HTMLButtonElement>(host, selector);
   const tools = required<HTMLFieldSetElement>(host, "[data-voice-tools]");
   const cancel = button("[data-voice-cancel]");
+  const generationProgress = required<HTMLProgressElement>(host, "[data-voice-progress]");
   const status = required<HTMLElement>(host, "[data-voice-status]");
   const editor = required<HTMLElement>(host, "[data-voice-editor]");
   const body = required<HTMLTableSectionElement>(host, "[data-voice-rows]");
@@ -224,13 +226,18 @@ export function mountVoicePack(host: HTMLElement): void {
       setFeedback(`Preparing ${total} WAV ${total === 1 ? "file" : "files"}…`, "busy");
       const request: VoiceRequest = { cancelling: false };
       activeRequest = request;
+      generationProgress.removeAttribute("value");
+      generationProgress.hidden = false;
       const progress = new Channel<VoiceProgress>((update) => {
         if (activeRequest !== request) return;
         request.jobId = update.jobId;
         if (update.publishing) {
+          generationProgress.removeAttribute("value");
           cancel.hidden = true;
           setFeedback("Saving staged WAV files…", "busy");
         } else if (!request.cancelling) {
+          generationProgress.max = update.total;
+          generationProgress.value = update.completed;
           cancel.hidden = false;
           setFeedback(`Rendered ${update.completed} of ${update.total} prompts…`, "busy");
         }
@@ -245,6 +252,7 @@ export function mountVoicePack(host: HTMLElement): void {
         setFeedback(`Generated ${generation.files.length} WAV ${label}`, "success", generation);
       } finally {
         activeRequest = undefined;
+        generationProgress.hidden = true;
         cancel.hidden = true;
         cancel.disabled = false;
       }
