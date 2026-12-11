@@ -71,7 +71,7 @@ async function createFixture(directory) {
     '| 1 | 2026-07-19 09:01:00 | 00:02:00 | Synthetic source |',
     '',
   ].join('\n'));
-  const duplicates = ['Twin/First card/recording.csv', 'Twin/Second card/recording.csv'];
+  const duplicates = ['Twin/First card/flight-recording.csv', 'Twin/Second card/flight-recording.csv'];
   for (const [index, relative] of duplicates.entries()) {
     await writeDebriefRecording(join(library, relative), [[30, 270]], 111 * (index + 1), false);
   }
@@ -181,14 +181,21 @@ export async function verifyOpenSource({ browser, waitUi, directory }) {
 
 async function verifyFlightOrigins(browser, waitUi, duplicates) {
   const reviewRows = () => [...document.querySelectorAll('[data-review-candidates] tbody tr')].map(row => ({
-    path: row.cells[1].textContent.replaceAll('\\', '/'),
+    path: row.querySelector('[data-review-source-path]').textContent.replaceAll('\\', '/'),
     decision: row.querySelector('select').value,
     label: row.querySelector('select').getAttribute('aria-label').replaceAll('\\', '/'),
     inspect: row.querySelector('button').getAttribute('aria-label').replaceAll('\\', '/'),
   }));
-  const elapsed = expected => waitUi(expected, (expected) =>
-    [...document.querySelectorAll('[data-axis-range-items] [aria-label]')]
-      .some(axis => axis.getAttribute('aria-label') === expected), expected);
+  const elapsed = (expected, file, zoomed = true) => waitUi(expected + ' in ' + file, (expected, file, zoomed) => {
+    const range = document.querySelector('[data-range]');
+    return document.querySelector('[data-nav="telemetry"]')?.getAttribute('aria-current') === 'page' &&
+      document.querySelector('[data-file-title]')?.textContent === file &&
+      !document.querySelector('[data-chart-action="reset"]').disabled &&
+      range?.getClientRects().length && range.textContent === expected &&
+      range.classList.contains('is-zoomed') === zoomed;
+  }, expected, file, zoomed);
+  const debriefFile = 'Debrief-2026-07-20.csv';
+  const flight2Range = '06:00 – 08:40 elapsed';
   await browser.click('[data-flight-origin-return]');
   await waitUi('returned to Compat source row', () =>
     document.activeElement?.getAttribute('aria-label') === 'Open source for flight 1');
@@ -204,6 +211,32 @@ async function verifyFlightOrigins(browser, waitUi, duplicates) {
   const before = await browser.dom(reviewRows);
   assert.deepEqual(before.map(row => row.path).sort(), duplicates);
   assert(before.every(row => row.decision === 'pending' && row.label.includes(row.path) && row.inspect.includes(row.path)));
+  const viewport = await browser.dom(() => ({
+    width: innerWidth, height: innerHeight, deviceScaleFactor: devicePixelRatio, mobile: false,
+  }));
+  await browser.cdp('Emulation.setDeviceMetricsOverride', { width: 800, height: 700, deviceScaleFactor: 1, mobile: false });
+  const narrowReview = await waitUi('candidate layout at 800px', () => {
+    if (innerWidth !== 800) return null;
+    const review = document.querySelector('[data-review-candidates]');
+    const { left } = review.getBoundingClientRect();
+    const right = left + review.clientWidth;
+    const contained = bounds => bounds.left >= left && bounds.right <= right;
+    return {
+      scrollWidth: review.scrollWidth,
+      clientWidth: review.clientWidth,
+      rows: [...review.querySelectorAll('tbody tr')].map(row => {
+        const path = document.createRange();
+        path.selectNodeContents(row.querySelector('[data-review-source-path]'));
+        const lines = [...path.getClientRects()];
+        const inspect = row.querySelector('[data-review-open-source]').getBoundingClientRect();
+        return { lines: lines.length, pathContained: lines.every(contained), inspectContained: contained(inspect) };
+      }),
+    };
+  });
+  assert.equal(narrowReview.scrollWidth, narrowReview.clientWidth);
+  assert(narrowReview.rows.every(row => row.lines > 0 && row.lines <= 2 && row.pathContained && row.inspectContained));
+  await browser.screenshot('flight-review-narrow-source-paths');
+  await browser.cdp('Emulation.setDeviceMetricsOverride', viewport);
   await browser.click('[data-pending-only]');
   await browser.select('[data-review-candidates] tbody tr:first-child select', 'Accept');
   await waitUi('one accepted and one pending candidate', () =>
@@ -214,14 +247,11 @@ async function verifyFlightOrigins(browser, waitUi, duplicates) {
   assert(pending);
   assert(await browser.dom(path => {
     const row = [...document.querySelectorAll('[data-review-candidates] tbody tr')]
-      .find(row => row.cells[1].textContent.replaceAll('\\', '/') === path);
+      .find(row => row.querySelector('[data-review-source-path]').textContent.replaceAll('\\', '/') === path);
     row?.querySelector('button').click();
     return !!row;
   }, pending.path));
-  await waitUi('exact reviewed recording in Telemetry', () =>
-    document.querySelector('[data-nav="telemetry"]').getAttribute('aria-current') === 'page' &&
-    document.querySelector('[data-file-title]').textContent === 'recording.csv');
-  await elapsed('Elapsed time (s): 30 to 270');
+  await elapsed('00:30 – 04:30 elapsed', 'flight-recording.csv');
   assert(await browser.dom(() => {
     const marker = document.querySelector('[data-channel-list] input[aria-label="Show Synthetic marker"]');
     if (marker && !marker.checked) marker.click();
@@ -237,14 +267,14 @@ async function verifyFlightOrigins(browser, waitUi, duplicates) {
   const focused = await waitUi('return to inspected candidate', () => {
     const active = document.activeElement;
     const row = active.closest('[data-review-candidates] tbody tr');
-    return active.hasAttribute('data-review-open-source') && row?.cells[1].textContent.replaceAll('\\', '/');
+    return active.hasAttribute('data-review-open-source') && row?.querySelector('[data-review-source-path]').textContent.replaceAll('\\', '/');
   });
   assert.equal(focused, pending.path);
   assert.deepEqual(await browser.dom(reviewRows), previousDecisions);
 
   await browser.select('[data-logbook-select]', 'Debrief');
   await browser.button('Open source for flight 2', '[data-logbook-table] button');
-  await elapsed('Elapsed time (s): 360 to 520');
+  await elapsed(flight2Range, debriefFile);
   const expectOrigin = async () => assert.deepEqual(await browser.dom(() => {
     const bar = document.querySelector('[data-flight-origin]');
     return [bar.hidden, bar.querySelector('[data-flight-origin-label]').textContent,
@@ -256,29 +286,30 @@ async function verifyFlightOrigins(browser, waitUi, duplicates) {
     return [scope.value, scope.selectedOptions[0].textContent];
   }), ['flight', 'Flight 2']);
   async function inspectMinimum(text, row, value) {
-    assert(await browser.dom(text => {
+    await waitUi('Rx VFR ' + text, text => {
       const header = [...document.querySelectorAll('[data-tracks] .track-header')].find(header =>
         header.querySelector('h3').textContent === 'Rx VFR');
       const button = header?.querySelector('[data-extreme="min"]');
-      if (button?.textContent !== text) return false;
+      if (!button?.getClientRects().length || button.disabled || button.textContent !== text) return false;
       button.click();
       return true;
-    }, text), text);
+    }, text);
     await waitUi('VFR minimum at source row ' + row, (row, value) =>
       document.querySelector('[data-inspector-row]').textContent === 'Source row ' + row &&
       [...document.querySelectorAll('[data-inspector-values] .sample-value')].some(item =>
         item.querySelector('dt').textContent === 'Rx VFR' && item.querySelector('dd').textContent === value), row, value);
   }
   await inspectMinimum('Min 53', 464, '53 %');
-  await elapsed('Elapsed time (s): 360 to 520');
+  await elapsed(flight2Range, debriefFile);
   await browser.select('[data-extrema-scope]', 'Whole recording');
   await inspectMinimum('Min 3 · pan', 260, '3 %');
-  await elapsed('Elapsed time (s): 180 to 340');
+  await elapsed('03:00 – 05:40 elapsed', debriefFile);
   await expectOrigin();
   await browser.click('[data-nav="flight-map"]');
   const mapRange = (min, max) => waitUi('Flight Map range ' + min + '–' + max, (min, max) => {
     const map = document.querySelector('[data-flight-map]');
-    return map?.dataset.rangeMin === String(min) && map?.dataset.rangeMax === String(max);
+    return document.querySelector('[data-nav="flight-map"]')?.getAttribute('aria-current') === 'page' &&
+      map?.getClientRects().length && map.dataset.rangeMin === String(min) && map.dataset.rangeMax === String(max);
   }, min, max);
   await mapRange(180, 340);
   await expectOrigin();
@@ -286,11 +317,11 @@ async function verifyFlightOrigins(browser, waitUi, duplicates) {
   await mapRange(360, 520);
   await browser.screenshot('flight-map-maintained-flight-origin');
   await browser.click('[data-nav="telemetry"]');
-  await elapsed('Elapsed time (s): 360 to 520');
+  await elapsed(flight2Range, debriefFile);
   await browser.button('Reset view');
-  await elapsed('Elapsed time (s): 0 to 660');
+  await elapsed('00:00 – 11:00 elapsed', debriefFile, false);
   await browser.button('Restore Flight 2 interval');
-  await elapsed('Elapsed time (s): 360 to 520');
+  await elapsed(flight2Range, debriefFile);
   await browser.click('[data-nav="flight-map"]');
   await mapRange(360, 520);
   await browser.button('Back to logbook');
@@ -300,7 +331,7 @@ async function verifyFlightOrigins(browser, waitUi, duplicates) {
     return active.getAttribute('aria-label') === 'Open source for flight 2' && row?.cells[3].textContent;
   });
   assert.equal(returnedRow, 'Second synthetic flight');
-  return { inspected: pending.path, sample: value, decisions: previousDecisions, returnedReview: focused,
+  return { narrowReview, inspected: pending.path, sample: value, decisions: previousDecisions, returnedReview: focused,
     flight: 2, flightMinimum: { row: 464, value: 53 }, recordingMinimum: { row: 260, value: 3 },
     restoredSeconds: [360, 520], fullRecordingSeconds: [0, 660], returnedRow };
 }

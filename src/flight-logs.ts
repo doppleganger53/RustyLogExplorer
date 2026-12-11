@@ -239,14 +239,27 @@ export function mountFlightLogs(
   function renderCandidates(current: Review): void {
     const reviewTable = table(["Aircraft", "Source", "Date/time", "Flight duration", "Confidence", "Review"], []);
     reviewTable.setAttribute("aria-label", "Flight candidates");
+    const columns = reviewTable.tHead!.rows[0].cells;
+    columns[1].className = "logbook-review-source";
+    columns[5].className = "logbook-review-actions";
     const rows = reviewTable.tBodies[0];
     for (const [index, candidate] of current.candidates.entries()) {
       if (pendingOnly.checked && candidate.decision !== "pending") continue;
       const row = rows.insertRow();
       row.dataset.candidateId = candidate.id;
       row.dataset.candidatePath = candidate.path;
-      appendCells(row, [candidate.aircraft, candidate.relativePath, candidate.displayStart, candidate.duration, candidate.confidence]);
-      row.cells[1].className = "logbook-review-source";
+      appendCells(row, [candidate.aircraft, "", candidate.displayStart, candidate.duration, candidate.confidence]);
+      const source = row.cells[1];
+      source.className = "logbook-review-source";
+      const path = element("span", candidate.relativePath);
+      path.dataset.reviewSourcePath = "";
+      const details = element("div");
+      details.className = "logbook-review-details";
+      details.append(
+        element("span", `${candidate.aircraft} · ${candidate.displayStart}`),
+        element("span", `${candidate.duration} · ${candidate.confidence}`),
+      );
+      source.append(path, details);
       row.title = candidate.evidence;
       const choice = element("select");
       const sourceAtTime = `${candidate.relativePath} at ${candidate.displayStart}`;

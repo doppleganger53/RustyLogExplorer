@@ -693,6 +693,12 @@ async function flightMapRangeChecks() {
 async function mapObservationChecks() {
   await pick('Open log', join(fixtures, 'replay-gps-gaps.csv'));
   await button('Flight Map');
+  await waitFor(() => dom(() => {
+    const map = document.querySelector('[data-flight-map]');
+    const time = map?.querySelector('[data-map-time]');
+    return map?.querySelector('h2')?.textContent === 'replay-gps-gaps.csv'
+      && time?.max === '7' && !time.disabled;
+  }), 'GPS gap recording ready to scrub');
   await select('[data-map-basemap]', 'offline');
   await select(markerSelect(1), 'RSSI(dB)');
   const observations = [];
@@ -708,10 +714,11 @@ async function mapObservationChecks() {
     const observation = await waitFor(() => dom((row, hasMarker) => {
       const readout = document.querySelector('[data-map-readout]');
       const marker = document.querySelector('[data-map-position]');
-      if (Number(marker.dataset.sourceRow) !== row || !readout.getClientRects().length || marker.hidden === hasMarker) return null;
+      if (!marker || !readout?.getClientRects().length || Number(marker.dataset.sourceRow) !== row
+        || marker.hidden === hasMarker) return null;
       const values = Object.fromEntries([...readout.querySelectorAll('dt')].map(label =>
         [label.textContent, label.nextElementSibling.textContent]));
-      if (values['RSSI(dB)'] === '—') return null;
+      if (!values['RSSI(dB)'] || values['RSSI(dB)'] === '—') return null;
       return { values, hasMarker: !marker.hidden, estimated: marker.hasAttribute('data-estimated') };
     }, row, hasMarker), 'readout for replay row ' + row);
     assert.equal(observation.values['Source row'], String(row));

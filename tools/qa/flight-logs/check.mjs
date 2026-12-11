@@ -104,7 +104,7 @@ async function displayedBook(aircraft) {
 function readCandidates() {
   return browser.dom(() => [...document.querySelectorAll('[data-review-candidates] tbody tr')].map((row) => ({
     aircraft: row.cells[0].textContent,
-    file: row.cells[1].textContent.split(/[/\\]/).at(-1),
+    file: row.querySelector('[data-review-source-path]').textContent.split(/[/\\]/).at(-1),
     start: row.cells[2].textContent,
     duration: row.cells[3].textContent,
     confidence: row.cells[4].textContent,
