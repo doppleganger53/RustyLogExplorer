@@ -20,6 +20,8 @@ const tools = dirname(fileURLToPath(import.meta.url));
 const toSlash = (file) => file.replaceAll('\\', '/');
 const workspace = '[data-log-workspace]';
 const dialog = '[data-logbook-dialog]';
+const desktopMetrics = { width: 1400, height: 850, deviceScaleFactor: 1, mobile: false };
+const compactMetrics = { width: 910, height: 480, deviceScaleFactor: 1.5, mobile: false };
 const evidence = { revision, completed: [], sessions: {} };
 await mkdir(output, { recursive: true });
 
@@ -126,6 +128,43 @@ function decisionByFilename(file) {
   return '[data-review-candidates] select[aria-label^="Decision for ' + basename(file) + ' at "]';
 }
 
+async function pressKey(key, windowsVirtualKeyCode) {
+  for (const type of ['keyDown', 'keyUp']) {
+    await browser.cdp('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode });
+  }
+}
+
+async function assertReviewFocus(selector, step) {
+  await ready();
+  const observed = await browser.dom((selector) => {
+    const active = document.activeElement;
+    const bounds = active.getBoundingClientRect();
+    return {
+      matched: active.matches(selector),
+      control: active.getAttribute('aria-label') ?? active.textContent.trim().slice(0, 120),
+      inViewport: bounds.width > 0 && bounds.height > 0
+        && bounds.top >= 0 && bounds.bottom <= window.innerHeight,
+    };
+  }, selector);
+  evidence.keyboardReview.steps.push({ step, ...observed });
+  assert(observed.matched && observed.inViewport, step + ' moved focus to the visible target');
+}
+
+function appendControls() {
+  return browser.dom(() => {
+    const preview = document.querySelector('[data-flight-review]');
+    const save = document.querySelector('[data-save-flights]');
+    const reviewAgain = document.querySelector('[data-review-flights]');
+    return {
+      conflictNotice: /logbook changed since review/i.test(document.querySelector('[data-log-status]').textContent),
+      previewVisible: Boolean(preview.getClientRects().length),
+      saveAvailable: Boolean(save.getClientRects().length) && !save.matches(':disabled'),
+      reviewAction: reviewAgain.textContent.trim(),
+      reviewAvailable: Boolean(reviewAgain.getClientRects().length) && !reviewAgain.matches(':disabled'),
+    };
+  });
+}
+
 function lines(text) {
   return text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
 }
@@ -136,9 +175,7 @@ async function startSession(label, profile) {
   await browser.start();
   await waitUi('packaged app ready', () => document.readyState === 'complete' &&
     Boolean(document.querySelector('[data-nav="flight-logs"]')));
-  await browser.cdp('Emulation.setDeviceMetricsOverride', {
-    width: 1400, height: 850, deviceScaleFactor: 1, mobile: false,
-  });
+  await browser.cdp('Emulation.setDeviceMetricsOverride', desktopMetrics);
 }
 
 try {
@@ -220,12 +257,48 @@ try {
   assert.deepEqual(evidence.initialReview, expectedCandidates(expected.initialReview));
   assert.deepEqual(await hashTree(library), beforeReview, 'Review and import wrote no library files');
   await browser.screenshot('flight-logs-review');
-  await browser.select(decisionByFilename(paths.accept), 'Accept');
-  await ready();
+  complete();
+
+  phase = 'keyboard decisions keep review focus';
+  const accept = decisionByFilename(paths.accept);
+  const reject = decisionByFilename(paths.reject);
+  const pending = '[data-pending-only]';
+  const summary = '[data-review-count]';
+  evidence.keyboardReview = { metrics: compactMetrics, steps: [] };
+  await browser.cdp('Emulation.setDeviceMetricsOverride', compactMetrics);
+  await browser.click(pending);
+  await browser.dom((selector) => document.querySelector(selector).focus(), pending);
+  await pressKey('Tab', 9);
+  await assertReviewFocus(accept, 'Tab from the pending-only filter');
+  await pressKey('ArrowDown', 40);
+  await assertReviewFocus(reject, 'Accept advances to the next pending candidate');
   assert(await browser.dom(() => document.querySelector('[data-save-flights]').disabled));
-  await browser.select(decisionByFilename(paths.reject), 'Reject');
-  await ready();
+  await pressKey('End', 35);
+  await assertReviewFocus(summary, 'Reject the last pending candidate');
   assert(await browser.dom(() => !document.querySelector('[data-save-flights]').disabled));
+
+  await showAllCandidates();
+  assert.deepEqual(await readCandidates(), expectedCandidates(expected.reviewed));
+  await browser.dom((selector) => document.querySelector(selector).focus(), reject);
+  await pressKey('Home', 36);
+  await assertReviewFocus(reject, 'Keep focus on a changed decision when all rows are shown');
+  await browser.dom((selector) => document.querySelector(selector).focus(), accept);
+  await pressKey('Home', 36);
+  await assertReviewFocus(accept, 'Keep focus on the second changed decision when all rows are shown');
+  await browser.click(pending);
+  assert.deepEqual(await readCandidates(), expectedCandidates(expected.initialReview.filter((row) => row.decision === 'pending')));
+
+  await browser.dom((selector) => document.querySelector(selector).focus(), pending);
+  await pressKey('Tab', 9);
+  await pressKey('Tab', 9);
+  await assertReviewFocus(reject, 'Tab to the last displayed candidate');
+  await pressKey('End', 35);
+  await assertReviewFocus(accept, 'Reject moves back to the previous pending candidate');
+  await pressKey('ArrowDown', 40);
+  await assertReviewFocus(summary, 'Accept the last pending candidate');
+  await browser.screenshot('flight-logs-keyboard-summary');
+  await browser.cdp('Emulation.setDeviceMetricsOverride', desktopMetrics);
+  await showAllCandidates();
   evidence.reviewed = await readCandidates();
   assert.deepEqual(evidence.reviewed, expectedCandidates(expected.reviewed));
   complete();
@@ -301,7 +374,48 @@ try {
   assert.deepEqual(await hashTree(library), beforeReview, 'Cancellation and retry wrote no library files');
   complete();
 
-  phase = 'append';
+  phase = 'external note invalidates the append review';
+  const externalNote = 'Pilot note entered in an external editor';
+  const externalEdit = original.replace('Original pilot note \\| keep', externalNote);
+  assert.notEqual(externalEdit, original, 'The disposable book has the expected original note');
+  evidence.appendConflict = { before: await appendControls() };
+  assert(evidence.appendConflict.before.saveAvailable, 'Fixture has an actionable append preview');
+  await writeFile(falcon, externalEdit);
+  const externalBytes = Buffer.from(externalEdit);
+  const externalTree = await hashTree(library);
+  evidence.appendConflict.externalHash = externalTree[manifest.falconBook];
+  await browser.click('[data-save-flights]');
+  await ready();
+  evidence.appendConflict.rejected = { ...await appendControls(), hash: await hash(falcon) };
+  assert(evidence.appendConflict.rejected.conflictNotice, 'The stale save explains the change on disk');
+  assert(!evidence.appendConflict.rejected.previewVisible && !evidence.appendConflict.rejected.saveAvailable,
+    'The stale preview is dismissed and cannot be saved again');
+  assert.deepEqual(await hashTree(library), externalTree, 'The rejected save preserved all library files, including the external edit');
+
+  await browser.click('[data-logbook-refresh]');
+  await ready();
+  evidence.appendConflict.refreshed = {
+    ...await appendControls(),
+    showsExternalNote: await browser.dom((note) =>
+      document.querySelector('[data-logbook-table]').textContent.includes(note), externalNote),
+    hash: await hash(falcon),
+  };
+  assert(evidence.appendConflict.refreshed.showsExternalNote, 'Refresh displays the externally edited note');
+  assert(evidence.appendConflict.refreshed.conflictNotice, 'Refresh retains the reason an explicit review is needed');
+  assert(!evidence.appendConflict.refreshed.previewVisible && !evidence.appendConflict.refreshed.saveAvailable,
+    'Refresh leaves Save unavailable until a fresh review');
+  assert.equal(evidence.appendConflict.refreshed.reviewAction, 'Review flights again');
+  assert(evidence.appendConflict.refreshed.reviewAvailable);
+  assert.deepEqual(await readFile(falcon), externalBytes, 'Refresh preserved the exact external bytes');
+  await browser.screenshot('flight-logs-conflict-recovery');
+  await review();
+  evidence.appendConflict.reReviewed = { ...await appendControls(), hash: await hash(falcon) };
+  assert(evidence.appendConflict.reReviewed.saveAvailable, 'Explicit re-review enables a fresh append');
+  assert(!evidence.appendConflict.reReviewed.conflictNotice, 'The fresh review clears the conflict notice');
+  assert.deepEqual(await readFile(falcon), externalBytes, 'Re-review preserved the exact external bytes');
+  complete();
+
+  phase = 'append after explicit re-review';
   evidence.appendPlan = await browser.dom(() => {
     const plans = [...document.querySelectorAll('[data-review-plans] summary')];
     const report = { rows_added: 0, duplicates: 0, late_conflicts: 0 };
@@ -319,25 +433,55 @@ try {
   const appended = await readFile(falcon, 'utf8');
   const change = lines(appended).filter((line) => line.includes('| 8 | 2026-07-04'));
   assert.equal(change.length, 1);
-  assert.equal(appended.replace(change[0], ''), original, 'Only the appended row changed');
+  assert.equal(appended.replace(change[0], ''), externalEdit, 'Only the appended row changed after the external edit');
   evidence.append = {
     falcon: await displayedBook('Falcon'),
     quill: await displayedBook('Quill'),
     preservedExistingBytes: true,
   };
-  assert.deepEqual(evidence.append, expected.append);
+  assert.deepEqual(evidence.append, {
+    ...expected.append,
+    falcon: expected.append.falcon.map((row) => row.map((cell) => cell === 'Original pilot note | keep' ? externalNote : cell)),
+  });
+  complete();
+
+  phase = 'remembered decisions and duplicates after restart';
+  await browser.close();
+  browser = undefined;
+  await waitFor(async () => {
+    const { stdout } = await exec('powershell.exe', ['-NoProfile', '-Command',
+      '@(Get-Process -Name rusty-log-explorer -ErrorAction SilentlyContinue).Id; exit 0']);
+    return !stdout.trim();
+  }, 'the first packaged process to exit', 15);
+  await startSession('restart', profile);
+  await browser.click('[data-nav="flight-logs"]');
+  await waitUi('restored library and output directory', (libraryName, outputName) =>
+    document.querySelector('[data-log-library]')?.textContent.endsWith(libraryName) &&
+    document.querySelector('[data-log-output-path]').textContent.endsWith(outputName),
+  manifest.library, manifest.logbooks);
+  await selectAircraft(['Falcon', 'Quill']);
+  await review();
+  evidence.restartReview = await readCandidates();
+  assert.deepEqual(evidence.restartReview, expectedCandidates(expected.restartReview));
+  evidence.restartFalconPlan = await browser.dom(() => [...document.querySelectorAll('[data-review-plans] summary')]
+    .map((plan) => plan.textContent).find((text) => text.startsWith('Falcon ·')));
+  assert.match(evidence.restartFalconPlan, /0 added · 2 retained · 2 duplicates/,
+    'Restart sees the maintained and newly appended flights as duplicates');
+  assert(!(await appendControls()).saveAvailable, 'Duplicate-only review cannot save');
+  assert.equal(await readFile(falcon, 'utf8'), appended, 'Restart and duplicate review preserved the external edit and append');
+  assert.deepEqual(await displayedBook('Falcon'), evidence.append.falcon, 'Restart displays the preserved note');
   complete();
 
   phase = 'notes and CSV export';
   await displayedBook('Falcon');
   await browser.button('Edit notes for flight 7', '[data-logbook-table] button');
-  assert(await browser.dom((note) => {
+  assert(await browser.dom((note, previous) => {
     const input = document.querySelector('[data-pilot-notes]');
-    if (input.value !== 'Original pilot note | keep' || input.closest('form').hidden) return false;
+    if (input.value !== previous || input.closest('form').hidden) return false;
     input.value = note;
     input.dispatchEvent(new Event('input', { bubbles: true }));
     return true;
-  }, manifest.pilotNote));
+  }, manifest.pilotNote, externalNote));
   await browser.click('[data-save-notes]');
   await ready();
   const edited = await readFile(falcon, 'utf8');
@@ -380,27 +524,6 @@ try {
   assert.equal(paths.append, expected.reopen.source[0]);
   evidence.reopen = { recording: paths.append, displayedRange: reopenedRange, elapsedSeconds: expected.reopen.elapsedSeconds };
   await browser.screenshot('flight-logs-reopen');
-  complete();
-
-  phase = 'remembered decisions after restart';
-  await browser.close();
-  browser = undefined;
-  await waitFor(async () => {
-    const { stdout } = await exec('powershell.exe', ['-NoProfile', '-Command',
-      '@(Get-Process -Name rusty-log-explorer -ErrorAction SilentlyContinue).Id; exit 0']);
-    return !stdout.trim();
-  }, 'the first packaged process to exit', 15);
-  await startSession('restart', profile);
-  await browser.click('[data-nav="flight-logs"]');
-  await waitUi('restored library and output directory', (libraryName, outputName) =>
-    document.querySelector('[data-log-library]')?.textContent.endsWith(libraryName) &&
-    document.querySelector('[data-log-output-path]').textContent.endsWith(outputName),
-  manifest.library, manifest.logbooks);
-  await selectAircraft(['Falcon', 'Quill']);
-  await review();
-  evidence.restartReview = await readCandidates();
-  assert.deepEqual(evidence.restartReview, expectedCandidates(expected.restartReview));
-  assert.equal(await readFile(falcon, 'utf8'), edited, 'Restart and preview made no logbook changes');
   complete();
 
   phase = 'schema gate and reviewed rebuild';
