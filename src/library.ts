@@ -48,7 +48,10 @@ export function mountLibrary(
     </div>
     <div class="library-summary">
       <p data-library-path hidden></p>
-      <p role="status" data-library-status>Choose a folder to browse its recordings.</p>
+      <div class="library-status">
+        <p id="library-status" role="status" data-library-status>Choose a folder to browse its recordings.</p>
+        <progress aria-labelledby="library-status" data-library-progress hidden></progress>
+      </div>
     </div>
     <div class="library-table" hidden>
       <table aria-label="Library recordings">
@@ -62,6 +65,7 @@ export function mountLibrary(
   const pick = required<HTMLButtonElement>(host, "[data-library-pick]");
   const refresh = required<HTMLButtonElement>(host, "[data-library-refresh]");
   const status = required<HTMLElement>(host, "[data-library-status]");
+  const progress = required<HTMLProgressElement>(host, "[data-library-progress]");
   const pathLabel = required<HTMLElement>(host, "[data-library-path]");
   const table = required<HTMLElement>(host, ".library-table");
   const body = required<HTMLTableSectionElement>(table, "tbody");
@@ -72,7 +76,8 @@ export function mountLibrary(
   let sort: SortColumn = "latest";
   let descending = true;
   let browsing = false;
-  let opening = false;
+  let scanning = false;
+  let opening: string | null = null;
 
   function renderRows(focusModel?: string): void {
     for (const header of headers) {
@@ -146,19 +151,27 @@ export function mountLibrary(
 
   async function openRecording(file: LibraryFile, role: LogRole, button: HTMLButtonElement): Promise<void> {
     if (opening) return;
-    opening = true;
+    opening = role === "compare" ? `Opening ${file.name} for comparison…` : `Opening ${file.name}…`;
+    updateStatus();
     button.disabled = true;
     try {
       await onOpen(file.path, role);
     } catch (error) {
       onError(`Could not open ${file.name}. ${describeError(error)}`);
     } finally {
-      opening = false;
+      opening = null;
       button.disabled = false;
+      updateStatus();
     }
   }
 
-  function showSummary(): void {
+  function updateStatus(): void {
+    const activity = [scanning ? "Scanning library…" : null, opening].filter(Boolean).join(" ");
+    progress.hidden = !activity;
+    if (activity) {
+      status.textContent = activity;
+      return;
+    }
     const count = groups.reduce((total, group) => total + group.files.length, 0);
     status.textContent = !root ? "Choose a folder to browse its recordings."
       : count === 0 ? "This folder contains no CSV or text LOG recordings."
@@ -173,7 +186,8 @@ export function mountLibrary(
     try {
       const path = await getFolder();
       if (!path) return;
-      status.textContent = "Scanning library…";
+      scanning = true;
+      updateStatus();
       const scanned = await invoke<LibraryGroup[]>("scan_library", { path });
       if (root !== path) expandedModels.clear();
       root = path;
@@ -189,9 +203,10 @@ export function mountLibrary(
       if (!restore) onError(`Could not open the library. ${describeError(error)}`);
     } finally {
       browsing = false;
+      scanning = false;
       pick.disabled = false;
       refresh.disabled = root === null;
-      showSummary();
+      updateStatus();
     }
   }
 

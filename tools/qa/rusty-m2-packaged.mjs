@@ -68,8 +68,47 @@ async function ensurePrimary() {
   await waitFor(() => dom(() => document.querySelector('[data-next]')?.disabled === false), 'primary chart');
 }
 
+async function libraryLayout() {
+  const layout = await dom(() => {
+    const panel = document.querySelector('.library-table');
+    const table = panel.querySelector('table');
+    const panelRect = panel.getBoundingClientRect();
+    const rows = [...table.rows].map((row) => [...row.cells].map((cell) => {
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      const { left, right, width } = range.getBoundingClientRect();
+      const cellRect = cell.getBoundingClientRect();
+      const text = cell.textContent.trim();
+      return { text, left, right, fits: !text || (width > 0 && left >= Math.max(panelRect.left, cellRect.left) - 1 &&
+        right <= Math.min(panelRect.right, cellRect.right) + 1) };
+    }));
+    const modelGaps = [...table.rows].flatMap((row, index) => row.matches('.library-model-row') ?
+      [rows[index][1].left - rows[index][0].right] : []);
+    return { width: table.getBoundingClientRect().width,
+      namesToLogsGap: Math.min(...modelGaps), headers: rows[0].map(({ text }) => text),
+      clipped: rows.flat().filter(({ fits }) => !fits).map(({ text }) => text) };
+  });
+  assert.deepEqual(layout.clipped, [], 'Library headers, model names, file actions and values fit in their visible cells');
+  return layout;
+}
+
 async function libraryChecks() {
   await button('Library');
+  await dom(() => {
+    const progress = document.querySelector('[data-library-progress]');
+    const status = document.getElementById(progress.getAttribute('aria-labelledby'));
+    const activity = [];
+    const observer = new MutationObserver(() => {
+      if (!progress.hidden) activity.push({ status: status.textContent, visible: progress.getBoundingClientRect().width > 0,
+        indeterminate: progress.position === -1 });
+    });
+    observer.observe(progress, { attributes: true, attributeFilter: ['hidden'] });
+    window.readLibraryProgress = () => {
+      observer.disconnect();
+      delete window.readLibraryProgress;
+      return { activity, idle: progress.hidden };
+    };
+  });
   const start = performance.now();
   await pick('Open library', library);
   const initial = await readGroups(reference.library.initial);
@@ -79,6 +118,10 @@ async function libraryChecks() {
   const withoutFiles = (groups) => groups.map(({ first_files, ...group }) => group);
   assert.deepEqual(initial, withoutFiles(reference.library.initial));
   assert.equal(initial.reduce((count, group) => count + group.count, 0), reference.library.total);
+  const collapsed = await libraryLayout();
+  assert(collapsed.namesToLogsGap >= 12 && collapsed.namesToLogsGap <= 40,
+    `Expected a compact, readable gap after the longest model name, got ${collapsed.namesToLogsGap}px`);
+  await screenshot('library-collapsed');
   await button('Model / Log');
   const modelSorted = await readGroups(reference.library.model_sort);
   assert.deepEqual(modelSorted, withoutFiles(reference.library.model_sort));
@@ -89,11 +132,18 @@ async function libraryChecks() {
     return files.length === 3 ? files : null;
   }), 'three expanded recordings');
   assert.deepEqual(filenames, reference.library.model_sort[0].first_files);
-  evidence.checks.library = { initial, modelSorted, filenames, workflowMs };
+  const expanded = await libraryLayout();
   await screenshot('library');
   await button('primary.csv');
   await textVisible('primary.csv');
   await waitFor(() => dom(() => document.querySelector('[data-next]')?.disabled === false), 'primary chart');
+  const progress = await dom(() => window.readLibraryProgress());
+  assert.deepEqual(progress.activity, [
+    { status: 'Scanning library…', visible: true, indeterminate: true },
+    { status: 'Opening primary.csv…', visible: true, indeterminate: true },
+  ]);
+  assert.equal(progress.idle, true, 'Library activity cleared after opening the recording');
+  evidence.checks.library = { initial, modelSorted, filenames, workflowMs, collapsed, expanded, progress };
 }
 
 const numberFrom = (value) => {
