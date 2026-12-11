@@ -45,6 +45,7 @@ export function siteControls(host: HTMLElement) {
             </select></label>
             <div class="sites-filter" data-site-ratio>
               <label><input type="checkbox" data-site-reference-auto checked> Auto reference range</label>
+              <p class="sites-muted" role="status" data-site-reference-notice hidden>Auto reference range restored because the reference channel changed.</p>
               <div class="sites-pair" data-site-reference-bounds hidden>
                 <label>Reference min <input type="number" step="any" value="0" data-site-reference-min></label>
                 <label>Reference max <input type="number" step="any" value="100" data-site-reference-max></label>
@@ -100,6 +101,7 @@ export function siteControls(host: HTMLElement) {
             <label>Max <input type="number" step="any" data-site-max></label>
           </div>
           <p class="sites-muted" role="status" data-site-range-error hidden>Enter a minimum below the maximum.</p>
+          <p class="sites-muted" role="status" data-site-range-notice hidden>Auto range restored because the displayed measurement changed.</p>
         </fieldset>
       </aside>
       <div class="sites-main">

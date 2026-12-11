@@ -504,6 +504,74 @@ async function packedGpsAltitudeChecks() {
   evidence.checks.packedGpsAltitude = { low, high, screenRise, peakPixel };
 }
 
+async function flightMapRangeChecks() {
+  async function openRecording(filename) {
+    await pick('Open log', join(fixtures, filename));
+    await waitFor(() => dom((name) => document.querySelector('[data-flight-map] h2')?.textContent === name, filename),
+      `Flight Map showing ${filename}`);
+  }
+
+  async function readScale(channel) {
+    return waitFor(() => dom((channel) => {
+      const legend = document.querySelector('[data-map-legend]');
+      if (!legend || legend.hidden || legend.querySelector('strong').textContent !== channel) return null;
+      return {
+        auto: document.querySelector('[data-map-auto]').checked,
+        fields: ['min', 'max'].map((name) => document.querySelector(`[data-map-${name}]`).valueAsNumber),
+        legend: [...legend.querySelectorAll('span')].map((item) => item.textContent).filter(Boolean).map(Number),
+      };
+    }, channel), `${channel} color legend`);
+  }
+
+  await button('Flight Map');
+  await openRecording('feet-altitude.csv');
+  await select('[data-map-color]', 'GPS Alt(ft)');
+  const initial = await readScale('GPS Alt(ft)');
+  assert.equal(initial.auto, true);
+  assert.deepEqual(initial.legend, [330, 340]);
+  await click('[data-map-auto]');
+  await click('[data-map-midpoint-enabled]');
+  await dom(() => {
+    for (const [name, value] of [['min', 300], ['max', 500], ['midpoint', 380]]) {
+      const input = document.querySelector(`[data-map-${name}]`);
+      input.valueAsNumber = value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  });
+  const fixed = await readScale('GPS Alt(ft)');
+  assert.deepEqual(fixed, { auto: false, fields: [300, 500], legend: [300, 380, 500] });
+
+  // The second recording moves GPS Alt(ft) to a different column and reaches 430 ft.
+  await openRecording('packed-gps-altitude.csv');
+  const reopened = await readScale('GPS Alt(ft)');
+  assert.deepEqual(reopened, fixed, 'Same sensor and units retain the fixed scale and midpoint');
+
+  // The third recording has GPS Alt(m) only.
+  await openRecording('primary.csv');
+  const reset = await waitFor(() => dom(() => {
+    const notice = document.querySelector('[data-map-range-notice]');
+    if (!notice?.getClientRects().length || !notice.innerText) return null;
+    return { message: notice.innerText, auto: document.querySelector('[data-map-auto]').checked,
+      midpoint: document.querySelector('[data-map-midpoint-enabled]').checked };
+  }), 'visible range reset notice after switching altitude units');
+  assert.match(reset.message, /GPS Alt\(ft\)/);
+  assert.match(reset.message, /Auto range/i);
+  assert.equal(reset.auto, true);
+  assert.equal(reset.midpoint, false);
+  await select('[data-map-color]', 'GPS Alt(m)');
+  const meters = await readScale('GPS Alt(m)');
+  assert.equal(meters.auto, true);
+  assert.deepEqual(meters.legend, [100, 130]);
+  await click('[data-map-auto]');
+  await select('[data-map-color]', 'Voltage(V)');
+  const volts = await readScale('Voltage(V)');
+  assert.equal(volts.auto, true, 'Switching channels in the same recording restores Auto');
+  assert.deepEqual(volts.legend, [15.9, 17]);
+  assert.match(await dom(() => document.querySelector('[data-map-range-notice]').innerText), /Auto range/i);
+  evidence.checks.flightMapRange = { initial, fixed, reopened, reset, meters, volts };
+}
+
 async function feetAndEmptyMapChecks() {
   await button('Flight Map');
   await pick('Open log', join(fixtures, 'feet-altitude.csv'));
@@ -599,7 +667,8 @@ try {
     .map((host) => ({ urlPattern: 'https://' + host + '/*' })) });
   evidence.errors = {};
   const cases = { library: libraryChecks, compare: compareChecks, flightMap: flightMapChecks,
-    packedGpsAltitude: packedGpsAltitudeChecks, feetAndEmptyMap: feetAndEmptyMapChecks, migration: migrationChecks,
+    packedGpsAltitude: packedGpsAltitudeChecks, feetAndEmptyMap: feetAndEmptyMapChecks, flightMapRange: flightMapRangeChecks,
+    migration: migrationChecks,
     appearance: () => appearanceChecks({ cdp, dom, button, waitFor, screenshot, evidence }) };
   for (const [name, check] of Object.entries(cases)) {
     try {

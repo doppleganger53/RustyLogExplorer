@@ -38,7 +38,7 @@ export class HistoryView {
 
   constructor(
     private controls: ReturnType<typeof siteControls>,
-    private onSelection: (newFamily: boolean) => void,
+    private onSelection: (family: string | undefined) => void,
     private onPosition: () => void,
   ) {
     const { element, select, input, button, query } = this.controls;
@@ -125,7 +125,6 @@ export class HistoryView {
     this.stopPlayback();
     const { element, select, input, button } = this.controls;
     const oldPeriod = priorPeriod ?? this.periods[Math.round(this.position)];
-    const previousFamily = this.model.metadata.get(this.selection?.channel ?? "")?.family;
     const aircraft = select("history-aircraft").value;
     options(select("history-link"), this.model.links(aircraft), "All links");
     const link = select("history-link").value;
@@ -164,7 +163,7 @@ export class HistoryView {
     }
     this.rebuildTrend();
     this.showPosition(position ?? (index < 0 ? dates.length - 1 : index), false);
-    this.onSelection(previousFamily !== this.model.metadata.get(channel)?.family);
+    this.onSelection(this.model.metadata.get(channel)?.family);
   }
 
   private rebuildTrend() {

@@ -112,6 +112,11 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
 
   const visibleInspection = () => dom(() => document.querySelector('[data-site-inspected]').innerText);
   const playing = () => dom(() => document.querySelector('[data-site-history-play]').getAttribute('aria-pressed') === 'true');
+  const checked = selector => dom(selector => document.querySelector(selector).checked, selector);
+  const notice = selector => dom(selector => {
+    const element = document.querySelector(selector);
+    return element?.getClientRects().length ? element.textContent : '';
+  }, selector);
   const legend = () => dom(() => ({
     low: document.querySelector('[data-site-low]').textContent,
     high: document.querySelector('[data-site-high]').textContent,
@@ -375,14 +380,23 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   await setValue(controls.colorMax, -1);
   assert.equal(await dom(() => document.querySelector('[data-site-range-error]').hidden), false);
   assert.equal((await legend()).high, '200 %', 'An invalid range leaves the last valid range active');
+  await setValue(controls.colorMax, 200);
   await click(controls.reverse);
-  await click(controls.autoRange);
   await rangeFraction(controls.opacity, 0.72);
+  await setValue(controls.grid, 2);
+  await readyGrid(2, reference.combined.weighted2.ground.cells);
+  await setValue(controls.grid, 5);
+  await readyGrid(5, reference.combined.weighted5.ground.cells);
+  assert.equal(await checked(controls.autoRange), false);
+  assertObservations(await legend(), { low: '0 %', high: '200 %' }, 'Fixed scale survives grid regeneration');
   await click(controls.normalize);
   await select(controls.reference, input.manifest.reference);
   await select(controls.normalizationMode, 'ratio');
+  assert.equal(await checked(controls.autoRange), false, 'Editing filters keeps the displayed result on its fixed scale');
   const { state: normalized } = await generate(1);
   assertObservations(normalized.cells, reference.combined.ratio5.ground.cells, 'visible normalized Combined cells');
+  assert.equal(await checked(controls.autoRange), true, 'New normalized readings get their own scale');
+  assert.match(await notice('[data-site-range-notice]'), /auto range/i);
   await select(controls.display, '3d');
   const normalized3d = await ready('normalized GPS volume', (state) => state.displayMode === '3d' && state.cubes.length === reference.combined.ratio5.gps.cubes.length);
   assertObservations(normalized3d.cubes, reference.combined.ratio5.gps.cubes, 'visible normalized Combined volume');
@@ -397,6 +411,15 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   await setValue(controls.referenceMax, 40);
   const { state: clamped } = await generate(1);
   assertObservations(clamped.cells, reference.combined.ratioClamped5.ground.cells, 'visible clamped ratio');
+  await setValue(controls.to, '2026-01-31');
+  await setValue(controls.to, '2026-01-01');
+  assert.equal(await checked(controls.referenceAuto), false, 'Rebuilding options retained the fixed reference range');
+  assert.deepEqual(await dom(() => ['min', 'max'].map(end =>
+    document.querySelector(`[data-site-reference-${end}]`).valueAsNumber)), [25, 40]);
+  await select(controls.reference, input.manifest.peer);
+  assert.equal(await checked(controls.referenceAuto), true, 'A different reference gets automatic bounds');
+  assert.match(await notice('[data-site-reference-notice]'), /auto reference range/i);
+  await select(controls.reference, input.manifest.reference);
   const transforms = {};
   for (const [mode, key] of [['difference', 'difference5'], ['db_power', 'power5']]) {
     await select(controls.normalizationMode, mode);
@@ -735,6 +758,26 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   const resumed = await readyGrid(5, reference.combined.weighted5.ground.cells);
   progressEvidence.resumedCells = resumed.cells;
   await select(controls.view, 'history');
+  await select(controls.aircraft, 'All aircraft');
+  await select(controls.link, 'All links');
+  await select(controls.historyChannel, input.manifest.channel);
+  await click(controls.autoRange);
+  await setValue(controls.colorMin, 0);
+  await setValue(controls.colorMax, 200);
+  const secondSite = await dom(() => [...document.querySelector('[data-site-select]').options]
+    .find(option => !option.selected).value);
+  await select(controls.site, secondSite);
+  await ready('History for the second site', state => state.periods.includes('2026-04-05'));
+  assert.equal(await checked(controls.autoRange), false, 'History retained the same sensor scale at another site');
+  assertObservations(await legend(), { low: '0 %', high: '200 %' }, 'Fixed History scale after changing sites');
+  await select(controls.site, input.manifest.site.name);
+  await ready('History for the original site', state => state.periods.includes('2026-01-01'));
+  assert.equal(await checked(controls.autoRange), false);
+  await select(controls.historyChannel, 'Spektrum RSSI (dBm)');
+  assert.equal(await checked(controls.autoRange), true, 'An incompatible History measurement gets automatic bounds');
+  assert.match(await notice('[data-site-range-notice]'), /auto range/i);
+  await select(controls.aircraft, 'Aether Glider');
+  await select(controls.historyChannel, input.manifest.channel);
   await click('[data-site-metadata] summary');
   await setValue('[data-site-name]', input.manifest.site.updatedName);
   await setValue(controls.notes, input.manifest.site.updatedNotes);

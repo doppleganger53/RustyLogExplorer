@@ -4,7 +4,7 @@ import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./flight-map.css";
 import { plotChannels } from "./flight-api";
-import type { FlightLog } from "./flight-api";
+import type { Channel, FlightLog } from "./flight-api";
 import { creditBasemap, flightMapStyle, registerFlightImagery, setRasterBasemap } from "./flight-map-basemaps";
 import type { Basemap } from "./flight-map-basemaps";
 import { ReceptionCubeLayer } from "./sites/reception-cubes.js";
@@ -22,6 +22,11 @@ const activeMaps = new WeakMap<HTMLElement, {
   update: (range: AxisRange | null, row: number | null) => void;
 }>();
 const savedControls = new Map<string, string | boolean>();
+let savedColorScale: {
+  channel: Channel;
+  bounds: [number | undefined, number | undefined] | null;
+  midpoint: string | null;
+} | undefined;
 
 export function updateFlightMap(container: HTMLElement, range: AxisRange | null, sourceRow: number | null) {
   activeMaps.get(container)?.update(range, sourceRow);
@@ -85,6 +90,7 @@ export async function mountFlightMap(
         <label>Max <input type="number" step="any" data-map-max></label>
         <label><input type="checkbox" data-map-midpoint-enabled> Midpoint</label>
         <input type="number" step="any" aria-label="Midpoint value" data-map-midpoint>
+        <small data-map-range-notice role="status" hidden></small>
       </div>
       <div class="flight-map-row">
         <div class="flight-map-row" role="group" aria-label="Marker values">
@@ -158,6 +164,7 @@ export async function mountFlightMap(
   const max = find<HTMLInputElement>("[data-map-max]");
   const useMidpoint = find<HTMLInputElement>("[data-map-midpoint-enabled]");
   const midpoint = find<HTMLInputElement>("[data-map-midpoint]");
+  const rangeNotice = find<HTMLElement>("[data-map-range-notice]");
   const legend = find<HTMLElement>("[data-map-legend]");
   const exaggeration = find<HTMLInputElement>("[data-map-altitude]");
   const basemap = find<HTMLSelectElement>("[data-map-basemap]");
@@ -192,22 +199,49 @@ export async function mountFlightMap(
   let graphicsError = "";
   let basemapError = "";
   let channelError = "";
+  let autoRange: [number, number] | undefined;
 
   const channelControls = [color, ...marker];
-  channelControls.forEach((select, index) => {
+  for (const select of channelControls) {
     select.add(new Option("(none)", ""));
     for (const channel of log.channels) select.add(new Option(channel.label, String(channel.id)));
-    const label = savedControls.get(`channel${index}`);
+  }
+  marker.forEach((select, index) => {
+    const label = savedControls.get(`marker${index}`);
     const channel = log.channels.find(channel => channel.label === label);
     if (channel) select.value = String(channel.id);
   });
-  const controls = { start, end, reverse, auto, useMidpoint, basemap, opacity, exaggeration };
+  function setRangeNotice(message: string) {
+    rangeNotice.textContent = message;
+    rangeNotice.hidden = !message;
+  }
+  if (savedColorScale) {
+    const { channel, bounds, midpoint: savedMidpoint } = savedColorScale;
+    const match = log.channels.find(({ label, unit }) => label === channel.label && unit === channel.unit);
+    if (match) {
+      color.value = String(match.id);
+      if (bounds && bounds[0] != null && bounds[1] != null) {
+        auto.checked = false;
+        min.value = String(bounds[0]);
+        max.value = String(bounds[1]);
+      } else if (bounds) {
+        setRangeNotice("The previous color range was incomplete. Auto range is on.");
+      }
+      if (savedMidpoint !== null) {
+        useMidpoint.checked = true;
+        midpoint.value = savedMidpoint;
+      }
+    } else if (bounds || savedMidpoint !== null) {
+      setRangeNotice(`${channel.label} is unavailable in the same units. Color scaling returned to Auto range.`);
+    }
+  }
+  const controls = { start, end, reverse, basemap, opacity, exaggeration };
   for (const [name, control] of Object.entries(controls)) {
     const saved = savedControls.get(name);
     if (typeof saved === "boolean" && control instanceof HTMLInputElement) control.checked = saved;
     if (typeof saved === "string") control.value = saved;
   }
-  const colorId = () => color.value === "" ? undefined : Number(color.value);
+  const colorChannel = () => color.value === "" ? undefined : channels.get(Number(color.value));
   const hasPath = () => parts.length > 0;
   const { timed } = timeline;
   const bearing = () => initialBearing(firstCoordinate(), parts.at(-1)?.at(-1)?.coordinate ?? firstCoordinate());
@@ -293,34 +327,28 @@ export async function mountFlightMap(
     }
   }
 
-  function updateGeometry(resetRange = false) {
+  function updateGeometry() {
     const [base, top] = altitudeRange(parts);
     section.dataset.altitudeBase = String(base);
     section.dataset.altitudeMax = String(top);
-    const id = colorId();
+    const id = colorChannel()?.id;
     const series = id == null ? undefined : values.get(id);
-    const autoRange = series && sensorRange(parts, series);
-    if (series && resetRange) {
-      let low = Infinity;
-      let high = -Infinity;
-      for (const value of series) {
-        if (value == null) continue;
-        low = Math.min(low, value);
-        high = Math.max(high, value);
-      }
-      if (low <= high) {
-        min.value = String(low);
-        max.value = String(high);
-        midpoint.value = String(low + (high - low) / 2);
-      }
+    autoRange = series && sensorRange(parts, series);
+    if (auto.checked) {
+      min.value = autoRange ? String(autoRange[0]) : "";
+      max.value = autoRange ? String(autoRange[1]) : "";
     }
-    auto.disabled = reverse.disabled = start.disabled = end.disabled = useMidpoint.disabled = id == null;
+    auto.disabled = useMidpoint.disabled = !series;
+    reverse.disabled = start.disabled = end.disabled = id == null;
     min.disabled = max.disabled = id == null || auto.checked;
     midpoint.disabled = id == null || !useMidpoint.checked;
     const manual = autoRange && [fieldNumber(min) ?? autoRange[0], fieldNumber(max) ?? autoRange[1]];
     const rampRange: [number, number] | undefined = !auto.checked && manual
       ? [Math.min(manual[0], manual[1]), Math.max(manual[0], manual[1])]
       : autoRange;
+    if (!useMidpoint.checked && !midpoint.value && rampRange) {
+      midpoint.value = String(rampRange[0] + (rampRange[1] - rampRange[0]) / 2);
+    }
     const middle = useMidpoint.checked ? fieldNumber(midpoint) : undefined;
     const scale = exaggeration.checked;
     geometry = {
@@ -465,7 +493,7 @@ export async function mountFlightMap(
     setPosition(Number(time.value), true);
   }, { signal });
 
-  const loadChannels = async (resetRange: boolean) => {
+  const loadChannels = async () => {
     const request = ++selectionRequest;
     const ids = [color, ...marker].filter(control => control.value !== "").map(control => Number(control.value));
     markerValues = [...new Set(ids)];
@@ -478,7 +506,7 @@ export async function mountFlightMap(
       }
       if (request !== selectionRequest || signal.aborted) return;
       channelError = "";
-      updateGeometry(resetRange);
+      updateGeometry();
       setPosition(x, false, selected ?? undefined);
     } catch (error) {
       if (request === selectionRequest && !signal.aborted) {
@@ -487,8 +515,23 @@ export async function mountFlightMap(
       }
     }
   };
-  color.addEventListener("change", () => { void loadChannels(true); }, { signal });
-  marker.forEach(select => select.addEventListener("change", () => { void loadChannels(false); }, { signal }));
+  let previousBounds: [string, string] | null = null;
+  color.addEventListener("change", () => {
+    setRangeNotice(!auto.checked || useMidpoint.checked
+      ? "Color channel changed. Color scaling returned to Auto range." : "");
+    auto.checked = true;
+    useMidpoint.checked = false;
+    midpoint.value = "";
+    previousBounds = null;
+    updateGeometry();
+    void loadChannels();
+  }, { signal });
+  marker.forEach(select => select.addEventListener("change", loadChannels, { signal }));
+  auto.addEventListener("input", () => {
+    if (auto.checked) previousBounds = [min.value, max.value];
+    else if (previousBounds) [min.value, max.value] = previousBounds;
+    setRangeNotice("");
+  }, { signal });
   for (const control of [start, end, reverse, auto, min, max, useMidpoint, midpoint, exaggeration]) {
     control.addEventListener("input", () => {
       updateGeometry();
@@ -549,19 +592,28 @@ export async function mountFlightMap(
       showWarning();
     }
   });
-  if (channelControls.some(select => select.value)) void loadChannels(true);
+  if (channelControls.some(select => select.value)) void loadChannels();
 
   const mounted = { update };
   activeMaps.set(container, mounted);
   return () => {
     if (activeMaps.get(container) === mounted) activeMaps.delete(container);
-    channelControls.forEach((select, index) => {
-      const label = select.value === "" ? "" : channels.get(Number(select.value))?.label ?? "";
-      savedControls.set(`channel${index}`, label);
-    });
-    for (const [name, control] of Object.entries(controls)) {
-      savedControls.set(name, control instanceof HTMLInputElement && control.type === "checkbox"
-        ? control.checked : control.value);
+    // A slow track request may finish mounting after its recording has already been replaced.
+    if (container.isConnected) {
+      const channel = colorChannel();
+      savedColorScale = channel ? {
+        channel,
+        bounds: auto.checked ? null : [fieldNumber(min) ?? autoRange?.[0], fieldNumber(max) ?? autoRange?.[1]],
+        midpoint: useMidpoint.checked ? midpoint.value : null,
+      } : undefined;
+      marker.forEach((select, index) => {
+        const label = select.value === "" ? "" : channels.get(Number(select.value))?.label ?? "";
+        savedControls.set(`marker${index}`, label);
+      });
+      for (const [name, control] of Object.entries(controls)) {
+        savedControls.set(name, control instanceof HTMLInputElement && control.type === "checkbox"
+          ? control.checked : control.value);
+      }
     }
     stop();
     listener.abort();
