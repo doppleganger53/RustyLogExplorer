@@ -10,19 +10,21 @@ permissions:
 
 jobs:
   plan:
-    name: Select PR checks
+    name: Select checks
     runs-on: ubuntu-latest
     outputs:
       selected: ${{ steps.route.outputs.selected }}
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
       - name: Test routing and verification
         run: python3 -B -m unittest discover -s tools/ci
       - name: Select checks for this tree
         id: route
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
         run: python3 -B tools/ci/checks.py select
 
   documentation:
@@ -33,9 +35,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
-      - run: python3 -B tools/ci/checks.py docs
+      - env:
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: python3 -B tools/ci/checks.py docs
 
   desktop:
     needs: plan

@@ -1,8 +1,9 @@
 import json
+import subprocess
 import unittest
 from unittest.mock import patch
 
-from checks import CONTROL_JOBS, POLICY, choose_checks, merge_diff, verify
+from checks import CONTROL_JOBS, POLICY, changed_paths, choose_checks, verify
 
 
 class RoutingTests(unittest.TestCase):
@@ -21,35 +22,41 @@ class RoutingTests(unittest.TestCase):
     def test_ignore_only_runs_no_optional_jobs(self):
         self.assertEqual(self.route(".gitignore", "src-tauri/.gitignore"), set())
         self.assertEqual(self.route(".gitignore", "README.md"), {"documentation"})
-        self.assertEqual(self.route(".gitignore", "src/voice-pack.ts"),
+        self.assertEqual(self.route(".gitignore", "src-tauri/src/voice_synthesis/new_engine.rs"),
                          {"desktop", "packaged-milestone-5"})
+
+    def test_project_metadata_on_pr_and_main(self):
+        for event in ("pull_request", "push"):
+            with self.subTest(event=event):
+                metadata = [".github/ISSUE_TEMPLATE/new.yml", "src-tauri/.gitignore"]
+                self.assertEqual(choose_checks(self.policy, event, metadata)[0], [])
+                self.assertEqual(choose_checks(self.policy, event, metadata + ["README.md"])[0],
+                                 ["documentation"])
 
     def test_new_file_in_owned_directory(self):
         self.assertEqual(self.route("src-tauri/src/voice_synthesis/new_engine.rs"),
                          {"desktop", "packaged-milestone-5"})
 
     def test_union_of_independent_and_shared_routes(self):
-        self.assertEqual(self.route("AGENTS.md", "src-tauri/src/voice_pack.rs",
+        self.assertEqual(self.route("AGENTS.md", "src-tauri/src/voice_synthesis/new_engine.rs",
                                     "src-tauri/src/flight_archive/new_writer.rs"),
                          {"documentation", "desktop", "packaged-milestone-4", "packaged-milestone-5"})
-        self.assertEqual(self.route("src/flight-map-basemaps.ts"),
-                         {"desktop", "packaged-milestone-2", "packaged-milestone-3", "packaged-openstreetmap"})
 
-    def test_chart_zoom_also_changes_the_replay_scope(self):
-        self.assertEqual(self.route("src/box-zoom.ts"),
-                         {"desktop", "packaged-acceptance", "packaged-milestone-2"})
-
-    def test_site_basemap_controls_and_offline_grid_are_shared(self):
-        for path in ("src/sites-view.ts", "src/sites/controls.ts", "src/sites/reception-cubes.ts"):
+    def test_site_frontend_directory_includes_replay_and_offline_maps(self):
+        for path in ("src/sites/new_layer.ts", "src/sites/reception-cubes.ts"):
             with self.subTest(path=path):
                 self.assertEqual(self.route(path),
-                                 {"desktop", "packaged-milestone-3", "packaged-openstreetmap"})
+                                 {"desktop", "packaged-milestone-2", "packaged-milestone-3",
+                                  "packaged-openstreetmap"})
+        self.assertEqual(self.route("src-tauri/src/site_index/new_source.rs"),
+                         {"desktop", "packaged-milestone-3"})
 
     def test_unknown_shared_and_empty_use_full_windows(self):
         for path in (".gitattributes", "src/new_feature.ts", "src/main.ts",
                      "docs/generator.py", "src/map-check/imagery-cache.ts"):
             with self.subTest(path=path):
-                self.assertEqual(self.route("src/voice-pack.ts", path), self.full)
+                self.assertEqual(self.route("src-tauri/src/voice_synthesis/new_engine.rs", path),
+                                 self.full | {"release-preview"})
         self.assertEqual(self.route(), self.full)
 
     def test_packaging_and_policy_route_to_release_preview(self):
@@ -59,23 +66,43 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(self.route("tools/release/release_gate.py"), {"desktop", "release-preview"})
 
     def test_main_push_keeps_full_windows_suite(self):
-        jobs, _ = choose_checks(self.policy, "push", [])
-        self.assertEqual(set(jobs), self.full)
+        for paths in ([], ["src/sites/new_layer.ts"], ["tools/release/release_gate.py"],
+                      ["NOTICE.md"], ["src/new_module.ts"]):
+            with self.subTest(paths=paths):
+                self.assertEqual(set(choose_checks(self.policy, "push", paths)[0]), self.full)
+        self.assertEqual(set(choose_checks(self.policy, "push", ["README.md", "src/main.ts"])[0]),
+                         self.full | {"documentation"})
 
     @patch("checks.git")
     def test_merge_diff_covers_old_and_new_path(self, git):
         git.side_effect = [
             b"merge base head\n",
-            b"src/voice-pack.ts\0src-tauri/src/flight_archive/new_writer.rs\0",
+            b"src-tauri/src/voice_synthesis/old.rs\0src-tauri/src/flight_archive/new_writer.rs\0",
         ]
-        self.assertEqual(self.route(*merge_diff("merge")),
+        self.assertEqual(self.route(*changed_paths("pull_request", "merge", "")),
                          {"desktop", "packaged-milestone-4", "packaged-milestone-5"})
         git.assert_called_with("diff", "--name-only", "--no-renames", "-z", "base", "merge", "--")
 
     @patch("checks.git", return_value=b"head base\n")
     def test_selector_rejects_non_merge_checkout(self, _git):
         with self.assertRaisesRegex(ValueError, "two-parent"):
-            merge_diff("head")
+            changed_paths("pull_request", "head", "")
+
+    @patch("checks.git")
+    def test_push_compares_entire_range(self, git):
+        before = "1" * 40
+        git.side_effect = [b"head\n", before.encode(), b"README.md\0src/sites/new_layer.ts\0"]
+        paths = changed_paths("push", "head", before)
+        self.assertEqual(set(choose_checks(self.policy, "push", paths)[0]), self.full | {"documentation"})
+        git.assert_called_with("diff", "--name-only", "--no-renames", "-z", before, "head", "--")
+
+    @patch("checks.git")
+    def test_missing_push_base_falls_back_to_full(self, git):
+        for before in ("", "0" * 40, "1" * 40):
+            with self.subTest(before=before):
+                git.side_effect = [b"head\n", subprocess.CalledProcessError(1, "git")]
+                paths = changed_paths("push", "head", before)
+                self.assertEqual(set(choose_checks(self.policy, "push", paths)[0]), self.full)
 
 
 class VerificationTests(unittest.TestCase):
