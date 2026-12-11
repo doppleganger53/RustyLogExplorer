@@ -1,7 +1,7 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import {
-  flightLogs, type Candidate, type Catalog, type Decision, type Logbook, type MetricOverrides,
+  flightLogs, isStaleReviewError, type Candidate, type Catalog, type Decision, type Logbook, type MetricOverrides,
   type Review, type Settings,
 } from "./flight-log-api";
 import { describeError, required } from "./ui";
@@ -9,6 +9,11 @@ import "./flight-logs.css";
 
 const outputKey = "rusty-log-explorer.flight-log-output";
 const fileName = (path: string) => path.split(/[/\\]/).at(-1) ?? path;
+
+interface ReviewRecovery {
+  rebuild: boolean;
+  message: string;
+}
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -81,7 +86,7 @@ export function mountFlightLogs(
             <h2 data-review-heading>Flight review</h2>
             <label><input type="checkbox" data-pending-only> Pending decisions only</label>
           </div>
-          <p data-review-count></p>
+          <p data-review-count tabindex="-1"></p>
           <div class="logbook-scroll" data-review-candidates></div>
           <div data-review-plans></div>
           <details><summary>Recording analysis</summary><ul data-source-reports></ul></details>
@@ -136,6 +141,7 @@ export function mountFlightLogs(
   const bookSelect = select("[data-logbook-select]");
   const metricAircraft = select("[data-metric-aircraft]");
   const pendingOnly = input("[data-pending-only]");
+  const ownerDocument = host.ownerDocument;
   const dialog = find<HTMLDialogElement>("[data-logbook-dialog]");
   const confirmButton = button("[data-logbook-dialog-confirm]");
   const notesForm = find<HTMLFormElement>("[data-notes-form]");
@@ -151,6 +157,7 @@ export function mountFlightLogs(
   let notesRow: number | null = null;
   let originalNotes = "";
   let review: Review | null = null;
+  let reviewRecovery: ReviewRecovery | null = null;
   let contextRevision = 0;
   let reviewRequest = 0;
   let reviewing: { request: number; revision: number; started: boolean; cancelling: boolean } | null = null;
@@ -162,17 +169,23 @@ export function mountFlightLogs(
   try { output = localStorage.getItem(outputKey); } catch { /* Picker is still available. */ }
 
   function notice(message: string): void {
-    status.textContent = message;
+    status.textContent = message || reviewRecovery?.message || "";
   }
 
-  function handle(action: () => Promise<void>, progress?: string): void {
+  function setReviewRecovery(next: ReviewRecovery | null): void {
+    reviewRecovery = next;
+    updateReviewButtons();
+    notice("");
+  }
+
+  function handle(action: () => Promise<void>, progress?: string): Promise<void> | undefined {
     if (busy) return;
     busy = true;
     workspace.disabled = true;
     button("[data-log-output]").disabled = true;
     workspace.setAttribute("aria-busy", "true");
     if (progress) notice(progress);
-    void action().catch(error => notice(describeError(error))).finally(() => {
+    return action().catch(error => notice(describeError(error))).finally(() => {
       busy = false;
       workspace.disabled = false;
       button("[data-log-output]").disabled = false;
@@ -217,7 +230,7 @@ export function mountFlightLogs(
     const reviewTable = table(["Aircraft", "Source", "Date/time", "Flight duration", "Confidence", "Decision"], []);
     reviewTable.setAttribute("aria-label", "Flight candidates");
     const rows = reviewTable.tBodies[0];
-    for (const candidate of current.candidates) {
+    for (const [index, candidate] of current.candidates.entries()) {
       if (pendingOnly.checked && candidate.decision !== "pending") continue;
       const row = rows.insertRow();
       row.dataset.candidateId = candidate.id;
@@ -229,21 +242,41 @@ export function mountFlightLogs(
       choice.add(new Option("Accept", "accept"));
       choice.add(new Option("Reject", "reject"));
       choice.value = candidate.decision;
-      choice.addEventListener("change", () => handle(async () => {
-        try {
-
-          const next = await flightLogs.decide(current.revision, candidate.id, choice.value as Decision);
-          if (review?.revision === current.revision) setReview(next);
-        } catch (error) {
-          choice.value = candidate.decision;
-          throw error;
-        }
-      }));
+      choice.addEventListener("change", () => {
+        const hadFocus = ownerDocument.activeElement === choice;
+        let expectedRevision = current.revision;
+        void handle(async () => {
+          try {
+            const next = await flightLogs.decide(current.revision, candidate.id, choice.value as Decision);
+            if (review?.revision === current.revision) {
+              setReview(next);
+              expectedRevision = next.revision;
+            }
+          } catch (error) {
+            choice.value = candidate.decision;
+            throw error;
+          }
+        })?.then(() => {
+          if (hadFocus && review?.revision === expectedRevision && !workspace.disabled &&
+            ownerDocument.activeElement === ownerDocument.body) {
+            focusDecision(review, index);
+          }
+        });
+      });
       row.insertCell().append(choice);
     }
     const container = find("[data-review-candidates]");
     container.replaceChildren(reviewTable);
     if (!rows.rows.length) container.append(element("p", pendingOnly.checked ? "No pending decisions." : "No flight candidates."));
+  }
+
+  function focusDecision(current: Review, candidateIndex: number): void {
+    const controls = host.querySelectorAll<HTMLSelectElement>("[data-review-candidates] select");
+    const preceding = pendingOnly.checked
+      ? current.candidates.slice(0, candidateIndex).filter(candidate => candidate.decision === "pending").length
+      : candidateIndex;
+    const target = controls[Math.min(preceding, controls.length - 1)] ?? find("[data-review-count]");
+    target.focus();
   }
 
   function renderPlans(target: HTMLElement, current: Review, expanded: boolean): void {
@@ -390,7 +423,8 @@ export function mountFlightLogs(
         if (box.checked) selected.add(aircraft);
         else selected.delete(aircraft);
         setReview(null);
-        updateReviewButtons();
+        if (reviewRecovery) setReviewRecovery(null);
+        else updateReviewButtons();
       });
       label.append(box, aircraft);
       return label;
@@ -399,8 +433,11 @@ export function mountFlightLogs(
   }
 
   function updateReviewButtons(): void {
-    button("[data-review-flights]").disabled = !root || !selected.size;
-    button("[data-review-rebuild]").disabled = !root || !selected.size;
+    const appendButton = button("[data-review-flights]");
+    const rebuildButton = button("[data-review-rebuild]");
+    appendButton.disabled = rebuildButton.disabled = !root || !selected.size;
+    appendButton.textContent = reviewRecovery?.rebuild === false ? "Review flights again" : "Review flights";
+    rebuildButton.textContent = reviewRecovery?.rebuild ? "Review rebuild again…" : "Review rebuild…";
   }
 
   function hasDraftNotes(): boolean {
@@ -466,7 +503,7 @@ export function mountFlightLogs(
       if (job.revision !== contextRevision) return;
       if (next) {
         setReview(next, true);
-        notice("");
+        setReviewRecovery(null);
       } else {
         notice(review ? "Flight review cancelled. The previous review is still open." : "Flight review cancelled.");
       }
@@ -494,7 +531,18 @@ export function mountFlightLogs(
 
   function updateBooks(current: Review, rebuild: boolean): void {
     handle(async () => {
-      const result = await flightLogs.save(current.revision, rebuild);
+      let result;
+      try {
+        result = await flightLogs.save(current.revision, rebuild);
+      } catch (error) {
+        if (!isStaleReviewError(error)) throw error;
+        if (review?.revision === current.revision) {
+          setReview(null);
+          const action = rebuild ? "Review rebuild again" : "Review flights again";
+          setReviewRecovery({ rebuild, message: `${error.message} Select ${action} to use the latest changes.` });
+        }
+        return;
+      }
       setReview(null);
       await loadCatalog(false, result.changed[0]);
       const message = `Updated ${result.changed.length} logbook${result.changed.length === 1 ? "" : "s"}.`;
@@ -524,9 +572,11 @@ export function mountFlightLogs(
   }
 
   function resetSelection(all: boolean): void {
+    const changed = all ? selected.size !== catalog?.aircraft.length : selected.size > 0;
     selected.clear();
     if (all) for (const aircraft of catalog?.aircraft ?? []) selected.add(aircraft);
     setReview(null);
+    if (changed && reviewRecovery) setReviewRecovery(null);
     renderAircraft();
   }
 
@@ -600,6 +650,7 @@ export function mountFlightLogs(
     output = chosen;
     try { localStorage.setItem(outputKey, chosen); } catch { /* The folder stays open this session. */ }
     setReview(null);
+    if (reviewRecovery) setReviewRecovery(null);
     await loadCatalog();
   })));
   bookSelect.addEventListener("change", () => {
@@ -682,7 +733,10 @@ export function mountFlightLogs(
       const changed = root !== path;
       root = path;
       if (changed || refresh) invalidateContext();
-      if (changed) selected.clear();
+      if (changed) {
+        selected.clear();
+        if (reviewRecovery) setReviewRecovery(null);
+      }
       if (!changed && !refresh && catalog) return;
       if (busy) { refreshPending = true; return; }
       handle(() => loadCatalog(changed, undefined, refresh), refresh ? undefined : "Reading flight logbooks…");

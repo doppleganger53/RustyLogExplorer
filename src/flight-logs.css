@@ -22,6 +22,7 @@
 .logbook-scroll td:last-child { min-width: 95px; }
 .logbook-scroll td.logbook-tools { min-width: 178px; }
 .logbook-page :is(select, textarea), .logbook-dialog select { min-width: 0; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 5px; padding: 6px; }
+[data-review-candidates] select:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .logbook-page textarea { width: 100%; resize: vertical; }
 .logbook-page details summary { cursor: pointer; color: var(--ink); }
 .logbook-page details p, .logbook-dialog details p, .logbook-page details form, .logbook-page details select { margin-top: 8px; }

@@ -67,6 +67,11 @@ export interface Review {
   canSave: boolean;
 }
 
+export function isStaleReviewError(error: unknown): error is { kind: "staleReview"; message: string } {
+  return !!error && typeof error === "object" && "kind" in error && error.kind === "staleReview" &&
+    "message" in error && typeof error.message === "string";
+}
+
 type ReviewProgress =
   | { phase: "scanning" }
   | { phase: "analyzing"; completed: number; total: number; path: string }
