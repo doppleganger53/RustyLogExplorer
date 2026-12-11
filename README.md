@@ -19,7 +19,7 @@ npm ci
 npm run tauri -- dev
 ```
 
-Use **Open log** to choose a local UTF-8 ETHOS/OpenTX CSV or text LOG recording. **Overlay** shows the selected channels together. Channels with the same trailing parenthesized unit and compatible ranges share a Y axis. **Edit groups** lets you choose channels separately from their visibility checkboxes, put them on one axis with **Group**, force independent axes with **Ungroup**, or restore automatic grouping with **Reset**. Choose **Tracks** for one panel per channel. Hover for the recorded sample, click to pin, and use the arrow keys to step through source rows. Drag a shallow box to zoom time while keeping the current Y scales. Drag a taller box to zoom time and values together, or a narrow vertical box to zoom only the value scales. Shift-drag pans time. **Reset view** restores the full recording and automatic Y ranges.
+Use **Open log** to choose a local UTF-8 ETHOS/OpenTX CSV or text LOG recording. **Overlay** shows the selected channels together. Channels with the same trailing parenthesized unit and compatible ranges share a Y axis. **Edit groups** lets you choose channels separately from their visibility checkboxes, put them on one axis with **Group**, force independent axes with **Ungroup**, or restore automatic grouping with **Reset**. In **Tracks**, channels in the same group share a panel. Ungrouped channels each have their own panel. Hover for the recorded sample, click to pin, and use the arrow keys to step through source rows. Drag a shallow box to zoom time while keeping the current Y scales. Drag a taller box to zoom time and values together, or a narrow vertical box to zoom only the value scales. Shift-drag pans time. **Reset view** restores the full recording and automatic Y ranges.
 
 `fixtures/midnight.csv` has duplicate sensor names and a missing value. `fixtures/grouping.csv` has two temperatures, cell and pack voltage, and two currents.
 
@@ -34,7 +34,7 @@ Use **Open log** to choose a local UTF-8 ETHOS/OpenTX CSV or text LOG recording.
 
 Opening a library starts the site index in the background. **Site maps** includes loose CSV, text LOG and Spektrum TLM recordings, plus supported members inside ZIP archives. Refresh after changing the library. Indexed sites retain their names, notes and history grid origins across refreshes.
 
-- **Combined heatmap.** Choose a site, date range, channel and 2 m or 5 m grid, then choose **Generate Heatmap**. Each recording contributes one median per occupied cell. Choose a reference channel for ratio, difference or dB power correction. The 3D view groups readings into height bands using GPS or barometric altitude.
+- **Combined heatmap.** Choose a site, date range and channel, then choose **Generate Heatmap**. Changing the grid between 2 m and 5 m regenerates the heatmap automatically. Each recording contributes one median per occupied cell. Choose a reference channel for ratio, difference or dB power correction. The 3D view groups readings into height bands using GPS or barometric altitude.
 - **Reception history.** Choose an aircraft, radio link or channel, step through days or months, and pin a cell to inspect subsequent visits. Carry history forward with the selected half-life. Switch to the offline grid to inspect measurements without downloading tiles.
 - The 1×/5× height control changes how tall the cubes appear. It preserves the recorded units and the membership of each band.
 
