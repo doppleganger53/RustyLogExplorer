@@ -379,7 +379,7 @@ fn format_from_extension(path: &Path) -> Option<Format> {
     }
 }
 
-fn source_key(relative: &Path) -> String {
+pub(super) fn source_key(relative: &Path) -> String {
     let key = relative.to_string_lossy();
     if cfg!(windows) {
         key.replace('\\', "/").to_lowercase()

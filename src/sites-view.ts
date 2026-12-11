@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { siteCancelQuery, siteCombined, siteHistory, siteSave, siteVolume } from "./site-api";
+import { siteCancelQuery, siteCombined, siteForRecording, siteHistory, siteSave, siteVolume } from "./site-api";
 import type { CombinedQuery, Site, SiteSnapshot } from "./site-api";
 import { describeError } from "./ui";
 import { options, siteControls } from "./sites/controls";
@@ -12,6 +12,7 @@ import { HistoryView, offsetText } from "./sites/history";
 import type { PreparedVolume } from "./sites/history-model.js";
 import { SiteMap } from "./sites/map";
 import type { Basemap, Dimension } from "./sites/map";
+import { powerCorrectionIssue } from "./sites/power-correction";
 
 type SiteView = "combined" | "history";
 type Mode = NonNullable<CombinedQuery["mode"]>;
@@ -30,6 +31,12 @@ function coverageText(coverage: Coverage, height: HeightSource) {
   const { recordings, readings } = coverage[height];
   return `${heightLabels[height]} ${format(recordings)}/${quantity(coverage.eligibleRecordings, "recording")}, `
     + `${format(readings)}/${quantity(coverage.eligibleReadings, "reading")}`;
+}
+
+function dateIssue(dateFrom: string, dateTo: string) {
+  if (!dateFrom) return "Enter a From date.";
+  if (!dateTo) return "Enter a To date.";
+  if (dateFrom > dateTo) return "From must be on or before To.";
 }
 
 function remember<K, V>(cache: Map<K, V>, key: K, value: V) {
@@ -54,6 +61,8 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
 
   let snapshot: SiteSnapshot | undefined;
   let site: Site | undefined;
+  let recordingPath: string | undefined;
+  let recordingSiteId: number | null = null;
   let map: SiteMap | undefined;
   let view: SiteView = "combined";
   let active = false, busy = false, saving = false;
@@ -120,6 +129,35 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
   function clearPick() {
     picked = undefined;
     element("inspection").hidden = true;
+  }
+
+  function syncSiteOptions() {
+    options(select("select"), (snapshot?.sites ?? []).map(({ id, name, records }) => {
+      const latest = records.reduce((latest, { date }) => date > latest ? date : latest, "");
+      const context = [quantity(records.length, "recording"), latest && "latest " + latest].filter(Boolean);
+      return [String(id), (name || "Flying site " + id) + " — " + context.join(" · ")];
+    }));
+  }
+
+  function syncRecordingAction() {
+    const jump = button("recording-site");
+    jump.hidden = recordingSiteId === null;
+    jump.disabled = jump.hidden || busy || site?.id === recordingSiteId;
+  }
+
+  function resolveRecordingSite() {
+    recordingSiteId = null;
+    syncRecordingAction();
+    const index = snapshot, path = recordingPath;
+    if (!index?.revision || !index.sites.length || !path) return;
+    const stillCurrent = () => snapshot === index && recordingPath === path;
+    void siteForRecording(index.revision, path).then(id => {
+      if (!stillCurrent()) return;
+      recordingSiteId = id;
+      syncRecordingAction();
+    }).catch(error => {
+      if (stillCurrent()) onError(describeError(error));
+    });
   }
 
   function setSite(keep = false) {
@@ -205,13 +243,24 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     if (reference) return { channel, reference, mode: select("normalization-mode").value as Mode };
   }
 
-  function currentQuery(): CombinedQuery | undefined {
-    const dateFrom = input("from").value, dateTo = input("to").value, measurement = selectedMeasurement();
-    if (!dateFrom || !dateTo || dateFrom > dateTo || !measurement) return;
+  function currentQuery(): CombinedQuery | string {
+    const dateFrom = input("from").value, dateTo = input("to").value;
+    const invalidDates = dateIssue(dateFrom, dateTo);
+    if (invalidDates) return invalidDates;
+    const measurement = selectedMeasurement();
+    if (!measurement) return select("channel").value
+      ? "Choose a Reference channel or turn off Normalize."
+      : "No channels match From and To. Choose dates with recordings.";
     const scope: CombinedQuery = { ...measurement, dateFrom, dateTo, edge: Number(select("grid").value) };
+    if (scope.mode === "db_power" && scope.reference) {
+      const issue = powerCorrectionIssue(scope.channel, scope.reference);
+      if (issue) return issue;
+    }
     if (scope.mode === "ratio" && !input("reference-auto").checked) {
       const low = input("reference-min").valueAsNumber, high = input("reference-max").valueAsNumber;
-      if (!Number.isFinite(low) || !Number.isFinite(high) || low >= high) return;
+      if (!Number.isFinite(low)) return "Enter a number for Reference min.";
+      if (!Number.isFinite(high)) return "Enter a number for Reference max.";
+      if (low >= high) return "Reference max must be greater than Reference min.";
       scope.bounds = [low, high];
     }
     return scope;
@@ -220,11 +269,11 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
   function invalidateCombined(refreshChannels = false) {
     if (pending && view === "combined") cancelCombinedQuery();
     work++;
-    heightWork++;
-    pending = heightPending = retryGrid = false;
+    pending = retryGrid = false;
+    // An in-flight height layer still belongs to the displayed result.
     edited = !!result;
-    failure = heightFailure = "";
-    if (refreshChannels) syncCombinedChannels();
+    failure = "";
+    if (refreshChannels && !dateIssue(input("from").value, input("to").value)) syncCombinedChannels();
     paint();
   }
 
@@ -242,14 +291,13 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
   }
 
   async function generate(fromGrid = false) {
-    if (fromGrid && result && result.query.edge !== Number(select("grid").value)) {
-      result = combinedVolume = undefined;
-      clearPick();
-    }
     const scope = currentQuery();
-    if (!site || !snapshot || !scope || busy) {
+    if (!site || !snapshot || typeof scope === "string" || busy) {
       invalidateCombined();
       return;
+    }
+    if (fromGrid && result && result.query.edge !== scope.edge) {
+      result = combinedVolume = undefined;
     }
     cancelCombinedQuery();
     const token = ++work;
@@ -374,7 +422,7 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     paint();
   }
 
-  function syncPresentation() {
+  function syncPresentation(canGenerate: boolean) {
     const current = settings[view];
     const isHistory = view === "history";
     const elevated = current.dimension === "3d";
@@ -403,12 +451,14 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     element("reference-bounds").hidden = input("reference-auto").checked;
     const hasReference = !!select("reference").value;
     for (const field of ["reference-auto", "reference-min", "reference-max"]) input(field).disabled = !hasReference;
-    button("generate").textContent = pending && view === "combined" ? "Cancel generation" : "Generate Heatmap";
-    button("generate").disabled = !site || (!pending && (!currentQuery() || busy));
+    const generating = pending && !isHistory;
+    button("generate").textContent = generating ? "Cancel generation" : "Generate Heatmap";
+    button("generate").disabled = !generating && (!canGenerate || busy);
     select("grid").disabled = busy;
     button("refresh").textContent = busy ? "Cancel scan" : snapshot ? "Refresh site index" : "Open library";
     button("fit").disabled = !site || !map;
     button("save").disabled = saving;
+    syncRecordingAction();
   }
 
   function paint() {
@@ -416,6 +466,8 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     const isHistory = view === "history";
     const prepared = history.prepared;
     const data = result?.data;
+    const combinedQuery = !isHistory && site ? currentQuery() : undefined;
+    const validation = typeof combinedQuery === "string" ? combinedQuery : "";
     const elevated = current.dimension === "3d";
     const channel = isHistory ? history.selection?.channel : data?.telemetry_label;
     const unit = (isHistory ? prepared?.unit : data?.telemetry_unit) ?? "";
@@ -439,16 +491,17 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     element("high").textContent = `${format(current.range[1])} ${unit}`.trim();
     element("ramp").style.background = `linear-gradient(90deg, ${color(current.range[0])}, ${color((current.range[0] + current.range[1]) / 2)}, ${color(current.range[1])})`;
     element("title").textContent = channel ?? (isHistory ? "Reception history" : "Combined heatmap");
-    element("status").textContent = [
-      isHistory ? historyStatus() : combinedStatus(),
+    const status = [
+      isHistory ? historyStatus() : combinedStatus(validation),
       displayedCoverage ? `${coverageText(displayedCoverage, "gps")} · ${coverageText(displayedCoverage, "altitude")}` : "",
     ].filter(Boolean).join(" · ");
+    if (element("status").textContent !== status) element("status").textContent = status;
     const working = busy ? "Indexing flying sites…"
       : pending ? isHistory ? "Preparing reception history…" : "Generating heatmap…"
       : heightPending ? `Loading ${heightLabels[current.height]}…` : "";
     const message = working || failure || heightFailure || (site
       ? isHistory && prepared && !prepared.periods.length ? "No paired reception readings match this selection."
-      : !isHistory && !result ? "Choose a channel and generate a heatmap."
+      : !isHistory && !result && !validation ? "Choose a channel and generate a heatmap."
       : !isHistory && data?.status === "empty" ? data.message || "No samples match this selection."
       : elevated && !cubeCount ? `No paired readings with ${heightLabels[current.height]} in this selection.` : ""
       : snapshot ? "No flying sites were found in this library." : "Open a library to find flying sites.");
@@ -457,7 +510,7 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     progress.hidden = !working;
     mapHost.setAttribute("aria-busy", String(Boolean(working)));
     ensureMap();
-    syncPresentation();
+    syncPresentation(typeof combinedQuery === "object");
     mapHost.hidden = !site || !map;
     if (!active || !site || !map) return;
 
@@ -500,9 +553,14 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     paintInspection(edge, elevated, unit);
   }
 
-  function combinedStatus() {
+  function combinedStatus(validation: string) {
     if (pending) return "";
-    if (edited) return "Filters changed. Generate Heatmap to apply them.";
+    if (validation || edited) {
+      const hasCells = settings.combined.dimension === "3d" ? combinedVolume?.cubes.length : result?.cells.length;
+      const previous = hasCells ? "Showing the heatmap from the last valid run." : "";
+      const message = validation || (busy ? "" : "Filters changed. Generate Heatmap to apply them.");
+      return [message, previous].filter(Boolean).join(" ");
+    }
     if (!result) return "";
     const { data, cells } = result;
     return [
@@ -564,6 +622,13 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
   }
 
   select("select").onchange = () => setSite();
+  button("recording-site").onclick = () => {
+    if (recordingSiteId === null || busy || site?.id === recordingSiteId) return;
+    const picker = select("select");
+    picker.value = String(recordingSiteId);
+    setSite();
+    picker.focus();
+  };
   select("view").onchange = () => {
     const next = select("view").value as SiteView;
     if (next === view) return;
@@ -580,13 +645,13 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
       if (view === "history") void loadHistory();
     }
   };
-  for (const field of ["from", "to", "channel"]) {
-    element(field).onchange = () => invalidateCombined(true);
-  }
+  input("from").oninput = input("to").oninput = () => invalidateCombined(true);
+  select("channel").onchange = () => invalidateCombined(true);
   select("grid").onchange = () => void generate(true);
   select("reference").onchange = () => { syncReferenceRange(); invalidateCombined(); };
   input("reference-auto").onchange = () => { element("reference-notice").hidden = true; invalidateCombined(); };
-  for (const field of ["normalize", "normalization-mode", "reference-min", "reference-max"]) {
+  input("reference-min").oninput = input("reference-max").oninput = () => invalidateCombined();
+  for (const field of ["normalize", "normalization-mode"]) {
     element(field).onchange = () => invalidateCombined();
   }
   button("generate").onclick = () => {
@@ -603,16 +668,15 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     event.preventDefault();
     if (!snapshot || !site || saving) return;
     saving = true;
-    const target = site, label = name.value.trim(), details = notes.value;
+    const index = snapshot, target = site, label = name.value.trim(), details = notes.value;
     button("save").disabled = true;
     try {
-      await siteSave(snapshot.revision, target.id, label, details);
-      if (site === target) {
+      await siteSave(index.revision, target.id, label, details);
+      if (snapshot === index) {
         target.name = label;
         target.notes = details;
-        const option = select("select").selectedOptions[0];
-        if (option) option.text = label || `Flying site ${target.id}`;
-        element("save-status").textContent = "Saved";
+        syncSiteOptions();
+        if (site === target) element("save-status").textContent = "Saved";
       }
     } catch (error) {
       onError(describeError(error));
@@ -691,7 +755,8 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     setIndex(index: SiteSnapshot) {
       const previous = snapshot;
       snapshot = index;
-      options(select("select"), index.sites.map(site => [String(site.id), site.name || `Flying site ${site.id}`]));
+      syncSiteOptions();
+      resolveRecordingSite();
       element("scan").textContent = [
         quantity(index.sites.length, "site"), `${format(index.scanned)} scanned`, `${format(index.cached)} cached`,
         index.removed ? `${format(index.removed)} removed` : "",
@@ -700,6 +765,11 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
       ].filter(Boolean).join(" · ");
       if (previous?.revision !== index.revision) setSite(!!previous);
       else paint();
+    },
+    setRecording(path: string | undefined) {
+      if (recordingPath === path) return;
+      recordingPath = path;
+      resolveRecordingSite();
     },
     setBusy(value: boolean) {
       busy = value;

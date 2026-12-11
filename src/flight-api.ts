@@ -9,6 +9,7 @@ export interface Channel {
 
 export interface FlightLog {
   logId: string;
+  sourcePath: string;
   fileName: string;
   sampleCount: number;
   axisKind: "elapsedSeconds" | "sampleIndex";
@@ -37,8 +38,9 @@ export interface Sample {
 
 type RecordingRole = "primary" | "compare";
 
-export function openLogPath(path: string, role: RecordingRole = "primary"): Promise<FlightLog> {
-  return invoke<FlightLog>("open_log", { path, role });
+export async function openLogPath(path: string, role: RecordingRole = "primary"): Promise<FlightLog> {
+  const log = await invoke<Omit<FlightLog, "sourcePath">>("open_log", { path, role });
+  return { ...log, sourcePath: path };
 }
 
 export async function pickLog(role: RecordingRole = "primary"): Promise<FlightLog | null> {

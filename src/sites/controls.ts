@@ -8,6 +8,7 @@ export function siteControls(host: HTMLElement) {
         <div class="sites-filter">
           <h2>Site maps</h2>
           <label>Flying site <select data-site-select></select></label>
+          <button type="button" data-site-recording-site hidden>Go to open recording’s site</button>
           <label>View <select data-site-view>
             <option value="combined">Combined heatmap</option><option value="history">Reception history</option>
           </select></label>

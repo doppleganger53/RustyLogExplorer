@@ -151,6 +151,7 @@ async function showSites(): Promise<void> {
         else location.hash = "library";
       });
       if (siteSnapshot) siteView.setIndex(siteSnapshot);
+      siteView.setRecording(currentLog?.sourcePath);
       siteView.setBusy(scanningSites);
     }
   }
@@ -162,6 +163,7 @@ function showRecording(log: FlightLog, interval?: SourceInterval): void {
   mountedFlight = null;
   flightPage.replaceChildren();
   currentLog = log;
+  siteView?.setRecording(log.sourcePath);
   viewer.setLog(log, interval);
   if (location.hash === "#flight-map") void setRoute();
   else location.hash = "telemetry";

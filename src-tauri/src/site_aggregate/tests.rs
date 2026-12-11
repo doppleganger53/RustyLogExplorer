@@ -169,7 +169,91 @@ fn groups_duplicate_channels_and_normalizes_per_fix() {
     assert_eq!(clamped, [3.2, 1.6, 0.8]);
     assert_eq!(stats.clamped, 3);
     assert_eq!(paired(Normalization::Difference).0, [60.0, 20.0, 20.0]);
-    assert!((paired(Normalization::DbPower).0[2] - 6.98970004336).abs() < 1e-10);
+}
+
+#[test]
+fn db_power_correction_validates_units_at_the_query_boundary() {
+    let site = Site {
+        id: 1,
+        name: String::new(),
+        notes: String::new(),
+        center: ORIGIN,
+        origin: ORIGIN,
+        records: Vec::new(),
+        combined_channel_aliases: BTreeMap::new(),
+    };
+    let mut query = CombinedQuery {
+        date_from: String::new(),
+        date_to: String::new(),
+        channel: String::new(),
+        edge: 5,
+        reference: Some("Tx Power(mW)".into()),
+        mode: Some("db_power".into()),
+        bounds: None,
+        height_source: None,
+    };
+    for source in ["VFR(%)", "RSSI", "Noise(dBV)", "RSSI(dbm/Hz)"] {
+        query.channel = source.into();
+        assert!(combined(&site, &query, &|| false)
+            .unwrap_err()
+            .contains("source channel measured in dB or dBm"));
+    }
+    query.channel = "RSSI 2.4G(dB).2".into();
+    query.height_source = Some("gps".into());
+    for reference in ["Voltage(V)", "Power", "Power(dBm)", "Power(MW)"] {
+        query.reference = Some(reference.into());
+        assert!(combined(&site, &query, &|| false)
+            .unwrap_err()
+            .contains("power reference measured in mW or W"));
+    }
+    query.height_source = None;
+    query.reference = Some("Tx Power [W].1".into());
+    assert_eq!(
+        combined(&site, &query, &|| false).unwrap()["telemetry_unit"],
+        "dB"
+    );
+    query.channel = "RSSI (dBm)".into();
+    let result = combined(&site, &query, &|| false).unwrap();
+    assert_eq!(result["telemetry_unit"], "dB");
+    assert!(result["telemetry_label"]
+        .as_str()
+        .unwrap()
+        .contains("gain in dB"));
+}
+
+#[test]
+fn db_power_correction_converts_watts_and_uses_lowest_positive_for_zero() {
+    let mut data = recording(&[
+        (0.0, Some(0.0)),
+        (0.0, Some(1.0)),
+        (0.0, Some(2.0)),
+        (0.0, Some(3.0)),
+        (0.0, Some(4.0)),
+    ]);
+    data.channels = vec![
+        ("RSSI(dB)".into(), vec![-70.0, -60.0, -70.0, -70.0, -70.0]),
+        ("Power(mW)".into(), vec![10.0, 100.0, 0.0, -1.0, f64::NAN]),
+        ("Power(W)".into(), vec![0.01, 0.1, 0.0, -0.001, f64::NAN]),
+    ];
+    let (fixes, _) = site_fixes(&data, ORIGIN, &|| false).unwrap();
+    for (column, reference_db_offset) in [(1, 0.0), (2, 30.0)] {
+        let mut stats = NormalizationStats::default();
+        let values = paired_values(
+            &data,
+            &fixes,
+            &[0],
+            &[column],
+            Some(Normalization::DbPower {
+                reference_db_offset,
+            }),
+            &mut stats,
+            &|| false,
+        )
+        .unwrap();
+        assert_eq!(&values[..3], [-80.0; 3]);
+        assert!(values[3..].iter().all(|value| !value.is_finite()));
+        assert_eq!(stats.invalid, 2);
+    }
 }
 
 #[test]

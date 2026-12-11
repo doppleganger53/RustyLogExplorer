@@ -50,6 +50,10 @@ export function siteCancelScan(): Promise<void> {
   return invoke("site_cancel_scan");
 }
 
+export function siteForRecording(revision: string, path: string): Promise<number | null> {
+  return invoke("site_for_recording", { revision, path });
+}
+
 export function siteCancelQuery(kind: "combined" | "history" | "volume"): Promise<void> {
   return invoke("site_cancel_query", { kind });
 }

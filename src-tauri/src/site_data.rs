@@ -6,7 +6,7 @@ use chrono::{DateTime, Datelike, Utc};
 
 use crate::telemetry::Recording;
 
-fn suffix_base(name: &str) -> Option<&str> {
+pub(crate) fn suffix_base(name: &str) -> Option<&str> {
     let (base, suffix) = name.rsplit_once('.')?;
     (!base.is_empty()
         && !suffix.is_empty()
@@ -36,7 +36,11 @@ pub(crate) fn channel_aliases<'a>(
 
 pub(crate) fn root_key(path: &Path) -> String {
     let resolved = path.canonicalize().unwrap_or_else(|_| path.to_owned());
-    let text = resolved.to_string_lossy();
+    path_key(&resolved)
+}
+
+pub(crate) fn path_key(path: &Path) -> String {
+    let text = path.to_string_lossy();
     #[cfg(windows)]
     {
         let conventional = if let Some(network) = text.strip_prefix(r"\\?\UNC\") {

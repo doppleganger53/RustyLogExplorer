@@ -134,7 +134,9 @@ async function rustLeg(trial, fixture, screenshots) {
 
     const invoke = (command, args) => browser.dom((command, args) => window.__TAURI_INTERNALS__.invoke(command, args), command, args);
     await invoke('import_legacy', { path: fixture.legacy });
-    await invoke('site_index', { path: fixture.library });
+    const index = await invoke('site_index', { path: fixture.library });
+    const site = index.sites.find(site => site.name === fixture.manifest.site.name);
+    assert(site, 'Expected named benchmark site in the index');
     await browser.button('Library');
     await browser.pick('Open library', fixture.library);
     await browser.button('Site maps');
@@ -142,7 +144,7 @@ async function rustLeg(trial, fixture, screenshots) {
       const text = document.querySelector('[data-site-scan]')?.textContent;
       return /\b0 scanned · 135 cached\b/.test(text) && text;
     }), 'warm Rusty site index', 25);
-    await browser.select('[data-site-select]', fixture.manifest.site.name);
+    await browser.select('[data-site-select]', String(site.id));
     await browser.select('[data-site-view]', 'combined');
     await browser.select('[data-site-basemap]', 'osm');
     await browser.select('[data-site-channel]', scope.channel);
@@ -153,7 +155,7 @@ async function rustLeg(trial, fixture, screenshots) {
       for (const [field, value] of [['from', from], ['to', to]]) {
         const input = document.querySelector(`[data-site-${field}]`);
         input.value = value;
-        input.dispatchEvent(new Event('change', { bubbles: true }));
+        input.dispatchEvent(new Event('input', { bubbles: true }));
       }
     }, scope);
     assert.equal(await browser.dom(() => document.querySelector('[data-site-normalize]').checked), false);

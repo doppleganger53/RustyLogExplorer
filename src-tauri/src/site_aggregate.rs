@@ -11,8 +11,9 @@ use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::site_data::{channel_aliases, SiteData};
+use crate::site_data::{channel_aliases, suffix_base, SiteData};
 use crate::site_index::{load_recording, IndexRecord, Site};
+use crate::telemetry::header_unit;
 
 use fixes::{site_fixes, Fix};
 use geometry::{
@@ -55,7 +56,12 @@ impl HeightSource {
 enum Normalization {
     Ratio(Option<[f64; 2]>),
     Difference,
-    DbPower,
+    DbPower { reference_db_offset: f64 },
+}
+
+fn power_correction_unit(channel: &str) -> &str {
+    let name = channel.trim_end();
+    header_unit(suffix_base(name).unwrap_or(name).trim_end()).unwrap_or_default()
 }
 
 fn normalization(query: &CombinedQuery) -> Result<Option<Normalization>, String> {
@@ -77,7 +83,32 @@ fn normalization(query: &CombinedQuery) -> Result<Option<Normalization>, String>
             Ok(Some(Normalization::Ratio(bounds)))
         }
         (Some(_), Some("difference")) => Ok(Some(Normalization::Difference)),
-        (Some(_), Some("db_power")) => Ok(Some(Normalization::DbPower)),
+        (Some(reference), Some("db_power")) => {
+            if !matches!(
+                power_correction_unit(&query.channel)
+                    .to_ascii_lowercase()
+                    .as_str(),
+                "db" | "dbm"
+            ) {
+                return Err(
+                    "Choose a source channel measured in dB or dBm for dB power correction.".into(),
+                );
+            }
+            // Express the reference power relative to 1 mW in either input unit.
+            let reference_db_offset = match power_correction_unit(reference) {
+                "mW" => 0.0,
+                "W" => 30.0,
+                _ => {
+                    return Err(
+                        "Choose a power reference measured in mW or W for dB power correction."
+                            .into(),
+                    )
+                }
+            };
+            Ok(Some(Normalization::DbPower {
+                reference_db_offset,
+            }))
+        }
         _ => Err("Choose both a reference channel and a normalization mode.".into()),
     }
 }
@@ -231,7 +262,7 @@ fn paired_values(
     let Some(mode) = mode else {
         return Ok(values);
     };
-    let lowest_positive = if matches!(mode, Normalization::DbPower) {
+    let lowest_positive = if matches!(mode, Normalization::DbPower { .. }) {
         references
             .iter()
             .copied()
@@ -264,13 +295,15 @@ fn paired_values(
                 *value / denominator
             }
             Normalization::Difference => *value - reference,
-            Normalization::DbPower => {
+            Normalization::DbPower {
+                reference_db_offset,
+            } => {
                 let power = if reference == 0.0 {
                     lowest_positive
                 } else {
                     reference
                 };
-                *value - 10.0 * power.log10()
+                *value - (10.0 * power.log10() + reference_db_offset)
             }
         };
         stats.invalid += usize::from(!value.is_finite());
@@ -666,8 +699,12 @@ fn normalization_label(
         }
         (Some(reference), Some(Normalization::Ratio(_)), None) => format!("{source} ÷ {reference}"),
         (Some(reference), Some(Normalization::Difference), _) => format!("{source} − {reference}"),
-        (Some(reference), Some(Normalization::DbPower), _) => {
-            format!("{source} − 10·log10({reference})")
+        (Some(reference), Some(Normalization::DbPower { .. }), _) => {
+            if power_correction_unit(source).eq_ignore_ascii_case("dBm") {
+                format!("{source} − {reference} converted to dBm (gain in dB)")
+            } else {
+                format!("{source} − 10·log10({reference} / 1 mW)")
+            }
         }
         _ => source.to_owned(),
     }
@@ -693,7 +730,7 @@ fn normalized_unit<'a>(
         {
             unit
         }
-        Some(Normalization::DbPower) if unit.to_ascii_lowercase().contains("db") => unit,
+        Some(Normalization::DbPower { .. }) => "dB",
         _ => "",
     }
 }
