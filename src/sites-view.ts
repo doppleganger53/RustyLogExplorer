@@ -15,9 +15,11 @@ import type { Basemap, Dimension } from "./sites/map";
 
 type SiteView = "combined" | "history";
 type Mode = NonNullable<CombinedQuery["mode"]>;
+type Measurement = Pick<CombinedQuery, "channel" | "mode" | "reference">;
 type Settings = {
   dimension: Dimension; height: HeightSource; scale: 1 | 5;
   auto: boolean; reverse: boolean; range: Range;
+  rangeSource?: string; rangeRestored?: boolean;
 };
 type CombinedResult = { data: CombinedGround; query: CombinedQuery; cells: GroundCell[]; cubes: Cube[] };
 
@@ -72,14 +74,36 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
   let preserveHistoryDate: string | undefined;
   let viewportVersion = 0;
   let displayedCoverage: Coverage | undefined;
-  const history = new HistoryView(controls, changedFamily => {
-    if (changedFamily) settings.history.auto = true;
+  let referenceChannel = "";
+  const history = new HistoryView(controls, family => {
+    if (family) setRangeSource("history", family);
     if (view === "history") {
       clearPick();
       selectHeight();
       paint();
     }
   }, () => paint());
+
+  function setRangeSource(view: SiteView, source: string) {
+    const current = settings[view];
+    if (source === current.rangeSource) return;
+    current.rangeRestored = current.rangeSource !== undefined && !current.auto;
+    if (current.rangeRestored) current.auto = true;
+    current.rangeSource = source;
+  }
+
+  function combinedRangeSource(query: Measurement) {
+    return JSON.stringify([query.channel, query.mode, query.reference]);
+  }
+
+  function setManualRange(range = settings[view].range) {
+    settings[view].range = range;
+    // A pilot can set limits before the first result for a new site arrives.
+    if (view === "combined" && !result) {
+      const measurement = selectedMeasurement();
+      if (measurement) settings.combined.rangeSource = combinedRangeSource(measurement);
+    }
+  }
 
   function ensureMap() {
     if (!active || !site || map) return;
@@ -158,22 +182,39 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
       const priority = (value: string) => Number(!/power|tpwr/i.test(value));
       return priority(a) - priority(b) || a.localeCompare(b);
     }).map(channel => [channel, `${channel} — ${references.get(channel)}/${paired} source logs`]));
+    syncReferenceRange();
+  }
+
+  function syncReferenceRange() {
+    const channel = select("reference").value;
+    if (!channel || channel === referenceChannel) return;
+    if (referenceChannel) {
+      const auto = input("reference-auto");
+      element("reference-notice").hidden = auto.checked;
+      auto.checked = true;
+      input("reference-min").value = input("reference-max").value = "";
+    }
+    referenceChannel = channel;
+  }
+
+  function selectedMeasurement(): Measurement | undefined {
+    const channel = select("channel").value;
+    if (!channel) return;
+    if (!input("normalize").checked) return { channel };
+    const reference = select("reference").value;
+    if (reference) return { channel, reference, mode: select("normalization-mode").value as Mode };
   }
 
   function currentQuery(): CombinedQuery | undefined {
-    const dateFrom = input("from").value, dateTo = input("to").value, channel = select("channel").value;
-    if (!dateFrom || !dateTo || dateFrom > dateTo || !channel) return;
-    const scope: CombinedQuery = { dateFrom, dateTo, channel, edge: Number(select("grid").value) };
-    if (!input("normalize").checked) return scope;
-    const reference = select("reference").value;
-    const mode = select("normalization-mode").value as Mode;
-    if (!reference) return;
-    if (mode === "ratio" && !input("reference-auto").checked) {
+    const dateFrom = input("from").value, dateTo = input("to").value, measurement = selectedMeasurement();
+    if (!dateFrom || !dateTo || dateFrom > dateTo || !measurement) return;
+    const scope: CombinedQuery = { ...measurement, dateFrom, dateTo, edge: Number(select("grid").value) };
+    if (scope.mode === "ratio" && !input("reference-auto").checked) {
       const low = input("reference-min").valueAsNumber, high = input("reference-max").valueAsNumber;
       if (!Number.isFinite(low) || !Number.isFinite(high) || low >= high) return;
       scope.bounds = [low, high];
     }
-    return { ...scope, reference, mode };
+    return scope;
   }
 
   function invalidateCombined(refreshChannels = false) {
@@ -232,12 +273,13 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
       if (token !== work) return;
       const cells = groundCells(data, center);
       const cubes: Cube[] = cells.map(([x, y, value, samples, flights]) => [x, y, 0, value, samples, flights]);
+      setRangeSource("combined", combinedRangeSource(scope));
       result = { data, query: scope, cells, cubes };
       combinedVolume = undefined;
       viewportVersion++;
       if (scope.mode === "ratio" && input("reference-auto").checked) {
-        if (Number.isFinite(data.reference_range_min)) input("reference-min").value = String(data.reference_range_min);
-        if (Number.isFinite(data.reference_range_max)) input("reference-max").value = String(data.reference_range_max);
+        input("reference-min").value = Number.isFinite(data.reference_range_min) ? String(data.reference_range_min) : "";
+        input("reference-max").value = Number.isFinite(data.reference_range_max) ? String(data.reference_range_max) : "";
       }
       generated = true;
     } catch (error) {
@@ -337,13 +379,17 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     const isHistory = view === "history";
     const elevated = current.dimension === "3d";
     const prepared = isHistory ? history.prepared : result?.data;
+    const canSetRange = isHistory ? !!prepared && !!history.selection?.channel : !!result || !!selectedMeasurement();
     select("display").value = current.dimension;
     select("height").value = current.height;
     input("vertical-scale").checked = current.scale === 5;
     element("height-label").hidden = element("vertical-label").hidden = !elevated;
     input("auto").checked = current.auto;
+    for (const field of ["auto", "min", "max"]) input(field).disabled = !canSetRange;
     input("reverse").checked = current.reverse;
     element("range").hidden = current.auto;
+    element("range-notice").hidden = !current.rangeRestored;
+    if (current.auto) element("range-error").hidden = true;
     query<HTMLFieldSetElement>("presentation").disabled = !site;
     select("display").disabled = !prepared;
     input("imagery-opacity").disabled = select("basemap").value !== "imagery";
@@ -355,6 +401,8 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     element("normalization").hidden = !normalize;
     element("ratio").hidden = select("normalization-mode").value !== "ratio";
     element("reference-bounds").hidden = input("reference-auto").checked;
+    const hasReference = !!select("reference").value;
+    for (const field of ["reference-auto", "reference-min", "reference-max"]) input(field).disabled = !hasReference;
     button("generate").textContent = pending && view === "combined" ? "Cancel generation" : "Generate Heatmap";
     button("generate").disabled = !site || (!pending && (!currentQuery() || busy));
     select("grid").disabled = busy;
@@ -536,7 +584,9 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     element(field).onchange = () => invalidateCombined(true);
   }
   select("grid").onchange = () => void generate(true);
-  for (const field of ["normalize", "reference", "normalization-mode", "reference-auto", "reference-min", "reference-max"]) {
+  select("reference").onchange = () => { syncReferenceRange(); invalidateCombined(); };
+  input("reference-auto").onchange = () => { element("reference-notice").hidden = true; invalidateCombined(); };
+  for (const field of ["normalize", "normalization-mode", "reference-min", "reference-max"]) {
     element(field).onchange = () => invalidateCombined();
   }
   button("generate").onclick = () => {
@@ -590,6 +640,8 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
   input("opacity").oninput = input("imagery-opacity").oninput = () => paint();
   input("auto").onchange = () => {
     settings[view].auto = input("auto").checked;
+    settings[view].rangeRestored = false;
+    if (!settings[view].auto) setManualRange();
     element("range-error").hidden = true;
     paint();
   };
@@ -599,7 +651,7 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     const valid = Number.isFinite(low) && Number.isFinite(high) && low < high;
     element("range-error").hidden = valid;
     if (valid) {
-      settings[view].range = [low, high];
+      setManualRange([low, high]);
       paint();
     }
   };
