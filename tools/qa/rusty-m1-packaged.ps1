@@ -284,8 +284,10 @@ function Assert-ChartGroups($Expected, [switch]$Tracks) {
             for ($index = 0; $index -lt $chartGroups.Count; $index++) {
                 if ($matched -contains $index) { continue }
                 $element = $chartGroups[$index]
-                if ($Tracks -and $element.FindAll([System.Windows.Automation.TreeScope]::Descendants, $plotType).Count -ne 1) {
-                    return $false
+                if ($Tracks) {
+                    $images = $element.FindAll([System.Windows.Automation.TreeScope]::Descendants, $plotType)
+                    $plotAreas = @($images | Where-Object { $_.Current.Name -like '* plot area' })
+                    if ($plotAreas.Count -ne 1) { return $false }
                 }
                 $missing = @($group.Group | Where-Object {
                     !(Find-Name $element (Format-Channel $_.Name))
