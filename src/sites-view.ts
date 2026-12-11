@@ -59,6 +59,7 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
   let work = 0, heightWork = 0;
   let combinedCancellation = Promise.resolve();
   let pending = false, heightPending = false;
+  let retryGrid = false;
   let volumeQueryCount = 0, volumeReused = false;
   let result: CombinedResult | undefined;
   let combinedVolume: CombinedVolume | undefined;
@@ -107,7 +108,7 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     viewportVersion++;
     work++;
     heightWork++;
-    pending = heightPending = false;
+    pending = heightPending = retryGrid = false;
     edited = false;
     failure = heightFailure = "";
     result = combinedVolume = historyVolume = undefined;
@@ -179,7 +180,7 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     if (pending && view === "combined") cancelCombinedQuery();
     work++;
     heightWork++;
-    pending = heightPending = false;
+    pending = heightPending = retryGrid = false;
     edited = !!result;
     failure = heightFailure = "";
     if (refreshChannels) syncCombinedChannels();
@@ -199,7 +200,11 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     return request;
   }
 
-  async function generate() {
+  async function generate(fromGrid = false) {
+    if (fromGrid && result && result.query.edge !== Number(select("grid").value)) {
+      result = combinedVolume = undefined;
+      clearPick();
+    }
     const scope = currentQuery();
     if (!site || !snapshot || !scope || busy) {
       invalidateCombined();
@@ -210,6 +215,7 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     heightWork++;
     heightPending = false;
     pending = true;
+    retryGrid = fromGrid;
     edited = false;
     failure = heightFailure = "";
     clearPick();
@@ -238,7 +244,7 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
       if (token === work) failure = describeError(error);
     } finally {
       if (token === work) {
-        pending = false;
+        pending = retryGrid = false;
         if (generated) selectHeight();
         else paint();
       }
@@ -520,13 +526,16 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     failure = "";
     history.stopPlayback();
     clearPick();
-    selectHeight();
-    if (view === "history") void loadHistory();
+    if (view === "combined" && retryGrid && !busy) void generate(true);
+    else {
+      selectHeight();
+      if (view === "history") void loadHistory();
+    }
   };
   for (const field of ["from", "to", "channel"]) {
     element(field).onchange = () => invalidateCombined(true);
   }
-  select("grid").onchange = () => void generate();
+  select("grid").onchange = () => void generate(true);
   for (const field of ["normalize", "reference", "normalization-mode", "reference-auto", "reference-min", "reference-max"]) {
     element(field).onchange = () => invalidateCombined();
   }
@@ -642,7 +651,8 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     },
     setBusy(value: boolean) {
       busy = value;
-      paint();
+      if (!busy && view === "combined" && retryGrid && !pending) void generate(true);
+      else paint();
     },
     setRefresh(callback: () => void) { onRefresh = callback; },
     activate() {

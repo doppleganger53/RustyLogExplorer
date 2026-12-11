@@ -347,6 +347,7 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
     return message.includes('Choose a 2 m or 5 m grid.') && message;
   }), 'Combined generation failure');
   await progressCleared();
+  assert.deepEqual((await snapshot()).cells, [], 'A failed grid change clears the obsolete grid');
   await button('Generate Heatmap');
   const weighted = await readyGrid(5, reference.combined.weighted5.ground.cells);
   const combinedCamera = reference.browser.combinedWeighted.camera;
@@ -717,6 +718,23 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
       width: originalWidth, height: originalHeight, deviceScaleFactor: originalScale, mobile: false,
     });
   }
+  await select(controls.view, 'combined');
+  await setValue(controls.from, '2026-01-01');
+  await setValue(controls.to, '2026-01-01');
+  await select(controls.channel, input.manifest.channel);
+  await setValue(controls.grid, 2);
+  await readyGrid(2, reference.combined.weighted2.ground.cells);
+  await withHeldSiteResponse('site_combined', async received => {
+    await setValue(controls.grid, 5);
+    assert.equal(await received(), 'ok');
+    await select(controls.view, 'history');
+    await select(controls.view, 'combined');
+    progressEvidence.resumed = await visibleProgress('Generating heatmap…');
+    assert.deepEqual((await snapshot()).cells, [], 'The interrupted 5 m request does not show the old 2 m result');
+  });
+  const resumed = await readyGrid(5, reference.combined.weighted5.ground.cells);
+  progressEvidence.resumedCells = resumed.cells;
+  await select(controls.view, 'history');
   await click('[data-site-metadata] summary');
   await setValue('[data-site-name]', input.manifest.site.updatedName);
   await setValue(controls.notes, input.manifest.site.updatedNotes);
