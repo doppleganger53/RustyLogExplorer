@@ -15,6 +15,7 @@ The standalone GitHub repository is the source of truth. Check the Git root and 
 ## Track and verify work
 
 - Use an issue when work needs triage, a decision, or multiple PRs. A small, self-contained change can go straight to a PR. Use a short-lived branch and open a draft PR. Link any issue that tracks it.
+- When working an issue, maintain the open status appropriately (Backlog/In-progress/In-review)
 - Use targeted checks for routine changes. Exercise changed desktop behavior in the packaged app. Require independent packaged Windows QA for higher-risk changes such as moving files, migrations, or writing existing logbooks. Use disposable data for write checks.
 - Require the **PR verification** check to pass before merging. See [CI check selection](README.md#ci-check-selection) when changing workflow ownership. Use a fresh Sloppy comparison for a specific compatibility question. Use benchmarks when reviewing a relevant performance claim.
 - Record the verified revision, checks, and known gaps in the PR. Distinguish parser, browser, packaged app, and timing results. Update the linked issue when it needs a decision or follow-up. Ask the maintainer to resolve competing acceptance expectations and rerun the affected check after the decision.
