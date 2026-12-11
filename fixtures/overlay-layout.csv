@@ -1,0 +1,6 @@
+Time,VFR 2.4G(%),Receiver Voltage(V),Battery Current(A),Link Margin(dB),Height(m),Motor Temp(°C),Ground Speed(km/h),Heading(deg)
+0,90,16.3,12,8,35,34,64,75
+1,95,15.9,30,7,52,38,62,84
+2,82,16.1,19,9,48,41,55,105
+3,89,16.2,17,10,21,39,48,130
+4,94,16.3,10,12,8,37,29,145

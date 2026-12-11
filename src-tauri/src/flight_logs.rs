@@ -83,6 +83,15 @@ impl FlightLogSession {
         *review = (view.revision, Some(completed));
         Ok(Some(view))
     }
+
+    fn save(&self, revision: u64, approve_rebuild: bool) -> Result<SaveReport, SaveError> {
+        let mut current = self.review.lock().map_err(|error| error.to_string())?;
+        let result = active(&mut current, revision)?.save(approve_rebuild);
+        if matches!(&result, Ok(_) | Err(SaveError::StaleReview { .. })) {
+            *current = (revision + 1, None);
+        }
+        result
+    }
 }
 
 #[derive(Serialize)]
@@ -145,11 +154,24 @@ pub(crate) struct ReviewView {
     can_save: bool,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SaveReport {
     changed: Vec<String>,
     errors: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub(crate) enum SaveError {
+    StaleReview { message: String },
+    Other { message: String },
+}
+
+impl From<String> for SaveError {
+    fn from(message: String) -> Self {
+        Self::Other { message }
+    }
 }
 
 type Sources = BTreeMap<String, Vec<PathBuf>>;
@@ -195,8 +217,19 @@ pub(crate) fn fingerprint(path: &Path) -> io::Result<Option<String>> {
     ))
 }
 
-fn same_content(path: &Path, expected: Option<&str>) -> bool {
-    matches!(fingerprint(path), Ok(actual) if actual.as_deref() == expected)
+fn verify_review_content(
+    path: &Path,
+    expected: Option<&str>,
+    source: &str,
+) -> Result<(), SaveError> {
+    let actual = fingerprint(path)
+        .map_err(|error| format!("Could not verify {}: {error}", path.display()))?;
+    if actual.as_deref() == expected {
+        return Ok(());
+    }
+    Err(SaveError::StaleReview {
+        message: format!("{source} changed since review. {}", path.display()),
+    })
 }
 
 fn sources(
@@ -549,26 +582,26 @@ impl Review {
         }
     }
 
-    fn save(&self, approve_rebuild: bool) -> Result<SaveReport, String> {
+    fn save(&self, approve_rebuild: bool) -> Result<SaveReport, SaveError> {
         if !self.can_save() {
-            return Err("Resolve pending or blocked flights before saving.".into());
+            return Err(SaveError::Other {
+                message: "Resolve pending or blocked flights before saving.".into(),
+            });
         }
         if self.rebuild != approve_rebuild {
-            return Err("A rebuild must be separately reviewed and approved.".into());
+            return Err(SaveError::Other {
+                message: "A rebuild must be separately reviewed and approved.".into(),
+            });
         }
-        if !same_content(
+        verify_review_content(
             &self.output.join(".flight-log-settings.json"),
             self.settings.as_deref(),
-        ) {
-            return Err("Telemetry settings changed. Review flights again.".into());
-        }
+            "Telemetry settings",
+        )?;
         for (path, digest) in &self.read_fingerprints {
             // Unreadable inputs are already reported and excluded from append.
-            if digest.is_some() && !same_content(path, digest.as_deref()) {
-                return Err(format!(
-                    "Recording changed since review. {}",
-                    path.display()
-                ));
+            if let Some(expected) = digest {
+                verify_review_content(path, Some(expected), "Recording")?;
             }
         }
         for (path, digest) in self
@@ -576,9 +609,7 @@ impl Review {
             .values()
             .filter_map(|entry| entry.as_ref().ok())
         {
-            if !same_content(path, digest.as_deref()) {
-                return Err(format!("Logbook changed since review. {}", path.display()));
-            }
+            verify_review_content(path, digest.as_deref(), "Logbook")?;
         }
         let mut report = SaveReport {
             changed: Vec::new(),
@@ -606,9 +637,9 @@ fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-async fn blocking<T: Send + 'static>(
-    work: impl FnOnce() -> Result<T, String> + Send + 'static,
-) -> Result<T, String> {
+async fn blocking<T: Send + 'static, E: From<String> + Send + 'static>(
+    work: impl FnOnce() -> Result<T, E> + Send + 'static,
+) -> Result<T, E> {
     tauri::async_runtime::spawn_blocking(work)
         .await
         .map_err(|error| error.to_string())?
@@ -730,15 +761,9 @@ pub(crate) async fn flight_log_save(
     revision: u64,
     approve_rebuild: bool,
     session: State<'_, Arc<FlightLogSession>>,
-) -> Result<SaveReport, String> {
+) -> Result<SaveReport, SaveError> {
     let session = Arc::clone(&session);
-    blocking(move || {
-        let mut current = session.review.lock().map_err(|error| error.to_string())?;
-        let report = active(&mut current, revision)?.save(approve_rebuild)?;
-        *current = (revision + 1, None);
-        Ok(report)
-    })
-    .await
+    blocking(move || session.save(revision, approve_rebuild)).await
 }
 
 #[tauri::command]
@@ -848,6 +873,96 @@ pub(crate) async fn flight_log_sources(
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stale_append_retires_the_review_and_a_fresh_review_appends_once() {
+        let session = FlightLogSession::default();
+        let files = tempfile::tempdir().unwrap();
+        let output = files.path();
+        let book = output.join("falcon-flight-log.md");
+        let original = concat!(
+            "# Falcon Flight Log\n\n",
+            "| Flight number | Date/time | Flight duration | Notes |\n",
+            "|---:|---|---:|---|\n",
+            "| 1 | 2026-07-03 09:01:00 | 00:02:00 | Original note |\n",
+        );
+        fs::write(&book, original).unwrap();
+        let candidate = Candidate {
+            id: "new-flight".into(),
+            path: output.join("Falcon-2026-07-04.csv"),
+            aircraft: "Falcon".into(),
+            start: "2026-07-04T09:01:00".into(),
+            end: "2026-07-04T09:03:00".into(),
+            start_seconds: 60.0,
+            end_seconds: 180.0,
+            start_source_row: 60,
+            end_source_row: 180,
+            display_start: "2026-07-04 09:01:00".into(),
+            duration: "00:02:00".into(),
+            confidence: "confirmed".into(),
+            evidence: "synthetic".into(),
+            notes: String::new(),
+            metrics: BTreeMap::new(),
+            temperature_headers: Vec::new(),
+            maximum_headers: Vec::new(),
+        };
+        let database = decision_db(&output.join("decisions.sqlite3")).unwrap();
+        let stage = |request, base_revision| {
+            let job = session.begin_review(request).unwrap();
+            let mut review = Review::build(
+                output.to_owned(),
+                output.to_owned(),
+                Vec::new(),
+                false,
+                &database,
+                &job,
+                |_| {},
+            )
+            .unwrap();
+            review
+                .snapshots
+                .insert("Falcon".into(), logbook::snapshot(output, "Falcon"));
+            review
+                .plans
+                .push(logbook::plan(output, "Falcon", &[&candidate], false).unwrap());
+            let view = review.view(base_revision + 1);
+            session
+                .finish_review(&job, base_revision, Ok((review, view)))
+                .unwrap()
+                .unwrap()
+        };
+
+        let first = stage(1, 0);
+        assert!(first.can_save);
+        assert!(matches!(
+            session.save(first.revision, true),
+            Err(SaveError::Other { .. })
+        ));
+        let edited = original.replace("Original note", "Edited outside the app");
+        fs::write(&book, &edited).unwrap();
+        let error = session.save(first.revision, false).unwrap_err();
+        assert!(matches!(error, SaveError::StaleReview { .. }));
+        assert_eq!(serde_json::to_value(error).unwrap()["kind"], "staleReview");
+        assert_eq!(fs::read_to_string(&book).unwrap(), edited);
+        assert!(matches!(
+            session.save(first.revision, false),
+            Err(SaveError::Other { message }) if message.contains("expired")
+        ));
+
+        let retry = stage(2, first.revision + 1);
+        assert_eq!(retry.plans[0].added, 1);
+        assert_eq!(
+            session.save(retry.revision, false).unwrap().changed,
+            ["Falcon"]
+        );
+        let document = logbook::read(output, "Falcon").unwrap();
+        assert_eq!(document.rows.len(), 2);
+        assert_eq!(document.rows[0][3], "Edited outside the app");
+        let repeated = stage(3, retry.revision + 1);
+        assert_eq!(repeated.plans[0].duplicates, 1);
+        assert_eq!(repeated.plans[0].added, 0);
+        assert!(!repeated.can_save);
+    }
 
     #[test]
     fn only_the_latest_uncancelled_review_can_replace_the_completed_review() {
