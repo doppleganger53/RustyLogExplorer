@@ -61,7 +61,8 @@ async function textVisible(text) {
 
 async function ensurePrimary() {
   await button('Telemetry');
-  const ready = await dom(() => document.body.innerText.includes('primary.csv') && document.querySelector('[data-next]')?.disabled === false);
+  const ready = await dom(() => document.querySelector('[data-file-title]')?.textContent === 'primary.csv' &&
+    document.querySelector('[data-next]')?.disabled === false);
   if (ready) return;
   await pick('Open log', join(fixtures, 'primary.csv'));
   await textVisible('primary.csv');
@@ -164,16 +165,41 @@ async function compareChecks() {
   }));
   assert.equal(first.checked, reference.compare.default.enabled);
   assert.match(first.mode, /Absolute|Clock/i);
-  await pick('Load Compare', join(library, 'Aether Glider', 'Nested', 'comparison.log'));
-  await waitFor(() => dom(() => document.querySelector('[data-compare-toggle]')?.checked), 'active comparison');
 
-  await dom(() => {
-    const wanted = new Set(['Voltage', 'Current', 'RSSI', 'Primary Only']);
-    for (const input of document.querySelectorAll('[data-channel-list] input[aria-label^="Show "]')) {
-      const name = input.getAttribute('aria-label').slice('Show '.length);
-      if (wanted.has(name.split('(')[0].trim()) !== input.checked) input.click();
-    }
-  });
+  const view = () => dom(() => ({
+    axis: document.querySelector('[data-file-axis]').textContent,
+    range: document.querySelector('[data-range]').textContent,
+    zoomed: document.querySelector('[data-range]').classList.contains('is-zoomed'),
+  }));
+  const status = (expected) => waitFor(() => dom((expected) =>
+    document.querySelector('[data-compare-status]').textContent === expected &&
+    !document.querySelector('[data-chart-action="reset"]').disabled, expected), 'comparison status ' + expected);
+  async function showChannels(wanted) {
+    await dom((wanted) => {
+      for (const input of document.querySelectorAll('[data-channel-list] input[aria-label^="Show "]')) {
+        const name = input.getAttribute('aria-label').slice('Show '.length).split('(')[0].trim();
+        if (wanted.includes(name) !== input.checked) input.click();
+      }
+    }, wanted);
+    await waitFor(() => dom((wanted) => {
+      const names = [...document.querySelectorAll('[data-tracks] .track-header h3')].map((label) => label.textContent);
+      return names.length === wanted.length && names.every((name) => wanted.includes(name)) &&
+        !document.querySelector('[data-chart-action="reset"]').disabled;
+    }, wanted), 'plotted channels ' + wanted.join(', '));
+  }
+
+  await showChannels(['Primary Only']);
+  await click('[data-chart-action="in"]');
+  const beforeNoMatch = await view();
+  assert.equal(beforeNoMatch.axis, 'Elapsed time');
+  assert.equal(beforeNoMatch.zoomed, true);
+  await pick('Load Compare', join(library, 'Aether Glider', 'Nested', 'comparison.log'));
+  await status('No matching selected channels');
+  assert.deepEqual(await view(), beforeNoMatch, 'Unmatched comparison preserves the primary axis and zoom');
+
+  const comparisonChannels = ['Voltage', 'Current', 'RSSI', 'Primary Only'];
+  await showChannels(comparisonChannels);
+  await status('Dashed');
   async function goToRow(referenceRow) {
     // Sloppy numbers the first recording row 1. Rusty displays its source ID 0.
     const desired = referenceRow - 1;
@@ -210,23 +236,115 @@ async function compareChecks() {
     return last;
   }
 
-  const combined = { default: first };
+  const combined = { default: first, unmatched: beforeNoMatch, preservedView: {} };
   for (const mode of ['Absolute', 'Relative']) {
     if (mode === 'Relative') {
       const label = await dom(() => [...document.querySelector('[data-compare-alignment]').options].find((option) => /Relative|Elapsed/i.test(option.text)).text);
       await select('[data-compare-alignment]', label);
+    }
+    await click('[data-chart-action="reset"]');
+    await click('[data-chart-action="in"]');
+    const zoom = await view();
+    assert.equal(zoom.zoomed, true);
+    assert.equal(zoom.axis, mode === 'Absolute' ? 'Clock time' : 'Elapsed time');
+    await showChannels(comparisonChannels.filter((channel) => channel !== 'Current'));
+    await status('Dashed');
+    assert.deepEqual(await view(), zoom, mode + ' range survives removing a matched channel');
+    await showChannels(comparisonChannels);
+    await status('Dashed');
+    assert.deepEqual(await view(), zoom, mode + ' range survives adding a matched channel');
+    combined.preservedView[mode] = zoom;
+    await click('[data-chart-action="reset"]');
+    if (mode === 'Absolute') {
+      for (let i = 0; i < 4; i++) await click('[data-chart-action="in"]');
+      for (let i = 0; i < 12; i++) await click('[data-chart-action="left"]');
+      await status('No overlap in visible range');
+      combined.outsideComparison = await view();
+      await click('[data-chart-action="reset"]');
     }
     combined[mode] = {};
     for (const [key, expected] of Object.entries(reference.compare[mode].readings)) {
       const row = Number(key);
       await goToRow(row);
       combined[mode][key] = await readExpected(expected, `${mode}, row ${row}`);
-      if (mode === 'Absolute' && row === 3) await screenshot('compare-clock');
+      if (mode === 'Absolute' && row === 3) {
+        const sample = await dom(() => document.querySelector('[data-inspector-comparison]').textContent);
+        assert.match(sample, /Source row 0.*2026-01-12 12:00:01\.250.*Offset -0\.75 s/);
+        await screenshot('compare-clock');
+      }
     }
   }
   await click('[data-compare-toggle]');
   await goToRow(1);
+  combined.sampleProvenance = await checkSparseComparison();
+  await ensurePrimary();
+  await goToRow(1);
   evidence.checks.compare = combined;
+
+  async function checkSparseComparison() {
+    const primary = join(output, 'event-primary.csv');
+    const comparison = join(output, 'event-comparison.csv');
+    await writeFile(primary, [
+      'Date,Time,VFR(%)',
+      '2026-01-12,12:00:00,40',
+      '2026-01-12,12:00:10,70',
+      '2026-01-12,12:00:20,80',
+      '2026-01-12,12:00:30,85',
+      '2026-01-12,12:00:40,90',
+      '',
+    ].join('\n'));
+    await writeFile(comparison, [
+      'Date,Time,VFR(%)',
+      '2026-01-13,12:00:00,61',
+      '2026-01-13,12:00:38,33',
+      '2026-01-13,12:00:40,89',
+      '',
+    ].join('\n'));
+    await pick('Open log', primary);
+    await textVisible('event-primary.csv');
+    await showChannels(['VFR']);
+    await select('[data-compare-alignment]', 'absolute');
+    await pick('Load Compare', comparison);
+    await status('No overlapping samples');
+    const absolute = await view();
+    assert.equal(absolute.axis, 'Clock time');
+    await select('[data-compare-alignment]', 'relative');
+    await status('Dashed');
+    await goToRow(3);
+    await readExpected({ VFR: [80, 33, 47] }, 'distant elapsed match');
+    const metadata = await dom(() => ({
+      text: document.querySelector('[data-inspector-comparison]').textContent,
+      distant: document.querySelector('[data-inspector-comparison]').classList.contains('is-distant'),
+    }));
+    assert.match(metadata.text, /Source row 1.*00:38 elapsed.*Offset \+18 s.*Distant match/);
+    assert.equal(metadata.distant, true);
+    await click('[data-compare-toggle]');
+    await click('[data-chart-action="reset"]');
+    await click('[data-chart-action="in"]');
+    const zoom = await view();
+    const min = '[data-tracks] [data-extreme="min"]';
+    const max = '[data-tracks] [data-extreme="max"]';
+    const extrema = () => dom((min, max) => ({
+      min: document.querySelector(min).textContent,
+      minTitle: document.querySelector(min).title,
+      max: document.querySelector(max).textContent,
+    }), min, max);
+    const recording = await extrema();
+    assert.equal(recording.min, 'Min 40 · pan');
+    assert.match(recording.minTitle, /Whole recording.*Off-screen/);
+    await select('[data-extrema-scope]', 'visible');
+    const visible = await extrema();
+    assert.equal(visible.min, 'Min 70');
+    assert.equal(visible.max, 'Max 85');
+    await click(min);
+    assert.equal(await inspectedSourceRow(), 1);
+    assert.deepEqual(await view(), zoom, 'Visible minimum stays in the selected view');
+    await select('[data-extrema-scope]', 'recording');
+    await click(min);
+    assert.equal(await inspectedSourceRow(), 0);
+    assert.notDeepEqual(await view(), zoom, 'Selecting an off-screen recording minimum pans to its source row');
+    return { absolute, metadata, recording, visible };
+  }
 }
 
 const mapSelector = '.flight-map[data-flight-map]';
@@ -572,6 +690,86 @@ async function flightMapRangeChecks() {
   evidence.checks.flightMapRange = { initial, fixed, reopened, reset, meters, volts };
 }
 
+async function mapObservationChecks() {
+  await pick('Open log', join(fixtures, 'replay-gps-gaps.csv'));
+  await button('Flight Map');
+  await waitFor(() => dom(() => {
+    const map = document.querySelector('[data-flight-map]');
+    const time = map?.querySelector('[data-map-time]');
+    return map?.querySelector('h2')?.textContent === 'replay-gps-gaps.csv'
+      && time?.max === '7' && !time.disabled;
+  }), 'GPS gap recording ready to scrub');
+  await select('[data-map-basemap]', 'offline');
+  await select(markerSelect(1), 'RSSI(dB)');
+  const observations = [];
+  for (const [row, gps, altitude, hasMarker] of [
+    [0, 'Before first GPS fix', 'Unavailable', false],
+    [1, 'Recorded fix', '100 m', true],
+    [3, 'Estimated between GPS fixes', '120 m', true],
+    [4, 'Estimated between GPS fixes', '130 m (estimated)', true],
+    [6, 'Recorded fix', 'Unavailable', true],
+    [7, 'After last GPS fix', 'Unavailable', false],
+  ]) {
+    await rangeAt(timeline, row / 7);
+    const observation = await waitFor(() => dom((row, hasMarker) => {
+      const readout = document.querySelector('[data-map-readout]');
+      const marker = document.querySelector('[data-map-position]');
+      if (!marker || !readout?.getClientRects().length || Number(marker.dataset.sourceRow) !== row
+        || marker.hidden === hasMarker) return null;
+      const values = Object.fromEntries([...readout.querySelectorAll('dt')].map(label =>
+        [label.textContent, label.nextElementSibling.textContent]));
+      if (!values['RSSI(dB)'] || values['RSSI(dB)'] === '—') return null;
+      return { values, hasMarker: !marker.hidden, estimated: marker.hasAttribute('data-estimated') };
+    }, row, hasMarker), 'readout for replay row ' + row);
+    assert.equal(observation.values['Source row'], String(row));
+    assert.equal(observation.values.Elapsed, row + ' s');
+    assert.equal(observation.values['GPS position'], gps);
+    assert.equal(observation.values.Altitude, altitude);
+    assert.equal(observation.values['RSSI(dB)'], String(90 - row));
+    assert.equal(observation.hasMarker, hasMarker);
+    assert.equal(observation.estimated, gps.startsWith('Estimated'));
+    observations.push(observation);
+  }
+  evidence.checks.mapObservations = observations;
+}
+
+async function mapPauseChecks() {
+  await rangeAt(timeline, 3 / 7);
+  await select('[data-map-speed]', '0.25');
+  await click('[data-map-play]');
+  const readPlayback = () => dom(() => ({
+    elapsed: Number(document.querySelector('[data-map-elapsed]').dataset.seconds),
+    row: Number(document.querySelector('[data-map-position]').dataset.sourceRow),
+    control: document.querySelector('[data-map-play]').textContent,
+  }));
+  await waitFor(async () => {
+    const playback = await readPlayback();
+    return playback.control === 'Pause' && playback.elapsed > 3.025;
+  }, 'slow Flight Map replay advances');
+  await button('Telemetry');
+  const paused = await waitFor(async () => {
+    const playback = await readPlayback();
+    return playback.control === 'Play' ? playback : null;
+  }, 'replay pauses on leaving Flight Map');
+  await waitFor(async () => await inspectedSourceRow() === paused.row, 'Telemetry retains the last replay sample');
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  assert.equal(await inspectedSourceRow(), paused.row);
+  await button('Flight Map');
+  await settleFrames();
+  assert.deepEqual(await readPlayback(), paused);
+  await button('Telemetry');
+  await click('[data-next]');
+  await waitFor(async () => await inspectedSourceRow() === paused.row + 1, 'pilot can select another sample');
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  assert.equal(await inspectedSourceRow(), paused.row + 1);
+  assert.deepEqual(await readPlayback(), paused);
+  await button('Flight Map');
+  await waitFor(async () => (await readPlayback()).row === paused.row + 1, 'map follows the newly inspected sample');
+  const returned = await readPlayback();
+  assert.equal(returned.control, 'Play');
+  evidence.checks.mapPause = { paused, returned };
+}
+
 async function feetAndEmptyMapChecks() {
   await button('Flight Map');
   await pick('Open log', join(fixtures, 'feet-altitude.csv'));
@@ -668,6 +866,7 @@ try {
   evidence.errors = {};
   const cases = { library: libraryChecks, compare: compareChecks, flightMap: flightMapChecks,
     packedGpsAltitude: packedGpsAltitudeChecks, feetAndEmptyMap: feetAndEmptyMapChecks, flightMapRange: flightMapRangeChecks,
+    mapObservations: mapObservationChecks, mapPause: mapPauseChecks,
     migration: migrationChecks,
     appearance: () => appearanceChecks({ cdp, dom, button, waitFor, screenshot, evidence }) };
   for (const [name, check] of Object.entries(cases)) {

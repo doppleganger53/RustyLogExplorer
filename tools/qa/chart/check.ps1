@@ -253,13 +253,36 @@ function Assert-Selection([string[]]$Available, [string[]]$Selected) {
 }
 
 function Set-ChartLayout([ValidateSet('Overlay', 'Tracks')][string]$Layout) {
-    $combo = Wait-For 'enabled Chart layout' {
-        $control = Find-Name $script:window 'Chart layout' ([System.Windows.Automation.ControlType]::ComboBox)
-        if ($control -and $control.Current.IsEnabled) { $control }
-    }
-    $combo.SetFocus()
+    $handle = $script:app.MainWindowHandle
     $key = if ($Layout -eq 'Tracks') { '{END}' } else { '{HOME}' }
-    [System.Windows.Forms.SendKeys]::SendWait($key)
+    $groupType = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Group
+    )
+    $null = Wait-For "Chart layout to render $Layout" {
+        $chart = Find-Name $script:window 'Telemetry charts'
+        if ($chart) {
+            if ($Layout -eq 'Overlay' -and (Find-Name $chart 'Chart axes and channels')) { return $true }
+            if ($Layout -eq 'Tracks') {
+                $groups = $chart.FindAll([System.Windows.Automation.TreeScope]::Children, $groupType)
+                if ($groups | Where-Object { $_.Current.Name -like '* track' }) { return $true }
+            }
+        }
+
+        # The native picker can leave foreground and keyboard focus unsettled.
+        # Home and End are safe to retry only on the focused layout control.
+        if ([WindowsQa.PickerWindow]::GetForegroundWindow() -ne $handle) {
+            [void][WindowsQa.PickerWindow]::SetForegroundWindow($handle)
+            return $false
+        }
+        $combo = Find-Name $script:window 'Chart layout' ([System.Windows.Automation.ControlType]::ComboBox)
+        if (!$combo -or !$combo.Current.IsEnabled) { return $false }
+        if (!$combo.Current.HasKeyboardFocus) {
+            $combo.SetFocus()
+            return $false
+        }
+        [System.Windows.Forms.SendKeys]::SendWait($key)
+        $false
+    } 5
 }
 
 function Assert-ChartGroups($Expected, [switch]$Tracks) {

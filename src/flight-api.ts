@@ -21,6 +21,12 @@ export interface SourceInterval {
   endSourceRow: number;
 }
 
+export interface FlightInterval extends SourceInterval {
+  label: string;
+  startSeconds: number;
+  endSeconds: number;
+}
+
 export interface PlotData {
   x: number[];
   clockSeconds?: (number | null)[];

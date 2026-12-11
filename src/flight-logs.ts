@@ -1,7 +1,7 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import {
-  flightLogs, isStaleReviewError, type Candidate, type Catalog, type Decision, type Logbook, type MetricOverrides,
+  flightLogs, isStaleReviewError, type CandidateSource, type Catalog, type Decision, type Logbook, type MetricOverrides,
   type Review, type Settings,
 } from "./flight-log-api";
 import { describeError, required } from "./ui";
@@ -9,6 +9,13 @@ import "./flight-logs.css";
 
 const outputKey = "rusty-log-explorer.flight-log-output";
 const fileName = (path: string) => path.split(/[/\\]/).at(-1) ?? path;
+
+export interface OpenedFlight {
+  source: CandidateSource;
+  sourceLabel: string;
+  label: string;
+  origin: { kind: "review" } | { kind: "logbook"; aircraft: string; path: string; rowKey: string };
+}
 
 interface ReviewRecovery {
   rebuild: boolean;
@@ -40,12 +47,12 @@ function table(headers: string[], rows: string[][]): HTMLTableElement {
 
 export function mountFlightLogs(
   host: HTMLElement,
-  openSource: (source: Candidate) => Promise<void>,
+  openSource: (flight: OpenedFlight) => Promise<void>,
   refreshLibrary: () => void,
 ) {
   host.innerHTML = `
     <header class="logbook-heading">
-      <div><h1>Flight Logs</h1><p data-log-library></p></div>
+      <div><h1 tabindex="-1">Flight Logs</h1><p data-log-library></p></div>
       <a href="#library" class="group-action">Open library</a>
       <button type="button" class="group-action" data-log-output>Choose output folder…</button>
     </header>
@@ -164,6 +171,7 @@ export function mountFlightLogs(
   let metricSettings: Settings | null = null;
   let busy = false;
   let refreshPending = false;
+  let returnTarget: OpenedFlight | null = null;
   let confirmAction: (() => void) | null = null;
   const selected = new Set<string>();
   try { output = localStorage.getItem(outputKey); } catch { /* Picker is still available. */ }
@@ -193,6 +201,8 @@ export function mountFlightLogs(
       if (refreshPending) {
         refreshPending = false;
         handle(() => loadCatalog(false, undefined, true));
+      } else {
+        restoreSourceFocus();
       }
     });
   }
@@ -227,17 +237,33 @@ export function mountFlightLogs(
   }
 
   function renderCandidates(current: Review): void {
-    const reviewTable = table(["Aircraft", "Source", "Date/time", "Flight duration", "Confidence", "Decision"], []);
+    const reviewTable = table(["Aircraft", "Source", "Date/time", "Flight duration", "Confidence", "Review"], []);
     reviewTable.setAttribute("aria-label", "Flight candidates");
+    const columns = reviewTable.tHead!.rows[0].cells;
+    columns[1].className = "logbook-review-source";
+    columns[5].className = "logbook-review-actions";
     const rows = reviewTable.tBodies[0];
     for (const [index, candidate] of current.candidates.entries()) {
       if (pendingOnly.checked && candidate.decision !== "pending") continue;
       const row = rows.insertRow();
       row.dataset.candidateId = candidate.id;
-      appendCells(row, [candidate.aircraft, fileName(candidate.path), candidate.displayStart, candidate.duration, candidate.confidence]);
+      row.dataset.candidatePath = candidate.path;
+      appendCells(row, [candidate.aircraft, "", candidate.displayStart, candidate.duration, candidate.confidence]);
+      const source = row.cells[1];
+      source.className = "logbook-review-source";
+      const path = element("span", candidate.relativePath);
+      path.dataset.reviewSourcePath = "";
+      const details = element("div");
+      details.className = "logbook-review-details";
+      details.append(
+        element("span", `${candidate.aircraft} · ${candidate.displayStart}`),
+        element("span", `${candidate.duration} · ${candidate.confidence}`),
+      );
+      source.append(path, details);
       row.title = candidate.evidence;
       const choice = element("select");
-      choice.setAttribute("aria-label", `Decision for ${fileName(candidate.path)} at ${candidate.displayStart}`);
+      const sourceAtTime = `${candidate.relativePath} at ${candidate.displayStart}`;
+      choice.setAttribute("aria-label", `Decision for ${sourceAtTime}`);
       choice.add(new Option("Pending", "pending"));
       choice.add(new Option("Accept", "accept"));
       choice.add(new Option("Reject", "reject"));
@@ -263,7 +289,23 @@ export function mountFlightLogs(
           }
         });
       });
-      row.insertCell().append(choice);
+      const actions = row.insertCell();
+      actions.className = "logbook-review-actions";
+      const inspect = element("button", "Inspect telemetry");
+      inspect.className = "group-action";
+      inspect.type = "button";
+      inspect.dataset.reviewOpenSource = "";
+      inspect.setAttribute("aria-label", `Inspect telemetry for ${sourceAtTime}`);
+      inspect.addEventListener("click", () => handle(async () => {
+        await openSource({
+          source: candidate,
+          sourceLabel: candidate.relativePath,
+          label: "Candidate flight",
+          origin: { kind: "review" },
+        });
+        notice("");
+      }, "Opening candidate telemetry…"));
+      actions.append(choice, inspect);
     }
     const container = find("[data-review-candidates]");
     container.replaceChildren(reviewTable);
@@ -328,6 +370,8 @@ export function mountFlightLogs(
     for (const [index, row] of [...grid.tBodies[0].rows].entries()) {
       const values = next.rows[index];
       const flight = values[number] ?? String(index + 1);
+      const rowKey = JSON.stringify([flight, values[start], values[duration]]);
+      row.dataset.logbookRow = rowKey;
       const actions = row.insertCell();
       actions.className = "logbook-tools";
       const edit = element("button", "Edit notes");
@@ -350,6 +394,7 @@ export function mountFlightLogs(
       const source = element("button", "Open source");
       source.className = "group-action";
       source.type = "button";
+      source.dataset.bookOpenSource = "";
       source.setAttribute("aria-label", `Open source for flight ${flight}`);
       source.disabled = start < 0 || duration < 0 || !root;
       source.addEventListener("click", () => handle(async () => {
@@ -358,20 +403,83 @@ export function mountFlightLogs(
         const matches = await flightLogs.sources(root, next.aircraft, values[start], values[duration]);
         if (revision !== contextRevision) return;
         if (!matches.length) { notice(`No matching telemetry at ${values[start]}.`); return; }
+        const openMatch = async (match: CandidateSource) => {
+          await openSource({
+            source: match,
+            sourceLabel: fileName(match.path),
+            label: `Flight ${flight}`,
+            origin: { kind: "logbook", aircraft: next.aircraft, path: next.path, rowKey },
+          });
+          notice(`Opened ${fileName(match.path)}.`);
+        };
         if (matches.length === 1) {
-          await openSource(matches[0]);
-          notice(`Opened ${fileName(matches[0].path)}.`);
+          await openMatch(matches[0]);
           return;
         }
         const sources = element("select");
         sources.setAttribute("aria-label", "Matching source telemetry");
         for (const [index, match] of matches.entries()) sources.add(new Option(match.path, String(index)));
         ask("Choose flight telemetry", "Open selected source", sources,
-          () => handle(() => openSource(matches[Number(sources.value)])));
+          () => handle(() => openMatch(matches[Number(sources.value)])));
       }, "Finding source telemetry…"));
       actions.append(edit, source);
     }
     container.replaceChildren(grid);
+  }
+
+  function restoreSourceFocus(): void {
+    if (!returnTarget || busy) return;
+    const { source, origin } = returnTarget;
+    returnTarget = null;
+    if (host.hidden) return;
+    if (origin.kind === "review") {
+      const current = review?.candidates.find(candidate => candidate.id === source.id && candidate.path === source.path);
+      if (review && current) {
+        if (pendingOnly.checked && current.decision !== "pending") {
+          pendingOnly.checked = false;
+          renderCandidates(review);
+        }
+        const row = [...host.querySelectorAll<HTMLElement>("[data-candidate-id]")].find(
+          row => row.dataset.candidateId === source.id && row.dataset.candidatePath === source.path,
+        );
+        row?.querySelector<HTMLElement>("[data-review-open-source]")?.focus();
+      } else {
+        notice("The originating flight review is no longer open.");
+        find("h1").focus();
+      }
+      return;
+    }
+
+    const focusRow = () => {
+      if (host.hidden) return;
+      const row = [...host.querySelectorAll<HTMLElement>("[data-logbook-row]")].find(
+        row => row.dataset.logbookRow === origin.rowKey,
+      );
+      const target = document?.path === origin.path
+        ? row?.querySelector<HTMLButtonElement>("[data-book-open-source]")
+        : null;
+      if (target && !target.disabled) {
+        target.focus();
+      } else {
+        notice("The originating logbook entry is unavailable.");
+        find("h1").focus();
+      }
+    };
+    if (document?.path === origin.path || !output || !catalog?.logs.some(log => log.path === origin.path)) {
+      focusRow();
+      return;
+    }
+    afterNotes(() => {
+      const folder = output;
+      const revision = contextRevision;
+      if (!folder) return;
+      void handle(async () => {
+        const book = await flightLogs.read(folder, origin.aircraft);
+        if (revision !== contextRevision || host.hidden) return;
+        bookSelect.value = book.aircraft;
+        setDocument(book);
+      }, "Reading logbook…")?.then(focusRow);
+    });
   }
 
   async function loadCatalog(resetAircraft = false, preferredBook?: string, keepStatus = false): Promise<void> {
@@ -742,5 +850,9 @@ export function mountFlightLogs(
       handle(() => loadCatalog(changed, undefined, refresh), refresh ? undefined : "Reading flight logbooks…");
     },
     invalidateReview: invalidateContext,
+    returnToSource(flight: OpenedFlight) {
+      returnTarget = flight;
+      restoreSourceFocus();
+    },
   };
 }

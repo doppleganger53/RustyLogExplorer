@@ -10,11 +10,18 @@
   font-size: 11px;
 }
 .compare-bar [data-load-compare] { padding-inline: 9px; }
-.compare-toggle, .compare-alignment { display: inline-flex; align-items: center; gap: 5px; }
+.compare-toggle, .compare-alignment, .extrema-scope { display: inline-flex; align-items: center; gap: 5px; }
 .compare-toggle input { margin: 0; accent-color: var(--accent); }
 .compare-file { min-width: 0; max-width: 34%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .compare-status { margin-inline-start: auto; color: var(--ink); white-space: nowrap; }
 .compare-status:empty { display: none; }
+
+.compare-sample {
+  margin-top: 5px;
+  color: var(--ink);
+  font: 11px/1.4 var(--mono);
+}
+.compare-sample.is-distant { color: #f4bc72; }
 
 .sample-value:has(.compare-readings) { padding-block-end: 7px; }
 .sample-value .compare-readings {

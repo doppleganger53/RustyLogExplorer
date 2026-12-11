@@ -136,6 +136,7 @@ struct SourceReport {
 struct ReviewCandidate {
     #[serde(flatten)]
     candidate: Candidate,
+    relative_path: PathBuf,
     decision: Decision,
 }
 
@@ -546,6 +547,11 @@ impl Review {
                 .candidates()
                 .map(|candidate| ReviewCandidate {
                     candidate: candidate.clone(),
+                    relative_path: candidate
+                        .path
+                        .strip_prefix(&self.root)
+                        .unwrap_or(&candidate.path)
+                        .to_path_buf(),
                     decision: self.decision(candidate),
                 })
                 .collect(),

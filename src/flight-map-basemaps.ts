@@ -11,6 +11,7 @@ const naip = "https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImage
 const gibs = "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/BlueMarble_ShadedRelief_Bathymetry/default/default/GoogleMapsCompatible_Level8";
 const bounds: [number, number, number, number] = [-124.831355, 24.485906, -66.851641, 49.571293];
 const providers = ["osm", "nasa-gibs", "usgs-naip"] as const;
+const imageryProviders = ["nasa-gibs", "usgs-naip"] as const;
 export type Basemap = "osm" | "imagery" | "offline";
 const tileStore = "raster";
 const oldest = "storedAt";
@@ -147,6 +148,15 @@ export function setRasterBasemap(map: MapLibreMap, basemap: Basemap, opacity: nu
       }, beforeId);
     }
   }
+}
+
+export function imageryUnavailable(map: MapLibreMap): boolean {
+  // Inspect the current view after MapLibre goes idle. Failed and out-of-coverage
+  // sources can be loaded without a renderable tile, and cached tiles need no request.
+  return imageryProviders.every(id => {
+    const tiles = map.style.tileManagers[id];
+    return tiles?.loaded() && !tiles.getRenderableIds().length;
+  });
 }
 
 export function creditBasemap(target: HTMLElement, basemap: Basemap) {

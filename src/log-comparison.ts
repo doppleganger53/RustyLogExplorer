@@ -1,3 +1,4 @@
+import { lowerBound } from "./chart-extrema.js";
 import type { Channel, PlotData } from "./flight-api";
 
 export type Alignment = "absolute" | "relative";
@@ -5,11 +6,22 @@ export type HorizontalAxis = "clockSeconds" | "elapsedSeconds" | "sampleIndex";
 
 type Values = PlotData["series"][number]["values"];
 
+interface AxisWindow {
+  min: number;
+  max: number;
+}
+
 export interface Comparison {
   axis: HorizontalAxis;
   primaryX: number[];
   primaryOrder: number[];
   compareRows: (number | null)[];
+  compareX: number[];
+  compareSourceRows: number[];
+  primaryTimes: PlotData["clockSeconds"];
+  compareTimes: PlotData["clockSeconds"];
+  overlap: AxisWindow | null;
+  pairedX: number[];
   values: ReadonlyMap<number, Values>;
   plotX: number[];
   primarySlots: number[];
@@ -100,7 +112,15 @@ export function createComparison(
   compare: PlotData,
   channelMatches: ReadonlyMap<number, number>,
   alignment: Alignment,
-): Comparison {
+): Comparison | null {
+  const compareSeries = new Map(compare.series.map(({ channelId, values }) => [channelId, values]));
+  const values = new Map<number, Values>();
+  for (const [primaryId, compareId] of channelMatches) {
+    const series = compareSeries.get(compareId);
+    if (series?.some((value) => value !== null)) values.set(primaryId, series);
+  }
+  if (!values.size || !primary.sourceRows.length || !compare.sourceRows.length) return null;
+
   const timeKey = alignment === "absolute" ? "clockSeconds" : "elapsedSeconds";
   const primaryTime = fillTimeline(primary[timeKey]);
   const compareTime = fillTimeline(compare[timeKey]);
@@ -120,21 +140,109 @@ export function createComparison(
     cursorOrder = [...firstAtTime.values()].sort((left, right) => cursorX[left] - cursorX[right]);
   }
   const compareRows = primaryX.map((value, index) => {
-    if (!compareX.length) return null;
     if (!timed) return Math.min(index, compareX.length - 1);
     const target = alignment === "relative" ? Math.max(0, value) : value;
     return nearestRow(cursorX, cursorOrder, target);
   });
+  const pairedX: number[] = [];
+  for (const row of primaryOrder) if (compareRows[row] !== null) pairedX.push(primaryX[row]);
+  const min = Math.max(primaryX[primaryOrder[0]], compareX[compareOrder[0]]);
+  const max = Math.min(primaryX[primaryOrder.at(-1)!], compareX[compareOrder.at(-1)!]);
+  const merged = mergeAxes(primaryX, primaryOrder, compareX, compareOrder);
+  return {
+    axis, primaryX, primaryOrder, compareRows, compareX, compareSourceRows: compare.sourceRows,
+    primaryTimes: timed ? primary[timeKey] : undefined, compareTimes: timed ? compare[timeKey] : undefined,
+    overlap: min <= max ? { min, max } : null,
+    pairedX,
+    values, ...merged,
+  };
+}
 
-  const compareSeries = new Map(compare.series.map(({ channelId, values }) => [channelId, values]));
-  const values = new Map<number, Values>();
-  for (const [primaryId, compareId] of channelMatches) {
-    const series = compareSeries.get(compareId);
-    if (series) values.set(primaryId, series);
+export function comparisonSample(comparison: Comparison, index: number) {
+  const row = comparison.compareRows[index];
+  if (row == null) return null;
+  const sourceRow = comparison.compareSourceRows[row];
+  const position = comparison.compareX[row];
+  const offset = position - comparison.primaryX[index];
+  const estimatedTime = comparison.axis !== "sampleIndex"
+    && (comparison.primaryTimes?.[index] == null || comparison.compareTimes?.[row] == null);
+  return { sourceRow, position, offset, estimatedTime, distant: Math.abs(offset) > 1 };
+}
+
+export function comparisonNotice(comparison: Comparison, visible?: AxisWindow): string {
+  const { overlap, pairedX } = comparison;
+  if (!overlap || !pairedX.length) return "No overlapping samples";
+  if (visible) {
+    if (visible.max < overlap.min || visible.min > overlap.max) return "No overlap in visible range";
+    const next = lowerBound(pairedX, visible.min);
+    if (next === pairedX.length || pairedX[next] > visible.max) return "No paired samples in visible range";
+  }
+  return comparison.axis === "sampleIndex" ? "Dashed · sample index" : "Dashed";
+}
+
+function primaryClockOrigin(data: PlotData): number | null {
+  const row = data.clockSeconds?.findIndex((clock, index) => clock !== null && data.elapsedSeconds?.[index] != null) ?? -1;
+  return row < 0 ? null : data.clockSeconds![row]! - data.elapsedSeconds![row]!;
+}
+
+function indexAtTime(times: number[], value: number, upper = false): number {
+  const next = lowerBound(times, value, upper);
+  if (next === 0) return 0;
+  if (next === times.length) return next - 1;
+  const before = times[next - 1];
+  return next - 1 + (value - before) / (times[next] - before);
+}
+
+function timeAtIndex(times: number[], value: number): number {
+  const index = Math.max(0, Math.min(value, times.length - 1));
+  const before = Math.floor(index);
+  const start = times[before];
+  return start + (index - before) * (times[Math.ceil(index)] - start);
+}
+
+export function rebasePrimaryWindow(
+  data: PlotData, window: AxisWindow, from: HorizontalAxis, to: HorizontalAxis,
+): AxisWindow | null {
+  if (from === to) return window;
+  if (from !== "sampleIndex" && to !== "sampleIndex") {
+    const origin = primaryClockOrigin(data);
+    if (origin === null) return null;
+    const offset = to === "clockSeconds" ? origin : -origin;
+    return { min: window.min + offset, max: window.max + offset };
   }
 
-  const merged = mergeAxes(primaryX, primaryOrder, compareX, values.size ? compareOrder : []);
-  return { axis, primaryX, primaryOrder, compareRows, values, ...merged };
+  const fromIndex = from === "sampleIndex";
+  const timeKey = from === "sampleIndex" ? to : from;
+  if (timeKey === "sampleIndex") return null;
+  const times = fillTimeline(data[timeKey]);
+  if (!times?.length) return null;
+  if (!times.some((time, row) => row > 0 && time < times[row - 1])) {
+    // Interpolate fractional window edges so irregular but ordered logs
+    // keep the same samples when toggling a timestamp-less comparison.
+    return fromIndex
+      ? { min: timeAtIndex(times, window.min), max: timeAtIndex(times, window.max) }
+      : { min: indexAtTime(times, window.min), max: indexAtTime(times, window.max, true) };
+  }
+
+  // Source rows may be disjoint when shown in clock order. Use the smallest
+  // continuous interval containing the selected rows, or the closest row.
+  let min = Infinity;
+  let max = -Infinity;
+  let closest = Infinity;
+  for (let row = 0; row < times.length; row += 1) {
+    const position = fromIndex ? row : times[row];
+    const target = fromIndex ? times[row] : row;
+    const distance = Math.max(window.min - position, position - window.max, 0);
+    if (distance > closest) continue;
+    if (distance < closest) {
+      min = max = target;
+      closest = distance;
+    } else {
+      min = Math.min(min, target);
+      max = Math.max(max, target);
+    }
+  }
+  return { min, max };
 }
 
 export function readingDelta(primary: number | null | undefined, compare: number | null | undefined): number | null {

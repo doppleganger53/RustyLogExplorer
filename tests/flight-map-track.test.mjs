@@ -3,7 +3,7 @@ import test from "node:test";
 
 import {
   altitudePixels, altitudeRange, flightPosition, groundDistance, nearestRow, pathFor, playbackTimeline,
-  renderedAltitude, scopeFor, segmentColors, sensorRange,
+  recordedAltitude, renderedAltitude, scopeFor, segmentColors, sensorRange,
 } from "../test-results/js/flight-map-track.js";
 
 const track = {
@@ -30,7 +30,8 @@ test("scope restricts fixes and playback keeps source-row identity across a miss
   const parts = pathFor(track.fixes, timeline.x, scope);
   assert.deepEqual(parts[0].map(fix => fix.sourceRow), [1, 2, 4]);
   assert.equal(nearestRow(timeline.rows, 3, scope), 3);
-  const point = flightPosition(parts, 3, timeline.monotonic, 3);
+  const { point, status } = flightPosition(parts, track.fixes, 3, timeline.x[3]);
+  assert.equal(status, "estimated");
   assert.equal(point.altitude, 127.5);
   assert.ok(Math.abs(point.coordinate[0] - -140.2494) < 1e-9);
   assert.deepEqual(altitudeRange(parts), [108, 130]);
@@ -48,8 +49,8 @@ test("clock fallback uses recorded seconds without changing source row order", (
   assert.equal(nearestRow(timeline.rows, 5, full), 4);
   const parts = pathFor(track.fixes, timeline.x, full);
   assert.deepEqual(parts[0].map(point => point.sourceRow), [0, 1, 2, 4, 5]);
-  assert.equal(flightPosition(parts, 4, timeline.monotonic, 4).sourceRow, 4);
-  assert.equal(flightPosition(parts, 4, timeline.monotonic).altitude, 119);
+  assert.equal(flightPosition(parts, track.fixes, 4, timeline.x[4]).point.sourceRow, 4);
+  assert.equal(flightPosition(parts, track.fixes, 3, timeline.x[3]).status, "between-fixes");
 });
 
 test("antimeridian remains continuous and an isolated jump is ignored", () => {
@@ -59,8 +60,33 @@ test("antimeridian remains continuous and an isolated jump is ignored", () => {
   }));
   const parts = pathFor(fixes, [0, 1, 2, 3], { min: 0, max: 3 });
   assert.deepEqual(parts[0].map(point => point.sourceRow), [0, 2, 3]);
-  assert.ok(Math.abs(flightPosition(parts, 1, true).coordinate[0] - 180) < 1e-9);
+  assert.ok(Math.abs(flightPosition(parts, fixes, 1, 1).point.coordinate[0] - 180) < 1e-9);
   assert.ok(Math.abs(groundDistance([179.999, 20], [-179.999, 20]) - 209) < 1);
+});
+
+test("missing fixes and altitude remain distinct from observations at the selected source row", () => {
+  const log = {
+    ...track,
+    x: [0, 1, 1, 2, 3, 4],
+    externalAltitudes: [80, 100, null, null, null, 0],
+    fixes: [
+      { ...track.fixes[0], sourceRow: 1 },
+      { ...track.fixes[2], sourceRow: 3, altitudeMeters: null },
+      { ...track.fixes[3], sourceRow: 4, altitudeMeters: null },
+    ],
+  };
+  const parts = pathFor(log.fixes, log.x, { min: 0, max: 4 });
+  assert.deepEqual(flightPosition(parts, log.fixes, 0, 0), { status: "before-first" });
+  assert.deepEqual(flightPosition(parts, log.fixes, 5, 4), { status: "after-last" });
+  assert.equal(flightPosition(parts, log.fixes, 1, 1).status, "recorded");
+  const duplicateTime = flightPosition(parts, log.fixes, 2, 1);
+  assert.equal(duplicateTime.status, "estimated", "another row's fix at the same time is an estimate");
+  assert.equal(duplicateTime.point.altitude, null, "an endpoint with no altitude supplies no height");
+  assert.equal(recordedAltitude(log, 0), 80, "numeric altitude can exist outside the recorded GPS interval");
+  assert.equal(recordedAltitude(log, 2), null);
+  assert.equal(recordedAltitude(log, 5), 0, "a recorded zero remains an observation");
+  assert.equal(recordedAltitude({ ...log, externalAltitudes: null }, 1), 100, "packed altitude is retained");
+  assert.deepEqual(altitudeRange(parts), [100, 100]);
 });
 
 test("color range uses recorded route rows and colors segment averages", () => {

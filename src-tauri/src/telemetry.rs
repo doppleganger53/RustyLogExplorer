@@ -9,7 +9,7 @@ use chrono::{NaiveTime, Timelike};
 use csv::{Reader, ReaderBuilder, StringRecord, Trim};
 use serde::Serialize;
 
-use crate::gps::{self, Fix, GpsReader};
+use crate::gps::{self, AltitudeSource, Fix, GpsReader};
 
 use self::time::{parse_split_timestamp, parse_timestamp};
 
@@ -80,6 +80,7 @@ pub(crate) struct Recording {
     pub(crate) elapsed_seconds: Vec<Option<f64>>,
     pub(crate) channels: Vec<Option<Channel>>,
     pub(crate) gps_fixes: Vec<Option<Fix>>,
+    pub(crate) map_altitude_source: Option<AltitudeSource>,
 }
 
 impl Recording {
@@ -165,8 +166,8 @@ impl Recording {
             .iter()
             .map(|channel| channel.as_ref().map(|channel| channel.values.as_slice()))
             .collect();
-        let mut gps_fixes = gps.finish(&names, &numbers);
-        if gps_fixes.iter().flatten().take(2).count() < 2 {
+        let mut gps_track = gps.finish(&names, &numbers);
+        if gps_track.fixes.iter().flatten().take(2).count() < 2 {
             let packed = if gps_text_candidates.iter().any(|&found| found) {
                 let (_, mut gps_rows) = open_table(text.as_bytes())?;
                 gps::packed_from_text(
@@ -181,10 +182,10 @@ impl Recording {
                 None
             };
             if let Some(detected) = packed.or_else(|| gps::split_from_numeric(&names, &numbers)) {
-                gps_fixes = detected;
+                gps_track = detected;
             }
         }
-        if channels.iter().all(Option::is_none) && gps_fixes.iter().all(Option::is_none) {
+        if channels.iter().all(Option::is_none) && gps_track.fixes.iter().all(Option::is_none) {
             return Err("The recording has no usable numeric telemetry channels.".into());
         }
 
@@ -205,7 +206,8 @@ impl Recording {
             clock_seconds: axes.clock,
             elapsed_seconds: axes.elapsed,
             channels,
-            gps_fixes,
+            gps_fixes: gps_track.fixes,
+            map_altitude_source: gps_track.altitude_source,
         })
     }
 

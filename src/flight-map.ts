@@ -5,17 +5,17 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import "./flight-map.css";
 import { plotChannels } from "./flight-api";
 import type { Channel, FlightLog } from "./flight-api";
-import { creditBasemap, flightMapStyle, registerFlightImagery, setRasterBasemap } from "./flight-map-basemaps";
+import { creditBasemap, flightMapStyle, imageryUnavailable, registerFlightImagery, setRasterBasemap } from "./flight-map-basemaps";
 import type { Basemap } from "./flight-map-basemaps";
 import { ReceptionCubeLayer } from "./sites/reception-cubes.js";
 import { makeFlightCanvas } from "./flight-map-layer";
 import type { FlightGeometry, ProjectFlightPoint } from "./flight-map-layer";
 import { addMeasurement } from "./flight-map-measurement";
 import {
-  altitudeRange, flightPosition, groundPitch, initialBearing, nearestRow, pathFor, playbackTimeline, renderedAltitude,
+  altitudeRange, flightPosition, groundPitch, initialBearing, nearestRow, pathFor, playbackTimeline, recordedAltitude, renderedAltitude,
   scopeFor, segmentColors, sensorRange,
 } from "./flight-map-track";
-import type { AxisRange, Coordinate, FlightMapTrack, PathPoint } from "./flight-map-track";
+import type { AxisRange, Coordinate, FlightMapTrack, PathPoint, ReplayPosition } from "./flight-map-track";
 import { describeError, required } from "./ui";
 
 const activeMaps = new WeakMap<HTMLElement, {
@@ -34,6 +34,15 @@ export function updateFlightMap(container: HTMLElement, range: AxisRange | null,
 
 const cameraPitches = { top: 0, orbit: 54, ground: groundPitch };
 type Camera = keyof typeof cameraPitches;
+
+const positionLabels: Record<ReplayPosition["status"], string> = {
+  recorded: "Recorded fix",
+  estimated: "Estimated between GPS fixes",
+  "before-first": "Before first GPS fix",
+  "between-fixes": "Unavailable between GPS fixes",
+  "after-last": "After last GPS fix",
+  "off-route": "Fix outside the connected route",
+};
 
 function displayTime(seconds: number) {
   const hundredths = Math.max(0, Math.round(seconds * 100));
@@ -65,7 +74,7 @@ export async function mountFlightMap(
   range: AxisRange | null,
   sourceRow: number | null,
   onRow: (row: number) => void,
-): Promise<() => void> {
+): Promise<{ dispose: () => void; pause?: () => void }> {
   const section = flightMapPanel();
   const title = document.createElement("h2");
   title.textContent = log.fileName;
@@ -75,7 +84,7 @@ export async function mountFlightMap(
     section.innerHTML = '<p class="flight-map-empty">No GPS latitude/longitude coordinates were found in this recording.</p>';
     section.prepend(title);
     container.replaceChildren(section);
-    return () => section.remove();
+    return { dispose: () => section.remove() };
   }
 
   section.innerHTML = `
@@ -106,6 +115,10 @@ export async function mountFlightMap(
         </select></label>
         <label>Imagery opacity <input type="range" min="0" max="100" value="100" data-map-opacity disabled></label>
         <output data-map-opacity-value>100%</output>
+      </div>
+      <div class="flight-map-row" data-map-imagery-notice hidden>
+        <span role="status">Imagery unavailable for this view.</span>
+        <button type="button" data-map-offline>Switch to Offline grid</button>
       </div>
     </div>
     <div class="flight-map-stage">
@@ -170,6 +183,8 @@ export async function mountFlightMap(
   const basemap = find<HTMLSelectElement>("[data-map-basemap]");
   const opacity = find<HTMLInputElement>("[data-map-opacity]");
   const opacityValue = find<HTMLOutputElement>("[data-map-opacity-value]");
+  const imageryNotice = find<HTMLElement>("[data-map-imagery-notice]");
+  const offline = find<HTMLButtonElement>("[data-map-offline]");
   const attribution = find<HTMLElement>(".flight-map-attribution");
   const play = find<HTMLButtonElement>("[data-map-play]");
   const time = find<HTMLInputElement>("[data-map-time]");
@@ -269,7 +284,7 @@ export async function mountFlightMap(
   } catch (error) {
     warning.textContent = `Flight Map could not start. ${describeError(error)}`;
     warning.hidden = false;
-    return () => section.remove();
+    return { dispose: () => section.remove() };
   }
 
   const resize = new ResizeObserver(() => map.resize());
@@ -282,6 +297,7 @@ export async function mountFlightMap(
     const selected = basemap.value as Basemap;
     opacity.disabled = selected !== "imagery";
     opacityValue.value = `${opacity.value}%`;
+    if (selected !== "imagery" || opacity.valueAsNumber === 0) imageryNotice.hidden = true;
     creditBasemap(attribution, selected);
     if (!renderReady) return;
     setRasterBasemap(map, selected, opacity.valueAsNumber / 100, "measurement-halo");
@@ -383,26 +399,30 @@ export async function mountFlightMap(
     return [title, content];
   }
 
-  function syncReadout() {
-    if (!cursor || selected == null) {
-      readout.hidden = true;
-      return;
-    }
-    const rows = textPair("Source row", selected.toLocaleString());
-    const recordedTime = track.elapsedSeconds[selected];
+  function syncReadout(row: number, status: ReplayPosition["status"], observed: number | null, altitude: number | null) {
+    const rows = textPair("Source row", row.toLocaleString());
+    const recordedTime = track.elapsedSeconds[row];
     if (recordedTime != null) rows.push(...textPair("Elapsed", `${displayedNumber(recordedTime)} s`));
-    rows.push(...textPair("Altitude", `${displayedNumber(cursor.altitude)} m`));
+    rows.push(...textPair("GPS position", positionLabels[status]));
+    const altitudeText = altitude == null ? "Unavailable"
+      : `${displayedNumber(altitude)} m${observed == null ? " (estimated)" : ""}`;
+    rows.push(...textPair("Altitude", altitudeText));
     for (const id of markerValues) {
-      const value = values.get(id)?.[selected];
+      const value = values.get(id)?.[row];
       rows.push(...textPair(channels.get(id)!.label, value == null ? "—" : displayedNumber(value)));
     }
     readout.replaceChildren(...rows);
+    readout.hidden = false;
   }
 
   function drawMarker(project: ProjectFlightPoint) {
     const projected = cursor && project(cursor.coordinate, geometry.altitude(cursor));
-    if (!cursor || !projected || selected == null) {
-      readout.hidden = position.hidden = true;
+    const width = viewport.clientWidth;
+    const height = viewport.clientHeight;
+    const visible = projected && projected[0] >= 0 && projected[1] >= 0 && projected[0] <= width && projected[1] <= height;
+    position.hidden = !visible;
+    if (!cursor || !projected || !visible) {
+      readout.style.transform = "translate(10px, 100px)";
       return;
     }
     const ground = project(cursor.coordinate, 0);
@@ -411,10 +431,6 @@ export async function mountFlightMap(
     const [screenX, screenY] = projected;
     position.dataset.screenX = String(screenX);
     position.dataset.screenY = String(screenY);
-    const width = viewport.clientWidth;
-    const height = viewport.clientHeight;
-    readout.hidden = position.hidden = screenX < 0 || screenY < 0 || screenX > width || screenY > height;
-    if (position.hidden) return;
     position.style.transform = `translate(${screenX}px,${screenY}px)`;
     const left = Math.max(8, Math.min(width - Math.max(280, readout.offsetWidth + 8), screenX + 12));
     const top = Math.max(8, Math.min(height - Math.max(160, readout.offsetHeight + 8), screenY - 76));
@@ -425,19 +441,21 @@ export async function mountFlightMap(
     x = Math.max(scope.min, Math.min(scope.max, target));
     const previous = selected;
     selected = exactSourceRow ?? nearestRow(timeline.rows, x, scope);
-    cursor = flightPosition(parts, x, timeline.monotonic, exactSourceRow);
+    const { point, status } = flightPosition(parts, track.fixes, selected, timeline.x[selected]);
+    const observed = recordedAltitude(track, selected);
+    const altitude = observed ?? point?.altitude ?? null;
+    cursor = point && { ...point, altitude };
     time.value = String(x);
     elapsed.value = timed ? displayTime(x - scope.min) : `Row ${selected + 1}`;
     elapsed.dataset.x = String(x);
     elapsed.dataset.seconds = String(timed ? x : "");
-    if (cursor) {
-      position.dataset.sourceRow = String(selected);
-      position.dataset.lat = String(cursor.coordinate[1]);
-      position.dataset.lon = String(cursor.coordinate[0]);
-      position.dataset.altitude = String(cursor.altitude);
-      position.dataset.renderedAltitude = String(geometry.altitude(cursor));
-    }
-    syncReadout();
+    position.dataset.sourceRow = String(selected);
+    position.dataset.lat = cursor ? String(cursor.coordinate[1]) : "";
+    position.dataset.lon = cursor ? String(cursor.coordinate[0]) : "";
+    position.dataset.altitude = altitude == null ? "" : String(altitude);
+    position.dataset.renderedAltitude = cursor ? String(geometry.altitude(cursor)) : "";
+    position.toggleAttribute("data-estimated", status === "estimated");
+    syncReadout(selected, status, observed, altitude);
     map.triggerRepaint();
     if (notify && previous !== selected) onRow(selected);
   }
@@ -452,7 +470,8 @@ export async function mountFlightMap(
     section.dataset.rangeMax = String(scope.max);
     time.min = String(scope.min);
     time.max = String(scope.max);
-    time.disabled = play.disabled = scope.max <= scope.min || !hasPath();
+    time.disabled = scope.max <= scope.min;
+    play.disabled = time.disabled || !hasPath();
     duration.value = timed ? displayTime(scope.max - scope.min) : `Row ${nearestRow(timeline.rows, scope.max, scope) + 1}`;
   }
   function update(nextRange: AxisRange | null, row: number | null) {
@@ -539,6 +558,11 @@ export async function mountFlightMap(
     }, { signal });
   }
   basemap.addEventListener("change", () => { basemapError = ""; updateBasemap(); showWarning(); }, { signal });
+  offline.addEventListener("click", () => {
+    basemap.value = "offline";
+    basemap.dispatchEvent(new Event("change"));
+    basemap.focus();
+  }, { signal });
   opacity.addEventListener("input", updateBasemap, { signal });
   cameraButtons.forEach(button => button.addEventListener("click", () => {
     const mode = button.dataset.cameraMode as Camera;
@@ -554,6 +578,10 @@ export async function mountFlightMap(
     section.dataset.centerLat = String(center.lat);
   };
   map.on("move", updateCameraData);
+  map.on("movestart", () => { imageryNotice.hidden = true; });
+  map.on("idle", () => {
+    imageryNotice.hidden = basemap.value !== "imagery" || opacity.valueAsNumber === 0 || !imageryUnavailable(map);
+  });
   updateCameraData();
   map.on("error", event => {
     // Basemap outages can leave useful cached tiles. Keep the flight overlay available.
@@ -562,6 +590,7 @@ export async function mountFlightMap(
       if (sourceId === "osm" && basemap.value === "osm") {
         basemapError = "Some basemap tiles are unavailable.";
       }
+      if (basemap.value === "imagery") map.triggerRepaint();
     } else {
       graphicsError = `Flight Map: ${event.error.message}`;
     }
@@ -596,7 +625,7 @@ export async function mountFlightMap(
 
   const mounted = { update };
   activeMaps.set(container, mounted);
-  return () => {
+  function dispose() {
     if (activeMaps.get(container) === mounted) activeMaps.delete(container);
     // A slow track request may finish mounting after its recording has already been replaced.
     if (container.isConnected) {
@@ -620,5 +649,6 @@ export async function mountFlightMap(
     resize.disconnect();
     map.remove();
     section.remove();
-  };
+  }
+  return { dispose, pause: stop };
 }
