@@ -1,8 +1,10 @@
 import uPlot from "uplot";
 import { selectionBox } from "./box-zoom";
 import type { PlotPoint, ZoomBox } from "./box-zoom";
+import { extremaInRows, lowerBound, rowsInRange } from "./chart-extrema";
+import type { Extrema, RowRange } from "./chart-extrema";
 import type { ChannelGroup } from "./channel-grouping";
-import type { PlotData } from "./flight-api";
+import type { FlightInterval, PlotData } from "./flight-api";
 import { alignValues } from "./log-comparison";
 import type { Comparison, HorizontalAxis } from "./log-comparison";
 import "uplot/dist/uPlot.min.css";
@@ -44,6 +46,17 @@ interface PlotSeries extends TrackStyle {
   channelId: number;
   values: PlotData["series"][number]["values"];
   stats: ReturnType<typeof describeValues>;
+}
+
+export type ExtremaScope = "recording" | "visible" | "flight";
+
+interface ExtremaButtons {
+  series: PlotSeries;
+  min: HTMLButtonElement;
+  max: HTMLButtonElement;
+  empty: HTMLSpanElement;
+  missing: HTMLSpanElement;
+  current: Extrema;
 }
 
 interface AxisGroup {
@@ -99,17 +112,6 @@ export function formatAxisPosition(value: number, axis: HorizontalAxis): string 
   }
   if (axis === "elapsedSeconds") return (value < 0 ? "−" : "") + formatElapsed(Math.abs(value));
   return formatCount(value);
-}
-
-function lowerBound(values: number[], value: number): number {
-  let start = 0;
-  let end = values.length;
-  while (start < end) {
-    const mid = start + Math.floor((end - start) / 2);
-    if (values[mid] < value) start = mid + 1;
-    else end = mid;
-  }
-  return start;
 }
 
 function nearestIndex(values: number[], value: number): number {
@@ -168,6 +170,9 @@ export class TelemetryChart {
   private readonly orderedSampleX: number[];
   private readonly extent: WindowBounds;
   private readonly minimumSpan: number;
+  private readonly extremaButtons: ExtremaButtons[] = [];
+  private readonly flightRows: RowRange | null;
+  private extremaRows: RowRange | null = null;
   private view: WindowBounds;
   private sampleIndex: number | null = null;
   private pinned = false;
@@ -184,11 +189,16 @@ export class TelemetryChart {
     previousView: ChartViewState | null,
     private readonly onRangesChanged: () => void,
     private readonly comparison: Comparison | null,
+    private extremaScope: ExtremaScope,
+    private readonly flightInterval: FlightInterval | null,
   ) {
     this.x = comparison?.plotX ?? data.x;
     this.sampleX = comparison?.primaryX ?? data.x;
     this.sampleOrder = comparison?.primaryOrder ?? null;
     this.orderedSampleX = this.sampleOrder?.map((index) => this.sampleX[index]) ?? this.sampleX;
+    this.flightRows = flightInterval
+      ? rowsInRange(data.sourceRows, flightInterval.startSourceRow, flightInterval.endSourceRow)
+      : null;
     const first = this.x[0];
     const last = this.x[this.x.length - 1];
     const span = last - first;
@@ -234,6 +244,7 @@ export class TelemetryChart {
       }
     });
     this.resize.observe(container);
+    for (const { heading } of this.tracks) this.resize.observe(heading);
   }
 
   destroy(): void {
@@ -311,6 +322,12 @@ export class TelemetryChart {
     this.setWindow(bounds);
   }
 
+  setExtremaScope(scope: ExtremaScope): void {
+    this.extremaScope = scope;
+    this.extremaRows = null;
+    this.updateExtrema();
+  }
+
   reset(): void {
     this.fixedY.clear();
     // A Y-only zoom leaves X at the full extent, so force a re-range on reset.
@@ -354,6 +371,7 @@ export class TelemetryChart {
     this.view = next;
     for (const { chart } of this.tracks) chart.setScale("x", { ...this.view });
     this.renderCursor();
+    this.updateExtrema();
     this.onView(this.view, span === fullSpan);
   }
 
@@ -384,14 +402,24 @@ export class TelemetryChart {
     }
     const metrics = document.createElement("div");
     metrics.className = "track-metrics";
-    if (stats.min !== null && stats.max !== null) {
-      metrics.append(this.extreme("Min", stats.min, stats.minIndex), this.extreme("Max", stats.max, stats.maxIndex));
+    const min = document.createElement("button");
+    const max = document.createElement("button");
+    const empty = document.createElement("span");
+    empty.className = "track-no-extrema";
+    empty.textContent = "No readings";
+    const missing = document.createElement("span");
+    missing.className = "track-missing";
+    missing.textContent = `${formatCount(stats.missing)} missing`;
+    const buttons = { series, min, max, empty, missing, current: stats };
+    for (const [button, index] of [[min, "minIndex"], [max, "maxIndex"]] as const) {
+      button.type = "button";
+      button.className = "track-extreme";
+      button.addEventListener("click", () => this.setSample(buttons.current[index], true, true));
     }
-    if (stats.missing > 0) {
-      const gaps = document.createElement("span");
-      gaps.textContent = `${formatCount(stats.missing)} missing`;
-      metrics.append(gaps);
-    }
+    min.dataset.extreme = "min";
+    max.dataset.extreme = "max";
+    this.extremaButtons.push(buttons);
+    metrics.append(min, max, empty, missing);
     head.append(metrics);
     return head;
   }
@@ -554,14 +582,39 @@ export class TelemetryChart {
     this.bindPointer(track);
   }
 
-  private extreme(label: string, value: number, index: number): HTMLButtonElement {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "track-extreme";
-    button.title = `Inspect ${label.toLowerCase()}imum value ${exactNumber(value)}`;
-    button.textContent = `${label} ${axisNumber.format(value)}`;
-    button.addEventListener("click", () => this.setSample(index, true, true));
-    return button;
+  private updateExtrema(): void {
+    const visible = this.extremaScope === "visible";
+    const rows = visible
+      ? rowsInRange(this.orderedSampleX, this.view.min, this.view.max)
+      : this.extremaScope === "flight" ? this.flightRows : null;
+    const rangeChanged = this.extremaRows?.start !== rows?.start || this.extremaRows?.end !== rows?.end;
+    this.extremaRows = rows;
+    const scope = visible ? "Visible range"
+      : this.extremaScope === "flight" ? this.flightInterval?.label ?? "Selected flight" : "Whole recording";
+    for (const entry of this.extremaButtons) {
+      if (!rows) entry.current = entry.series.stats;
+      else if (rangeChanged) entry.current = extremaInRows(entry.series.values, rows, visible ? this.sampleOrder : null);
+      const { min, max, minIndex, maxIndex } = entry.current;
+      this.updateExtremeButton(entry.min, "Min", min, minIndex, scope);
+      this.updateExtremeButton(entry.max, "Max", max, maxIndex, scope);
+      entry.empty.hidden = min !== null;
+      entry.empty.title = `${scope} · No readings`;
+      entry.missing.hidden = rows !== null || entry.series.stats.missing === 0;
+    }
+  }
+
+  private updateExtremeButton(
+    button: HTMLButtonElement, label: "Min" | "Max", value: number | null, index: number, scope: string,
+  ): void {
+    button.hidden = value === null;
+    if (value === null) return;
+    const x = this.sampleX[index];
+    const offScreen = x < this.view.min || x > this.view.max;
+    const text = `${label} ${axisNumber.format(value)}${offScreen ? " · pan" : ""}`;
+    const title = `${scope} · Inspect ${label.toLowerCase()}imum value ${exactNumber(value)}${offScreen ? " · Off-screen, pans to sample" : ""}`;
+    if (button.textContent !== text) button.textContent = text;
+    if (button.title !== title) button.title = title;
+    button.classList.toggle("is-offscreen", offScreen);
   }
 
   private bindPointer(track: PlotTrack): void {

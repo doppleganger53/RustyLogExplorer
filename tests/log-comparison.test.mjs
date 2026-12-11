@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { alignValues, createComparison, matchChannels, readingDelta } from "../test-results/js/log-comparison.js";
+import {
+  alignValues, comparisonNotice, comparisonSample, createComparison, matchChannels, primaryClockOrigin, readingDelta,
+} from "../test-results/js/log-comparison.js";
 
 function data(x, clockSeconds, elapsedSeconds, series = []) {
   return { x, clockSeconds, elapsedSeconds, sourceRows: x.map((_, row) => row), series };
@@ -78,8 +80,38 @@ test("nonmonotonic time can be compared while keeping primary source row order",
   assert.deepEqual(aligned.primaryOrder, [1, 0, 2, 3]);
   assert.deepEqual(aligned.plotX, [101.25, 102.75, 104, 104, 105.5]);
   assert.deepEqual(aligned.primarySlots, [1, 0, 2, 3]);
-  const irregular = data([0, 1, 2, 3], [104, 100, 102, 102], [4, 0, 2, 2]);
+  const irregular = data([0, 1, 2, 3], [104, 100, 102, 102], [4, 0, 2, 2], compare.series);
   const cursor = data([0, 1, 2], [101, 102, 103], [1, 2, 3]);
   assert.deepEqual(createComparison(cursor, irregular, matches, "absolute").compareRows, [1, 2, 0]);
+});
+
+test("missing or blank matched series do not activate the comparison axis", () => {
+  assert.equal(createComparison(primary, compare, new Map(), "absolute"), null);
+  const blank = { ...compare, series: [{ channelId: 8, values: [null, null, null, null] }] };
+  assert.equal(createComparison(primary, blank, matches, "absolute"), null);
+});
+
+test("comparison sample metadata identifies the source row and signed alignment offset", () => {
+  const first = data([0, 20, 100], [100, 120, 200], [0, 20, 100]);
+  const second = {
+    ...data([0, 38, 99, 105], [900, 938, 999, 1005], [0, 38, 99, 105],
+      [{ channelId: 8, values: [61, 33, 94, 90] }]),
+    sourceRows: [7, 11, 24, 43],
+  };
+  const relative = createComparison(first, second, matches, "relative");
+  assert.deepEqual(comparisonSample(relative, 1),
+    { sourceRow: 11, position: 38, offset: 18, estimatedTime: false, distant: true });
+  assert.deepEqual(comparisonSample(relative, 2),
+    { sourceRow: 24, position: 99, offset: -1, estimatedTime: false, distant: false });
+  const absolute = createComparison(first, second, matches, "absolute");
+  assert.equal(comparisonSample(absolute, 1), null);
+  assert.equal(comparisonNotice(absolute, { min: 0, max: 1005 }), "No overlapping samples");
+});
+
+test("comparison coverage reports a visible window outside the shared extent", () => {
+  const absolute = createComparison(primary, compare, matches, "absolute");
+  assert.equal(comparisonNotice(absolute, { min: 100, max: 101 }), "No overlap in visible range");
+  assert.equal(comparisonNotice(absolute, { min: 101, max: 102 }), "Dashed");
+  assert.equal(primaryClockOrigin(primary), 100);
 });
 

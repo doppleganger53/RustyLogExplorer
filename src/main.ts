@@ -1,10 +1,11 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { openLogPath, pickLog, type FlightLog, type SourceInterval } from "./flight-api";
-import { mountFlightLogs } from "./flight-logs";
+import { openLogPath, pickLog, type FlightLog } from "./flight-api";
+import { mountFlightLogs, type OpenedFlight } from "./flight-logs";
 import { mountLibrary } from "./library";
 import { mountLegacyImport } from "./legacy-import";
 import { siteCancelScan, siteIndex, type SiteSnapshot } from "./site-api";
 import type { mountSites } from "./sites-view";
+import { formatAxisPosition } from "./telemetry-chart";
 import { describeError, icon, required } from "./ui";
 import { Viewer } from "./viewer";
 import "./style.css";
@@ -28,6 +29,17 @@ app.innerHTML = `
     </div>
   </header>
   <div class="error-banner" hidden><p role="alert" data-error></p><button type="button" class="tool-button" aria-label="Dismiss error">${icon("close")}</button></div>
+  <section class="flight-origin" aria-label="Originating flight" data-flight-origin hidden>
+    <div class="flight-origin-details" tabindex="-1" data-flight-origin-details>
+      <strong data-flight-origin-label></strong>
+      <span data-flight-origin-interval></span>
+      <span class="flight-origin-source" data-flight-origin-source></span>
+    </div>
+    <div class="flight-origin-actions">
+      <button type="button" class="group-action" data-flight-origin-restore></button>
+      <button type="button" class="group-action" data-flight-origin-return></button>
+    </div>
+  </section>
   <main class="app-main">
     <section class="library-page" aria-label="Library" data-library hidden><div data-library-content></div><div data-import></div></section>
     <section class="telemetry-page" data-telemetry></section>
@@ -38,6 +50,10 @@ app.innerHTML = `
     <section class="map-page" aria-label="Map check" data-map hidden></section>
   </main>`;
 
+const flightOriginBar = required<HTMLElement>(app, "[data-flight-origin]");
+const flightOriginDetails = required<HTMLElement>(flightOriginBar, "[data-flight-origin-details]");
+const restoreFlightButton = required<HTMLButtonElement>(flightOriginBar, "[data-flight-origin-restore]");
+const returnToFlightButton = required<HTMLButtonElement>(flightOriginBar, "[data-flight-origin-return]");
 const telemetryPage = required<HTMLElement>(app, "[data-telemetry]");
 const libraryPage = required<HTMLElement>(app, "[data-library]");
 const flightPage = required<HTMLElement>(app, "[data-flight-page]");
@@ -62,13 +78,16 @@ let voicePackMounted = false;
 let routeRevision = 0;
 let exitMap: (() => void) | null = null;
 let currentLog: FlightLog | null = null;
+let flightOrigin: OpenedFlight | null = null;
+let focusFlightOrigin = false;
+let returnTarget: OpenedFlight | null = null;
 let libraryRoot: string | null = null;
 let siteSnapshot: SiteSnapshot | null = null;
 let siteRequest = 0;
 let scanningSites = false;
 let logbookView: ReturnType<typeof mountFlightLogs> | null = null;
 let siteView: ReturnType<typeof mountSites> | null = null;
-let mountedFlight: { log: FlightLog; host: HTMLElement; dispose?: () => void } | null = null;
+let mountedFlight: { log: FlightLog; host: HTMLElement; dispose?: () => void; pause?: () => void } | null = null;
 
 const viewer = new Viewer(telemetryPage, () => void browse(), showError);
 const library = mountLibrary(required(libraryPage, "[data-library-content]"), async (path, role) => {
@@ -90,6 +109,16 @@ mountLegacyImport(required(libraryPage, "[data-import]"), showError, () => {
   if (libraryRoot) void refreshSites(libraryRoot, false);
 });
 openButton.addEventListener("click", () => void browse());
+restoreFlightButton.addEventListener("click", () => {
+  viewer.restoreFlightInterval();
+  if (!flightPage.hidden) {
+    void showFlightMap().catch(error => showError(`Could not restore the map interval. ${describeError(error)}`));
+  }
+});
+returnToFlightButton.addEventListener("click", () => {
+  returnTarget = flightOrigin;
+  location.hash = "flight-logs";
+});
 required(errorBanner, "button").addEventListener("click", clearError);
 window.addEventListener("hashchange", () => void setRoute());
 window.addEventListener("keydown", (event) => {
@@ -158,15 +187,40 @@ async function showSites(): Promise<void> {
   siteView.activate();
 }
 
-function showRecording(log: FlightLog, interval?: SourceInterval): void {
+function showRecording(log: FlightLog, origin: OpenedFlight | null = null): void {
   mountedFlight?.dispose?.();
   mountedFlight = null;
   flightPage.replaceChildren();
   currentLog = log;
+  flightOrigin = origin;
+  focusFlightOrigin = origin !== null;
+  returnTarget = null;
   siteView?.setRecording(log.sourcePath);
-  viewer.setLog(log, interval);
-  if (location.hash === "#flight-map") void setRoute();
+  viewer.setLog(log, origin ? { ...origin.source, label: origin.label } : null);
+  if (location.hash === "#flight-map" || location.hash === "#telemetry") void setRoute();
   else location.hash = "telemetry";
+}
+
+function updateFlightOrigin(): void {
+  const origin = flightOrigin;
+  flightOriginBar.hidden = !origin || (telemetryPage.hidden && flightPage.hidden);
+  if (!origin || flightOriginBar.hidden) return;
+
+  const { label, source, sourceLabel } = origin;
+  const position = (seconds: number) => formatAxisPosition(seconds, "elapsedSeconds");
+  required(flightOriginBar, "[data-flight-origin-label]").textContent = label;
+  required(flightOriginBar, "[data-flight-origin-interval]").textContent =
+    `${position(source.startSeconds)}–${position(source.endSeconds)} elapsed`;
+  const sourceName = required<HTMLElement>(flightOriginBar, "[data-flight-origin-source]");
+  sourceName.textContent = sourceLabel;
+  sourceName.title = source.path;
+  const fromReview = origin.origin.kind === "review";
+  restoreFlightButton.textContent = `Restore ${fromReview ? "candidate flight" : label} interval`;
+  returnToFlightButton.textContent = fromReview ? "Back to review" : "Back to logbook";
+  if (focusFlightOrigin) {
+    focusFlightOrigin = false;
+    flightOriginDetails.focus();
+  }
 }
 
 async function showFlightMap(): Promise<void> {
@@ -188,11 +242,15 @@ async function showFlightMap(): Promise<void> {
   const instance: NonNullable<typeof mountedFlight> = { log, host };
   mountedFlight = instance;
   try {
-    const dispose = await module.mountFlightMap(host, log, range, sourceRow, (row) => {
-      if (currentLog === log) viewer.selectSourceRow(row);
+    const map = await module.mountFlightMap(host, log, range, sourceRow, (row) => {
+      if (currentLog === log && location.hash === "#flight-map") viewer.selectSourceRow(row);
     });
-    if (mountedFlight === instance) instance.dispose = dispose;
-    else dispose();
+    if (mountedFlight === instance) {
+      instance.dispose = map.dispose;
+      instance.pause = map.pause;
+      const selection = viewer.mapSelection();
+      module.updateFlightMap(instance.host, selection.range, selection.sourceRow);
+    } else map.dispose();
   } catch (error) {
     if (mountedFlight !== instance) return;
     mountedFlight = null;
@@ -229,6 +287,7 @@ async function browse(): Promise<void> {
 async function setRoute(): Promise<void> {
   const revision = ++routeRevision;
   let route = location.hash.slice(1) || "telemetry";
+  if (route !== "flight-map") mountedFlight?.pause?.();
   if (route === "map-check" && !await mapDiagnostics) route = "telemetry";
   if (revision !== routeRevision) return;
 
@@ -245,6 +304,7 @@ async function setRoute(): Promise<void> {
   if (sitePage.hidden) siteView?.deactivate();
   telemetryPage.hidden = ["library", "flight-map", "map-check", "sites", "flight-logs", "voice-pack"].includes(route);
   mapPage.hidden = route !== "map-check";
+  updateFlightOrigin();
   if (route !== "map-check") {
     exitMap?.();
     exitMap = null;
@@ -254,11 +314,15 @@ async function setRoute(): Promise<void> {
       catch (error) { if (revision === routeRevision) showError(`Could not open Flight Map. ${describeError(error)}`); }
     }
     if (route === "flight-logs" && !logbookView) {
-      logbookView = mountFlightLogs(flightLogsPage, async source => {
-        const log = await openLogPath(source.path);
-        showRecording(log, source);
+      logbookView = mountFlightLogs(flightLogsPage, async flight => {
+        const log = await openLogPath(flight.source.path);
+        showRecording(log, flight);
       }, library.refresh);
       logbookView.setLibrary(libraryRoot);
+    }
+    if (route === "flight-logs" && returnTarget) {
+      logbookView?.returnToSource(returnTarget);
+      returnTarget = null;
     }
     if (route === "voice-pack" && !voicePackMounted) {
       try {

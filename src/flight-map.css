@@ -135,6 +135,10 @@
   border-radius: 50%;
   background: #f2c94c;
 }
+.flight-map-point[data-estimated]::before {
+  border: 2px dashed #f2c94c;
+  background: #111827;
+}
 .flight-map-point::after {
   content: "";
   position: absolute;

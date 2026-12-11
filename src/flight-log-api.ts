@@ -1,8 +1,8 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { SourceInterval } from "./flight-api";
+import type { FlightInterval } from "./flight-api";
 
 export type Decision = "pending" | "accept" | "reject";
-export interface Candidate extends SourceInterval {
+export interface CandidateSource extends Omit<FlightInterval, "label"> {
   id: string;
   path: string;
   aircraft: string;
@@ -14,6 +14,10 @@ export interface Candidate extends SourceInterval {
   evidence: string;
   notes: string;
   metrics: Record<string, number | null>;
+}
+
+export interface Candidate extends CandidateSource {
+  relativePath: string;
   decision: Decision;
 }
 
@@ -125,5 +129,5 @@ export const flightLogs = {
   saveSettings: (output: string, aircraft: string, overrides: MetricOverrides, digest: string | null) =>
     invoke<Settings>("flight_log_save_settings", { output, aircraft, overrides, digest }),
   sources: (root: string, aircraft: string, start: string, duration: string) =>
-    invoke<Candidate[]>("flight_log_sources", { root, aircraft, start, duration }),
+    invoke<CandidateSource[]>("flight_log_sources", { root, aircraft, start, duration }),
 };

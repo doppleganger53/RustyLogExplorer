@@ -21,6 +21,9 @@
 .logbook-scroll td { vertical-align: top; min-width: 50px; white-space: pre-wrap; }
 .logbook-scroll td:last-child { min-width: 95px; }
 .logbook-scroll td.logbook-tools { min-width: 178px; }
+.logbook-review-source { max-width: clamp(135px, 22vw, 330px); overflow-wrap: anywhere; }
+.logbook-review-actions select { display: block; margin-bottom: 5px; }
+[data-review-open-source] { white-space: nowrap; }
 .logbook-page :is(select, textarea), .logbook-dialog select { min-width: 0; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 5px; padding: 6px; }
 [data-review-candidates] select:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .logbook-page textarea { width: 100%; resize: vertical; }

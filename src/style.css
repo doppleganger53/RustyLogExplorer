@@ -151,6 +151,22 @@ kbd {
 .error-banner p { overflow-wrap: anywhere; }
 .error-banner button { flex: none; }
 
+.flight-origin {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 16px;
+  padding: 6px var(--app-gutter);
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+}
+.flight-origin-details, .flight-origin-actions { display: flex; align-items: center; gap: 6px 12px; }
+.flight-origin-details { flex: 1 1 300px; min-width: 0; font-size: 13px; }
+.flight-origin-details strong { color: var(--accent); }
+.flight-origin-details [data-flight-origin-interval] { color: var(--ink); white-space: nowrap; }
+.flight-origin-source { overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
+.flight-origin-actions { flex-wrap: wrap; }
 .app-main { display: flex; flex: 1; min-height: 0; }
 .telemetry-page {
   display: flex;
@@ -457,6 +473,7 @@ kbd {
 .track-metrics { display: flex; flex: none; align-items: center; justify-content: end; gap: 5px; margin-left: auto; color: #9fb2bd; font: 10px var(--mono); }
 .track-metrics > span { padding-left: 4px; }
 .track-extreme { padding: 3px 5px; border: 1px solid transparent; border-radius: 4px; color: inherit; background: transparent; white-space: nowrap; }
+.track-extreme.is-offscreen { color: #f4bc72; }
 .track-extreme:hover { border-color: var(--border); color: var(--track-color); }
 .track-plot { position: relative; }
 .track-plot .u-over { cursor: crosshair; touch-action: none; }
@@ -525,5 +542,5 @@ kbd {
   .timeline-panel { min-height: 380px; }
   .timeline-heading-label > span { display: none; }
   .tracks { max-height: 52vh; }
-  .track-metrics > span { display: none; }
+  .track-metrics > .track-missing { display: none; }
 }

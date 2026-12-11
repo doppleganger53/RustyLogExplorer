@@ -54,6 +54,17 @@ pub(crate) struct GpsReader {
     split_fixes: Vec<Option<Fix>>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct AltitudeSource {
+    column: usize,
+    meters_per_unit: f64,
+}
+
+pub(crate) struct GpsTrack {
+    pub(crate) fixes: Vec<Option<Fix>>,
+    pub(crate) altitude_source: Option<AltitudeSource>,
+}
+
 impl GpsReader {
     pub(crate) fn new(names: &[String]) -> Self {
         let index_of = |aliases: &[&str]| {
@@ -105,16 +116,15 @@ impl GpsReader {
         }
     }
 
-    pub(crate) fn finish(self, names: &[String], columns: &[Option<&[f64]>]) -> Vec<Option<Fix>> {
+    pub(crate) fn finish(self, names: &[String], columns: &[Option<&[f64]>]) -> GpsTrack {
         let use_split = self.packed_fixes.iter().flatten().take(2).count() < 2
             && self.split_fixes.iter().any(Option::is_some);
-        let mut fixes = if use_split {
+        let fixes = if use_split {
             self.split_fixes
         } else {
             self.packed_fixes
         };
-        fill_external_altitude(&mut fixes, names, columns, !use_split);
-        fixes
+        track_with_external_altitude(fixes, names, columns, !use_split)
     }
 }
 
@@ -163,7 +173,7 @@ fn available_altitude(
     names: &[String],
     columns: &[Option<&[f64]>],
     prefer_gps: bool,
-) -> Option<(usize, f64)> {
+) -> Option<AltitudeSource> {
     let find = |fragments: &[&str]| {
         names.iter().enumerate().find_map(|(index, name)| {
             (columns[index].is_some() && fragments.iter().all(|word| name.contains(word)))
@@ -176,39 +186,44 @@ fn available_altitude(
         .or_else(|| find(&["alt"]))
         .or_else(|| find(&["height"]))
         .or_else(|| find(&["gps", "z"]))
-        .map(|index| (index, altitude_scale(&names[index]).unwrap_or(1.0)))
+        .map(|column| AltitudeSource {
+            column,
+            meters_per_unit: altitude_scale(&names[column]).unwrap_or(1.0),
+        })
 }
 
-fn altitude_at(
-    columns: &[Option<&[f64]>],
-    altitude: Option<(usize, f64)>,
-    row: usize,
-) -> Option<f64> {
-    let (index, scale) = altitude?;
-    let value = columns[index]?[row];
-    value.is_finite().then_some(value * scale)
+impl AltitudeSource {
+    fn in_meters(self, value: f64) -> Option<f64> {
+        value.is_finite().then_some(value * self.meters_per_unit)
+    }
 }
 
-fn fill_external_altitude(
-    fixes: &mut [Option<Fix>],
+fn track_with_external_altitude(
+    mut fixes: Vec<Option<Fix>>,
     names: &[String],
     columns: &[Option<&[f64]>],
     prefer_gps: bool,
-) {
-    if fixes
+) -> GpsTrack {
+    let altitude_source = if fixes
         .iter()
         .flatten()
         .any(|fix| fix.altitude_meters.is_some())
     {
-        return;
-    }
-    let Some(source) = available_altitude(names, columns, prefer_gps) else {
-        return;
+        None
+    } else {
+        available_altitude(names, columns, prefer_gps)
     };
-    for (row, fix) in fixes.iter_mut().enumerate() {
-        if let Some(fix) = fix {
-            fix.altitude_meters = altitude_at(columns, Some(source), row);
+    if let Some(source) = altitude_source {
+        let values = columns[source.column].expect("available altitude has a numeric column");
+        for (fix, &value) in fixes.iter_mut().zip(values) {
+            if let Some(fix) = fix {
+                fix.altitude_meters = source.in_meters(value);
+            }
         }
+    }
+    GpsTrack {
+        fixes,
+        altitude_source,
     }
 }
 
@@ -218,7 +233,7 @@ pub(crate) fn packed_from_text(
     possible: &[bool],
     reader: &mut Reader<&[u8]>,
     row_count: usize,
-) -> Result<Option<Vec<Option<Fix>>>, csv::Error> {
+) -> Result<Option<GpsTrack>, csv::Error> {
     let mut candidates: Vec<_> = possible
         .iter()
         .enumerate()
@@ -267,8 +282,9 @@ pub(crate) fn packed_from_text(
     for (row, fix) in best {
         fixes[row] = Some(fix);
     }
-    fill_external_altitude(&mut fixes, names, columns, true);
-    Ok(Some(fixes))
+    Ok(Some(track_with_external_altitude(
+        fixes, names, columns, true,
+    )))
 }
 
 struct AxisCandidate<'a> {
@@ -332,10 +348,7 @@ fn axis_candidate<'a>(values: &'a [f64], name: &str) -> Option<AxisCandidate<'a>
     })
 }
 
-pub(crate) fn split_from_numeric(
-    names: &[String],
-    columns: &[Option<&[f64]>],
-) -> Option<Vec<Option<Fix>>> {
+pub(crate) fn split_from_numeric(names: &[String], columns: &[Option<&[f64]>]) -> Option<GpsTrack> {
     let eligible = names
         .iter()
         .zip(columns)
@@ -397,15 +410,14 @@ pub(crate) fn split_from_numeric(
     if latitude.span > 5.0 || longitude.span > 5.0 {
         return None;
     }
-    let altitude = available_altitude(names, columns, false);
     let fixes: Vec<_> = latitude
         .values
         .iter()
         .zip(longitude.values)
-        .enumerate()
-        .map(|(row, (&lat, &lon))| Fix::new(lat, lon, altitude_at(columns, altitude, row)))
+        .map(|(&lat, &lon)| Fix::new(lat, lon, None))
         .collect();
-    (fixes.iter().flatten().take(2).count() == 2).then_some(fixes)
+    (fixes.iter().flatten().take(2).count() == 2)
+        .then(|| track_with_external_altitude(fixes, names, columns, false))
 }
 
 fn numeric(text: &str) -> Option<f64> {
@@ -512,6 +524,7 @@ pub(crate) struct FlightMapTrack {
     fixes: Vec<TrackFix>,
     x: Vec<f64>,
     elapsed_seconds: Vec<Option<f64>>,
+    external_altitudes: Option<Vec<Option<f64>>>,
 }
 
 #[derive(Serialize)]
@@ -541,6 +554,19 @@ pub(crate) async fn flight_map_track(
             })
             .collect::<Vec<_>>();
         let has_fixes = !fixes.is_empty();
+        let external_altitudes = recording
+            .map_altitude_source
+            .filter(|_| has_fixes)
+            .and_then(|source| {
+                let channel = recording.channels.get(source.column)?.as_ref()?;
+                Some(
+                    channel
+                        .values
+                        .iter()
+                        .map(|&value| source.in_meters(value))
+                        .collect(),
+                )
+            });
         FlightMapTrack {
             fixes,
             x: if has_fixes {
@@ -553,6 +579,7 @@ pub(crate) async fn flight_map_track(
             } else {
                 Vec::new()
             },
+            external_altitudes,
         }
     })
     .await
@@ -588,8 +615,14 @@ mod tests {
             "0.125 -140.25",
             "100",
         ]));
-        let rows = reader.finish(&names, &[None, None, Some(&[f64::NAN, 100.0])]);
+        let altitudes = [120.0, 100.0];
+        let track = reader.finish(&names, &[None, None, Some(&altitudes)]);
+        let rows = track.fixes;
         assert!(rows[0].is_none());
+        let altitude_source = track.altitude_source.unwrap();
+        assert_eq!(altitude_source.column, 2);
+        assert_eq!(altitude_source.in_meters(altitudes[0]), Some(36.576));
+        assert_eq!(altitude_source.in_meters(f64::NAN), None);
         let fix = rows[1].unwrap();
         assert_eq!(fix.longitude, -140.25);
         assert_eq!(fix.altitude_meters, Some(30.48));
@@ -605,7 +638,9 @@ mod tests {
         reader.push(&StringRecord::from(vec![
             "00:00:01", "0.126", "-140.25", "340",
         ]));
-        let rows = reader.finish(&names, &[None, None, None, Some(&[330.0, 340.0])]);
+        let rows = reader
+            .finish(&names, &[None, None, None, Some(&[330.0, 340.0])])
+            .fixes;
         let rise =
             rows[1].unwrap().altitude_meters.unwrap() - rows[0].unwrap().altitude_meters.unwrap();
         assert!((rise - 3.048).abs() < 1e-9);

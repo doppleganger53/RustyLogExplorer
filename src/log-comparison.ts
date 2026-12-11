@@ -10,6 +10,12 @@ export interface Comparison {
   primaryX: number[];
   primaryOrder: number[];
   compareRows: (number | null)[];
+  compareX: number[];
+  compareSourceRows: number[];
+  primaryTimes: PlotData["clockSeconds"];
+  compareTimes: PlotData["clockSeconds"];
+  overlap: { min: number; max: number } | null;
+  hasPairedSamples: boolean;
   values: ReadonlyMap<number, Values>;
   plotX: number[];
   primarySlots: number[];
@@ -100,7 +106,15 @@ export function createComparison(
   compare: PlotData,
   channelMatches: ReadonlyMap<number, number>,
   alignment: Alignment,
-): Comparison {
+): Comparison | null {
+  const compareSeries = new Map(compare.series.map(({ channelId, values }) => [channelId, values]));
+  const values = new Map<number, Values>();
+  for (const [primaryId, compareId] of channelMatches) {
+    const series = compareSeries.get(compareId);
+    if (series?.some((value) => value !== null)) values.set(primaryId, series);
+  }
+  if (!values.size || !primary.sourceRows.length || !compare.sourceRows.length) return null;
+
   const timeKey = alignment === "absolute" ? "clockSeconds" : "elapsedSeconds";
   const primaryTime = fillTimeline(primary[timeKey]);
   const compareTime = fillTimeline(compare[timeKey]);
@@ -120,21 +134,45 @@ export function createComparison(
     cursorOrder = [...firstAtTime.values()].sort((left, right) => cursorX[left] - cursorX[right]);
   }
   const compareRows = primaryX.map((value, index) => {
-    if (!compareX.length) return null;
     if (!timed) return Math.min(index, compareX.length - 1);
     const target = alignment === "relative" ? Math.max(0, value) : value;
     return nearestRow(cursorX, cursorOrder, target);
   });
+  const min = Math.max(primaryX[primaryOrder[0]], compareX[compareOrder[0]]);
+  const max = Math.min(primaryX[primaryOrder.at(-1)!], compareX[compareOrder.at(-1)!]);
+  const merged = mergeAxes(primaryX, primaryOrder, compareX, compareOrder);
+  return {
+    axis, primaryX, primaryOrder, compareRows, compareX, compareSourceRows: compare.sourceRows,
+    primaryTimes: timed ? primary[timeKey] : undefined, compareTimes: timed ? compare[timeKey] : undefined,
+    overlap: min <= max ? { min, max } : null,
+    hasPairedSamples: compareRows.some((row) => row !== null),
+    values, ...merged,
+  };
+}
 
-  const compareSeries = new Map(compare.series.map(({ channelId, values }) => [channelId, values]));
-  const values = new Map<number, Values>();
-  for (const [primaryId, compareId] of channelMatches) {
-    const series = compareSeries.get(compareId);
-    if (series) values.set(primaryId, series);
+export function comparisonSample(comparison: Comparison, index: number) {
+  const row = comparison.compareRows[index];
+  if (row == null) return null;
+  const sourceRow = comparison.compareSourceRows[row];
+  const position = comparison.compareX[row];
+  const offset = position - comparison.primaryX[index];
+  const estimatedTime = comparison.axis !== "sampleIndex"
+    && (comparison.primaryTimes?.[index] == null || comparison.compareTimes?.[row] == null);
+  return { sourceRow, position, offset, estimatedTime, distant: Math.abs(offset) > 1 };
+}
+
+export function comparisonNotice(comparison: Comparison, visible?: { min: number; max: number }): string {
+  const { overlap, hasPairedSamples } = comparison;
+  if (!overlap || !hasPairedSamples) return "No overlapping samples";
+  if (visible && (visible.max < overlap.min || visible.min > overlap.max)) {
+    return "No overlap in visible range";
   }
+  return comparison.axis === "sampleIndex" ? "Dashed · sample index" : "Dashed";
+}
 
-  const merged = mergeAxes(primaryX, primaryOrder, compareX, values.size ? compareOrder : []);
-  return { axis, primaryX, primaryOrder, compareRows, values, ...merged };
+export function primaryClockOrigin(data: PlotData): number | null {
+  const row = data.clockSeconds?.findIndex((clock, index) => clock !== null && data.elapsedSeconds?.[index] != null) ?? -1;
+  return row < 0 ? null : data.clockSeconds![row]! - data.elapsedSeconds![row]!;
 }
 
 export function readingDelta(primary: number | null | undefined, compare: number | null | undefined): number | null {

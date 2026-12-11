@@ -11,7 +11,7 @@ import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { createPackagedSession, waitFor } from '../shared/packaged-session.mjs';
-import { mapPixels, tileMagenta } from '../shared/map-pixels.mjs';
+import { mapPixels, tileGray, tileMagenta } from '../shared/map-pixels.mjs';
 
 const [executableArg, inputsArg, outputArg, revision] = process.argv.slice(2);
 assert(executableArg && inputsArg && outputArg && revision, 'Usage: node tools/qa/map-tiles/check.mjs EXE LIBRARY_INPUTS OUTPUT REVISION');
@@ -20,7 +20,9 @@ assert(process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT =
 
 const host = 'tile.openstreetmap.org';
 const tilePath = /^\/\d+\/\d+\/\d+\.png$/;
-const providers = new Set([host, 'imagery.nationalmap.gov', 'gibs.earthdata.nasa.gov']);
+const naip = 'imagery.nationalmap.gov';
+const gibs = 'gibs.earthdata.nasa.gov';
+const providers = new Set([host, naip, gibs]);
 const etag = '"rusty-osm-fixture"';
 const executable = resolve(executableArg);
 const library = join(resolve(inputsArg), 'Synthetic Library');
@@ -39,18 +41,26 @@ async function createFixtureOrigin() {
   const openssl = join(process.env.ProgramFiles, 'Git', 'usr', 'bin', 'openssl.exe');
   await promisify(execFile)(openssl, ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256',
     '-sha256', '-days', '1', '-nodes', '-keyout', keyPath, '-out', certPath, '-subj', '/CN=' + host,
-    '-addext', 'subjectAltName=DNS:' + host]);
+    '-addext', 'subjectAltName=DNS:' + host + ',DNS:' + gibs]);
   const [cert, key] = await Promise.all([readFile(certPath), readFile(keyPath)]);
   const spki = new X509Certificate(cert).publicKey.export({ type: 'spki', format: 'der' });
   const fingerprint = createHash('sha256').update(spki).digest('base64');
   const tile = Buffer.from(tileMagenta, 'base64');
+  const imageryTile = Buffer.from(tileGray, 'base64');
   let maxAge = 3600;
+  let gibsAvailable = false;
   const server = createHttpsServer({ cert, key }, (request, response) => {
     const { headers, method, url } = request;
     const entry = { method, url, host: headers.host, userAgent: headers['user-agent'],
       referer: headers.referer, cacheControl: headers['cache-control'], pragma: headers.pragma,
       ifNoneMatch: headers['if-none-match'], maxAge };
     evidence.originRequests.push(entry);
+    if (headers.host === gibs && url.endsWith('.jpeg')) {
+      entry.status = 200;
+      response.writeHead(200, { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store',
+        'Content-Type': 'image/png', 'Content-Length': imageryTile.length }).end(imageryTile);
+      return;
+    }
     if (headers.host !== host || !tilePath.test(url)) {
       entry.status = 404;
       response.writeHead(entry.status).end();
@@ -83,7 +93,7 @@ async function createFixtureOrigin() {
   const sockets = new Set();
   const proxy = createHttpServer((_request, response) => response.writeHead(403).end());
   proxy.on('connect', (request, client, head) => {
-    if (request.url !== host + ':443') {
+    if (request.url !== host + ':443' && !(gibsAvailable && request.url === gibs + ':443')) {
       client.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       return;
     }
@@ -118,6 +128,7 @@ async function createFixtureOrigin() {
     networkArguments: '--proxy-server=http://127.0.0.1:' + proxyPort +
       ' --ignore-certificate-errors-spki-list=' + fingerprint,
     useStaleTiles: () => { maxAge = 0; },
+    restoreGibs: () => { gibsAvailable = true; },
     async close() {
       for (const socket of sockets) socket.destroy();
       await Promise.all([close(proxy), close(server)]);
@@ -195,6 +206,73 @@ async function selectOffline(browser, view) {
     const pixels = await mapPixels(browser, view.map);
     return pixels.length && !fixturePixels(pixels);
   }, 'offline grid rendered without provider tiles');
+}
+
+async function checkImageryOutage(browser, origin, requests) {
+  const filename = join(scratch, 'synthetic-imagery-flight.csv');
+  await writeFile(filename, 'Date,Time,GPS,Alt(m),RSSI(dB)\n' +
+    [[0, 39.5, -75.1, 100, 90], [4, 39.5002, -75.0998, 110, 80], [8, 39.5004, -75.0996, 105, 70]]
+      .map(([time, lat, lon, altitude, rssi]) => `2026-01-12,12:00:0${time},${lat} ${lon},${altitude},${rssi}`).join('\n') + '\n');
+  await browser.pick('Open log', filename);
+  await browser.button('Flight Map');
+  await browser.click('[data-camera-mode=top]');
+  const notice = '[data-map-imagery-notice]';
+  const visibleNotice = () => browser.dom(selector => {
+    const status = document.querySelector(selector);
+    return status && !status.hidden ? status.querySelector('[role=status]').textContent : null;
+  }, notice);
+
+  evidence.phase = 'flight-imagery-unavailable';
+  await browser.select(flight.basemap, 'imagery');
+  evidence.imageryUnavailable = await waitFor(visibleNotice, 'an actionable imagery outage message', 20);
+  assert.match(evidence.imageryUnavailable, /Imagery unavailable/);
+  for (const provider of [naip, gibs]) {
+    assert(requests().some(({ phase, url, errorText, status }) => phase === evidence.phase &&
+      new URL(url).hostname === provider && (errorText || status >= 400)), provider + ' really failed');
+  }
+  await browser.screenshot('flight-imagery-unavailable');
+
+  evidence.phase = 'flight-imagery-offline-fallback';
+  await browser.button('Switch to Offline grid');
+  await waitFor(() => browser.dom(selector => document.querySelector(selector)?.innerText === 'Offline grid', flight.attribution),
+    'offline grid selected by the outage action');
+  assert.equal(await visibleNotice(), null);
+  await browser.select('[data-map-color]', 'RSSI(dB)');
+  await waitFor(() => browser.dom(() => {
+    const legend = document.querySelector('[data-map-legend]');
+    return legend && !legend.hidden && legend.innerText.includes('RSSI(dB)');
+  }), 'telemetry colors available on the fallback');
+  await browser.click('[data-map-play]');
+  evidence.offlineReplaySeconds = await waitFor(() => browser.dom(() => {
+    const time = Number(document.querySelector('[data-map-elapsed]').dataset.seconds);
+    return time > 0 ? time : null;
+  }), 'replay advances on the fallback');
+  await browser.click('[data-map-play]');
+  await browser.button('Measure', '[data-flight-map] button');
+  const points = await browser.dom(selector => {
+    const { x, y, width, height } = document.querySelector(selector).getBoundingClientRect();
+    return [0.45, 0.60].map(fraction => ({ x: x + width * fraction, y: y + height * 0.55 }));
+  }, flight.map);
+  for (const point of points) {
+    const mouse = { ...point, button: 'left', clickCount: 1 };
+    await browser.cdp('Input.dispatchMouseEvent', { type: 'mousePressed', ...mouse });
+    await browser.cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', ...mouse });
+  }
+  evidence.offlineMeasurement = await waitFor(() => browser.dom(() => {
+    const measurement = document.querySelector('[data-map-measurement]').value;
+    return parseFloat(measurement) > 0 ? measurement : null;
+  }), 'map measurement remains usable on the fallback');
+  assert(!requests().some(({ phase }) => phase === 'flight-imagery-offline-fallback'));
+  await browser.screenshot('flight-imagery-fallback');
+
+  evidence.phase = 'flight-imagery-gibs-available';
+  origin.restoreGibs();
+  await browser.select(flight.basemap, 'imagery');
+  await waitFor(() => requests().some(({ phase, url, status, finished }) => phase === evidence.phase &&
+    new URL(url).hostname === gibs && status === 200 && finished), 'GIBS provides imagery while NAIP is still down');
+  await waitFor(async () => (await mapPixels(browser, flight.map))
+    .filter(([r, g, b]) => r === 10 && g === 10 && b === 10).length >= 5, 'rendered GIBS imagery', 20);
+  assert.equal(await visibleNotice(), null);
 }
 
 function routeSnapshot(browser) {
@@ -313,10 +391,13 @@ async function exercise(browser, origin) {
   assert(!requests().some(({ phase }) => phase === 'site-offline-zoom'), 'Offline Site maps had no provider request');
   await browser.screenshot('site-offline-grid');
 
-  const identities = [...new Set(originGets().map(({ userAgent }) => userAgent))];
+  await checkImageryOutage(browser, origin, requests);
+
+  const osmGets = originGets().filter(({ host: requestHost }) => requestHost === host);
+  const identities = [...new Set(osmGets.map(({ userAgent }) => userAgent))];
   assert.equal(identities.length, 1, 'Every tile sends a stable app identity');
   assert.match(identities[0] ?? '', /^RustyLogExplorer\/\d+\.\d+\.\d+ \(\+https:\/\/github\.com\/doppleganger53\/RustyLogExplorer\)$/);
-  assert(originGets().every((request) => !/no-cache|no-store/i.test(request.cacheControl ?? '') &&
+  assert(osmGets.every((request) => !/no-cache|no-store/i.test(request.cacheControl ?? '') &&
     !/no-cache/i.test(request.pragma ?? '')), 'Normal tile requests do not bypass HTTP caches');
   evidence.userAgent = identities[0];
   evidence.outcome = 'passed';

@@ -104,7 +104,7 @@ async function displayedBook(aircraft) {
 function readCandidates() {
   return browser.dom(() => [...document.querySelectorAll('[data-review-candidates] tbody tr')].map((row) => ({
     aircraft: row.cells[0].textContent,
-    file: row.cells[1].textContent,
+    file: row.cells[1].textContent.split(/[/\\]/).at(-1),
     start: row.cells[2].textContent,
     duration: row.cells[3].textContent,
     confidence: row.cells[4].textContent,
@@ -125,7 +125,7 @@ async function showAllCandidates() {
 }
 
 function decisionByFilename(file) {
-  return '[data-review-candidates] select[aria-label^="Decision for ' + basename(file) + ' at "]';
+  return '[data-review-candidates] select[aria-label*="' + basename(file) + ' at "]';
 }
 
 async function pressKey(key, windowsVirtualKeyCode) {
@@ -290,6 +290,8 @@ try {
 
   await browser.dom((selector) => document.querySelector(selector).focus(), pending);
   await pressKey('Tab', 9);
+  await pressKey('Tab', 9);
+  await assertReviewFocus('[data-review-open-source]', 'Inspect telemetry is reachable after the first decision');
   await pressKey('Tab', 9);
   await assertReviewFocus(reject, 'Tab to the last displayed candidate');
   await pressKey('End', 35);

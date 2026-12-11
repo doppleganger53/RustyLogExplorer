@@ -15,14 +15,20 @@ export interface FlightMapTrack {
   fixes: Fix[];
   x: number[];
   elapsedSeconds: (number | null)[];
+  externalAltitudes: (number | null)[] | null;
 }
 
 export interface PathPoint {
   sourceRow: number;
   x: number;
   coordinate: Coordinate;
-  altitude: number;
+  altitude: number | null;
 }
+
+export type ReplayPosition = {
+  point?: PathPoint;
+  status: "recorded" | "estimated" | "before-first" | "between-fixes" | "after-last" | "off-route";
+};
 
 export interface TimelineRow {
   sourceRow: number;
@@ -67,7 +73,7 @@ export function lowerBound<T>(values: readonly T[], target: number, key: (value:
 }
 
 const pointX = (point: TimelineRow) => point.x;
-const pointRow = (point: TimelineRow) => point.sourceRow;
+const pointRow = (point: { sourceRow: number }) => point.sourceRow;
 
 export function playbackTimeline(track: FlightMapTrack) {
   const timed = track.elapsedSeconds.some(time => time != null);
@@ -111,7 +117,7 @@ export function pathFor(fixes: readonly Fix[], x: readonly number[], scope: Axis
       x: x[fix.sourceRow],
       sourceRow: fix.sourceRow,
       coordinate: [relativeLongitude(fix.longitude, reference), fix.latitude],
-      altitude: fix.altitudeMeters ?? 0,
+      altitude: fix.altitudeMeters,
     }));
   while (points.length >= 3) {
     const filtered = points.filter((point, index) => {
@@ -142,7 +148,8 @@ function interpolate(left: PathPoint, right: PathPoint, x: number): PathPoint {
   return {
     sourceRow: fraction <= 0.5 ? left.sourceRow : right.sourceRow,
     x,
-    altitude: left.altitude + (right.altitude - left.altitude) * fraction,
+    altitude: left.altitude == null || right.altitude == null
+      ? null : left.altitude + (right.altitude - left.altitude) * fraction,
     coordinate: [
       left.coordinate[0] + (relativeLongitude(right.coordinate[0], left.coordinate[0]) - left.coordinate[0]) * fraction,
       left.coordinate[1] + (right.coordinate[1] - left.coordinate[1]) * fraction,
@@ -150,40 +157,26 @@ function interpolate(left: PathPoint, right: PathPoint, x: number): PathPoint {
   };
 }
 
-export function flightPosition(parts: readonly PathPoint[][], x: number, monotonic: boolean, sourceRow?: number): PathPoint | undefined {
-  if (sourceRow != null) {
-    for (const part of parts) {
-      const exact: PathPoint | undefined = part[lowerBound(part, sourceRow, pointRow)];
-      if (exact?.sourceRow === sourceRow && exact.x === x) return exact;
-    }
-  }
-  let nearest: PathPoint | undefined;
-  if (!monotonic) {
-    for (const part of parts) {
-      if (part[0].x <= x && x <= part.at(-1)!.x) {
-        for (let i = 1; i < part.length; i += 1) {
-          const left = part[i - 1];
-          const right = part[i];
-          if (left.x === x) return left;
-          if (left.x < x && x < right.x) return interpolate(left, right, x);
-        }
-      }
-      for (const point of part) {
-        if (!nearest || Math.abs(point.x - x) < Math.abs(nearest.x - x)) nearest = point;
-      }
-    }
-    return nearest;
-  }
+export function flightPosition(parts: readonly PathPoint[][], fixes: readonly Fix[], sourceRow: number, x: number): ReplayPosition {
+  if (sourceRow < fixes[0].sourceRow) return { status: "before-first" };
+  if (sourceRow > fixes.at(-1)!.sourceRow) return { status: "after-last" };
   for (const part of parts) {
-    const index = lowerBound(part, x, pointX);
+    const index = lowerBound(part, sourceRow, pointRow);
     const left = part[index - 1];
     const right = part[index];
-    if (right?.x === x) return right;
-    if (left && right) return interpolate(left, right, x);
-    const end = left ?? right;
-    if (!nearest || Math.abs(end.x - x) < Math.abs(nearest.x - x)) nearest = end;
+    if (right?.sourceRow === sourceRow) return { status: "recorded", point: right };
+    if (left && right && left.x < right.x && left.x <= x && x <= right.x) {
+      return { status: "estimated", point: interpolate(left, right, x) };
+    }
   }
-  return nearest;
+  const fix = fixes[lowerBound(fixes, sourceRow, pointRow)];
+  return { status: fix?.sourceRow === sourceRow ? "off-route" : "between-fixes" };
+}
+
+export function recordedAltitude(track: FlightMapTrack, sourceRow: number): number | null {
+  if (track.externalAltitudes) return track.externalAltitudes[sourceRow] ?? null;
+  const fix = track.fixes[lowerBound(track.fixes, sourceRow, pointRow)];
+  return fix?.sourceRow === sourceRow ? fix.altitudeMeters : null;
 }
 
 export function altitudeRange(parts: readonly PathPoint[][]): [number, number] {
@@ -191,6 +184,7 @@ export function altitudeRange(parts: readonly PathPoint[][]): [number, number] {
   let max = -Infinity;
   for (const part of parts) {
     for (const point of part) {
+      if (point.altitude == null) continue;
       min = Math.min(min, point.altitude);
       max = Math.max(max, point.altitude);
     }
@@ -199,6 +193,7 @@ export function altitudeRange(parts: readonly PathPoint[][]): [number, number] {
 }
 
 export function renderedAltitude(point: PathPoint, base: number, exaggerated: boolean): number {
+  if (point.altitude == null) return 0;
   return Math.max(0, (point.altitude - base) * (exaggerated ? 5 : 1) + altitudeFloor);
 }
 
