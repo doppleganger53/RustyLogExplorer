@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  alignValues, comparisonNotice, comparisonSample, createComparison, matchChannels, primaryClockOrigin, readingDelta,
+  alignValues, comparisonNotice, comparisonSample, createComparison, matchChannels, readingDelta, rebasePrimaryWindow,
 } from "../test-results/js/log-comparison.js";
 
 function data(x, clockSeconds, elapsedSeconds, series = []) {
@@ -112,6 +112,34 @@ test("comparison coverage reports a visible window outside the shared extent", (
   const absolute = createComparison(primary, compare, matches, "absolute");
   assert.equal(comparisonNotice(absolute, { min: 100, max: 101 }), "No overlap in visible range");
   assert.equal(comparisonNotice(absolute, { min: 101, max: 102 }), "Dashed");
-  assert.equal(primaryClockOrigin(primary), 100);
 });
 
+test("intersecting the comparison extent does not imply a pairable visible row", () => {
+  const first = data([0, 50, 100], [100, 150, 200], [0, 50, 100]);
+  const second = data([0, 20, 40, 60], [120, 140, 160, 180], [0, 20, 40, 60], compare.series);
+  const aligned = createComparison(first, second, matches, "absolute");
+  assert.deepEqual(aligned.compareRows, [null, 1, null]);
+  assert.equal(comparisonNotice(aligned, { min: 120, max: 140 }), "No paired samples in visible range");
+  assert.equal(comparisonNotice(aligned, { min: 140, max: 150 }), "Dashed");
+});
+
+test("changing between timed and index axes preserves a zoomed primary sample interval", () => {
+  const irregular = data([0, 10, 35, 60, 100], [500, 510, 535, 560, 600], [0, 10, 35, 60, 100]);
+  const elapsed = { min: 5, max: 70 };
+  const index = { min: 0.5, max: 3.25 };
+  const clock = { min: 505, max: 570 };
+  assert.deepEqual(rebasePrimaryWindow(irregular, elapsed, "elapsedSeconds", "sampleIndex"), index);
+  assert.deepEqual(rebasePrimaryWindow(irregular, index, "sampleIndex", "elapsedSeconds"), elapsed);
+  assert.deepEqual(rebasePrimaryWindow(irregular, clock, "clockSeconds", "sampleIndex"), index);
+  assert.deepEqual(rebasePrimaryWindow(irregular, index, "sampleIndex", "clockSeconds"), clock);
+  assert.deepEqual(rebasePrimaryWindow(irregular, elapsed, "elapsedSeconds", "clockSeconds"), clock);
+});
+
+test("rebasing preserves duplicate boundary samples and contains unordered source rows", () => {
+  const duplicates = data([0, 10, 10, 20], [0, 10, 10, 20], [0, 10, 10, 20]);
+  assert.deepEqual(rebasePrimaryWindow(duplicates, { min: 10, max: 10 }, "elapsedSeconds", "sampleIndex"),
+    { min: 1, max: 2 });
+  const unordered = data([0, 1, 2, 3], [100, 105, 101, 104], [0, 5, 1, 4]);
+  assert.deepEqual(rebasePrimaryWindow(unordered, { min: 104, max: 105 }, "clockSeconds", "sampleIndex"),
+    { min: 1, max: 3 });
+});

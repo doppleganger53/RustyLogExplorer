@@ -3,7 +3,7 @@ import { inspectSample, pickLog, plotChannels } from "./flight-api";
 import type { Channel, FlightInterval, FlightLog, PlotData, Sample } from "./flight-api";
 import { createGroupingOverrides, groupChannels, resetGrouping, resolveChannelGroups, ungroupChannels } from "./channel-grouping";
 import { ChannelSelection } from "./channel-selection";
-import { comparisonNotice, comparisonSample, createComparison, matchChannels, primaryClockOrigin, readingDelta } from "./log-comparison";
+import { comparisonNotice, comparisonSample, createComparison, matchChannels, readingDelta, rebasePrimaryWindow } from "./log-comparison";
 import type { Alignment, Comparison } from "./log-comparison";
 import { exactNumber, formatAxisPosition, formatCount, TelemetryChart } from "./telemetry-chart";
 import type { ExtremaScope, TrackStyle } from "./telemetry-chart";
@@ -716,13 +716,9 @@ export class Viewer {
     if (!log) return;
     const axis = this.comparison?.axis ?? log.axisKind;
     let position = this.chart?.viewState ?? null;
-    if (position && !position.full && !alignmentChanged && position.axis !== axis
-      && position.axis !== "sampleIndex" && axis !== "sampleIndex") {
-      const origin = primaryClockOrigin(data);
-      if (origin !== null) {
-        const offset = axis === "clockSeconds" ? origin : -origin;
-        position = { ...position, axis, x: { min: position.x.min + offset, max: position.x.max + offset } };
-      }
+    if (position && !position.full && !alignmentChanged && position.axis !== axis) {
+      const x = rebasePrimaryWindow(data, position.x, position.axis, axis);
+      if (x) position = { ...position, axis, x };
     }
     const pinned = this.chart?.isPinned ?? false;
     const row = this.cursorIndex === null ? undefined : this.data?.sourceRows[this.cursorIndex];
