@@ -85,10 +85,10 @@ jobs:
             src-tauri/target/release/ci-provenance.json
           if-no-files-found: error
 
-  packaged-acceptance:
-    name: Packaged chart comparison
+  packaged-chart:
+    name: Packaged telemetry charts
     needs: [plan, desktop]
-    if: ${{ contains(fromJSON(needs.plan.outputs.selected || '[]'), 'packaged-acceptance') }}
+    if: ${{ contains(fromJSON(needs.plan.outputs.selected || '[]'), 'packaged-chart') }}
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
@@ -97,7 +97,7 @@ jobs:
         with:
           name: ${{ needs.desktop.outputs.artifact-name }}
           path: ${{ runner.temp }}/rusty-build
-      - name: Compare the installed viewer with the Sloppy reference
+      - name: Check chart controls, groups and source readings
         shell: pwsh
         run: |
           $installers = @(Get-ChildItem "$env:RUNNER_TEMP/rusty-build/bundle/nsis/*.exe")
@@ -108,7 +108,7 @@ jobs:
           $dense = Join-Path $env:RUNNER_TEMP 'dense.csv'
           node tools/make-qa-log.mjs $dense
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          powershell.exe -NoProfile -Sta -File tools/qa/rusty-m1-packaged.ps1 -Executable "$appDir/rusty-log-explorer.exe" -ReferenceJson tools/qa/sloppy-m1-reference.json -OutputDirectory "$env:RUNNER_TEMP/rusty-acceptance" -Dense $dense
+          powershell.exe -NoProfile -Sta -File tools/qa/chart/check.ps1 -Executable "$appDir/rusty-log-explorer.exe" -ReferenceJson tools/qa/chart/expectations.json -OutputDirectory "$env:RUNNER_TEMP/rusty-acceptance" -Dense $dense
           exit $LASTEXITCODE
       - name: Save comparison results and failure diagnostics
         if: ${{ !cancelled() }}
@@ -118,10 +118,10 @@ jobs:
           path: ${{ runner.temp }}/rusty-acceptance/
           if-no-files-found: ignore
 
-  packaged-milestone-2:
+  packaged-library:
     name: Packaged library, compare and replay
     needs: [plan, desktop]
-    if: ${{ contains(fromJSON(needs.plan.outputs.selected || '[]'), 'packaged-milestone-2') }}
+    if: ${{ contains(fromJSON(needs.plan.outputs.selected || '[]'), 'packaged-library') }}
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
@@ -136,7 +136,7 @@ jobs:
         with:
           name: ${{ needs.desktop.outputs.artifact-name }}
           path: ${{ runner.temp }}/rusty-build
-      - name: Test the extracted Windows app against the pinned reference
+      - name: Check library browsing, log comparison and flight replay
         shell: pwsh
         run: |
           $installers = @(Get-ChildItem "$env:RUNNER_TEMP/rusty-build/bundle/nsis/*.exe")
@@ -144,17 +144,17 @@ jobs:
           $appDir = Join-Path $env:RUNNER_TEMP 'rusty-extracted'
           & "$env:ProgramFiles/7-Zip/7z.exe" x -y "-o$appDir" $installers[0].FullName
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $inputs = Join-Path $env:RUNNER_TEMP 'rusty-m2-inputs'
-          python tools/qa/make-m2-fixtures.py $inputs
+          $inputs = Join-Path $env:RUNNER_TEMP 'library-inputs'
+          python tools/qa/library/fixtures.py $inputs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node tools/qa/rusty-m2-packaged.mjs "$appDir/rusty-log-explorer.exe" $inputs "$env:RUNNER_TEMP/rusty-m2-acceptance" $env:GITHUB_SHA
+          node tools/qa/library/check.mjs "$appDir/rusty-log-explorer.exe" $inputs "$env:RUNNER_TEMP/library-acceptance" $env:GITHUB_SHA
           exit $LASTEXITCODE
       - name: Save comparison results and failure diagnostics
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: RustyLogExplorer-milestone-2-comparison
-          path: ${{ runner.temp }}/rusty-m2-acceptance/
+          name: RustyLogExplorer-library
+          path: ${{ runner.temp }}/library-acceptance/
           if-no-files-found: ignore
 
   packaged-openstreetmap:
@@ -184,9 +184,9 @@ jobs:
           & "$env:ProgramFiles/7-Zip/7z.exe" x -y "-o$appDir" $installers[0].FullName
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $inputs = Join-Path $env:RUNNER_TEMP 'rusty-osm-inputs'
-          python tools/qa/make-m2-fixtures.py $inputs
+          python tools/qa/library/fixtures.py $inputs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node tools/qa/rusty-m6-osm.mjs "$appDir/rusty-log-explorer.exe" $inputs "$env:RUNNER_TEMP/rusty-osm-acceptance" $env:GITHUB_SHA
+          node tools/qa/map-tiles/check.mjs "$appDir/rusty-log-explorer.exe" $inputs "$env:RUNNER_TEMP/rusty-osm-acceptance" $env:GITHUB_SHA
           exit $LASTEXITCODE
       - name: Save request and cache evidence
         if: ${{ !cancelled() }}
@@ -196,10 +196,10 @@ jobs:
           path: ${{ runner.temp }}/rusty-osm-acceptance/
           if-no-files-found: ignore
 
-  packaged-milestone-3:
+  packaged-site-maps:
     name: Packaged site heatmap and reception history
     needs: [plan, desktop]
-    if: ${{ contains(fromJSON(needs.plan.outputs.selected || '[]'), 'packaged-milestone-3') }}
+    if: ${{ contains(fromJSON(needs.plan.outputs.selected || '[]'), 'packaged-site-maps') }}
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -219,24 +219,24 @@ jobs:
         run: |
           $installers = @(Get-ChildItem "$env:RUNNER_TEMP/rusty-build/bundle/nsis/*.exe")
           if ($installers.Count -ne 1) { throw "Expected a single NSIS installer" }
-          $appDir = Join-Path $env:RUNNER_TEMP 'rusty-m3-extracted'
+          $appDir = Join-Path $env:RUNNER_TEMP 'site-maps-extracted'
           & "$env:ProgramFiles/7-Zip/7z.exe" x -y "-o$appDir" $installers[0].FullName
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $output = Join-Path $env:RUNNER_TEMP 'rusty-m3-acceptance'
-          node tools/qa/rusty-m3-packaged.mjs "$appDir/rusty-log-explorer.exe" tools/qa/site-map-expectations.json $output $env:GITHUB_SHA
+          $output = Join-Path $env:RUNNER_TEMP 'site-maps-acceptance'
+          node tools/qa/site-maps/check.mjs "$appDir/rusty-log-explorer.exe" tools/qa/site-maps/expectations.json $output $env:GITHUB_SHA
           exit $LASTEXITCODE
       - name: Save site-map evidence and failure diagnostics
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: RustyLogExplorer-site-map
-          path: ${{ runner.temp }}/rusty-m3-acceptance/
+          path: ${{ runner.temp }}/site-maps-acceptance/
           if-no-files-found: ignore
 
-  packaged-milestone-4:
+  packaged-flight-logs:
     name: Packaged flight logbook and archive
     needs: [plan, desktop]
-    if: ${{ contains(fromJSON(needs.plan.outputs.selected || '[]'), 'packaged-milestone-4') }}
+    if: ${{ contains(fromJSON(needs.plan.outputs.selected || '[]'), 'packaged-flight-logs') }}
     runs-on: windows-latest
     timeout-minutes: 18
     env:
@@ -258,27 +258,27 @@ jobs:
         run: |
           $installers = @(Get-ChildItem "$env:RUNNER_TEMP/rusty-build/bundle/nsis/*.exe")
           if ($installers.Count -ne 1) { throw "Expected a single NSIS installer" }
-          $appDir = Join-Path $env:RUNNER_TEMP 'rusty-m4-extracted'
+          $appDir = Join-Path $env:RUNNER_TEMP 'flight-logs-extracted'
           & "$env:ProgramFiles/7-Zip/7z.exe" x -y "-o$appDir" $installers[0].FullName
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $fixture = Join-Path $env:RUNNER_TEMP 'rusty-m4-frozen'
-          $output = Join-Path $env:RUNNER_TEMP 'rusty-m4-acceptance'
-          python tools/qa/make-m4-fixtures.py $fixture
+          $fixture = Join-Path $env:RUNNER_TEMP 'flight-logs-frozen'
+          $output = Join-Path $env:RUNNER_TEMP 'flight-logs-acceptance'
+          python tools/qa/flight-logs/fixtures.py $fixture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node tools/qa/rusty-m4-packaged.mjs "$appDir/rusty-log-explorer.exe" $fixture $output $env:GITHUB_SHA tools/qa/flight-log-expectations.json
+          node tools/qa/flight-logs/check.mjs "$appDir/rusty-log-explorer.exe" $fixture $output $env:GITHUB_SHA
           exit $LASTEXITCODE
       - name: Save flight log and archive evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: RustyLogExplorer-flight-log-and-archive
-          path: ${{ runner.temp }}/rusty-m4-acceptance/
+          path: ${{ runner.temp }}/flight-logs-acceptance/
           if-no-files-found: ignore
 
-  packaged-milestone-5:
+  packaged-voice-pack:
     name: Packaged voice packs
     needs: [plan, desktop]
-    if: ${{ contains(fromJSON(needs.plan.outputs.selected || '[]'), 'packaged-milestone-5') }}
+    if: ${{ contains(fromJSON(needs.plan.outputs.selected || '[]'), 'packaged-voice-pack') }}
     runs-on: windows-latest
     timeout-minutes: 18
     env:
@@ -300,23 +300,23 @@ jobs:
         run: |
           $nsis = @(Get-ChildItem "$env:RUNNER_TEMP/rusty-build/bundle/nsis/*.exe")
           if ($nsis.Count -ne 1) { throw "Expected a single NSIS installer" }
-          $appDir = Join-Path $env:RUNNER_TEMP 'rusty-m5-extracted'
+          $appDir = Join-Path $env:RUNNER_TEMP 'voice-pack-extracted'
           & "$env:ProgramFiles/7-Zip/7z.exe" x -y "-o$appDir" $nsis[0].FullName
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $inputs = Join-Path $env:RUNNER_TEMP 'm5-inputs'
-          $output = Join-Path $env:RUNNER_TEMP 'rusty-m5-acceptance'
-          python tools/qa/make-m5-fixtures.py $inputs
+          $inputs = Join-Path $env:RUNNER_TEMP 'voice-pack-inputs'
+          $output = Join-Path $env:RUNNER_TEMP 'voice-pack-acceptance'
+          python tools/qa/voice-pack/fixtures.py $inputs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node tools/qa/rusty-m5-packaged.mjs "$appDir/rusty-log-explorer.exe" $inputs $output $env:GITHUB_SHA
+          node tools/qa/voice-pack/check.mjs "$appDir/rusty-log-explorer.exe" $inputs $output $env:GITHUB_SHA
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/qa/make-m5-fixtures.py $inputs --verify-packaged $output
+          python tools/qa/voice-pack/fixtures.py $inputs --verify-packaged $output
           exit $LASTEXITCODE
       - name: Save voice-pack evidence and WAV files
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: RustyLogExplorer-voice-pack
-          path: ${{ runner.temp }}/rusty-m5-acceptance/
+          path: ${{ runner.temp }}/voice-pack-acceptance/
           if-no-files-found: ignore
 
   release-preview:
@@ -337,12 +337,12 @@ jobs:
       - plan
       - documentation
       - desktop
-      - packaged-acceptance
-      - packaged-milestone-2
+      - packaged-chart
+      - packaged-library
       - packaged-openstreetmap
-      - packaged-milestone-3
-      - packaged-milestone-4
-      - packaged-milestone-5
+      - packaged-site-maps
+      - packaged-flight-logs
+      - packaged-voice-pack
       - release-preview
     runs-on: ubuntu-latest
     steps:

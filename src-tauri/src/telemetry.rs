@@ -644,7 +644,7 @@ mod tests {
 
     #[test]
     fn uses_numeric_gps_altitude_for_packed_coordinates() {
-        let fixture = include_str!("../../fixtures/m2/packed-gps-altitude.csv");
+        let fixture = include_str!("../../fixtures/library/packed-gps-altitude.csv");
         for heading in ["GPS", "Frame data"] {
             let text = fixture.replace(",GPS,", &format!(",{heading},"));
             let log = Recording::parse(&text).unwrap();
