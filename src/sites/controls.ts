@@ -111,7 +111,10 @@ export function siteControls(host: HTMLElement) {
         </div>
         <div class="sites-map-stage">
           <div class="sites-map" data-site-map role="region" aria-label="Site reception map" hidden></div>
-          <p class="sites-map-message" data-site-message role="status"></p>
+          <div class="sites-map-message" data-site-notice hidden>
+            <p id="sites-map-message" data-site-message role="status"></p>
+            <progress data-site-progress aria-labelledby="sites-map-message" hidden></progress>
+          </div>
           <div class="sites-inspection" data-site-inspection hidden>
             <output data-site-inspected></output>
             <button type="button" data-site-dismiss aria-label="Clear inspected cell">${icon("close")}</button>

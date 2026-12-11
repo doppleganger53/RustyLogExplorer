@@ -225,6 +225,75 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
     return { state, readyMs: performance.now() - start };
   }
 
+  async function withHeldSiteResponse(command, exercise, invalidGrid = false) {
+    // Let the packaged backend run. Hold delivery so the UI remains busy
+    // across rendered frames even when a synthetic recording is tiny.
+    await dom((command, invalidGrid) => {
+      const endpoint = window.__TAURI_INTERNALS__.convertFileSrc(command, 'ipc');
+      const fetch = window.fetch;
+      let release;
+      const gate = new Promise(resolve => { release = resolve; });
+      let claimed = false;
+      const held = window.__heldSiteResponse = {
+        finish() {
+          window.fetch = fetch;
+          release();
+          delete window.__heldSiteResponse;
+        },
+      };
+      window.fetch = (resource, init) => {
+        if (resource !== endpoint || claimed) return fetch(resource, init);
+        claimed = true;
+        if (invalidGrid) {
+          const body = JSON.parse(init.body);
+          body.query.edge = 3;
+          init = { ...init, body: JSON.stringify(body) };
+        }
+        return fetch(resource, init).then(async reply => {
+          held.status = reply.headers.get('Tauri-Response');
+          await gate;
+          return reply;
+        });
+      };
+    }, command, invalidGrid);
+    try {
+      const received = () => waitFor(() => dom(() => window.__heldSiteResponse.status),
+        command + ' returned from the packaged backend');
+      await exercise(received);
+    } finally {
+      await dom(() => window.__heldSiteResponse.finish());
+    }
+  }
+
+  async function visibleProgress(expected) {
+    const state = await dom(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
+      const bar = document.querySelector('[data-site-progress]');
+      resolve({
+        shown: bar.getBoundingClientRect().height > 0,
+        indeterminate: bar.matches('progress:indeterminate'),
+        name: document.getElementById(bar.getAttribute('aria-labelledby'))?.textContent,
+        busy: document.querySelector('[data-site-map]').getAttribute('aria-busy'),
+      });
+    }))));
+    assert.deepEqual(state, { shown: true, indeterminate: true, name: expected, busy: 'true' });
+    return state;
+  }
+
+  async function progressCleared() {
+    assert(await dom(() => document.querySelector('[data-site-progress]').hidden &&
+      document.querySelector('[data-site-map]').getAttribute('aria-busy') === 'false'),
+    'Task progress clears after completion or failure');
+  }
+
+  async function readyGrid(edge, expectedCells) {
+    const state = await ready(`generated Combined ${edge} m grid`, state =>
+      state.view === 'combined' && state.displayMode === '2d' && state.cells.length === expectedCells.length);
+    assert.match(await dom(() => document.querySelector('[data-site-status]').textContent), new RegExp(`\\b${edge} m cells?\\b`));
+    assertObservations(state.cells, expectedCells, `visible Combined ${edge} m cells`);
+    await progressCleared();
+    return state;
+  }
+
   await button('Library');
   await browser.pick('Open library', input.root);
   await waitFor(() => dom(() => document.querySelector('[data-library-status]')?.textContent.match(/\d+ logs? ·/)),
@@ -235,7 +304,6 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   assert.equal(evidence.site.notes, input.manifest.site.notes);
   await select(controls.view, 'combined');
   await select(controls.channel, input.manifest.channel);
-  await select(controls.grid, '5');
 
   const timings = evidence.generation = { ground: [], volume: [] };
   const broadScope = reference.generation;
@@ -258,8 +326,29 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
 
   await setValue(controls.from, '2026-01-01');
   await setValue(controls.to, '2026-01-01');
-  const { state: weighted } = await generate(1);
-  assertObservations(weighted.cells, reference.combined.weighted5.ground.cells, 'visible Combined weighted cells');
+  const progressEvidence = evidence.progress = {};
+  await withHeldSiteResponse('site_combined', async received => {
+    await button('Generate Heatmap');
+    assert.equal(await received(), 'ok');
+    progressEvidence.manual = await visibleProgress('Generating heatmap…');
+    await screenshot('combined-progress');
+    for (const edge of [2, 5, 2]) await setValue(controls.grid, edge);
+    progressEvidence.replacement = await visibleProgress('Generating heatmap…');
+  });
+  const newest = await readyGrid(2, reference.combined.weighted2.ground.cells);
+  progressEvidence.latestCells = newest.cells;
+  await withHeldSiteResponse('site_combined', async received => {
+    await setValue(controls.grid, 5);
+    assert.equal(await received(), 'error');
+    progressEvidence.failed = await visibleProgress('Generating heatmap…');
+  }, true);
+  progressEvidence.failureMessage = await waitFor(() => dom(() => {
+    const message = document.querySelector('[data-site-message]').textContent;
+    return message.includes('Choose a 2 m or 5 m grid.') && message;
+  }), 'Combined generation failure');
+  await progressCleared();
+  await button('Generate Heatmap');
+  const weighted = await readyGrid(5, reference.combined.weighted5.ground.cells);
   const combinedCamera = reference.browser.combinedWeighted.camera;
   assertObservations(weighted.camera, combinedCamera, 'Combined default camera', 1e-6);
   const combinedFit = await checkFit(combinedCamera, 'Combined ground');
@@ -319,8 +408,8 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
 
   await click(controls.normalize);
   await select(controls.channel, 'GPS alt(ft)');
-  await select(controls.grid, '2');
-  await generate(1);
+  await setValue(controls.grid, 2);
+  await readyGrid(2, reference.combined.recordedFeet2.ground.cells);
   await select(controls.display, '3d');
   const feetMetric = await ready('Raw feet readings plotted within metre bands', (state) =>
     state.displayMode === '3d' && state.cubes.length === reference.combined.recordedFeet2.gps.cubes.length);
@@ -372,7 +461,6 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   await select(controls.display, '2d');
   await setValue(controls.from, '2026-01-31');
   await setValue(controls.to, '2026-02-02');
-  await select(controls.grid, '5');
   const { groupedChannel, groupedReference } = input.manifest;
   const groupOptions = (selector, name) => dom((selector, name) => [...document.querySelector(selector).options]
     .filter(option => option.value === name || option.value.startsWith(name + '.'))
@@ -381,8 +469,9 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   assert.deepEqual(sourceOptions, [[groupedChannel, `${groupedChannel} — 2/3 logs`]],
     'Combined channel lists a single option and counts the overlapping recording once');
   await select(controls.channel, groupedChannel);
+  await setValue(controls.grid, 5);
   const readings = (cells) => cells.map(cell => cell.slice(2));
-  const { state: grouped } = await generate(2);
+  const grouped = await ready('Combined grouped channels at 5 m', state => state.cells.length === 2);
   assert.deepEqual(readings(grouped.cells), [[20, 2, 1], [80, 3, 1]],
     'Combined cells include overlapping variants and the suffix-only recording');
   await click(controls.normalize);
@@ -407,12 +496,17 @@ export async function readVisibleSiteMaps({ browser, input, reference, evidence 
   evidence.groupedChannels = { sourceOptions, referenceOptions, suffixOnlyOptions, cells: grouped.cells,
     normalizedCells: groupedNormalized.cells, normalizedCubes: groupedVolume.cubes, suffixOnlyCells: suffixOnly.cells };
 
-  await select(controls.view, 'history');
+  await withHeldSiteResponse('site_history', async received => {
+    await select(controls.view, 'history');
+    assert.equal(await received(), 'ok');
+    progressEvidence.history = await visibleProgress('Preparing reception history…');
+  });
   await select(controls.aircraft, 'Aether Glider');
   await select(controls.link, '2.4 GHz + 900 MHz');
   await select(controls.historyChannel, input.manifest.channel);
   await select(controls.historyGrid, '5');
   const initial = await ready('daily History data', (state) => state.view === 'history' && state.displayMode === '2d');
+  await progressCleared();
   assertObservations(initial.periods, reference.browser.historyVolume.periods, 'Daily periods');
   const bounds = await mapBounds();
   const [west, east, south, north] = reference.history.siteBounds;

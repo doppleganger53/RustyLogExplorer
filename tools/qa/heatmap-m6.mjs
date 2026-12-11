@@ -146,7 +146,8 @@ async function rustLeg(trial, fixture, screenshots) {
     await browser.select('[data-site-view]', 'combined');
     await browser.select('[data-site-basemap]', 'osm');
     await browser.select('[data-site-channel]', scope.channel);
-    await browser.select('[data-site-grid]', String(scope.edge));
+    assert.equal(await browser.dom(() => Number(document.querySelector('[data-site-grid]').value)), scope.edge,
+      'The manual generation benchmark starts with the default 5 m grid');
     await browser.select('[data-site-height]', scope.height);
     await browser.dom(({ from, to }) => {
       for (const [field, value] of [['from', from], ['to', to]]) {

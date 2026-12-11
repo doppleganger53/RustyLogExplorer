@@ -75,6 +75,14 @@
   width: max-content; max-width: calc(100% - 76px); padding: 8px 12px; border-radius: 6px;
   color: var(--ink); background: #14212beb; text-align: center; pointer-events: none;
 }
+.sites-map-message progress {
+  display: block;
+  width: 100%;
+  min-width: 128px;
+  height: 9px;
+  margin-top: 7px;
+  accent-color: var(--accent);
+}
 .sites-credits {
   position: absolute; z-index: 2; right: 0; bottom: 0; max-width: 80%;
   padding: 3px 6px; border-top-left-radius: 5px; background: #17232cea;
