@@ -33,6 +33,7 @@ interface PlotTrack {
   chart: uPlot;
   line: HTMLDivElement;
   gesture: HTMLDivElement;
+  section: HTMLElement;
   heading: HTMLElement;
   minimumWidth: number;
   overlay: boolean;
@@ -226,12 +227,10 @@ export class TelemetryChart {
     const restoreX = previousView && !previousView.full && previousView.axis === axisKind;
     this.setWindow(restoreX ? previousView.x : this.extent, true);
     this.resize = new ResizeObserver(() => {
-      const width = container.clientWidth;
-      if (width < 160) return;
-      for (const { chart, heading, minimumWidth, overlay } of this.tracks) {
-        const plotWidth = Math.max(width, minimumWidth);
-        const height = this.plotHeight(heading, overlay);
-        if (chart.width !== plotWidth || chart.height !== height) chart.setSize({ width: plotWidth, height });
+      if (container.clientWidth < 160) return;
+      for (const { chart, section, heading, minimumWidth, overlay } of this.tracks) {
+        const size = this.plotSize(section, heading, minimumWidth, overlay);
+        if (chart.width !== size.width || chart.height !== size.height) chart.setSize(size);
       }
     });
     this.resize.observe(container);
@@ -423,8 +422,17 @@ export class TelemetryChart {
     return heading;
   }
 
-  private plotHeight(heading: HTMLElement, overlay: boolean): number {
-    return overlay ? Math.max(overlayMinPlotHeight, this.container.clientHeight - heading.offsetHeight) : trackHeight;
+  private plotSize(section: HTMLElement, heading: HTMLElement, minimumWidth: number, overlay: boolean) {
+    if (section.getClientRects().length === 0) {
+      return { width: minimumWidth, height: overlay ? overlayMinPlotHeight : trackHeight };
+    }
+    const box = getComputedStyle(section);
+    // Fit in layout pixels. Rounding up can toggle a scrollbar on every resize.
+    const width = Math.max(minimumWidth, Math.floor(parseFloat(box.width)));
+    const height = overlay
+      ? Math.max(overlayMinPlotHeight, Math.floor(parseFloat(box.height) - parseFloat(getComputedStyle(heading).height)))
+      : trackHeight;
+    return { width, height };
   }
 
   private trackHeading(group: AxisGroup): HTMLElement {
@@ -502,8 +510,7 @@ export class TelemetryChart {
       };
     });
     const chart = new uPlot({
-      width: Math.max(minimumWidth, this.container.clientWidth),
-      height: this.plotHeight(heading, overlay),
+      ...this.plotSize(section, heading, minimumWidth, overlay),
       padding: [9, 19, 0, 0],
       scales,
       cursor: { show: false },
@@ -542,7 +549,7 @@ export class TelemetryChart {
     chart.over.setAttribute("role", "img");
     chart.over.setAttribute("aria-label", overlay ? "Telemetry plot area" : `${groups[0].label} plot area`);
     chart.over.append(line, gesture);
-    const track = { chart, line, gesture, heading, minimumWidth, overlay, axes: groups };
+    const track = { chart, line, gesture, section, heading, minimumWidth, overlay, axes: groups };
     this.tracks.push(track);
     this.bindPointer(track);
   }
