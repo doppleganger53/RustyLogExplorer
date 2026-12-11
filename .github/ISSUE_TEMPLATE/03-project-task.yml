@@ -1,0 +1,16 @@
+name: Project task
+description: Track work on docs, tests, tooling, maintenance, or an investigation.
+type: Task
+body:
+  - type: textarea
+    id: work
+    attributes:
+      label: What needs doing?
+      description: Briefly say what should be updated, checked, or investigated and why.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would count as done?
+      description: If you know, describe the expected result or how to check it. Add related links if helpful.

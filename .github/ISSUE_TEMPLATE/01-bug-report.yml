@@ -1,0 +1,22 @@
+name: Bug report
+description: Report something that is broken or behaves unexpectedly.
+type: Bug
+labels: [bug]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: Tell us what you were doing, what happened, and what you expected. Include steps if you know how to make it happen again.
+    validations:
+      required: true
+  - type: input
+    id: app-version
+    attributes:
+      label: RustyLogExplorer version
+      description: If you know it, enter the version shown in the app's window title.
+  - type: textarea
+    id: details
+    attributes:
+      label: Anything else?
+      description: If it helps, add your Windows version, an error message, or a screenshot. Issues are public. Remove private details such as GPS coordinates and local file paths, and use synthetic telemetry for samples.
