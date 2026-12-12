@@ -375,7 +375,7 @@ export async function mountFlightMap(
     const series = id == null ? undefined : values.get(id);
     autoRange = series && sensorRange(parts, series);
     const display = id == null ? undefined : scales.get(id);
-    const inputValue = (value?: number) => value == null || !display ? "" : displayedNumber(display.convert(value));
+    const inputValue = (value?: number) => value == null || !display ? "" : mapReading(display, value);
     if (auto.checked || refreshInputs) {
       const shown = auto.checked ? autoRange : manualBounds;
       min.value = inputValue(shown?.[0]);

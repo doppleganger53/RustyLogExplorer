@@ -9,6 +9,7 @@ interface View extends GraphView {
   panel: "details" | "coverage" | null;
   query: string;
   expandedWorkspace: boolean;
+  scroll: Map<string, number>;
 }
 
 export function mountDependencies(host: HTMLElement, inspect: (path: string) => void) {
@@ -57,6 +58,7 @@ export function mountDependencies(host: HTMLElement, inspect: (path: string) => 
   let revision: number | undefined;
   let model: DependencyIndex;
   let view: View;
+  let rendered: View | undefined;
   let connections: ReturnType<typeof drawGraph> | undefined;
   const past: View[] = [];
   const future: View[] = [];
@@ -157,12 +159,25 @@ export function mountDependencies(host: HTMLElement, inspect: (path: string) => 
   }
 
   function renderContent() {
+    // Save the old panes before replacing them. A fast click can navigate
+    // away before the WebView delivers its next scroll event.
+    for (const pane of content.querySelectorAll<HTMLElement>("[data-dep-scroll]")) {
+      if (pane.clientHeight) rendered?.scroll.set(pane.dataset.depScroll!, pane.scrollTop);
+    }
+    rendered = view;
     connections?.disconnect();
     connections = undefined;
     content.replaceChildren();
     if (!model.objects.size) content.append(element("p", "dep-empty", "No decoded objects"));
     else if (view.mode === "list") listReferences(content, model, view, actions);
     else connections = drawGraph(content, model, view, actions);
+    for (const pane of content.querySelectorAll<HTMLElement>("[data-dep-scroll]")) {
+      pane.scrollTop = view.scroll.get(pane.dataset.depScroll!) ?? 0;
+    }
+    if (view.link && !content.querySelector(`[data-dep-link="${view.link.id}"]`)) {
+      view.link = undefined;
+      if (view.panel === "details") showDetails(model.objects.get(view.path)!);
+    }
   }
 
   function syncPanels() {
@@ -206,7 +221,7 @@ export function mountDependencies(host: HTMLElement, inspect: (path: string) => 
     if (view.path !== node.path || view.mode === "list") {
       past.push(view);
       future.length = 0;
-      view = { ...view, path: node.path, expanded: new Set(), collapsed: new Set(), mode: "graph", scope: "selected",
+      view = { ...view, path: node.path, expanded: new Set(), collapsed: new Set(), scroll: new Map(), mode: "graph", scope: "selected",
         link: undefined, browser: wide.matches && view.browser, panel: view.panel ? "details" : null, query: "" };
     } else {
       view.panel = "details";
@@ -341,7 +356,7 @@ export function mountDependencies(host: HTMLElement, inspect: (path: string) => 
     view.browser = wide.matches;
     if (wide.matches && !view.panel) view.panel = "details";
     if (!wide.matches && !view.link) view.panel = null;
-    if (!host.closest("[hidden]")) render();
+    if (!host.hidden) render();
   };
 
   return (doc: Snapshot, start?: string) => {
@@ -349,7 +364,7 @@ export function mountDependencies(host: HTMLElement, inspect: (path: string) => 
       revision = doc.revision;
       model = dependencyIndex(doc);
       past.length = future.length = 0;
-      view = { path: model.initial ?? "", expanded: new Set(), collapsed: new Set(), mode: "graph", scope: "selected",
+      view = { path: model.initial ?? "", expanded: new Set(), collapsed: new Set(), scroll: new Map(), mode: "graph", scope: "selected",
         browser: wide.matches, query: "", panel: wide.matches ? "details" : null, expandedWorkspace: false };
     }
     if (start && model.objects.has(start) && (start !== view.path || view.mode !== "graph")) {

@@ -71,6 +71,7 @@ export function listReferences(host: HTMLElement, model: DependencyIndex, view: 
   const tools = element("div", "dep-list-tools");
   tools.append(scope, element("span", "models-muted", `${edges.length} ${edges.length === 1 ? "reference" : "references"}`));
   const scroll = element("div", "dep-table");
+  scroll.dataset.depScroll = view.scope;
   if (!edges.length) scroll.append(element("p", "dep-empty", "No decoded references"));
   else {
     const table = element("table", "");
@@ -109,6 +110,8 @@ function connect(canvas: HTMLElement, connectors: Connector[]) {
   const draw = () => {
     const area = canvas.getBoundingClientRect();
     if (!area.width) return;
+    const viewport = canvas.querySelector(".dep-branch")?.getBoundingClientRect() ?? area;
+    svg.style.clipPath = `inset(${viewport.top - area.top}px 0 0)`;
     const paths = document.createDocumentFragment();
     for (const { from, to, field } of connectors) {
       const left = from.getBoundingClientRect();
@@ -116,7 +119,7 @@ function connect(canvas: HTMLElement, connectors: Connector[]) {
       const label = field.getBoundingClientRect();
       // Compact nested rows use inline arrows. Only draw horizontal branches
       // when the reference label actually lies between both cards.
-      if (label.left < left.right || label.right > right.left || label.bottom < area.top || label.top > area.bottom) continue;
+      if (label.left < left.right || label.right > right.left || label.bottom < viewport.top || label.top > viewport.bottom) continue;
       const x1 = left.right - area.left;
       const x2 = right.left - area.left;
       const y1 = left.top + left.height / 2 - area.top;
@@ -223,6 +226,7 @@ export function drawGraph(host: HTMLElement, model: DependencyIndex, view: Graph
     side.append(toggle);
     if (!collapsed) {
       const scroll = element("div", "dep-branch");
+      scroll.dataset.depScroll = direction;
       scroll.append(level(center, direction, [selected.path], direction));
       side.append(scroll);
     }

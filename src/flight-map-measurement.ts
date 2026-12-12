@@ -14,14 +14,18 @@ import { required } from "./ui";
 export function addDistanceScale(map: MapLibreMap) {
   const bar = document.createElement("div");
   bar.className = "maplibregl-ctrl maplibregl-ctrl-scale";
+  let meters = 0;
   function refresh() {
     const { clientWidth, clientHeight } = map.getContainer();
-    if (!clientWidth || !clientHeight) return;
-    const x = clientWidth / 2, y = clientHeight / 2;
-    const left = map.unproject([x - 50, y]), right = map.unproject([x + 50, y]);
-    if (!left || !right) return;
-    const meters = left.distanceTo(right);
-    if (!Number.isFinite(meters) || meters <= 0) return;
+    // Settings hides the map. Reformat its last measured span even if the
+    // same camera and size are restored without a new move or resize event.
+    if (clientWidth && clientHeight) {
+      const x = clientWidth / 2, y = clientHeight / 2;
+      const left = map.unproject([x - 50, y]), right = map.unproject([x + 50, y]);
+      const span = left && right && left.distanceTo(right);
+      if (span && Number.isFinite(span) && span > 0) meters = span;
+    }
+    if (!meters) return;
     const scale = displayScale("distance", "m", meters);
     const limit = scale.convert(meters);
     const step = 10 ** Math.floor(Math.log10(limit));

@@ -98,7 +98,9 @@ export function mountModels(host: HTMLElement): void {
   const graph = mountDependencies(dependencies, inspect);
   back.onclick = () => {
     show("dependencies");
-    dependencies.querySelector<HTMLElement>('[data-dep-link][aria-pressed=true], [data-dep-node][aria-current=true], [data-dep-scope]')?.focus();
+    const target = dependencies.querySelector<HTMLElement>("[data-dep-link][aria-pressed=true]")
+      ?? dependencies.querySelector<HTMLElement>("[data-dep-node][aria-current=true], [data-dep-scope]");
+    target?.focus();
   };
   const editor = mountSensors(sensors, next => {
     if (doc && next.revision > doc.revision) update(next, active);

@@ -101,7 +101,7 @@ export async function checkDependencies(session, { click, fill, visible, choose 
   await dom(() => document.querySelector('[data-dep-graph]').focus());
   await key('ArrowRight', 'ArrowRight', 39);
   assert(await dom(() => document.activeElement.matches('[data-dep-list][aria-pressed=true]')));
-  assert.equal(await dom(() => document.querySelectorAll('.dep-table tr[data-status], .dep-table tbody tr').length), 1);
+  assert.equal(await dom(() => document.querySelectorAll('.dep-table tbody tr').length), 1);
   await select('[data-dep-scope]', 'all');
   assert.equal(await dom(() => document.querySelectorAll('.dep-table tbody tr').length), 10);
   await click(start);
@@ -145,6 +145,10 @@ export async function checkDependencies(session, { click, fill, visible, choose 
   assert(await dom(() => getComputedStyle(document.querySelector('.dep-lines g[data-status=unresolved] path')).strokeDasharray !== 'none'));
   await click('[data-dep-toggle="incoming/more"]');
   assert.equal(await dom(() => document.querySelectorAll('.dep-incoming [data-dep-node]').length), 7);
+  await waitFor(() => dom(() => document.querySelector('.dep-incoming .dep-branch').scrollTop > 0), 'revealed last references');
+  await click('[data-dep-node="screens[0].widgets[3]"]');
+  await click('[data-dep-back]');
+  assert(await dom(() => document.querySelector('.dep-incoming .dep-branch').scrollTop > 0), 'Back restores the visible branch');
   await click('[data-dep-toggle="incoming/more"]');
   await click('[data-dep-toggle="outgoing/telemetry.sensors[1]"]');
   await visible('[data-dep-cycle]', 'Back to');
