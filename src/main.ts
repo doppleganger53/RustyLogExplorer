@@ -1,7 +1,9 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { openLogPath, pickLog, type FlightLog } from "./flight-api";
+import { openLogPath, pickLog, type FlightInterval, type FlightLog } from "./flight-api";
 import { mountFlightLogs, type OpenedFlight } from "./flight-logs";
 import { mountLibrary } from "./library";
+import { mountPreview, type PreviewRequest } from "./library-preview";
+import type { SampleTarget } from "./recording-metrics";
 import { mountLegacyImport } from "./legacy-import";
 import { siteCancelScan, siteIndex, type SiteSnapshot } from "./site-api";
 import type { mountSites } from "./sites-view";
@@ -82,11 +84,18 @@ let modelsMounted = false;
 let routeRevision = 0;
 let exitMap: (() => void) | null = null;
 let currentLog: FlightLog | null = null;
-let flightOrigin: OpenedFlight | null = null;
+interface LibraryFlight {
+  source: FlightInterval & { path: string };
+  sourceLabel: string;
+  label: string;
+  fromLibrary: true;
+}
+let flightOrigin: OpenedFlight | LibraryFlight | null = null;
 let focusFlightOrigin = false;
 let returnTarget: OpenedFlight | null = null;
 let libraryRoot: string | null = null;
 let siteSnapshot: SiteSnapshot | null = null;
+const sitesByRecording = new Map<string, number>();
 let siteRequest = 0;
 let scanningSites = false;
 let logbookView: ReturnType<typeof mountFlightLogs> | null = null;
@@ -107,6 +116,11 @@ const library = mountLibrary(required(libraryPage, "[data-library-content]"), as
 }, showError, (path, retryErrors) => {
   logbookView?.setLibrary(path, retryErrors);
   void refreshSites(path, retryErrors);
+}, {
+  mountPreview: host => mountPreview(host, openPreview),
+  getFlyingSites: () => siteSnapshot?.sites ?? [],
+  matchSite: (_, file) => file.moved ? null :
+    sitesByRecording.get(file.originalRelativePath.replaceAll("\\", "/").toLowerCase()) ?? null,
 });
 mountLegacyImport(required(libraryPage, "[data-import]"), showError, () => {
   logbookView?.invalidateReview();
@@ -120,6 +134,11 @@ restoreFlightButton.addEventListener("click", () => {
   }
 });
 returnToFlightButton.addEventListener("click", () => {
+  if (!flightOrigin) return;
+  if ("fromLibrary" in flightOrigin) {
+    location.hash = "library";
+    return;
+  }
   returnTarget = flightOrigin;
   location.hash = "flight-logs";
 });
@@ -145,6 +164,8 @@ async function refreshSites(path: string, retryErrors: boolean): Promise<void> {
   const request = ++siteRequest;
   if (path !== libraryRoot) {
     siteSnapshot = null;
+    sitesByRecording.clear();
+    library.refreshSites();
     siteView?.setIndex({ revision: "", sites: [], scanned: 0, cached: 0, removed: 0, statusCounts: {} });
   }
   libraryRoot = path;
@@ -154,6 +175,15 @@ async function refreshSites(path: string, retryErrors: boolean): Promise<void> {
     const next = await siteIndex(path, retryErrors);
     if (request !== siteRequest) return;
     siteSnapshot = next;
+    // The Library and Site maps enumerate the same logical paths. Use the
+    // existing Windows source keys and exclude virtual ZIP member records.
+    sitesByRecording.clear();
+    for (const site of next.sites) {
+      for (const record of site.records) {
+        if (record.memberOrdinal === null) sitesByRecording.set(record.key, site.id);
+      }
+    }
+    library.refreshSites();
     siteView?.setIndex(next);
   } catch (error) {
     if (request === siteRequest) showError(`Could not index the library. ${describeError(error)}`);
@@ -191,7 +221,16 @@ async function showSites(): Promise<void> {
   siteView.activate();
 }
 
-function showRecording(log: FlightLog, origin: OpenedFlight | null = null): void {
+async function openPreview({ path, destination, flight, target }: PreviewRequest): Promise<void> {
+  clearError();
+  const log = await openLogPath(path);
+  showRecording(log, flight ? {
+    source: { ...flight, path }, sourceLabel: log.fileName, label: flight.label, fromLibrary: true,
+  } : null, destination, target);
+}
+
+function showRecording(log: FlightLog, origin: OpenedFlight | LibraryFlight | null = null,
+  destination?: PreviewRequest["destination"], target?: SampleTarget): void {
   mountedFlight?.dispose?.();
   mountedFlight = null;
   flightPage.replaceChildren();
@@ -200,8 +239,9 @@ function showRecording(log: FlightLog, origin: OpenedFlight | null = null): void
   focusFlightOrigin = origin !== null;
   returnTarget = null;
   siteView?.setRecording(log.sourcePath);
-  viewer.setLog(log, origin ? { ...origin.source, label: origin.label } : null);
-  if (location.hash === "#flight-map" || location.hash === "#telemetry") void setRoute();
+  viewer.setLog(log, origin ? { ...origin.source, label: origin.label } : null, target);
+  if (destination && location.hash !== "#" + destination) location.hash = destination;
+  else if (location.hash === "#flight-map" || location.hash === "#telemetry") void setRoute();
   else location.hash = "telemetry";
 }
 
@@ -218,9 +258,10 @@ function updateFlightOrigin(): void {
   const sourceName = required<HTMLElement>(flightOriginBar, "[data-flight-origin-source]");
   sourceName.textContent = sourceLabel;
   sourceName.title = source.path;
-  const fromReview = origin.origin.kind === "review";
+  const fromReview = "origin" in origin && origin.origin.kind === "review";
   restoreFlightButton.textContent = `Restore ${fromReview ? "candidate flight" : label} interval`;
-  returnToFlightButton.textContent = fromReview ? "Back to review" : "Back to logbook";
+  returnToFlightButton.textContent = fromReview ? "Back to review"
+    : "fromLibrary" in origin ? "Back to Library" : "Back to logbook";
   if (focusFlightOrigin) {
     focusFlightOrigin = false;
     flightOriginDetails.focus();
@@ -301,6 +342,7 @@ async function setRoute(): Promise<void> {
   }
 
   libraryPage.hidden = route !== "library";
+  if (!libraryPage.hidden) library.refreshSites();
   flightPage.hidden = route !== "flight-map";
   sitePage.hidden = route !== "sites";
   voicePackPage.hidden = route !== "voice-pack";

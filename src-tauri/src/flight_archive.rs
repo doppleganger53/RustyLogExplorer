@@ -3,13 +3,21 @@ use std::fs::{self, File, FileTimes, OpenOptions};
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard};
 
 use chrono::NaiveDateTime;
 use serde::Serialize;
 
 use crate::flight_logs::fingerprint;
 
-const ARCHIVE_DIRECTORY: &str = "non-flight telemetry";
+pub(crate) const ARCHIVE_DIRECTORY: &str = "non-flight telemetry";
+
+pub(crate) fn lock_moves() -> Result<MutexGuard<'static, ()>, String> {
+    static MOVES: Mutex<()> = Mutex::new(());
+    MOVES
+        .lock()
+        .map_err(|_| "Cannot access archive operations".to_owned())
+}
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -99,6 +107,7 @@ pub(crate) fn apply(
     items: &[ArchiveItem],
     selection: &[PathBuf],
 ) -> Result<ArchiveResult, String> {
+    let _operations = lock_moves()?;
     let mut seen = BTreeSet::new();
     let selected = selection
         .iter()
@@ -133,45 +142,74 @@ fn archive_one(root: &Path, item: &ArchiveItem) -> Result<PathBuf, String> {
     if relative != item.relative_path {
         return Err("The selected library changed since review".into());
     }
-    verify_logbook(item)?;
+    let archived = Path::new(ARCHIVE_DIRECTORY).join(relative);
+    move_verified(
+        root,
+        relative,
+        &archived,
+        &item.source_digest,
+        || verify_logbook(item),
+        || Ok(()),
+    )?;
+    Ok(root.join(archived))
+}
+
+pub(crate) fn check_destination(path: &Path) -> Result<(), String> {
+    let parent = path.parent().ok_or("Missing destination directory")?;
+    match plain_directories(parent, false) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.to_string()),
+    }
+    match fs::symlink_metadata(path) {
+        Ok(_) => Err(format!("Destination already exists at {}", path.display())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+pub(crate) fn move_verified(
+    root: &Path,
+    from: &Path,
+    to: &Path,
+    expected: &str,
+    check: impl Fn() -> Result<(), String>,
+    record_publication: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    if [from, to].iter().any(|path| {
+        path.as_os_str().is_empty()
+            || !path
+                .components()
+                .all(|part| matches!(part, Component::Normal(_)))
+    }) {
+        return Err("Archive path is outside the selected library".into());
+    }
+    check()?;
     verify_digest(
-        &item.path,
-        Some(&item.source_digest),
+        &root.join(from),
+        Some(expected),
         "Recording changed since review",
     )?;
 
     // A canonical root keeps Windows long-path support when publishing through Win32.
-    let archive = root
-        .canonicalize()
-        .map_err(|error| error.to_string())?
-        .join(ARCHIVE_DIRECTORY);
-    let destination = archive.join(relative);
-    let parent = destination.parent().ok_or("Missing archive directory")?;
-    plain_directories(parent, true).map_err(|error| error.to_string())?;
-    match fs::symlink_metadata(&destination) {
-        Ok(_) => {
-            return Err(format!(
-                "Archive entry already exists at {}",
-                destination.display()
-            ))
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error.to_string()),
-    }
-
-    let source = archive
+    let root = root.canonicalize().map_err(|error| error.to_string())?;
+    let source = root.join(from);
+    let destination = root.join(to);
+    let parent = destination
         .parent()
-        .ok_or("Missing library directory")?
-        .join(relative);
-    publish_copy(&source, &destination, &item.source_digest)?;
-    retire_source(item, &source, &destination).map_err(|error| {
-        format!(
-            "{error}. Check the archive copy at {}",
-            destination.display()
-        )
-    })?;
+        .ok_or("Missing destination directory")?;
+    plain_directories(parent, true).map_err(|error| error.to_string())?;
+    check_destination(&destination)?;
 
-    Ok(root.join(ARCHIVE_DIRECTORY).join(relative))
+    publish_copy(&source, &destination, expected)?;
+    record_publication()
+        .and_then(|()| retire_source(&source, &destination, expected, &check))
+        .map_err(|error| {
+            format!(
+                "{error}. A copy was published at {} before the move stopped",
+                destination.display()
+            )
+        })
 }
 
 fn publish_copy(source: &Path, destination: &Path, expected: &str) -> Result<(), String> {
@@ -199,8 +237,13 @@ fn publish_copy(source: &Path, destination: &Path, expected: &str) -> Result<(),
     Ok(())
 }
 
-fn retire_source(item: &ArchiveItem, source: &Path, destination: &Path) -> Result<(), String> {
-    verify_logbook(item)?;
+fn retire_source(
+    source: &Path,
+    destination: &Path,
+    expected: &str,
+    check: &impl Fn() -> Result<(), String>,
+) -> Result<(), String> {
+    check()?;
     require_file(source).map_err(|error| error.to_string())?;
     let parent = source.parent().ok_or("Missing recording directory")?;
     let label: String = source
@@ -219,15 +262,11 @@ fn retire_source(item: &ArchiveItem, source: &Path, destination: &Path) -> Resul
         return Err(format!("Could not claim the recording: {error}"));
     }
     let retire = || {
-        verify_digest(
-            &held,
-            Some(&item.source_digest),
-            "Recording changed during archiving",
-        )?;
-        verify_logbook(item)?;
+        verify_digest(&held, Some(expected), "Recording changed during archiving")?;
+        check()?;
         verify_digest(
             destination,
-            Some(&item.source_digest),
+            Some(expected),
             "Archive copy changed before retiring the recording",
         )?;
         fs::remove_file(&held).map_err(|error| error.to_string())
@@ -304,7 +343,11 @@ fn verify_logbook(item: &ArchiveItem) -> Result<(), String> {
     )
 }
 
-fn verify_digest(path: &Path, expected: Option<&str>, changed: &str) -> Result<(), String> {
+pub(crate) fn verify_digest(
+    path: &Path,
+    expected: Option<&str>,
+    changed: &str,
+) -> Result<(), String> {
     let actual = match require_file(path) {
         Ok(()) => fingerprint(path).map_err(|error| error.to_string())?,
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
@@ -316,7 +359,7 @@ fn verify_digest(path: &Path, expected: Option<&str>, changed: &str) -> Result<(
     Ok(())
 }
 
-fn require_file(path: &Path) -> io::Result<()> {
+pub(crate) fn require_file(path: &Path) -> io::Result<()> {
     let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     plain_directories(parent, false)?;
     if !fs::symlink_metadata(path)?.is_file() {
@@ -328,7 +371,7 @@ fn require_file(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn source_relative<'a>(root: &Path, source: &'a Path) -> Result<&'a Path, String> {
+pub(crate) fn source_relative<'a>(root: &Path, source: &'a Path) -> Result<&'a Path, String> {
     let relative = source
         .strip_prefix(root)
         .map_err(|_| "Recording is outside the selected library")?;

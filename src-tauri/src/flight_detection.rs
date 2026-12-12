@@ -55,6 +55,7 @@ pub(crate) struct Analysis {
     pub(crate) rejected_segments: Vec<RejectedSegment>,
     pub(crate) status: String,
     pub(crate) detail: String,
+    pub(crate) has_telemetry_schema: bool,
     pub(crate) archive_interval: Option<(NaiveDateTime, NaiveDateTime)>,
 }
 
@@ -152,8 +153,7 @@ pub(crate) fn sha256(bytes: &[u8]) -> String {
     hex
 }
 
-#[cfg(test)]
-fn analyze_bytes(
+pub(crate) fn analyze_bytes(
     path: &Path,
     aircraft: &str,
     policy: &MetricPolicy,
@@ -193,6 +193,7 @@ fn analyze_bytes_with_check(
         rejected_segments: Vec::new(),
         status: "not-flight".into(),
         detail: recording.detail.into(),
+        has_telemetry_schema: recording.has_telemetry_schema,
         archive_interval: None,
     };
     let buckets = &recording.buckets;
