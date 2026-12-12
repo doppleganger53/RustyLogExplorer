@@ -203,6 +203,7 @@ export function mountLibrary(
     table.dataset.layout = layout;
     table.hidden = !visible.length;
     workspace.hidden = !root;
+    if (preferredPath && !selected.has(preferredPath)) preferredPath = visibleSelection().at(-1)?.path ?? null;
     const scrollTop = table.scrollTop;
     displayedPaths = renderLibraryRows(body, visible, {
       layout, sort, descending, archive, revealing, expanded: expanded[view],

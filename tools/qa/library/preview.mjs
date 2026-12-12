@@ -225,7 +225,15 @@ export async function measurementChecks(session, inputs, evidence) {
     '2026-07-21,10:00:04,7.2,7.71,8.17,81,0,0,100,0,0,0,',
     '2026-07-21,10:00:05,7.3,8.04,7.72,88,0,0,100,0,0,0,',
   ].join('\n') + '\n');
-  await openPreviewLibrary(session, inputs, library, 2);
+  const intervals = [
+    ['Date.csv', 'Date', '2026-07-21', '2026-07-21', '2026-07-21'],
+    ['Clock.csv', 'Time', '12:00:00', '12:00:00', '12:00:00'],
+    ['Fractional.csv', 'Time', '12:00:00.001', '12:00:00.002', '12:00:00.001 – 12:00:00.002'],
+  ];
+  for (const [name, field, start, end] of intervals) {
+    await writeFile(join(root, name), `${field},RxBatt(V)\n${start},5.1\n${end},5.2\n`);
+  }
+  await openPreviewLibrary(session, inputs, library, 2 + intervals.length);
 
   const preview = '[data-preview-metrics]';
   const summary = '[data-summary-readings]';
@@ -265,7 +273,15 @@ export async function measurementChecks(session, inputs, evidence) {
   };
 
   const result = evidence.checks.measurements = {};
+  result.intervals = {};
+  for (const [name, , , , expected] of intervals) {
+    await choose(session, name);
+    result.intervals[name] = await dom(() => document.querySelector('[data-preview-time]').textContent);
+    assert.equal(result.intervals[name], expected);
+  }
   await choose(session, receiverPair);
+  assert.equal(await dom(() => document.querySelector('[data-preview-time]').textContent),
+    '2026-07-21 09:00:00 – 09:00:02');
   const receiverMinima = {
     'min:RxBatt Left(V)': minimum('RxBatt Left(V)', '7.61 V', 1),
     'min:RxBatt Right(V)': minimum('RxBatt Right(V)', '7.84 V', 2),

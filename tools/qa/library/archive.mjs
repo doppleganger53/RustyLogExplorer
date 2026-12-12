@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { waitFor } from '../shared/packaged-session.mjs';
 
@@ -288,7 +288,7 @@ export async function archiveChecks(session, inputs, evidence) {
 
 export async function archiveRestartChecks(session, inputs, evidence) {
   const disk = files(libraryPath(inputs));
-  const { button } = session;
+  const { button, click, dom } = session;
   const ui = libraryUi(session);
   const checks = evidence.checks.archiveRestart = {};
   await button('Library');
@@ -309,13 +309,39 @@ export async function archiveRestartChecks(session, inputs, evidence) {
   await ui.layout('list');
   await ui.expectRows(pinned, solo, first, second);
 
-  // Occupy the original path after the scan and verify that Restore preserves both files.
+  // A manual move back to the library must leave the archive path reusable.
+  await rename(disk.destination(solo), disk.source(solo));
+  await click('[data-library-refresh]');
+  await ui.expectRows(pinned, first, second);
+  await ui.view('active');
+  await ui.expectRows(flight, solo, active);
+  await ui.context(ui.row(solo));
+  await ui.action('Archive recording');
+  await ui.expectRows(flight, active);
+  await ui.view('archive');
+  await ui.expectType(solo, 'Non-flight');
+  await ui.context(ui.row(solo));
+  await ui.plan(solo);
+  await button('Move recordings', `${moveDialog}[open] button`);
+  checks.reusedPath = await ui.result(/1 moved/);
+  await disk.expectMoved(solo);
+
+  // Only the last selection can be restored. Keep the blocked one selected and previewed.
   const occupant = 'Synthetic file occupying the original location\n';
   await writeFile(disk.source(solo), occupant, { flag: 'wx' });
-  await ui.context(ui.row(solo));
-  await ui.action('Restore recording');
+  await ui.select(solo, second);
+  await click('[data-library-batch]');
+  await ui.action('Restore 2 recordings');
   checks.restoreConflict = await ui.result(/1 failed/);
+  assert.match(checks.restoreConflict.summary, /1 restored/);
   assert.match(checks.restoreConflict.details.join('\n'), /solo\.csv.*Destination already exists/i);
+  await disk.expectRestored(second);
+  await ui.selectionCount(1);
+  checks.remainingPreview = await waitFor(() => dom(expected => {
+    const preview = document.querySelector('[data-preview-name]');
+    return preview.getClientRects().length && preview.textContent === expected &&
+      document.querySelector('.is-previewing [data-library-open]')?.textContent === expected && expected;
+  }, name(solo)), 'preview of the remaining selection');
   assert.equal(await readFile(disk.source(solo), 'utf8'), occupant);
   assert.equal(await readFile(disk.destination(solo), 'utf8'), recording(solo));
   await ui.expectMovedRow(solo);
@@ -323,13 +349,13 @@ export async function archiveRestartChecks(session, inputs, evidence) {
 
   await ui.context(ui.row(solo));
   await ui.action('Restore recording');
-  await ui.expectRows(pinned, first, second);
+  await ui.expectRows(pinned, first);
   await disk.expectRestored(solo);
   await ui.view('active');
   await ui.view('archive');
-  await ui.select(pinned, first, second);
+  await ui.select(pinned, first);
   await ui.context(ui.row(first));
-  await ui.action('Restore 3 recordings');
+  await ui.action('Restore 2 recordings');
   await ui.expectRows();
   await ui.view('active');
   checks.restoredActive = await ui.expectRows(pinned, flight, solo, first, second, active);

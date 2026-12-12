@@ -35,7 +35,9 @@ function timestamps({ startTimestamp, endTimestamp }: RecordingInterval): string
   if (!startTimestamp || !endTimestamp) return "Recorded time unavailable";
   const start = startTimestamp.replace("T", " ");
   const end = endTimestamp.replace("T", " ");
-  return start + " – " + (start.slice(0, 11) === end.slice(0, 11) ? end.slice(11) : end);
+  if (start === end) return start;
+  const sameDay = start[10] === " " && start.slice(0, 11) === end.slice(0, 11);
+  return start + " – " + (sameDay ? end.slice(11) : end);
 }
 
 export function mountPreview(host: HTMLElement, onOpen: (request: PreviewRequest) => Promise<void>) {

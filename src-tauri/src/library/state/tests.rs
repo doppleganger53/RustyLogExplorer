@@ -261,6 +261,68 @@ fn batch_move_excludes_active_flights_stale_sources_and_occupied_destinations() 
 }
 
 #[test]
+fn a_deleted_archive_copy_does_not_block_a_new_move_at_the_same_path() {
+    let fixture = Fixture::new();
+    let file = "Falcon/bench.csv";
+    let source = fixture.write(file, recordings(false));
+    let files = &[source];
+    let archive = || {
+        fixture.action(LibraryAction::Archive, files, None, vec![]);
+        let plan = fixture.action(LibraryAction::PlanMove, files, None, vec![]);
+        assert_eq!(plan.results[0].status, "ready");
+        let result = fixture.action(LibraryAction::Move, files, None, plan.moves);
+        assert_eq!(
+            result.results[0].status, "moved",
+            "{:?}",
+            result.results[0].message
+        );
+        result.results[0].destination.clone().unwrap()
+    };
+    let moved = archive();
+    fs::remove_file(&moved).unwrap();
+    let replacement = recordings(false).replace(";98;", ";90;");
+    fixture.write(file, &replacement);
+    assert_eq!(archive(), moved);
+    assert_eq!(fs::read_to_string(&moved).unwrap(), replacement);
+    let restored = fixture.action(LibraryAction::Restore, &[moved], None, vec![]);
+    assert_eq!(restored.results[0].status, "restored");
+    assert_eq!(fs::read_to_string(&files[0]).unwrap(), replacement);
+}
+
+#[test]
+fn missing_archives_are_forgotten_only_for_completed_moves_in_a_readable_library() {
+    for phase in ["moved", "move_conflict", "restore_conflict"] {
+        let fixture = Fixture::new();
+        let relative = Path::new("Falcon/bench.csv");
+        let archived = fixture.root.join(archived_path(relative));
+        let store = Store::open(&fixture.root, &fixture.database).unwrap();
+        store.begin_move(relative, "previous digest").unwrap();
+        store.phase(relative, phase).unwrap();
+        drop(store);
+
+        // An unavailable root or a non-file at the destination isn't proof of deletion.
+        fs::remove_dir(&fixture.root).unwrap();
+        assert!(moved_sources(&fixture.root, &fixture.database)
+            .unwrap()
+            .is_empty());
+        fs::create_dir_all(&archived).unwrap();
+        assert!(fixture.files().is_empty());
+        let store = Store::open(&fixture.root, &fixture.database).unwrap();
+        assert_eq!(store.movements(true).unwrap()[0].phase, phase);
+        drop(store);
+
+        fs::remove_dir(&archived).unwrap();
+        assert!(fixture.files().is_empty());
+        fs::write(&archived, b"unrelated recording").unwrap();
+        assert!(moved_sources(&fixture.root, &fixture.database)
+            .unwrap()
+            .is_empty());
+        assert!(fixture.files().is_empty());
+        assert_eq!(fs::read(archived).unwrap(), b"unrelated recording");
+    }
+}
+
+#[test]
 fn move_checks_maintained_flight_logs_again_after_confirmation() {
     let fixture = Fixture::new();
     let source = fixture.write("Falcon/bench.csv", recordings(false));

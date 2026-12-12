@@ -225,6 +225,33 @@ impl Store {
         entries.collect()
     }
 
+    fn forget_move(&self, relative: &Path) -> rusqlite::Result<()> {
+        self.db.execute(
+            "DELETE FROM library_moves WHERE library=?1 AND relative=?2",
+            params![self.scope, path_key(relative)],
+        )?;
+        Ok(())
+    }
+
+    fn archived_files(&self, root: &Path) -> Result<Vec<(Movement, PathBuf)>, String> {
+        let mut files = Vec::new();
+        for movement in self.movements(true).map_err(database_error)? {
+            let path = root.join(archived_path(&movement.relative));
+            match flight_archive::require_file(&path) {
+                Ok(()) => files.push((movement, path)),
+                // Don't forget moves when a drive is offline or a path is inaccessible.
+                Err(error)
+                    if error.kind() == io::ErrorKind::NotFound && fs::read_dir(root).is_ok() =>
+                {
+                    self.forget_move(&movement.relative)
+                        .map_err(database_error)?;
+                }
+                Err(_) => {}
+            }
+        }
+        Ok(files)
+    }
+
     fn update_recording(
         &self,
         relative: &Path,
@@ -343,12 +370,7 @@ impl Store {
                     }
                 }
                 "moving" if fs::symlink_metadata(&original).is_ok() => {
-                    self.db
-                        .execute(
-                            "DELETE FROM library_moves WHERE library=?1 AND relative=?2",
-                            params![self.scope, path_key(relative)],
-                        )
-                        .map_err(database_error)?;
+                    self.forget_move(relative).map_err(database_error)?;
                 }
                 "restore_published" if missing(&archived) && verified(&original, digest) => self
                     .complete_restore(root, relative)
@@ -388,14 +410,10 @@ fn scan_managed(root: &Path, store: &Store) -> Result<Vec<LibraryGroup>, String>
         .map(|group| (group.model.clone(), group))
         .collect();
     let preferences = store.recordings().map_err(database_error)?;
-    for movement in store.movements(true).map_err(database_error)? {
-        let path = root.join(archived_path(&movement.relative));
+    for (movement, path) in store.archived_files(root)? {
         let Some(path_text) = path.to_str() else {
             continue;
         };
-        if flight_archive::require_file(&path).is_err() {
-            continue;
-        }
         let Ok(metadata) = fs::metadata(&path) else {
             continue;
         };
@@ -447,14 +465,9 @@ pub(crate) fn moved_sources(
     let mut store = Store::open(root, database)?;
     store.recover(root)?;
     Ok(store
-        .movements(true)
-        .map_err(database_error)?
+        .archived_files(root)?
         .into_iter()
-        .filter_map(|movement| {
-            let path = root.join(archived_path(&movement.relative));
-            flight_archive::require_file(&path).ok()?;
-            Some((root.join(movement.relative), path))
-        })
+        .map(|(movement, path)| (root.join(movement.relative), path))
         .collect())
 }
 
