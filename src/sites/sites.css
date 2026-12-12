@@ -43,7 +43,8 @@
 .sites-sidebar select, .sites-sidebar input:not([type="checkbox"]), .sites-sidebar textarea { width: 100%; min-width: 0; }
 .sites-sidebar textarea { resize: vertical; max-height: 130px; }
 .sites-pair, .sites-channel-grid { display: grid; gap: 6px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.sites-channel-grid { grid-template-columns: minmax(0, 1fr) 57px; }
+.sites-channel-grid { grid-template-columns: minmax(0, 1fr) max-content; }
+.sites-pair:has([data-site-height-label]:not([hidden])) { grid-template-columns: 1fr 2fr; }
 .sites-opacity { grid-template-columns: 1fr auto; }
 .sites-opacity input { grid-column: 1 / -1; margin: 0; }
 .sites-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }

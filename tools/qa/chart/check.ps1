@@ -216,6 +216,9 @@ function Stop-Viewer {
 }
 
 function Format-Channel([string]$Header, [switch]$WithUnit) {
+    # Keep the reference in its original Celsius units. A fresh installation
+    # displays the two temperature channels and their grouped axis in Fahrenheit.
+    $Header = $Header.Replace(([string][char]0x00B0 + 'C'), ([string][char]0x00B0 + 'F'))
     if ($Header -cmatch '^(.*?)\(([^()]+)\)(\.\d+)?$') {
         $display = $Matches[1].Trim() + $Matches[3]
         if ($WithUnit) { return "$display ($($Matches[2]))" }
@@ -443,7 +446,7 @@ function Assert-BoxZoom {
     if ($zoomReference.tree -cne $reference.tree) { throw 'Chart and zoom reference trees disagree' }
     $names = @{}
     foreach ($axis in $zoomReference.axis_titles.PSObject.Properties) {
-        $names[$axis.Name] = if ($axis.Name -eq 'xaxis') { 'Elapsed time (s)' } else { Format-Channel $axis.Value }
+        $names[$axis.Name] = if ($axis.Name -eq 'xaxis') { 'Elapsed time (s)' } else { Format-Channel $axis.Value -WithUnit }
     }
     $full = Read-AxisRanges @($names.Values)
     Write-Evidence ('Rusty full axis ranges: ' + ($full | ConvertTo-Json -Compress))
@@ -607,7 +610,7 @@ public static string ReadEditText(IntPtr edit, int expectedLength)
     Write-Evidence "Sloppy reference: $($reference.revision), tree $($reference.tree)"
     $all = @($reference.automatic.PSObject.Properties.Name)
     $pair = @('Pack(V)', 'Motor Current(A)')
-    $degree = [string][char]0x00B0 + 'C'
+    $degree = [string][char]0x00B0 + 'F'
     # Each file is copied byte-for-byte. One dedicated folder gives the native
     # picker exact, unambiguous shell items irrespective of its initial directory.
     $pickerFixtures = (New-Item -ItemType Directory -Path "$profile-fixtures").FullName
@@ -643,12 +646,12 @@ public static string ReadEditText(IntPtr edit, int expectedLength)
         Invoke-Button 'Next sample'
         Assert-Names $script:window @("Source row $step")
     }
-    Assert-Row 3 '1.5' @("44.5 $degree", 'Missing', '4.08 V', '16.34 V', '14 A', '15.25 A')
+    Assert-Row 3 '1.5' @("112.1 $degree", 'Missing', '4.08 V', '16.34 V', '14 A', '15.25 A')
     Invoke-Button 'Next sample'
     Assert-Row 4 '2' @('3.98 V', '32.5 A')
     Assert-BoxZoom
 
-    $regroupReadings = @("44.5 $degree", 'Missing', '4.08 V', '16.34 V', '14 A', '15.25 A')
+    $regroupReadings = @("112.1 $degree", 'Missing', '4.08 V', '16.34 V', '14 A', '15.25 A')
     Set-ChartLayout Tracks
     Assert-ChartGroups $reference.automatic -Tracks
     Invoke-Button 'Previous sample'

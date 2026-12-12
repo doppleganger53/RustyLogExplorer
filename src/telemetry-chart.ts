@@ -4,6 +4,7 @@ import type { PlotPoint, ZoomBox } from "./box-zoom";
 import { extremaInRows, lowerBound, rowsInRange } from "./chart-extrema";
 import type { Extrema, RowRange } from "./chart-extrema";
 import type { ChannelGroup } from "./channel-grouping";
+import type { DisplayScale } from "./display-units";
 import type { FlightInterval, PlotData } from "./flight-api";
 import { alignValues, comparisonDash } from "./log-comparison";
 import type { ComparisonSet, HorizontalAxis } from "./log-comparison";
@@ -11,7 +12,7 @@ import "uplot/dist/uPlot.min.css";
 
 export interface TrackStyle {
   label: string;
-  unit: string | null;
+  scale: DisplayScale;
   color: string;
 }
 
@@ -217,8 +218,12 @@ export class TelemetryChart {
     const axes = channelGroups.flatMap((group, index) => {
       const series = group.channelIds.flatMap((id) => channelSeries.get(id) ?? []);
       if (!series.length) return [];
-      const label = group.kind === "single" ? series[0].label : group.title;
-      return { key: overlay ? `group${index}` : "y", identity: `${layout}:${group.id}`, label, kind: group.kind, series };
+      const { label: name, scale } = series[0];
+      const label = group.kind === "single" ? name + (scale.unit ? ` (${scale.unit})` : "") : group.title;
+      // A fixed Y range belongs to the unit in which it was zoomed. Keep
+      // the time window and all unaffected axes when preferences change.
+      const identity = JSON.stringify([layout, group.id, series.map(s => s.scale.unit)]);
+      return { key: overlay ? `group${index}` : "y", identity, label, kind: group.kind, series };
     });
     const labelCounts = new Map<string, number>();
     for (const axis of axes) labelCounts.set(axis.label, (labelCounts.get(axis.label) ?? 0) + 1);
@@ -387,7 +392,7 @@ export class TelemetryChart {
   }
 
   private seriesHeading(series: PlotSeries): HTMLElement {
-    const { label, unit, color, stats } = series;
+    const { label, scale: { unit }, color, stats } = series;
     const head = document.createElement("div");
     head.className = "track-header";
     head.style.setProperty("--track-color", color);
@@ -540,7 +545,14 @@ export class TelemetryChart {
         size: overlay ? axisWidth : 71,
         space: 33,
         ticks: { show: true, stroke: overlay ? color : "#354a56", size: 4 },
-        values: (_chart, splits) => splits.map((value) => axisNumber.format(value)),
+        values: (_chart, splits) => {
+          const { scale } = series[0];
+          if (scale.changed && series.every(s => s.scale.unit === scale.unit)) {
+            const labels = splits.map(value => scale.formatDisplay(value));
+            if (new Set(labels).size === labels.length) return labels;
+          }
+          return splits.map(value => axisNumber.format(value));
+        },
       };
     });
     const chart = new uPlot({
@@ -601,8 +613,8 @@ export class TelemetryChart {
       if (!rows) entry.current = entry.series.stats;
       else if (rangeChanged) entry.current = extremaInRows(entry.series.values, rows, visible ? this.sampleOrder : null);
       const { min, max, minIndex, maxIndex } = entry.current;
-      this.updateExtremeButton(entry.min, "Min", min, minIndex, scope);
-      this.updateExtremeButton(entry.max, "Max", max, maxIndex, scope);
+      this.updateExtremeButton(entry.min, "Min", min, minIndex, scope, entry.series.scale);
+      this.updateExtremeButton(entry.max, "Max", max, maxIndex, scope, entry.series.scale);
       entry.empty.hidden = min !== null;
       entry.empty.title = `${scope} · No readings`;
       entry.missing.hidden = rows !== null || entry.series.stats.missing === 0;
@@ -610,14 +622,16 @@ export class TelemetryChart {
   }
 
   private updateExtremeButton(
-    button: HTMLButtonElement, label: "Min" | "Max", value: number | null, index: number, scope: string,
+    button: HTMLButtonElement, label: "Min" | "Max", value: number | null, index: number, scope: string, scale: DisplayScale,
   ): void {
     button.hidden = value === null;
     if (value === null) return;
     const x = this.sampleX[index];
     const offScreen = x < this.view.min || x > this.view.max;
-    const text = `${label} ${axisNumber.format(value)}${offScreen ? " · pan" : ""}`;
-    const title = `${scope} · Inspect ${label.toLowerCase()}imum value ${exactNumber(value)}${offScreen ? " · Off-screen, pans to sample" : ""}`;
+    const formatted = scale.changed ? scale.formatDisplay(value) : axisNumber.format(value);
+    const exact = scale.changed ? formatted : exactNumber(value);
+    const text = `${label} ${formatted}${offScreen ? " · pan" : ""}`;
+    const title = `${scope} · Inspect ${label.toLowerCase()}imum value ${exact}${offScreen ? " · Off-screen, pans to sample" : ""}`;
     if (button.textContent !== text) button.textContent = text;
     if (button.title !== title) button.title = title;
     button.classList.toggle("is-offscreen", offScreen);

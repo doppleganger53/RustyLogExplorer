@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
-import { save } from "@tauri-apps/plugin-dialog";
 import { describeError, required } from "../ui";
 import type { Snapshot } from "./api";
+import { dependencyIndex } from "./dependency-model";
 import { filterRows, objectFor, rowsFor, type Row } from "./rows";
 
 function append(parent: HTMLElement, tag: string, text: string): HTMLElement {
@@ -28,6 +28,7 @@ export function mountInspector(
 ) {
   host.innerHTML = `
     <div class="models-tools">
+      <button data-back-dependencies hidden>Back to dependencies</button>
       <select data-model-section aria-label="Model section"></select>
       <input type="search" data-model-filter aria-label="Filter fields or values" placeholder="Filter fields or values">
       <span data-model-count role="status" class="models-muted"></span>
@@ -80,7 +81,11 @@ export function mountInspector(
     tools.className = "models-tools";
     if (row.before !== undefined) action(tools, "Show setting", () => inspect(field.path));
     const object = objectFor(doc, field.path);
-    if (object) action(tools, "Dependencies", () => openGraph(object));
+    if (object) {
+      const link = append(tools, "button", "Dependencies");
+      link.dataset.openDependencies = object;
+      link.onclick = () => openGraph(object);
+    }
     const sensor = /^telemetry\.sensors\[(\d+)\]/.exec(field.path);
     if (sensor) action(tools, `Sensor slot ${sensor[1]}`, () => openSensor(Number(sensor[1])));
     append(detail, "p", `${field.access} · 0x${field.offset.toString(16).toUpperCase()} · ${field.length} bytes`);
@@ -144,7 +149,9 @@ export function mountInspector(
     required<HTMLElement>(host, "[data-before]").hidden = !diff;
     required(host, "[data-status]").textContent = diff ? "Change" : "Access";
     filtered = rows;
-    render(path ? Math.max(0, rows.findIndex(row => row.path === path || row.path.startsWith(path + "."))) : 0);
+    const exact = path ? rows.findIndex(row => row.path === path) : -1;
+    const index = path && exact < 0 ? rows.findIndex(row => row.path.startsWith(path + ".")) : exact;
+    render(Math.max(0, index), index >= 0 && !host.closest("[hidden]"));
   };
 }
 
@@ -155,75 +162,17 @@ export function showHealth(host: HTMLElement, doc: Snapshot, inspect: (path: str
     const item = append(host, "p", defect.description);
     for (const path of defect.fields) action(item, `Show ${path}`, () => inspect(path));
   }
+  const { unresolved, objects } = dependencyIndex(doc);
+  if (unresolved.length) {
+    append(host, "h3", `Unresolved references (${unresolved.length})`);
+    append(host, "p", "A target could not be verified. These references are separate from confirmed missing targets.");
+    for (const link of unresolved) {
+      const source = objects.get(link.from)!;
+      const target = objects.get(link.to)!;
+      const item = append(host, "p", `${source.name} (${source.context}) · ${link.caption} → ${target.name} (${target.context})`);
+      action(item, "Show setting", () => inspect(link.field));
+    }
+  }
   notes(host, "Coverage limits", doc.graph.coverage);
   if (doc.unused.length) notes(host, "No known references · verify on the radio before removal", doc.unused);
-}
-
-export function showDependencies(host: HTMLElement, doc: Snapshot, inspect: (path: string) => void, start?: string) {
-  host.innerHTML = `
-    <div class="models-tools">
-      <button data-back>Back</button>
-      <select data-model-object aria-label="Dependency object"></select>
-      <button data-export-object>Export this object</button>
-      <button data-export-all>Export full graph</button>
-    </div>
-    <p role="status"></p>
-    <div data-model-links></div>`;
-  const select = required<HTMLSelectElement>(host, "select");
-  const links = required<HTMLElement>(host, "[data-model-links]");
-  const back = required<HTMLButtonElement>(host, "[data-back]");
-  const status = required<HTMLElement>(host, "[role=status]");
-  const graph = doc.graph;
-  const labels = new Map(graph.nodes.map(n => [n.path, n.label]));
-  const stack: string[] = [];
-  const initial = graph.edges[0]?.from ?? graph.nodes[0]?.path;
-  select.replaceChildren(...graph.nodes.map(n => new Option(n.label, n.path)));
-
-  function navigate(path: string) {
-    const seen = stack.indexOf(path);
-    if (seen >= 0) stack.splice(seen);
-    stack.push(path);
-    select.value = path;
-    back.disabled = stack.length < 2;
-    links.replaceChildren();
-    for (const outgoing of [true, false]) {
-      append(links, "h3", outgoing ? "References" : "Referenced by");
-      const edges = graph.edges.filter(edge => (outgoing ? edge.from : edge.to) === path);
-      if (!edges.length) append(links, "p", "No decoded links in this direction.");
-      for (const edge of edges) {
-        const target = outgoing ? edge.to : edge.from;
-        const row = append(links, "div", "");
-        row.className = "models-tools";
-        action(row, labels.get(target) ?? target, () => navigate(target));
-        action(row, edge.field, () => inspect(edge.field));
-        append(row, "span", edge.status);
-      }
-    }
-    notes(links, "Coverage limits", graph.coverage);
-  }
-
-  async function exportGraph(target?: string) {
-    try {
-      const path = await save({ title: "Export dependency graph to a new file",
-        filters: [{ name: "JSON", extensions: ["json"] }, { name: "Text", extensions: ["txt"] }] });
-      if (!path) return;
-      await invoke("models_graph", { revision: doc.revision, path, target });
-      status.className = "models-muted";
-      status.textContent = `Saved ${path}`;
-    } catch (error) {
-      status.className = "models-error";
-      status.textContent = describeError(error);
-    }
-  }
-
-  select.onchange = () => navigate(select.value);
-  back.onclick = () => navigate(stack[stack.length - 2]);
-  const single = required<HTMLButtonElement>(host, "[data-export-object]");
-  single.onclick = () => void exportGraph(select.value);
-  required<HTMLButtonElement>(host, "[data-export-all]").onclick = () => void exportGraph();
-  if (initial) navigate(start && labels.has(start) ? start : initial);
-  else {
-    back.disabled = single.disabled = select.disabled = true;
-    notes(links, "No decoded objects", graph.coverage);
-  }
 }

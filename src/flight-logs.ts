@@ -5,6 +5,7 @@ import {
   type Review, type Settings,
 } from "./flight-log-api";
 import { describeError, required } from "./ui";
+import { metricColumns, reviewEvidence } from "./flight-log-units";
 import "./flight-logs.css";
 
 const outputKey = "rusty-log-explorer.flight-log-output";
@@ -179,6 +180,36 @@ export function mountFlightLogs(
   const selected = new Set<string>();
   try { output = localStorage.getItem(outputKey); } catch { /* Picker is still available. */ }
 
+  // Redraw only the measurements. Reopening a book or a review would discard
+  // draft notes, decisions, expanded plans and source navigation state.
+  const redraw = new WeakMap<HTMLElement, () => void>();
+  function bindUnits(node: HTMLElement, render: () => void) {
+    node.dataset.logbookReading = "";
+    redraw.set(node, render);
+    render();
+  }
+
+  function metricTable(headers: string[], rows: string[][]) {
+    const grid = table(headers, rows);
+    const caption = grid.createCaption();
+    caption.textContent = "Saved logbooks and CSV exports keep recorded values and units.";
+    bindUnits(grid, () => {
+      const columns = metricColumns(headers, rows);
+      caption.hidden = !columns.some(column => column.changed);
+      for (const { index, heading, values, changed } of columns) {
+        const cell = grid.tHead!.rows[0].cells[index];
+        cell.textContent = heading;
+        cell.title = headers[index];
+        values.forEach((value, row) => {
+          const cell = grid.tBodies[0].rows[row].cells[index];
+          cell.textContent = value;
+          cell.title = changed && rows[row][index] ? `${headers[index]} · ${rows[row][index]}` : "";
+        });
+      }
+    });
+    return grid;
+  }
+
   function notice(message: string): void {
     status.textContent = message || reviewRecovery?.message || "";
   }
@@ -225,7 +256,11 @@ export function mountFlightLogs(
       if (source.rejectedSegments.length) {
         const rejected = element("ul");
         for (const result of source.rejectedSegments) {
-          rejected.append(element("li", `${result.start} · ${result.duration} · ${result.classification} · ${result.evidence}`));
+          const item = element("li");
+          bindUnits(item, () => {
+            item.textContent = `${result.start} · ${result.duration} · ${result.classification} · ${reviewEvidence(result.evidence)}`;
+          });
+          rejected.append(item);
         }
         line.append(rejected);
       }
@@ -279,7 +314,7 @@ export function mountFlightLogs(
         element("span", `${candidate.duration} · ${candidate.confidence}`),
       );
       source.append(path, details);
-      row.title = candidate.evidence;
+      bindUnits(row, () => { row.title = reviewEvidence(candidate.evidence); });
       const choice = element("select");
       const sourceAtTime = `${candidate.relativePath} at ${candidate.displayStart}`;
       choice.setAttribute("aria-label", `Decision for ${sourceAtTime}`);
@@ -367,7 +402,7 @@ export function mountFlightLogs(
       if (plan.rows.length) {
         const scroll = element("div");
         scroll.className = "logbook-scroll";
-        scroll.append(table(plan.headers, plan.rows));
+        scroll.append(metricTable(plan.headers, plan.rows));
         detail.append(scroll);
       }
       sections.push(detail);
@@ -384,7 +419,7 @@ export function mountFlightLogs(
       container.replaceChildren(element("p", "No maintained logbook selected."));
       return;
     }
-    const grid = table(next.headers.concat("Actions"), next.rows);
+    const grid = metricTable(next.headers.concat("Actions"), next.rows);
     grid.setAttribute("aria-label", `${next.aircraft} logbook`);
     const duration = next.headers.indexOf("Flight duration");
     const start = next.headers.indexOf("Date/time");
@@ -860,6 +895,9 @@ export function mountFlightLogs(
   updateReviewButtons();
 
   return {
+    refreshUnits() {
+      for (const node of host.querySelectorAll<HTMLElement>("[data-logbook-reading]")) redraw.get(node)?.();
+    },
     setLibrary(path: string | null, refresh = false) {
       const changed = root !== path;
       root = path;

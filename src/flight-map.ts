@@ -1,16 +1,18 @@
 import { invoke } from "@tauri-apps/api/core";
-import { LngLatBounds, Map as MapLibreMap, NavigationControl, ScaleControl, setWorkerUrl } from "maplibre-gl";
+import { LngLatBounds, Map as MapLibreMap, NavigationControl, setWorkerUrl } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./flight-map.css";
 import { plotChannels } from "./flight-api";
 import type { Channel, FlightLog } from "./flight-api";
+import { channelScale, type DisplayScale } from "./display-units";
 import { creditBasemap, flightMapStyle, imageryUnavailable, registerFlightImagery, setRasterBasemap } from "./flight-map-basemaps";
 import type { Basemap } from "./flight-map-basemaps";
 import { ReceptionCubeLayer } from "./sites/reception-cubes.js";
 import { makeFlightCanvas } from "./flight-map-layer";
 import type { FlightGeometry, ProjectFlightPoint } from "./flight-map-layer";
-import { addMeasurement } from "./flight-map-measurement";
+import { addDistanceScale, addMeasurement } from "./flight-map-measurement";
+import { mapChannelLabels, mapReading, replayAltitude } from "./flight-map-units";
 import {
   altitudeRange, flightPosition, groundPitch, initialBearing, nearestRow, pathFor, playbackTimeline, recordedAltitude, renderedAltitude,
   scopeFor, segmentColors, sensorRange,
@@ -22,10 +24,11 @@ const activeMaps = new WeakMap<HTMLElement, {
   update: (range: AxisRange | null, row: number | null) => void;
 }>();
 const savedControls = new Map<string, string | boolean>();
+type ColorBounds = [number | undefined, number | undefined];
 let savedColorScale: {
   channel: Channel;
-  bounds: [number | undefined, number | undefined] | null;
-  midpoint: string | null;
+  bounds: ColorBounds | null;
+  midpoint: number | null;
 } | undefined;
 
 export function updateFlightMap(container: HTMLElement, range: AxisRange | null, sourceRow: number | null) {
@@ -52,10 +55,6 @@ function displayTime(seconds: number) {
   return fraction ? `${clock}.${fraction}` : clock;
 }
 
-function fieldNumber(input: HTMLInputElement) {
-  return Number.isFinite(input.valueAsNumber) ? input.valueAsNumber : undefined;
-}
-
 function displayedNumber(number: number) {
   return Number(number.toPrecision(8)).toString();
 }
@@ -74,7 +73,7 @@ export async function mountFlightMap(
   range: AxisRange | null,
   sourceRow: number | null,
   onRow: (row: number) => void,
-): Promise<{ dispose: () => void; pause?: () => void }> {
+): Promise<{ dispose: () => void; pause?: () => void; refreshUnits?: () => void }> {
   const section = flightMapPanel();
   const title = document.createElement("h2");
   title.textContent = log.fileName;
@@ -132,7 +131,7 @@ export async function mountFlightMap(
           <button data-measure="undo" disabled>Undo</button>
           <button data-measure="clear" disabled>Clear</button>
         </div>
-        <output data-map-measurement aria-label="Measured ground distance">0.0 m / 0.0 ft</output>
+        <output data-map-measurement aria-label="Measured ground distance"></output>
         <small data-measure-hint>Ground distance</small>
       </div>
       <div class="flight-map-overlay flight-map-camera">
@@ -215,12 +214,33 @@ export async function mountFlightMap(
   let basemapError = "";
   let channelError = "";
   let autoRange: [number, number] | undefined;
+  // Keep manual bounds in the sensor's recorded units. Only an actual edit
+  // should feed a displayed (possibly rounded) value back into the color ramp.
+  let manualBounds: ColorBounds | undefined;
+  let manualMidpoint: number | undefined;
 
   const channelControls = [color, ...marker];
+  const scales = new Map<number, DisplayScale>();
+  const labels = new Map<number, string>();
+  let labelFor: ReturnType<typeof mapChannelLabels>;
+  function refreshLabels() {
+    const magnitudes = new Map(log.recording.metrics.map(m =>
+      [m.channelId, Math.max(Math.abs(m.min.value), Math.abs(m.max.value))]));
+    labelFor = mapChannelLabels(log.channels);
+    for (const channel of log.channels) {
+      const scale = channelScale(channel, magnitudes.get(channel.id));
+      scales.set(channel.id, scale);
+      labels.set(channel.id, labelFor(channel, scale));
+    }
+    for (const select of channelControls) {
+      for (const option of select.options) if (option.value) option.text = labels.get(Number(option.value))!;
+    }
+  }
   for (const select of channelControls) {
     select.add(new Option("(none)", ""));
     for (const channel of log.channels) select.add(new Option(channel.label, String(channel.id)));
   }
+  refreshLabels();
   marker.forEach((select, index) => {
     const label = savedControls.get(`marker${index}`);
     const channel = log.channels.find(channel => channel.label === label);
@@ -237,14 +257,13 @@ export async function mountFlightMap(
       color.value = String(match.id);
       if (bounds && bounds[0] != null && bounds[1] != null) {
         auto.checked = false;
-        min.value = String(bounds[0]);
-        max.value = String(bounds[1]);
+        manualBounds = bounds;
       } else if (bounds) {
         setRangeNotice("The previous color range was incomplete. Auto range is on.");
       }
       if (savedMidpoint !== null) {
         useMidpoint.checked = true;
-        midpoint.value = savedMidpoint;
+        manualMidpoint = savedMidpoint;
       }
     } else if (bounds || savedMidpoint !== null) {
       setRangeNotice(`${channel.label} is unavailable in the same units. Color scaling returned to Auto range.`);
@@ -290,7 +309,8 @@ export async function mountFlightMap(
   const resize = new ResizeObserver(() => map.resize());
   resize.observe(viewport);
   map.addControl(new NavigationControl({ visualizePitch: true }), "top-right");
-  map.addControl(new ScaleControl({ unit: "metric" }), "bottom-left");
+  const refreshScale = addDistanceScale(map);
+  let refreshMeasurement: (() => void) | undefined;
 
   let grid: ReceptionCubeLayer | undefined;
   const updateBasemap = () => {
@@ -343,29 +363,31 @@ export async function mountFlightMap(
     }
   }
 
-  function updateGeometry() {
+  function updateGeometry(refreshInputs = false) {
     const [base, top] = altitudeRange(parts);
     section.dataset.altitudeBase = String(base);
     section.dataset.altitudeMax = String(top);
     const id = colorChannel()?.id;
     const series = id == null ? undefined : values.get(id);
     autoRange = series && sensorRange(parts, series);
-    if (auto.checked) {
-      min.value = autoRange ? String(autoRange[0]) : "";
-      max.value = autoRange ? String(autoRange[1]) : "";
+    const display = id == null ? undefined : scales.get(id);
+    const inputValue = (value?: number) => value == null || !display ? "" : mapReading(display, value);
+    if (auto.checked || refreshInputs) {
+      const shown = auto.checked ? autoRange : manualBounds;
+      min.value = inputValue(shown?.[0]);
+      max.value = inputValue(shown?.[1]);
     }
     auto.disabled = useMidpoint.disabled = !series;
     reverse.disabled = start.disabled = end.disabled = id == null;
     min.disabled = max.disabled = id == null || auto.checked;
     midpoint.disabled = id == null || !useMidpoint.checked;
-    const manual = autoRange && [fieldNumber(min) ?? autoRange[0], fieldNumber(max) ?? autoRange[1]];
+    const manual = autoRange && [manualBounds?.[0] ?? autoRange[0], manualBounds?.[1] ?? autoRange[1]];
     const rampRange: [number, number] | undefined = !auto.checked && manual
       ? [Math.min(manual[0], manual[1]), Math.max(manual[0], manual[1])]
       : autoRange;
-    if (!useMidpoint.checked && !midpoint.value && rampRange) {
-      midpoint.value = String(rampRange[0] + (rampRange[1] - rampRange[0]) / 2);
-    }
-    const middle = useMidpoint.checked ? fieldNumber(midpoint) : undefined;
+    const center = rampRange && (rampRange[0] + (rampRange[1] - rampRange[0]) / 2);
+    if (!useMidpoint.checked || refreshInputs) midpoint.value = inputValue(manualMidpoint ?? center);
+    const middle = useMidpoint.checked ? manualMidpoint : undefined;
     const scale = exaggeration.checked;
     geometry = {
       parts,
@@ -373,17 +395,17 @@ export async function mountFlightMap(
       color: segmentColors(series, rampRange, middle, start.value, end.value, reverse.checked),
     };
     legend.hidden = !rampRange;
-    if (rampRange && id != null) {
+    if (rampRange && id != null && display) {
       const [low, high] = rampRange;
       const gradientStart = reverse.checked ? end.value : start.value;
       const gradientEnd = reverse.checked ? start.value : end.value;
-      required(legend, "strong").textContent = channels.get(id)!.label;
+      required(legend, "strong").textContent = labels.get(id)!;
       required<HTMLElement>(legend, "i").style.backgroundImage = `linear-gradient(90deg, ${gradientStart}, ${gradientEnd})`;
       const legendValues = required(legend, "div");
       legendValues.replaceChildren();
       for (const value of [low, middle != null && low < middle && middle < high ? middle : null, high]) {
         const label = document.createElement("span");
-        label.textContent = value == null ? "" : displayedNumber(value);
+        label.textContent = value == null ? "" : mapReading(display, value);
         legendValues.append(label);
       }
     }
@@ -405,11 +427,14 @@ export async function mountFlightMap(
     if (recordedTime != null) rows.push(...textPair("Elapsed", `${displayedNumber(recordedTime)} s`));
     rows.push(...textPair("GPS position", positionLabels[status]));
     const altitudeText = altitude == null ? "Unavailable"
-      : `${displayedNumber(altitude)} m${observed == null ? " (estimated)" : ""}`;
+      : replayAltitude(track, channels, cursor?.sourceRow ?? row, altitude) + (observed == null ? " (estimated)" : "");
     rows.push(...textPair("Altitude", altitudeText));
     for (const id of markerValues) {
       const value = values.get(id)?.[row];
-      rows.push(...textPair(channels.get(id)!.label, value == null ? "—" : displayedNumber(value)));
+      const channel = channels.get(id)!;
+      const scale = value == null ? scales.get(id)! : channelScale(channel, Math.abs(value));
+      const label = labelFor(channel, scale);
+      rows.push(...textPair(label, value == null ? "—" : mapReading(scale, value)));
     }
     readout.replaceChildren(...rows);
     readout.hidden = false;
@@ -534,26 +559,36 @@ export async function mountFlightMap(
       }
     }
   };
-  let previousBounds: [string, string] | null = null;
   color.addEventListener("change", () => {
     setRangeNotice(!auto.checked || useMidpoint.checked
       ? "Color channel changed. Color scaling returned to Auto range." : "");
     auto.checked = true;
     useMidpoint.checked = false;
     midpoint.value = "";
-    previousBounds = null;
+    manualBounds = manualMidpoint = undefined;
     updateGeometry();
     void loadChannels();
   }, { signal });
   marker.forEach(select => select.addEventListener("change", loadChannels, { signal }));
   auto.addEventListener("input", () => {
-    if (auto.checked) previousBounds = [min.value, max.value];
-    else if (previousBounds) [min.value, max.value] = previousBounds;
+    if (!auto.checked) manualBounds ??= autoRange;
     setRangeNotice("");
+  }, { signal });
+  useMidpoint.addEventListener("input", () => {
+    if (useMidpoint.checked && manualMidpoint == null && autoRange) {
+      const [low, high] = auto.checked ? autoRange : manualBounds ?? autoRange;
+      manualMidpoint = ((low ?? autoRange[0]) + (high ?? autoRange[1])) / 2;
+    }
   }, { signal });
   for (const control of [start, end, reverse, auto, min, max, useMidpoint, midpoint, exaggeration]) {
     control.addEventListener("input", () => {
-      updateGeometry();
+      if (control === min || control === max || control === midpoint) {
+        const scale = scales.get(Number(color.value));
+        const value = Number.isFinite(control.valueAsNumber) ? scale?.invert(control.valueAsNumber) : undefined;
+        if (control === midpoint) manualMidpoint = value;
+        else if (manualBounds) manualBounds[control === min ? 0 : 1] = value;
+      }
+      updateGeometry(control === auto);
       setPosition(x, false, selected ?? undefined);
     }, { signal });
   }
@@ -597,14 +632,21 @@ export async function mountFlightMap(
     showWarning();
   });
 
-  updateGeometry();
+  function refreshUnits() {
+    refreshLabels();
+    refreshScale();
+    refreshMeasurement?.();
+    updateGeometry(true);
+    setPosition(x, false, selected ?? undefined);
+  }
+  updateGeometry(true);
   setScopePlayback();
   const initialX = sourceRow == null ? scope.min : timeline.x[sourceRow] ?? scope.min;
   const initialRow = initialX >= scope.min && initialX <= scope.max ? sourceRow : null;
   setPosition(initialX, false, initialRow ?? undefined);
   map.once("style.load", () => {
     try {
-      addMeasurement(map, section, signal);
+      refreshMeasurement = addMeasurement(map, section, signal);
       const drawPath = makeFlightCanvas(pathCanvas, bounds => {
         for (const field of ["minX", "minY", "maxX", "maxY"] as const) {
           const key = `path${field[0].toUpperCase()}${field.slice(1)}`;
@@ -632,8 +674,8 @@ export async function mountFlightMap(
       const channel = colorChannel();
       savedColorScale = channel ? {
         channel,
-        bounds: auto.checked ? null : [fieldNumber(min) ?? autoRange?.[0], fieldNumber(max) ?? autoRange?.[1]],
-        midpoint: useMidpoint.checked ? midpoint.value : null,
+        bounds: auto.checked ? null : [manualBounds?.[0] ?? autoRange?.[0], manualBounds?.[1] ?? autoRange?.[1]],
+        midpoint: useMidpoint.checked ? manualMidpoint ?? null : null,
       } : undefined;
       marker.forEach((select, index) => {
         const label = select.value === "" ? "" : channels.get(Number(select.value))?.label ?? "";
@@ -650,5 +692,5 @@ export async function mountFlightMap(
     map.remove();
     section.remove();
   }
-  return { dispose, pause: stop };
+  return { dispose, pause: stop, refreshUnits };
 }

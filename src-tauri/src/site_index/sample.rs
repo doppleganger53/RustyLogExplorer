@@ -174,7 +174,7 @@ impl Rows {
         let numbers = || position_fields().filter_map(|value| value.parse::<f64>().ok());
         if let Some(fix) = position_fields()
             .filter(|value| gps::possible_packed(value))
-            .find_map(|value| gps::parse_packed(value, 1.0))
+            .find_map(|value| gps::parse_packed(value, None))
         {
             return Some([fix.latitude, fix.longitude]);
         }

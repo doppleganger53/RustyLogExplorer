@@ -44,16 +44,16 @@
 .models-page input[type=checkbox] { accent-color: var(--accent); }
 .models-tabs { padding-bottom: 12px; border-bottom: 1px solid var(--border); }
 .model-work { flex: 1; min-height: 240px; overflow: auto; }
-.models-page :is([data-model-intro], [data-model-health], [data-model-dependencies], [data-model-detail]) {
+.models-page :is([data-model-intro], [data-model-health], [data-model-detail]) {
   padding: 16px;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 8px;
 }
-.models-page :is([data-model-intro], [data-model-health], [data-model-dependencies], [data-model-links], [data-model-detail]) > * + * { margin-top: 10px; }
+.models-page :is([data-model-intro], [data-model-health], [data-model-detail]) > * + * { margin-top: 10px; }
 .models-page [data-model-intro] { max-width: 680px; padding: 24px; margin: 4vh auto; }
 .models-page [data-model-health] button { margin-left: 10px; }
-.models-page :is([data-model-health], [data-model-links]) h3 { color: var(--accent); margin-top: 18px; }
+.models-page [data-model-health] h3 { color: var(--accent); margin-top: 18px; }
 .models-page [data-model-inspector] { display: flex; flex-direction: column; gap: 12px; height: 100%; }
 .models-page [data-model-filter] { flex: 1; min-width: 140px; max-width: 420px; }
 .model-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 24%); gap: 12px; min-height: 0; flex: 1; }

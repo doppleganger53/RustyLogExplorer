@@ -5,6 +5,7 @@ import { MercatorCoordinate } from "maplibre-gl";
 import type { CustomLayerInterface, CustomRenderMethodInput, Map as MapLibreMap, Point } from "maplibre-gl";
 import { calendarDay } from "./data";
 import type { Cube, Grid, LngLat } from "./data";
+import { displayScale } from "../display-units";
 
 export interface CubeFrame {
   origin: LngLat;
@@ -406,7 +407,9 @@ export class ReceptionCubeLayer implements CustomLayerInterface {
         const width = this.axes.clientWidth;
         const height = this.axes.clientHeight;
         const {sourceLabel, cellSize, zScale, ground, pin} = frame;
-        const key = [width, height, this.highest, sourceLabel, zScale, ground,
+        const distance = ground ? "" : displayScale("distance", "m").unit;
+        const altitude = ground ? "" : displayScale("altitude", "m").unit;
+        const key = [width, height, this.highest, sourceLabel, distance, altitude, zScale, ground,
             pin?.x, pin?.y, pin?.z, ...matrix].join(",");
         if (key === this.axisKey) return;
         this.axisKey = key;
@@ -450,16 +453,16 @@ export class ReceptionCubeLayer implements CustomLayerInterface {
         const step = Math.max(25, cellSize * 5);
         const vertical = step * Math.max(1, Math.ceil(this.highest / step));
         const axes: [Vector3, string, string][] = [
-            [[step,0,0], "East (m)", "#fca5a5"],
-            [[0,-step,0], "North (m)", "#86efac"],
-            [[0,0,vertical * zScale], zScale === 1 ? "Height (m)" : "Height (m, 5×)", "#93c5fd"]
+            [[step,0,0], `East (${distance})`, "#fca5a5"],
+            [[0,-step,0], `North (${distance})`, "#86efac"],
+            [[0,0,vertical * zScale], `Height (${altitude}${zScale === 1 ? "" : ", 5×"})`, "#93c5fd"]
         ];
         for (const [end, name, color] of axes) {
             line(this.axes, [0,0,0], end, "#141e29", 0.8, 4);
             line(this.axes, [0,0,0], end, color, 1, 2);
             label(end, name);
         }
-        label([0,0,0], "0 m");
+        label([0,0,0], `0 ${altitude}`);
         if (sourceLabel) this.axes.setAttribute("data-height-source", sourceLabel);
     }
 

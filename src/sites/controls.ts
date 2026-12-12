@@ -1,4 +1,7 @@
 import { icon, required } from "../ui";
+import { mapDistance } from "../flight-map-units";
+import { displayScale } from "../display-units";
+import { heightLabels } from "./data";
 import "./sites.css";
 
 export function siteControls(host: HTMLElement) {
@@ -15,12 +18,12 @@ export function siteControls(host: HTMLElement) {
           <button type="button" data-site-recording-site hidden>Go to open recording’s site</button>
         </div>
         <fieldset id="sites-heatmap" class="sites-filter sites-run" aria-label="Heatmap filters" data-site-combined>
-          <label>Channel <select data-site-channel></select></label>
+          <label>Recorded channel <select data-site-channel></select></label>
           <div class="sites-pair" role="group" aria-label="Date range">
             <label>From <input type="date" data-site-from></label>
             <label>To <input type="date" data-site-to></label>
           </div>
-          <label>Grid size <select data-site-grid><option value="5">5 m</option><option value="2">2 m</option></select></label>
+          <label>Grid size <select data-site-grid></select></label>
           <button class="primary-button sites-generate" type="button" data-site-generate>Generate heatmap</button>
         </fieldset>
         <details class="sites-disclosure" data-site-normalization-settings>
@@ -28,6 +31,7 @@ export function siteControls(host: HTMLElement) {
           <fieldset class="sites-filter" aria-label="Normalization" data-site-normalization-fields>
             <label><input type="checkbox" data-site-normalize> Normalize</label>
             <div class="sites-filter" data-site-normalization hidden>
+              <p class="sites-muted">Normalization uses recorded values and units.</p>
               <label>Reference <select data-site-reference></select></label>
               <label>Mode <select data-site-normalization-mode>
                 <option value="ratio">Ratio</option><option value="difference">Difference</option>
@@ -50,7 +54,7 @@ export function siteControls(host: HTMLElement) {
           <label>Recorded link <select data-site-history-link></select></label>
           <div class="sites-channel-grid">
             <label>Channel <select data-site-history-channel></select></label>
-            <label>Grid <select data-site-history-grid><option value="5">5 m</option><option value="2">2 m</option></select></label>
+            <label>Grid <select data-site-history-grid></select></label>
           </div>
           <label>Interval <select data-site-history-granularity><option value="day">Daily</option><option value="month">Monthly</option></select></label>
           <label><input type="checkbox" data-site-history-carry> Keep historical cells</label>
@@ -68,9 +72,7 @@ export function siteControls(host: HTMLElement) {
           <fieldset class="sites-filter" aria-label="Display settings" data-site-presentation disabled>
             <div class="sites-pair">
               <label>Display <select data-site-display><option value="2d">2D</option><option value="3d">3D</option></select></label>
-              <label data-site-height-label hidden>Height source <select data-site-height>
-                <option value="gps">GPS altitude</option><option value="altitude">Altitude (m)</option>
-              </select></label>
+              <label data-site-height-label hidden>Height source <select data-site-height></select></label>
             </div>
             <label data-site-vertical-label hidden><input type="checkbox" data-site-vertical-scale> Exaggerate height (5×)</label>
             <label>Basemap <select data-site-basemap>
@@ -88,8 +90,8 @@ export function siteControls(host: HTMLElement) {
               <label><input type="checkbox" data-site-reverse> Reverse</label>
             </div>
             <div class="sites-pair" data-site-range hidden>
-              <label>Min <input type="number" step="any" data-site-min></label>
-              <label>Max <input type="number" step="any" data-site-max></label>
+              <label><span data-site-min-label>Min</span><input type="number" step="any" data-site-min></label>
+              <label><span data-site-max-label>Max</span><input type="number" step="any" data-site-max></label>
             </div>
             <p class="sites-muted" role="status" data-site-range-error hidden>Enter a minimum below the maximum.</p>
             <p class="sites-muted" role="status" data-site-range-notice hidden>Auto range restored because the displayed measurement changed.</p>
@@ -170,7 +172,15 @@ export function siteControls(host: HTMLElement) {
       try { localStorage.setItem(key, details.open ? "open" : "closed"); } catch { /* The section still toggles. */ }
     };
   }
-  return { query, element, select, input, button };
+  function refreshUnits() {
+    for (const name of ["grid", "history-grid"]) {
+      options(select(name), [5, 2].map(size => [String(size), mapDistance(size)]));
+    }
+    const unit = displayScale("altitude", "m").unit;
+    options(select("height"), Object.entries(heightLabels).map(([key, label]) => [key, `${label} (${unit})`]));
+  }
+  refreshUnits();
+  return { query, element, select, input, button, refreshUnits };
 }
 
 export function options(

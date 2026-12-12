@@ -1,4 +1,5 @@
 import type { Channel, PlotData } from "./flight-api";
+import type { DisplayScale } from "./display-units";
 
 export interface GroupingOverrides {
   manualGroups: string[][];
@@ -81,12 +82,13 @@ function axisUnit(label: string): string | undefined {
 function describeGroup(
   members: readonly Channel[],
   kind: ChannelGroup["kind"],
+  display: (channel: Channel) => string,
   labels = members.map((channel) => channel.label),
 ): ChannelGroup {
   const [first] = members;
-  const firstUnit = axisUnit(first.label);
-  const commonUnit = firstUnit && members.every((channel) => axisUnit(channel.label) === firstUnit) ? firstUnit : null;
-  const title = kind === "single" ? first.label : commonUnit ? `${commonUnit} group` : "Grouped axis";
+  const firstUnit = axisUnit(display(first));
+  const commonUnit = firstUnit && members.every((channel) => axisUnit(display(channel)) === firstUnit) ? firstUnit : null;
+  const title = kind === "single" ? display(first) : commonUnit ? `${commonUnit} group` : "Grouped axis";
   return { id: `${kind}:${JSON.stringify(labels)}`, title, channelIds: members.map((channel) => channel.id), kind };
 }
 
@@ -94,7 +96,9 @@ export function resolveChannelGroups(
   channels: readonly Channel[],
   series: readonly PlotData["series"][number][],
   overrides: GroupingOverrides,
+  scales?: ReadonlyMap<number, DisplayScale>,
 ): ChannelGroup[] {
+  const display = (channel: Channel) => scales?.get(channel.id)?.label(channel.label) ?? channel.label;
   const groups: ChannelGroup[] = [];
   const claimed = new Set<number>();
   const byLabel = new Map(channels.map((channel) => [channel.label, channel]));
@@ -105,13 +109,13 @@ export function resolveChannelGroups(
       .map((label) => byLabel.get(label))
       .filter((channel): channel is Channel => channel !== undefined && !claimed.has(channel.id));
     if (members.length < 2) continue;
-    groups.push(describeGroup(members, "manual", labels));
+    groups.push(describeGroup(members, "manual", display, labels));
     for (const channel of members) claimed.add(channel.id);
   }
 
   const values = new Map(series.map((line) => [line.channelId, line.values]));
   const eligible = channels.flatMap((channel) => {
-    const unit = axisUnit(channel.label);
+    const unit = axisUnit(display(channel));
     if (claimed.has(channel.id) || overrides.separate.has(channel.label) || !unit) return [];
     const range = fullRange(values.get(channel.id) ?? []);
     return range ? [{ channel, range, unit }] : [];
@@ -127,11 +131,11 @@ export function resolveChannelGroups(
         claimed.add(candidate.channel.id);
       }
     }
-    groups.push(describeGroup(members.map((member) => member.channel), members.length > 1 ? "auto" : "single"));
+    groups.push(describeGroup(members.map((member) => member.channel), members.length > 1 ? "auto" : "single", display));
   }
 
   for (const channel of channels) {
-    if (!claimed.has(channel.id)) groups.push(describeGroup([channel], "single"));
+    if (!claimed.has(channel.id)) groups.push(describeGroup([channel], "single", display));
   }
   // The first member owns the track position, including for manually ordered groups.
   return groups.sort((left, right) => order.get(left.channelIds[0])! - order.get(right.channelIds[0])!);

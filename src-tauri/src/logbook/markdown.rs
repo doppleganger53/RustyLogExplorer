@@ -353,15 +353,12 @@ fn format_metric(value: Option<f64>) -> String {
     let Some(value) = value.filter(|value| value.is_finite()) else {
         return String::new();
     };
-    let rounded = value.round();
-    if (value - rounded).abs() < 1e-9 {
-        if rounded == 0.0 {
-            "0".into()
-        } else {
-            format!("{rounded:.0}")
-        }
+    // CSV exports read this table. Preserve the full parsed measurement
+    // here and leave display precision to the viewer.
+    if value == 0.0 {
+        "0".into()
     } else {
-        format!("{value:.1}")
+        value.to_string()
     }
 }
 

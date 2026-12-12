@@ -23,12 +23,20 @@ Use **Open log** to choose a local UTF-8 ETHOS/OpenTX CSV or text LOG recording.
 
 `fixtures/midnight.csv` has duplicate sensor names and a missing value. `fixtures/grouping.csv` has two temperatures, cell and pack voltage, and two currents.
 
+### Display units
+
+Open **Settings** beside **Open log** to change the units for all aircraft and libraries. Changes apply to open recordings and are saved on this computer. **Restore defaults** selects automatic feet / miles, feet for altitude, mph, PSI and °F.
+
+- Automatic distance uses feet through 1,000 ft and miles above that, or meters through 1,000 m and kilometers above that. A plotted scale keeps one unit across its range.
+- Altitude stays in feet or meters at every height. Vertical speed follows it in ft/s or m/s. Speed controls horizontal ground and air speeds.
+- **As recorded** keeps the source unit. Unknown measurements and unsupported units stay as logged. Map calculations use their original geometry. Generated logbooks and CSV exports keep the source measurements regardless of display settings.
+
 ### Browse, compare and replay
 
 - In **Library**, choose **Open library**. **Grouped** shows the logs for each aircraft under Flights, Non-flights and Other recordings. Expand an aircraft to see its newest flight day. Dates come from the recording, newest first, with **Unknown date** last. **List** sorts across aircraft. Use **Modified** to sort by filesystem time.
 - Library saves recording summaries and detected flight intervals in its local SQLite database. On refresh or restart it reuses matching entries and checks new or changed active files in the background. The recording count’s tooltip shows how many summaries were cached, checked and archived. Detailed readings and plots load when you preview a log.
 - Press **Ctrl+F** to search aircraft, filenames and dates. **Filters** combines GPS, flying site and inclusive recording dates. You can also hide generic numeric and unreadable files. Files appear while the app checks them in the background. Clear the search and filters to restore your previous expansion.
-- Click a filename or row to preview the first detected flight. For a log with several flights, pick another flight above the duration. **View whole recording** includes ground time and **Back to flight** restores the last selection. If no flight was detected, the preview shows the recording. Times use the recorded clock in US 12-hour format. Durations retain seconds.
+- Click a filename or row to preview the first detected flight. The grouped row shows its start time and the preview shows the full interval. For a log with several flights, pick another flight above the duration. **View whole recording** includes ground time and **Back to flight** restores the last selection. If no flight was detected, the preview shows the recording. Times use the recorded clock in US 12-hour format. Durations retain seconds.
 - Click a measurement card or its marker to locate the extreme on the preview chart. The card’s **›** button opens **Telemetry** at that exact reading. In **Telemetry summary**, toggle channels and click the chart to move the shared cursor. The arrow keys step between samples and channels, and **Inspect sample** opens the selected reading. **Open Telemetry** and **Flight Map** use the displayed interval.
 - **Choose metrics** saves up to four source readings per aircraft in this library. Use **Clear all** and **Save** to hide the cards and chart. **Use defaults** restores automatic choices.
 - Use **Open recording** on a file row to open the full recording directly. Hover over a row or focus it with the keyboard to reveal its checkbox. Check logs to show **Actions** for comparing, archiving, restoring or classifying them. **Clear** clears the checked set. You can keep previewing other files without changing it.
@@ -50,7 +58,7 @@ Opening a library starts the site index in the background. **Site maps** include
 - **Combined heatmap.** Choose a date range and channel, then choose **Generate Heatmap**. If a filter is invalid, the status explains how to fix it and identifies the last generated map. Changing the grid between 2 m and 5 m regenerates the heatmap automatically. Each recording contributes one median per occupied cell. The 3D view groups readings into height bands using GPS or barometric altitude.
 - **Normalize.** Choose a second channel for ratio or difference. For dB power correction, choose a signal in dB or dBm and a power reference in mW or W. The map shows the corrected value in dB.
 - **Reception history.** Choose an aircraft, radio link or channel, step through days or months, and pin a cell to inspect subsequent visits. Carry history forward with the selected half-life. Switch to the offline grid to inspect measurements without downloading tiles.
-- The 1×/5× height control changes how tall the cubes appear. It preserves the recorded units and the membership of each band.
+- Distance settings change the grid labels while the cells stay 2 m or 5 m across. Height bands follow the altitude setting. The 1×/5× control changes how tall the cubes appear, preserving the membership of each band. Normalization uses the original measurements.
 
 The viewer remembers explicit channel selections locally. When a new file contains any of those labels, it plots the matches. Otherwise it suggests up to five channels using the same priorities as SloppyLogExplorer. Suggestions leave the saved choices intact until you change them.
 
@@ -78,9 +86,11 @@ Choose an output folder to generate local Windows speech with the default deskto
 
 1. Choose **Open model** and select an ETHOS `.bin` file or a model inside a ZIP. Rusty reads format `0.1.37` for X20 Pro AW and X20RS. Other boards and formats report an error. The decoder flags opaque or unresolved settings.
 2. In **Model settings**, choose a section or filter by field or value. Select a row to see its byte offset and stored bytes. **Compare backup** shows the earlier value on the left and current value on the right. Try [throttle-after.bin](fixtures/models/throttle-after.bin) as current and [throttle-before.bin](fixtures/models/throttle-before.bin) as earlier. Filtering for `6803` shows four changes to `6802`.
-3. Use **Dependencies** to follow references in either direction or export a full or focused graph to a new JSON or text file. **Health check** separates confirmed missing references and duplicate S.Port keys from coverage limits. External uses may be invisible.
+3. Open **Dependencies** from a setting or a matched difference, or press **/** in Dependencies to find an object by name, slot or path. The selected object sits between **Used by** and **Uses**. Arrows point from the stored setting to its target. Pick a card to recenter, **+** to expand a branch, or a connector label to inspect the exact setting. **Back to dependencies** restores your view. Use **Back** and **Forward** to revisit objects, **Expand** for more space or **List** to review all references.
 4. **Find models** searches folders and ZIPs for a hexadecimal Physical ID or Application ID. **Backup history** traces adjacent dated backups from ZIPs and loose `radio/models/` trees. Confirm ambiguous matches before comparing. ZIP members, history comparisons and X20RS models are read only.
 5. For loose X20 Pro AW models, open **Sensors**. Check one slot or select a sensor name to select matching IDs. Stage ID changes, add or duplicate sensors, or review a deletion and its dependencies. **Preview edits** shows the proposed copy. **Save copy** requires a new `.bin` filename and verifies the result. Staged changes remain in memory until discarded or the app closes. Check the copy in ETHOS before use.
+
+Dependencies includes staged edits. Storage slots start at 0. Output channels, screens and widget positions start at 1. Stored settings can be disabled. The graph cannot establish live behavior or whether an object is safe to remove. Select the unresolved count to review unverified targets and **Coverage limits** for decoder gaps. **Health check** lists confirmed missing references and duplicate S.Port keys separately. Graph export remains available in the standalone ETHOS Model Inspector CLI.
 
 ## Test and package
 

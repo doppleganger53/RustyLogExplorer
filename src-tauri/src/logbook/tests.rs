@@ -104,6 +104,65 @@ fn append_keeps_prose_crlf_alias_escapes_and_numbering() {
 }
 
 #[test]
+fn append_rebuild_and_csv_keep_precise_measurements_and_untouched_history() {
+    let workspace = Workspace::new();
+    let previous = initial().replace("| 59 |", "| 58.1234567800 |");
+    fs::write(workspace.book(), &previous).unwrap();
+    let mut next = candidate(4, "new");
+    next.metrics
+        .insert("Maximum Temp2(°C)".into(), Some(59.12345678901234));
+    next.metrics
+        .insert("Minimum Rx VFR".into(), Some(78.99999999998));
+
+    for rebuild in [false, true] {
+        let proposal = plan_with_history(
+            &workspace.0,
+            "Falcon",
+            &[&next],
+            rebuild,
+            Some(&ArchivedFlights::new()),
+        )
+        .unwrap();
+        assert!(apply(&proposal, rebuild).unwrap());
+        let saved = fs::read_to_string(workspace.book()).unwrap();
+        let book = read(&workspace.0, "Falcon").unwrap();
+        // Rebuild can reorder the legacy RxVFR column.
+        let temp = book
+            .headers
+            .iter()
+            .position(|key| key == "Maximum Temp2(°C)")
+            .unwrap();
+        let vfr = book
+            .headers
+            .iter()
+            .position(|key| key.ends_with("VFR"))
+            .unwrap();
+        assert_eq!(book.rows[1][vfr], "78.99999999998");
+        assert_eq!(book.rows[1][temp], "59.12345678901234");
+        assert_eq!(book.rows[0][temp], "58.1234567800");
+        let csv = workspace.0.join(format!("{rebuild}.csv"));
+        export_csv(&workspace.0, "Falcon", &csv).unwrap();
+        let mut exported = csv::Reader::from_path(csv).unwrap();
+        assert_eq!(
+            exported.headers().unwrap().iter().collect::<Vec<_>>(),
+            book.headers
+        );
+        let rows = exported
+            .records()
+            .map(|record| {
+                record
+                    .unwrap()
+                    .iter()
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(rows, book.rows);
+        assert_eq!(fs::read_to_string(workspace.book()).unwrap(), saved);
+    }
+}
+
+#[test]
 fn mixed_history_survives_rebuild_in_order_with_old_columns_and_escaped_notes() {
     let workspace = Workspace::new();
     fs::write(workspace.book(), initial()).unwrap();

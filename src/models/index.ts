@@ -2,7 +2,8 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { describeError, icon, required } from "../ui";
 import { pickModel, sourceName, type ModelSource, type Snapshot } from "./api";
 import { mountDiscovery } from "./discovery";
-import { mountInspector, showDependencies, showHealth } from "./inspector";
+import { mountInspector, showHealth } from "./inspector";
+import { mountDependencies } from "./dependencies";
 import { mountSensors } from "./sensors";
 import "./models.css";
 
@@ -93,6 +94,14 @@ export function mountModels(host: HTMLElement): void {
 
   const inspect = (path: string) => show("settings", path);
   const display = mountInspector(inspector, inspect, slot => show("sensors", undefined, slot), path => show("dependencies", path));
+  const back = button("[data-back-dependencies]");
+  const graph = mountDependencies(dependencies, inspect);
+  back.onclick = () => {
+    show("dependencies");
+    const target = dependencies.querySelector<HTMLElement>("[data-dep-link][aria-pressed=true]")
+      ?? dependencies.querySelector<HTMLElement>("[data-dep-node][aria-current=true], [data-dep-scope]");
+    target?.focus();
+  };
   const editor = mountSensors(sensors, next => {
     if (doc && next.revision > doc.revision) update(next, active);
   }, inspect);
@@ -112,6 +121,7 @@ export function mountModels(host: HTMLElement): void {
   }
 
   function show(tab: Tab, path?: string, slot?: number) {
+    back.hidden = active !== "dependencies" || tab !== "settings" || !path;
     active = tab;
     error.textContent = "";
     controls();
@@ -125,7 +135,7 @@ export function mountModels(host: HTMLElement): void {
     if (!inspector.hidden) display(doc, tab === "differences", includeRuntime, path);
     if (!sensors.hidden) editor.show(doc, slot);
     if (!health.hidden) showHealth(health, doc, inspect);
-    if (!dependencies.hidden) showDependencies(dependencies, doc, inspect, path);
+    if (!dependencies.hidden) graph(doc, path);
   }
 
   function update(next: Snapshot, tab: Tab, slot?: number) {

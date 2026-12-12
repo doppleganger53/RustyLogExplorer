@@ -9,6 +9,15 @@ function channels(...labels) {
   }));
 }
 
+test("source columns distinguish readings that acquire the same display unit", () => {
+  const metrics = channels("GPS Alt(m)", "GPS Alt(ft)");
+  const keys = ["max:GPS Alt(m)", "max:GPS Alt(ft)"];
+  for (const choices of [commonMetrics(metrics), previewMetrics(metrics, keys)]) {
+    assert.deepEqual(choices.map(choice => choice.qualifier), [" · Column 1", " · Column 2"]);
+    assert.deepEqual(choices.map(metricKey), keys);
+  }
+});
+
 test("defaults identify source channels independently of column order, without inventing altitude", () => {
   const metrics = channels("Current(A)", "TxBat(V)", "Rx VFR(%)", "VFAS(V)", "RxBatt(V)");
   assert.deepEqual(previewMetrics(metrics, null).map(metricKey), ["min:RxBatt(V)", "min:Rx VFR(%)", "min:TxBat(V)"]);

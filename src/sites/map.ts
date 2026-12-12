@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { Map as MapLibreMap, NavigationControl, ScaleControl, setWorkerUrl } from "maplibre-gl";
+import { Map as MapLibreMap, NavigationControl, setWorkerUrl } from "maplibre-gl";
 import type { CameraOptions } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { creditBasemap, flightMapStyle, registerFlightImagery, setRasterBasemap } from "../flight-map-basemaps";
 import type { Basemap } from "../flight-map-basemaps";
+import { addDistanceScale } from "../flight-map-measurement";
 import { combinedCamera, groundDistance, historyCamera, maxCombinedZoom } from "./camera";
 import type { Bounds, CombinedGround, LngLat } from "./data";
 import { ReceptionCubeLayer } from "./reception-cubes.js";
@@ -17,6 +18,7 @@ type Fit = { kind: "combined"; result?: CombinedGround } | { kind: "history"; bo
 export class SiteMap {
   private map;
   private layer;
+  readonly refreshScale: () => void;
   private styleReady = false;
   private cameras = new Map<string, CameraOptions>();
   private frame?: CubeFrame;
@@ -40,7 +42,7 @@ export class SiteMap {
     this.layer = new ReceptionCubeLayer(this.map);
     this.map.getCanvas().setAttribute("aria-label", "Site map. Drag to pan and scroll to zoom. Click a cell to inspect it.");
     this.map.addControl(new NavigationControl({ showCompass: false }), "top-right");
-    this.map.addControl(new ScaleControl({ unit: "metric" }), "bottom-left");
+    this.refreshScale = addDistanceScale(this.map);
     this.map.on("movestart", event => { if (event.originalEvent) this.followingSite = false; });
     new ResizeObserver(() => this.resize()).observe(container);
     this.map.once("style.load", () => {

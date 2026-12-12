@@ -16,6 +16,7 @@
 .logbook-page input[type=checkbox], .logbook-dialog input[type=checkbox] { accent-color: var(--accent); }
 .logbook-scroll { overflow: auto; max-height: 370px; }
 .logbook-scroll table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.logbook-scroll caption { text-align: left; padding: 0 8px 6px; font-size: 12px; color: var(--muted); }
 .logbook-scroll :is(td, th) { padding: 7px 8px; text-align: left; border-bottom: 1px solid var(--border); }
 .logbook-scroll th { position: sticky; top: 0; background: var(--panel); white-space: nowrap; }
 .logbook-scroll td { vertical-align: top; min-width: 50px; white-space: pre-wrap; }

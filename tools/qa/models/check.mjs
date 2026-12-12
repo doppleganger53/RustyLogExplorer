@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { createPackagedSession, waitFor } from '../shared/packaged-session.mjs';
+import { checkDependencies } from './dependencies.mjs';
 
 const [exe, destination, revision] = process.argv.slice(2);
 assert(exe && destination && revision, 'Usage: node tools/qa/models/check.mjs EXE OUTPUT REVISION');
@@ -26,6 +27,7 @@ const latest = join(backups, '2026-05-07', member);
 const earlier = join(scratch, member);
 const zip = join(backups, 'ETHOS_20260506-1430.zip');
 const layout = join(scratch, 'layout-references.bin');
+const branches = join(scratch, 'branches.bin');
 const broken = join(scratch, 'broken.bin');
 const saved = join(scratch, 'saved.bin');
 
@@ -35,7 +37,7 @@ async function sha256(path) {
 
 async function inputs() {
   return { current: await sha256(current), latest: await sha256(latest), zip: await sha256(zip),
-    layout: await sha256(layout), broken: await sha256(broken) };
+    layout: await sha256(layout), branches: await sha256(branches), broken: await sha256(broken) };
 }
 
 // A panel stays inert during IPC even when individual controls appear enabled.
@@ -100,6 +102,7 @@ try {
   await copyFile(current, latest);
   await copyFile(join(fixtures, 'models/throttle-before.bin'), earlier);
   await copyFile(join(fixtures, 'models/layout-references.bin'), layout);
+  await promisify(execFile)('python', [fileURLToPath(new URL('./branches.py', import.meta.url)), layout, branches]);
   await writeFile(broken, 'truncated');
   // A direct ZIP open offers both .bin members. Backup scans only use radio/models.
   await promisify(execFile)('python', ['-m', 'zipfile', '-c', zip, 'radio', 'layout-references.bin'], { cwd: scratch });
@@ -113,9 +116,18 @@ try {
 
   phase = 'open and pin telemetry';
   await session.start();
-  await session.cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false });
   await waitFor(() => dom(() => !!document.querySelector('[data-open]') &&
     typeof window.__TAURI_INTERNALS__?.convertFileSrc === 'function'), 'packaged app and Tauri bridge');
+  for (const width of [760, 1024, 1100]) {
+    await session.cdp('Emulation.setDeviceMetricsOverride', { width, height: 700, deviceScaleFactor: 1, mobile: false });
+    await waitFor(() => dom(width => {
+      const nav = document.querySelector('.app-nav');
+      const models = document.querySelector('[data-nav=models]').getBoundingClientRect();
+      const settings = document.querySelector('[data-nav=settings]').getBoundingClientRect();
+      return innerWidth === width && nav.scrollWidth <= nav.clientWidth && models.width > 0 &&
+        models.right <= settings.left && settings.right <= width;
+    }, width), 'Models and Settings both visible at ' + width);
+  }
   await choose('[data-open]', join(fixtures, 'midnight.csv'));
   await waitFor(() => dom(() => {
     const chart = document.querySelector('[data-tracks]');
@@ -131,17 +143,9 @@ try {
   const initial = await visible('[data-model-summary]', 'layout-references.bin');
   await click('[data-model-tab=health]');
   await visible('[data-model-health]', 'No confirmed defects');
-  await click('[data-model-tab=dependencies]');
-  await select('[data-model-object]', 'telemetry.sensors[1]');
-  evidence.references = await visible('[data-model-links]', 'timers[0].start_condition');
-  await screenshot('model-references');
-  const graphPath = join(scratch, 'references.json');
-  await choose('[data-export-object]', graphPath, 'save');
-  await visible('[data-model-dependencies] [role=status]', 'Saved');
-  const graph = JSON.parse(await readFile(graphPath, 'utf8'));
-  assert.equal(graph.target, 'telemetry.sensors[1]');
-  assert(graph.edges.some(edge => edge.from === 'timers[0]' && edge.to === graph.target &&
-    edge.field === 'timers[0].start_condition'));
+  evidence.references = await checkDependencies(session, { click, fill, visible, choose }, branches);
+  await choose('[data-model-open]', layout);
+  await visible('[data-model-summary]', 'layout-references.bin');
   await choose('[data-model-open]', broken);
   evidence.invalid = await visible('[data-model-error]', 'header');
   assert.equal(await visible('[data-model-summary]', 'layout-references.bin'), initial);
@@ -187,6 +191,10 @@ try {
   await visible('[data-model-summary]', 'throttle.bin');
   await fill('[data-model-filter]', '6803');
   evidence.timeline = await differences();
+  const matched = await dom(() => document.querySelector('[data-open-dependencies]').dataset.openDependencies);
+  assert.match(matched, /^telemetry\.sensors\[\d+\]$/);
+  await click('[data-open-dependencies]');
+  assert.equal(await dom(() => document.querySelector('[data-dep-node][aria-current=true]').dataset.depNode), matched);
   await click('[data-model-tab=sensors]');
   await visible('[data-sensor-help]', 'Read only');
   assert(await dom(() => !document.querySelector('[data-sensor-stage]').getClientRects().length),

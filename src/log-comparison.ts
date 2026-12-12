@@ -1,4 +1,6 @@
 import { lowerBound } from "./chart-extrema.js";
+import { channelQuantity, channelScale } from "./display-units.js";
+import { channelName } from "./telemetry-units.js";
 import type { Channel, PlotData } from "./flight-api";
 
 export type Alignment = "absolute" | "relative";
@@ -41,7 +43,9 @@ export interface Comparison extends ComparisonAxis {
   comparisonSlots: number[];
 }
 
-export function matchChannels(primary: readonly Channel[], compare: readonly Channel[]): Map<number, number> {
+export function matchChannels(
+  primary: readonly Channel[], compare: readonly Channel[], cacheOtherUnits = false,
+): Map<number, number> {
   const byLabel = new Map<string, number[]>();
   for (const { label, id } of compare) {
     const matches = byLabel.get(label);
@@ -56,6 +60,23 @@ export function matchChannels(primary: readonly Channel[], compare: readonly Cha
     offsets.set(label, offset + 1);
     const compareId = byLabel.get(label)?.[offset];
     if (compareId !== undefined) matches.set(id, compareId);
+  }
+  // Only consider a unit substitution when the same named sensor has a
+  // unique identity in both files. Never pair duplicates by converted text.
+  const unique = (channels: readonly Channel[]) => {
+    const names = new Map<string, Channel | null>();
+    for (const channel of channels) {
+      if (!channel.unit || !channelQuantity(channel)) continue;
+      const name = channelName(channel).replace(/\.\d+$/, "");
+      names.set(name, names.has(name) ? null : channel);
+    }
+    return names;
+  };
+  const others = unique(compare);
+  for (const [name, channel] of unique(primary)) {
+    const other = others.get(name);
+    if (!channel || !other || matches.has(channel.id) || channel.unit === other.unit) continue;
+    if (cacheOtherUnits || channelScale(channel).unit === channelScale(other).unit) matches.set(channel.id, other.id);
   }
   return matches;
 }

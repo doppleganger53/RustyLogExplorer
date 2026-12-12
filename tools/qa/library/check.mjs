@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { tileGray } from '../shared/map-pixels.mjs';
 import { appearanceChecks } from './appearance.mjs';
+import { displayUnitChecks, displayUnitRestartChecks } from './display-units.mjs';
 import { measurementChecks, previewChecks, previewRestartChecks } from './preview.mjs';
 import { archiveChecks, archiveRestartChecks } from './archive.mjs';
 import { checkedComparisonChecks } from './checked-compare.mjs';
@@ -290,9 +291,64 @@ async function compareChecks() {
   await click('[data-compare-toggle]');
   await goToRow(1);
   combined.sampleProvenance = await checkSparseComparison();
+  combined.displayUnits = await checkComparisonUnits();
   await ensurePrimary();
   await goToRow(1);
   evidence.checks.compare = combined;
+
+  async function checkComparisonUnits() {
+    const primary = join(output, 'units-primary.csv');
+    const comparison = join(output, 'units-comparison.csv');
+    await writeFile(primary, [
+      'Time,Motor Temp(°C),GPS Alt(ft),Distance(ft)',
+      '12:00:00,-40,10,0', '12:00:01,20,100,5280', '12:00:02,0,80,590', '',
+    ].join('\n'));
+    await writeFile(comparison, [
+      'Time,GPS Alt(m),Motor Temp(°F),Distance(m)',
+      '12:00:00,3,0,0', '12:00:01,15.24,50,804.672', '12:00:02,28,40,300', '',
+    ].join('\n'));
+    await pick('Open log', primary);
+    await textVisible('units-primary.csv');
+    await showChannels(['Motor Temp', 'GPS Alt', 'Distance']);
+    await pick('Load Compare', comparison);
+    await status('Dashed');
+    await goToRow(2);
+    const readings = () => dom(() => Object.fromEntries(
+      [...document.querySelectorAll('[data-inspector-values] .sample-value')].map(item => [
+        item.querySelector('dt').textContent, ['dd', '[data-compare-reading]', '[data-compare-delta]']
+          .map(selector => item.querySelector(selector)?.textContent),
+      ]),
+    ));
+    const before = await readings();
+    assert.deepEqual(before, {
+      'Motor Temp': ['68 °F', '50 °F', '+18.000 °F'],
+      'GPS Alt': ['100 ft', '50 ft', '+50.000 ft'],
+      Distance: ['1.00 mi', '0.50 mi', '+0.50 mi'],
+    });
+    await button('Settings');
+    try {
+      await select('[data-unit=temperature]', '°C');
+      await select('[data-unit=altitude]', 'm');
+      await select('[data-unit=distance]', 'auto-m');
+      await button('Telemetry');
+      await status('Dashed');
+      assert.equal(await inspectedSourceRow(), 1, 'Changing display units preserves the pinned primary row');
+      assert.match(await dom(() => document.querySelector('[data-inspector-comparison]').textContent), /Source row 1\b/);
+      const after = await readings();
+      assert.deepEqual(after, {
+        'Motor Temp': ['20 °C', '10 °C', '+10.000 °C'],
+        'GPS Alt': ['30.48 m', '15.24 m', '+15.240 m'],
+        Distance: ['1.6 km', '0.8 km', '+0.8 km'],
+      });
+      await screenshot('compare-display-units');
+      return { before, after };
+    } finally {
+      await button('Settings');
+      await click('[data-restore-units]');
+      await button('Telemetry');
+      await click('[data-compare-toggle]');
+    }
+  }
 
   async function checkSparseComparison() {
     const primary = join(output, 'event-primary.csv');
@@ -457,7 +513,7 @@ async function matchedMapPresentation() {
     }, 'settled 3D 5× camera, visible path bounds, and matching row-3 marker placement').catch((error) => {
       throw Error(`${error.message}. Observed: ${JSON.stringify(observed)}`);
     });
-    const labels = { 'Source row': '2', Elapsed: '2 s', Altitude: '130 m', 'GPS Alt(m)': '130', 'Voltage(V)': '16.6', 'RSSI(dB)': '75' };
+    const labels = { 'Source row': '2', Elapsed: '2 s', Altitude: '426.509 ft', 'GPS Alt(ft)': '426.509', 'Voltage(V)': '16.6', 'RSSI(dB)': '75' };
     for (const [label, value] of Object.entries(labels)) assert.equal(observed.fields[label], value, `3D readout ${label}`);
     const [x, y, width, height] = observed.readoutBox;
     assert(x >= 0 && y >= 0 && x + width <= expected.viewport[0] && y + height <= expected.viewport[1],
@@ -513,7 +569,7 @@ async function flightMapChecks() {
     const text = document.querySelector('[data-map-legend]')?.innerText;
     return text?.includes(min) && text.includes(max);
   }, reference.map.legend.minLabel, reference.map.legend.maxLabel), 'RSSI auto range legend');
-  for (const [index, channel] of ['Voltage(V)', 'RSSI(dB)', 'GPS Alt(m)'].entries()) {
+  for (const [index, channel] of ['Voltage(V)', 'RSSI(dB)', 'GPS Alt(ft)'].entries()) {
     await select(markerSelect(index + 1), channel);
   }
   await rangeAt(timeline, 2 / reference.map.timeline.durationSeconds);
@@ -526,7 +582,7 @@ async function flightMapChecks() {
   sameNumber(third.renderedAltitude, height * reference.map.altitude_scale + reference.map.altitude_floor, 'Rendered 5× altitude at 2 s');
   const readout = await waitFor(() => dom(() => {
     const text = document.querySelector('[data-map-readout]')?.innerText;
-    return text && ['16.6', '75', '130'].every((value) => text.includes(value)) ? text : null;
+    return text && ['16.6', '75', '426.509 ft'].every((value) => text.includes(value)) ? text : null;
   }), 'three map marker readings at 2 s');
   await click('[data-map-altitude]');
   const trueAltitude = await waitFor(async () => {
@@ -566,10 +622,37 @@ async function flightMapChecks() {
   }), 'three-point ground distance');
   sameNumber(distance, reference.map.runtime.measurement.meters, 'Matching ground measurement (includes pointer rounding)', 1.0);
   await screenshot('ground-measurement');
+  const mapUnits = () => dom(() => {
+    const measurement = document.querySelector('[data-map-measurement]');
+    const readout = document.querySelector('[data-map-readout]');
+    const fields = Object.fromEntries([...readout.querySelectorAll('dt')].map(el => [el.textContent, el.nextElementSibling.textContent]));
+    return { distance: measurement.value, meters: Number(measurement.dataset.meters), fields,
+      scale: document.querySelector('[data-flight-map] .maplibregl-ctrl-scale').textContent };
+  });
+  const imperial = await mapUnits();
+  assert.equal(imperial.distance, (distance / 0.3048).toFixed(1) + ' ft');
+  assert.match(imperial.scale, / ft$/);
+  await click('[data-nav="settings"]');
+  await select('[data-unit="distance"]', 'auto-m');
+  await select('[data-unit="altitude"]', 'm');
+  await button('Flight Map');
+  await waitFor(() => dom(() => document.querySelector('[data-map-measurement]')?.getClientRects().length), 'measurement visible on return');
+  const metric = await mapUnits();
+  assert.equal(metric.meters, distance, 'Changing distance preserves all measurement points');
+  assert.equal(metric.distance, distance.toFixed(1) + ' m');
+  assert.match(metric.scale, / m$/);
+  assert.equal(metric.fields['Source row'], imperial.fields['Source row']);
+  assert.equal(metric.fields.Altitude, '125 m');
+  assert.equal(metric.fields['GPS Alt(m)'], '125');
+  evidence.checks.mapUnits = { imperial, metric };
   await button('Undo', `${mapSelector} button`);
   await waitFor(() => dom(() => /\b6[23]\.\d\s*m\b/.test(document.querySelector('[data-map-measurement]')?.innerText)), 'shorter measurement after Undo');
   await button('Clear', `${mapSelector} button`);
   await waitFor(() => dom(() => /\b0\.0\s*m\b/.test(document.querySelector('[data-map-measurement]')?.innerText)), 'empty measurement after Clear');
+  await click('[data-nav="settings"]');
+  await click('[data-restore-units]');
+  await button('Flight Map');
+  await waitFor(() => dom(() => document.querySelector('[data-map-measurement]')?.innerText === '0.0 ft'), 'distance default restored');
   await select(basemap, 'imagery');
   await rangeAt(opacity, 0.45);
   const afterBasemap = await mapPosition(5);
@@ -652,7 +735,7 @@ async function flightMapRangeChecks() {
   async function readScale(channel) {
     return waitFor(() => dom((channel) => {
       const legend = document.querySelector('[data-map-legend]');
-      if (!legend || legend.hidden || legend.querySelector('strong').textContent !== channel) return null;
+      if (!legend?.getClientRects().length || legend.querySelector('strong').textContent !== channel) return null;
       return {
         auto: document.querySelector('[data-map-auto]').checked,
         fields: ['min', 'max'].map((name) => document.querySelector(`[data-map-${name}]`).valueAsNumber),
@@ -667,6 +750,7 @@ async function flightMapRangeChecks() {
   const initial = await readScale('GPS Alt(ft)');
   assert.equal(initial.auto, true);
   assert.deepEqual(initial.legend, [330, 340]);
+  await rangeAt(timeline, 0);
   await click('[data-map-auto]');
   await click('[data-map-midpoint-enabled]');
   await dom(() => {
@@ -679,6 +763,19 @@ async function flightMapRangeChecks() {
   });
   const fixed = await readScale('GPS Alt(ft)');
   assert.deepEqual(fixed, { auto: false, fields: [300, 500], legend: [300, 380, 500] });
+  await click('[data-nav="settings"]');
+  await select('[data-unit="altitude"]', 'm');
+  await button('Flight Map');
+  const converted = await readScale('GPS Alt(m)');
+  assert.deepEqual(converted, { auto: false, fields: [91.44, 152.4], legend: [91.44, 115.824, 152.4] });
+  await click('[data-nav="settings"]');
+  await select('[data-unit="altitude"]', 'recorded');
+  await button('Flight Map');
+  assert.deepEqual(await readScale('GPS Alt(ft)'), fixed, 'As recorded restores the source feet without losing any bounds');
+  assert.match(await dom(() => document.querySelector('[data-map-readout]').innerText), /330 ft/);
+  await click('[data-nav="settings"]');
+  await click('[data-restore-units]');
+  await button('Flight Map');
 
   // The second recording moves GPS Alt(ft) to a different column and reaches 430 ft.
   await openRecording('packed-gps-altitude.csv');
@@ -697,17 +794,17 @@ async function flightMapRangeChecks() {
   assert.match(reset.message, /Auto range/i);
   assert.equal(reset.auto, true);
   assert.equal(reset.midpoint, false);
-  await select('[data-map-color]', 'GPS Alt(m)');
-  const meters = await readScale('GPS Alt(m)');
+  await select('[data-map-color]', 'GPS Alt(ft)');
+  const meters = await readScale('GPS Alt(ft)');
   assert.equal(meters.auto, true);
-  assert.deepEqual(meters.legend, [100, 130]);
+  assert.deepEqual(meters.legend, [328.084, 426.509]);
   await click('[data-map-auto]');
   await select('[data-map-color]', 'Voltage(V)');
   const volts = await readScale('Voltage(V)');
   assert.equal(volts.auto, true, 'Switching channels in the same recording restores Auto');
   assert.deepEqual(volts.legend, [15.9, 17]);
   assert.match(await dom(() => document.querySelector('[data-map-range-notice]').innerText), /Auto range/i);
-  evidence.checks.flightMapRange = { initial, fixed, reopened, reset, meters, volts };
+  evidence.checks.flightMapRange = { initial, fixed, converted, reopened, reset, meters, volts };
 }
 
 async function mapObservationChecks() {
@@ -724,9 +821,9 @@ async function mapObservationChecks() {
   const observations = [];
   for (const [row, gps, altitude, hasMarker] of [
     [0, 'Before first GPS fix', 'Unavailable', false],
-    [1, 'Recorded fix', '100 m', true],
-    [3, 'Estimated between GPS fixes', '120 m', true],
-    [4, 'Estimated between GPS fixes', '130 m (estimated)', true],
+    [1, 'Recorded fix', '328.084 ft', true],
+    [3, 'Estimated between GPS fixes', '393.701 ft', true],
+    [4, 'Estimated between GPS fixes', '426.509 ft (estimated)', true],
     [6, 'Recorded fix', 'Unavailable', true],
     [7, 'After last GPS fix', 'Unavailable', false],
   ]) {
@@ -892,6 +989,7 @@ try {
     preview: () => previewChecks(session, inputs, evidence),
     measurements: () => measurementChecks(session, inputs, evidence),
     checkedComparison: () => checkedComparisonChecks(session, inputs, evidence),
+    units: () => displayUnitChecks(session, inputs, evidence),
     catalog: () => catalogChecks(session, inputs, evidence),
     archive: () => archiveChecks(session, inputs, evidence) };
   for (const [name, check] of Object.entries(cases)) {
@@ -944,6 +1042,7 @@ if (!evidence.error && !evidence.errors.archive && !evidence.policyCleanupError)
   const next = await createPackagedSession({ ...launchOptions, evidence: evidence.restart });
   try {
     await next.start();
+    if (!evidence.errors.units) await displayUnitRestartChecks(next, evidence);
     await archiveRestartChecks(next, inputs, evidence);
     if (!evidence.errors.preview) await previewRestartChecks(next, inputs, evidence);
     if (!evidence.errors.catalog) await catalogRestartChecks(next, inputs, evidence);

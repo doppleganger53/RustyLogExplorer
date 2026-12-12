@@ -1,6 +1,6 @@
 import { branches, classificationLabel, compareGroups, compareRecordings, isOtherFormat, recordingBranch, recordingDays } from "./library-model";
 import type { LibraryPreviewSelection, LibraryRecordingMetadata, SortColumn, VisibleGroup } from "./library-model";
-import { durationLabel, fileSize, intervalLabel, timestampLabel } from "./library-format";
+import { durationLabel, fileSize, timestampLabel } from "./library-format";
 import { icon } from "./ui";
 
 export type LibraryLayout = "grouped" | "list";
@@ -163,7 +163,7 @@ function previewButton(file: LibraryPreviewSelection, grouped: boolean): HTMLBut
     const summary = document.createElement("span");
     summary.className = "library-file-summary";
     const range = document.createElement("span");
-    range.textContent = intervalLabel(timing);
+    range.textContent = timing.startTimestamp ? timestampLabel(timing.startTimestamp, false) : "Time unavailable";
     const badge = document.createElement("span");
     const count = meta.flightCount;
     badge.textContent = count > 1 ? count + " flights" : durationLabel(timing.durationSeconds);

@@ -3,6 +3,8 @@ import { inspectSample, pickLog, plotChannels, sameLogPath } from "./flight-api"
 import type { Channel, FlightInterval, FlightLog, PlotData, Sample } from "./flight-api";
 import { createGroupingOverrides, groupChannels, resetGrouping, resolveChannelGroups, ungroupChannels } from "./channel-grouping";
 import { ChannelSelection } from "./channel-selection";
+import type { DisplayScale } from "./display-units";
+import { channelName, displayPlot, telemetryUnits } from "./telemetry-units";
 import {
   comparisonChannels, comparisonDash, comparisonNotice, comparisonSample, createComparisonSet,
   matchChannels, readingDelta, rebasePrimaryWindow,
@@ -59,22 +61,16 @@ interface ReadingCell {
     file: Comparison;
     reading: HTMLElement;
     delta: HTMLElement;
+    scale: DisplayScale;
     values: PlotData["series"][number]["values"];
   }[];
-  unit: string | null;
+  scale: DisplayScale;
   values: PlotData["series"][number]["values"];
 }
 
 interface SelectedPlot {
   data: PlotData;
   selected: number[];
-}
-
-function channelName(channel: Channel): string {
-  const label = channel.label.trim();
-  const parts = label.match(/^(.*?)(?:\(([^()]+)\)|\[([^\[\]]+)\])(\.\d+)?$/);
-  if (!parts || (parts[2] ?? parts[3]).trim() !== channel.unit?.trim()) return label;
-  return `${parts[1].trim()}${parts[4] ?? ""}`;
 }
 
 export class Viewer {
@@ -131,6 +127,8 @@ export class Viewer {
   private data: PlotData | null = null;
   private pendingPlot: SelectedPlot | null = null;
   private channelStyles = new Map<number, TrackStyle>();
+  private scales = new Map<number, DisplayScale>();
+  private comparisonFormats: (Map<number, DisplayScale> | undefined)[] = [];
   private channelRows: ChannelRow[] = [];
   private renderedSelection: number[] = [];
   private selected = new Set<number>();
@@ -390,8 +388,15 @@ export class Viewer {
     this.selected = this.channelSelection.initialChannels(log.channels);
     if (comparisons) this.selected = comparisonChannels(this.selected, log.channels, comparisons.map(file => file.channels));
     if (target) this.selected.add(target.channelId);
+    this.scales = telemetryUnits(log).scales;
     this.buildChannelList(log.channels);
     this.selectionChanged(true);
+  }
+
+  refreshUnits(): void {
+    if (!this.log) return;
+    this.renderSummary(this.log);
+    this.applyCompare(false, true);
   }
 
   private renderSummary({ recording }: FlightLog): void {
@@ -572,7 +577,7 @@ export class Viewer {
     this.compareLoading = true;
     this.updateCompareStatus();
     const files = await Promise.all(compareLogs.map(async (file, index) => {
-      const matches = matchChannels(log.channels, file.channels);
+      const matches = matchChannels(log.channels, file.channels, true);
       for (const channelId of matches.keys()) {
         if (!selected.has(channelId)) matches.delete(channelId);
       }
@@ -591,14 +596,31 @@ export class Viewer {
     this.applyCompare();
   }
 
-  private applyCompare(alignmentChanged = false): void {
+  private applyCompare(alignmentChanged = false, unitsChanged = false): void {
     const { pendingPlot, loadedCompare } = this;
+    if (!this.log) return;
     const data = pendingPlot?.data ?? this.data;
-    const next = data && this.compareToggle.checked && loadedCompare?.primary === data
-      ? createComparisonSet(data, loadedCompare.files, this.compareAlignment.value as Alignment)
-      : null;
+    const inputs = data && this.compareToggle.checked && loadedCompare?.primary === data ? loadedCompare.files : [];
+    const { scales, files } = telemetryUnits(this.log, this.compareLogs, inputs, this.grouping.manualGroups);
+    this.scales = scales;
+    this.comparisonFormats = files.map(file => file?.formats);
+    for (const row of this.channelRows) {
+      const style = this.channelStyles.get(row.channel.id)!;
+      const scale = scales.get(row.channel.id)!;
+      if (style.scale.unit !== scale.unit) {
+        const label = row.element.querySelector(".channel-unit");
+        if (label) label.textContent = scale.unit;
+        const name = `${style.label} (${scale.unit})`;
+        row.input.setAttribute("aria-label", "Show " + name);
+        row.groupingInput.setAttribute("aria-label", "Choose " + name + " for axis grouping");
+        row.searchable = `${name} ${row.channel.label}`.toLowerCase();
+      }
+      style.scale = scale;
+    }
+    if (this.filter.value) this.filterChannels();
+    const next = data && files.length ? createComparisonSet(data, files, this.compareAlignment.value as Alignment) : null;
 
-    const redraw = pendingPlot || next || this.comparison;
+    const redraw = pendingPlot || next || this.comparison || unitsChanged;
     this.comparison = next;
     this.pendingPlot = null;
     if (data && redraw) this.renderChart(data, pendingPlot?.selected ?? this.renderedSelection, alignmentChanged);
@@ -656,9 +678,10 @@ export class Viewer {
       const column = `Column ${channel.id + 1}`;
       const duplicate = label && (duplicates.get(label.toLowerCase()) ?? 0) > 1;
       const name = duplicate ? `${label} · ${column}` : label || column;
-      const unit = channel.unit?.trim() || null;
+      const scale = this.scales.get(channel.id)!;
+      const unit = scale.unit || null;
       const color = channelColors[index] ?? `hsl(${(index * 137.508) % 360} 65% ${[67, 80, 58][index % 3]}%)`;
-      this.channelStyles.set(channel.id, { label: name, unit, color });
+      this.channelStyles.set(channel.id, { label: name, scale, color });
 
       const row = document.createElement("div");
       row.className = "channel-row";
@@ -773,7 +796,7 @@ export class Viewer {
         break;
     }
     this.syncGrouping();
-    this.redrawChart();
+    if (this.data && !this.chartArea.inert) this.applyCompare(false, true);
   }
 
   private redrawChart(): void {
@@ -861,7 +884,8 @@ export class Viewer {
     const focusChart = this.chartArea.contains(document.activeElement);
     const channelIds = new Set(selected);
     const channels = log.channels.filter(({ id }) => channelIds.has(id));
-    const groups = resolveChannelGroups(channels, data.series, this.grouping);
+    const plot = displayPlot(data, this.scales);
+    const groups = resolveChannelGroups(channels, plot.series, this.grouping, this.scales);
 
     this.chart?.destroy();
     this.chart = null;
@@ -883,7 +907,7 @@ export class Viewer {
     this.chartArea.scrollLeft = 0;
     this.chartArea.scrollTop = 0;
     this.chart = new TelemetryChart(
-      this.chartArea, data, axis, this.channelStyles, groups, this.layout.value === "overlay",
+      this.chartArea, plot, axis, this.channelStyles, groups, this.layout.value === "overlay",
       (index, isPinned) => this.selectSample(index, isPinned),
       ({ min, max }, full) => this.updateRange(min, max, full),
       position,
@@ -1086,11 +1110,11 @@ export class Viewer {
         deltaLabel.title = "Primary minus comparison";
         details.append(compareLabel, reading, deltaLabel, delta);
         item.append(details);
-        return [{ file, reading, delta, values }];
+        return [{ file, reading, delta, values, scale: this.comparisonFormats[file.fileIndex]!.get(channelId)! }];
       });
       return {
         item,
-        cell: { element: value, comparisons, unit: style.unit, values: series.get(channelId) ?? [] },
+        cell: { element: value, comparisons, scale: style.scale, values: series.get(channelId) ?? [] },
       };
     });
     this.readingCells = slots.map(({ cell }) => cell);
@@ -1104,18 +1128,23 @@ export class Viewer {
     this.inspectorTime.textContent = sample?.timestamp ? `${sample.timestamp} · ${position}` : position;
     if (sample?.hasExclusions) this.inspectorTime.textContent += " · Some readings excluded";
     this.renderComparisonSample(index);
-    this.readingCells.forEach(({ element, comparisons, unit, values }, order) => {
-      const reading = sample ? sample.values[order] : values[index];
+    this.readingCells.forEach(({ element, comparisons, scale, values }, order) => {
+      const original = sample ? sample.values[order] : values[index];
+      const reading = original == null ? null : scale.convert(original);
+      const suffix = scale.unit ? " " + scale.unit : "";
+      const show = (value: number, format: DisplayScale) =>
+        (format.changed ? format.formatDisplay(value) : exactNumber(value)) + suffix;
       element.classList.toggle("missing", reading == null);
-      const text = reading == null ? "Missing" : `${exactNumber(reading)}${unit ? ` ${unit}` : ""}`;
+      const text = reading == null ? "Missing" : show(reading, scale);
       if (element.textContent !== text) element.textContent = text;
       for (const pair of comparisons) {
         const compareRow = pair.file.compareRows[index];
         const paired = compareRow == null ? null : pair.values[compareRow];
         const difference = readingDelta(reading, paired);
-        const suffix = unit ? " " + unit : "";
-        pair.reading.textContent = paired == null ? "—" : exactNumber(paired) + suffix;
-        pair.delta.textContent = difference == null ? "—" : deltaFormat.format(difference) + suffix;
+        pair.reading.textContent = paired == null ? "—" : show(paired, pair.scale);
+        pair.delta.textContent = difference == null ? "—" : (scale.changed
+          ? (difference < 0 ? "−" : "+") + scale.formatDisplay(Math.abs(difference), 3)
+          : deltaFormat.format(difference)) + suffix;
         pair.reading.classList.toggle("missing", paired == null);
         pair.delta.classList.toggle("missing", difference == null);
       }

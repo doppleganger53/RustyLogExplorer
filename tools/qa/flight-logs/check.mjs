@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { createPackagedSession, waitFor } from '../shared/packaged-session.mjs';
 import { verifyOpenSource } from './open-source.mjs';
+import { verifyLogbookUnits } from './display-units.mjs';
 
 const [executableArg, frozenArg, outputArg, revision, expectationsArg] = process.argv.slice(2);
 assert(executableArg && frozenArg && outputArg && revision,
@@ -99,6 +100,21 @@ async function displayedBook(aircraft) {
     if (!node) return null;
     return [...node.rows].map((row) => [...row.cells].slice(0, -1).map((cell) => cell.textContent));
   }, table);
+}
+
+async function exportBook(defaultExport, filename) {
+  const csvPath = join(output, filename);
+  await browser.click('[data-logbook-export]');
+  await exec('powershell.exe', ['-NoProfile', '-Sta', '-File', join(tools, '../shared/save-dialog.ps1'),
+    '-Executable', executable, '-ExpectedDestination', defaultExport, '-EvidenceDirectory', output],
+  { timeout: 30000 });
+  await ready();
+  const notice = await browser.dom(() => document.querySelector('[data-log-status]').textContent);
+  assert.equal(notice, 'Exported ' + basename(defaultExport) + '.');
+  await rename(defaultExport, csvPath);
+  const csvRows = await exec('python', ['-c',
+    'import csv,json,sys; print(json.dumps(list(csv.reader(open(sys.argv[1],encoding="utf-8-sig",newline="")))))', csvPath]);
+  return { rows: JSON.parse(csvRows.stdout), notice, hash: await hash(csvPath) };
 }
 
 function readCandidates() {
@@ -314,10 +330,7 @@ try {
   assert.deepEqual(evidence.reviewed, expectedCandidates(expected.reviewed));
   complete();
 
-  phase = 'cancel a rebuild and keep the previous review';
-  const large = join(library, 'Falcon', 'Falcon-2026-06-30-large.csv');
-  const [header, row] = (await readFile(join(library, paths.unchecked), 'utf8')).split(/\r?\n/, 2);
-  await writeFile(large, header + '\n' + (row + '\n').repeat(300_000));
+  phase = 'change display units with an open review and unsaved notes';
   await displayedBook('Falcon');
   await browser.button('Edit notes for flight 7', '[data-logbook-table] button');
   const draft = 'Unsaved pilot note retained during cancellation';
@@ -326,6 +339,29 @@ try {
     input.value = note;
     input.dispatchEvent(new Event('input', { bubbles: true }));
   }, draft);
+  const temperatures = () => browser.dom(() => ['[data-logbook-table]', '[data-review-plans]'].map(selector => {
+    const table = document.querySelector(selector + ' table');
+    const index = [...table.rows[0].cells].findIndex(cell => cell.textContent.startsWith('Maximum Temp2'));
+    return [table.rows[0].cells[index].textContent, table.rows[1].cells[index].textContent];
+  }));
+  evidence.reviewUnits = { defaults: await temperatures() };
+  assert.deepEqual(evidence.reviewUnits.defaults, Array(2).fill(['Maximum Temp2(°F)', '138.2']));
+  await browser.click('[data-nav="settings"]');
+  await browser.select('[data-unit="temperature"]', 'recorded');
+  await waitUi('As recorded saved', () => document.querySelector('[data-unit-status]').textContent === 'Saved');
+  await browser.click('[data-nav="flight-logs"]');
+  await ready();
+  evidence.reviewUnits.recorded = await temperatures();
+  assert.deepEqual(evidence.reviewUnits.recorded, Array(2).fill(['Maximum Temp2(°C)', '59']));
+  assert.equal(await browser.dom(() => document.querySelector('[data-pilot-notes]').value), draft);
+  assert.deepEqual(await readCandidates(), evidence.reviewed);
+  assert.equal(await readFile(falcon, 'utf8'), original);
+  complete();
+
+  phase = 'cancel a rebuild and keep the previous review';
+  const large = join(library, 'Falcon', 'Falcon-2026-06-30-large.csv');
+  const [header, row] = (await readFile(join(library, paths.unchecked), 'utf8')).split(/\r?\n/, 2);
+  await writeFile(large, header + '\n' + (row + '\n').repeat(300_000));
   // Click as soon as the packaged app shows analysis progress, without adding a
   // test-only delay to the production review or interrupting its native worker.
   await browser.dom(() => {
@@ -556,18 +592,9 @@ try {
   assert.equal(edited.replace(editedRow, previousRow), appended, 'Only the selected notes row changed');
   assert.deepEqual(await displayedBook('Falcon'), expected.csv, 'Visible table shows the saved note');
   const defaultExport = join(dirname(falcon), basename(falcon, '.md') + '.csv');
-  const csvPath = join(output, 'flight-logs-export.csv');
-  await browser.click('[data-logbook-export]');
-  await exec('powershell.exe', ['-NoProfile', '-Sta', '-File', join(tools, '../shared/save-dialog.ps1'),
-    '-Executable', executable, '-ExpectedDestination', defaultExport, '-EvidenceDirectory', output],
-  { timeout: 30000 });
-  await ready();
-  evidence.exportNotice = await browser.dom(() => document.querySelector('[data-log-status]').textContent);
-  assert.equal(evidence.exportNotice, 'Exported ' + basename(defaultExport) + '.');
-  await rename(defaultExport, csvPath);
-  const csvRows = await exec('python', ['-c',
-    'import csv,json,sys; print(json.dumps(list(csv.reader(open(sys.argv[1],encoding="utf-8-sig",newline="")))))', csvPath]);
-  evidence.csv = JSON.parse(csvRows.stdout);
+  const exported = await exportBook(defaultExport, 'flight-logs-export.csv');
+  evidence.exportNotice = exported.notice;
+  evidence.csv = exported.rows;
   assert.deepEqual(evidence.csv, expected.csv);
   complete();
 
@@ -737,6 +764,13 @@ try {
   assert.deepEqual(evidence.junction.targetHashes.after, evidence.junction.targetHashes.before,
     'Junction target files stayed in place and byte-identical');
   assert.deepEqual(await hashTree(library), libraryBefore, 'Junction review and preview made no library changes');
+  complete();
+
+  phase = 'generated logbook and exports retain full recorded precision';
+  evidence.precision = await verifyLogbookUnits({
+    browser, library, logbooks, template: join(library, paths.existing),
+    waitUi, ready, selectAircraft, review, displayedBook, exportBook,
+  });
   complete();
 
   phase = 'source compatibility';

@@ -273,42 +273,5 @@ pub(crate) fn models_bytes(
     Ok(model.raw(field.range.clone()).unwrap_or_default().to_vec())
 }
 
-#[tauri::command]
-pub(crate) async fn models_graph(
-    path: PathBuf,
-    target: Option<String>,
-    revision: u64,
-    state: State<'_, Arc<ModelSession>>,
-) -> Result<(), String> {
-    let session = state.inner().clone();
-    background(move || {
-        if path
-            .file_name()
-            .is_some_and(|name| name.to_string_lossy().contains(':'))
-        {
-            return Err("Choose a new .json or .txt file.".into());
-        }
-        let format = match path
-            .extension()
-            .and_then(|s| s.to_str())
-            .unwrap_or_default()
-            .to_ascii_lowercase()
-            .as_str()
-        {
-            "json" => GraphFormat::Json,
-            "txt" => GraphFormat::Text,
-            _ => return Err("Choose a new .json or .txt file.".into()),
-        };
-        let slot = session.get(revision)?;
-        slot.as_ref()
-            .unwrap()
-            .current
-            .dependencies()
-            .save_graph(&path, target.as_deref(), format)
-            .map_err(|e| e.to_string())
-    })
-    .await
-}
-
 #[cfg(test)]
 mod tests;
