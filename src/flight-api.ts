@@ -39,6 +39,7 @@ export interface PlotData {
 
 export interface Sample {
   sourceRow: number;
+  hasExclusions: boolean;
   x: number;
   timestamp: string | null;
   values: (number | null)[];

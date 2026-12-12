@@ -1,3 +1,4 @@
+mod quality;
 pub(crate) mod time;
 
 use std::borrow::Cow;
@@ -11,6 +12,7 @@ use serde::Serialize;
 
 use crate::gps::{self, AltitudeSource, Fix, GpsReader};
 
+use self::quality::{RadioLayout, Reading};
 use self::time::{parse_split_timestamp, parse_timestamp, Timestamp};
 
 const NANOS_PER_SECOND: i128 = 1_000_000_000;
@@ -51,6 +53,7 @@ pub(crate) struct RecordingInterval {
     pub(crate) start_timestamp: Option<String>,
     pub(crate) end_timestamp: Option<String>,
     pub(crate) duration_seconds: Option<f64>,
+    pub(crate) excluded_rows: usize,
     pub(crate) metrics: Vec<ChannelExtrema>,
 }
 
@@ -94,6 +97,7 @@ pub(crate) struct PlotData {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SampleData {
     pub(crate) source_row: usize,
+    pub(crate) has_exclusions: bool,
     pub(crate) x: f64,
     pub(crate) timestamp: Option<String>,
     pub(crate) values: Vec<Option<f64>>,
@@ -108,6 +112,7 @@ pub(crate) struct Channel {
 pub(crate) struct Recording {
     axis_kind: AxisKind,
     timeline_kind: Option<TimelineKind>,
+    rows_with_exclusions: Vec<usize>,
     pub(crate) x: Vec<f64>,
     pub(crate) timestamps: Vec<Option<String>>,
     pub(crate) clock_seconds: Vec<Option<f64>>,
@@ -131,6 +136,7 @@ impl Recording {
             .zip(labels)
             .enumerate()
             .map(|(id, (name, label))| InputColumn {
+                reading: Reading::for_header(name),
                 channel: Channel {
                     info: ChannelInfo {
                         id,
@@ -147,11 +153,17 @@ impl Recording {
             .collect();
 
         let names: Vec<_> = header.iter().map(str::to_ascii_lowercase).collect();
+        let mut layout = RadioLayout::new(&names);
+        let mut rows_with_exclusions = Vec::new();
         let mut gps = GpsReader::new(&names);
         let mut gps_text_candidates = vec![false; header.len()];
         let mut row_count = 0;
         let mut row = StringRecord::new();
         while reader.read_record(&mut row).map_err(csv_error)? {
+            let unreliable = layout
+                .as_mut()
+                .map_or(0..0, |radio| radio.unreliable_columns(&row));
+            let mut excluded = !unreliable.is_empty();
             gps.push(&row);
             for column in &mut columns {
                 if column.channel.info.label.is_empty() {
@@ -159,7 +171,11 @@ impl Recording {
                 }
                 let index = column.channel.info.id;
                 let field = row.get(index).unwrap_or_default();
-                let value = number(field);
+                let value = number(field).filter(|&value| {
+                    let valid = !unreliable.contains(&index) && column.reading.accepts(value);
+                    excluded |= !valid;
+                    valid
+                });
                 if !gps_text_candidates[index] && column.time.is_none() && value.is_none() {
                     gps_text_candidates[index] = gps::possible_packed(field);
                 }
@@ -168,12 +184,18 @@ impl Recording {
                     time.cells.push(field.to_owned());
                 }
             }
+            if excluded {
+                rows_with_exclusions.push(row_count);
+            }
             row_count += 1;
         }
         if row_count == 0 {
             return Err("The telemetry header has no samples below it.".into());
         }
 
+        if let Some(layout) = &layout {
+            layout.check_reordering(&mut columns, &mut rows_with_exclusions);
+        }
         let timeline = detect_timeline(&columns, row_count);
         let channels: Vec<_> = columns
             .into_iter()
@@ -227,6 +249,7 @@ impl Recording {
         Ok(Self {
             axis_kind: axes.kind,
             timeline_kind: axes.timeline_kind,
+            rows_with_exclusions,
             x: axes.x,
             timestamps: axes.timestamps,
             clock_seconds: axes.clock,
@@ -319,6 +342,10 @@ impl Recording {
         Some(RecordingInterval {
             start_source_row: start,
             end_source_row: end,
+            excluded_rows: self.rows_with_exclusions.partition_point(|&row| row <= end)
+                - self
+                    .rows_with_exclusions
+                    .partition_point(|&row| row < start),
             start_seconds,
             end_seconds,
             start_timestamp: first.and_then(|row| self.interval_timestamp(row)),
@@ -369,6 +396,7 @@ impl Recording {
             .collect();
         Ok(SampleData {
             source_row,
+            has_exclusions: self.rows_with_exclusions.binary_search(&source_row).is_ok(),
             x,
             timestamp: self.timestamps[source_row].clone(),
             values,
@@ -540,6 +568,7 @@ fn sample_indices(row_count: usize) -> Vec<f64> {
 }
 
 struct InputColumn {
+    reading: Reading,
     channel: Channel,
     time: Option<TimeField>,
 }
@@ -791,6 +820,180 @@ fn parse_numeric_seconds(value: &str) -> Option<i64> {
 mod tests {
     use super::*;
     use chrono::NaiveDate;
+
+    #[test]
+    fn irregular_radio_rows_preserve_time_and_tx_without_borrowing_shifted_values() {
+        let log = Recording::parse(concat!(
+            "Date,Time,TxBat(V),RxBatt(V),VFR(%),Altitude(m),Throttle\n",
+            "2026-01-01,12:00:00,7.4,5.2,96,-12,-1024\n",
+            "2026-01-01,12:00:01,6.8,-1024\n",
+            "2026-01-01,12:00:02,7.1,1.2,5.0,89,555,-1024\n",
+            "2026-01-01,12:00:03,7.5,5.1,80,-15,1024\n",
+            "2026-01-01,1,0,0\n",
+        ))
+        .unwrap();
+        let plot = log.plot(&[2, 3, 4, 5]).unwrap();
+        assert_eq!(plot.source_rows, [0, 1, 2, 3, 4]);
+        assert_eq!(
+            plot.series[0].values,
+            [Some(7.4), Some(6.8), Some(7.1), Some(7.5), None]
+        );
+        assert_eq!(
+            plot.series[1].values,
+            [Some(5.2), None, None, Some(5.1), None]
+        );
+        assert_eq!(log.sample(2, &[3, 4, 5]).unwrap().values, [None; 3]);
+        let sample = log.sample(1, &[2, 3]).unwrap();
+        assert_eq!(sample.timestamp.as_deref(), Some("2026-01-01 12:00:01"));
+        assert_eq!(sample.values, [Some(6.8), None]);
+        assert!(sample.has_exclusions);
+        assert!(!log.sample(3, &[4]).unwrap().has_exclusions);
+        let whole = log.whole_interval();
+        assert_eq!(whole.excluded_rows, 3);
+        assert_eq!(whole.metrics[0].min.source_row, 1);
+        assert_eq!(whole.metrics[1].min.source_row, 3);
+        assert_eq!(whole.metrics[2].min.value, 80.0);
+        assert_eq!(whole.metrics[3].max.value, -12.0);
+        let interval = log.interval(1, 3, true).unwrap();
+        assert_eq!(interval.excluded_rows, 2);
+        assert_eq!(
+            interval.metrics[1].sparkline.as_deref(),
+            Some([None, None, Some(5.1)].as_slice())
+        );
+        assert_eq!(log.interval(3, 3, false).unwrap().excluded_rows, 0);
+    }
+
+    #[test]
+    fn rejects_impossible_sensor_readings_individually_even_at_the_expected_width() {
+        let log = Recording::parse(concat!(
+            "Time;RxBatt Left(V);RxBatt Right(V);Rx VFR(%);VFR 900M(%);Current(A);Voltage(V);TxBat(V)\n",
+            "0;-1;8;101;100;-2;-3;0\n",
+            "1;7;0;0;-0.2;4;5;-6\n",
+        )).unwrap();
+        assert_eq!(
+            log.sample(0, &[1, 2, 3, 4, 5, 6, 7]).unwrap().values,
+            [
+                None,
+                Some(8.0),
+                None,
+                Some(100.0),
+                Some(-2.0),
+                Some(-3.0),
+                Some(0.0)
+            ]
+        );
+        assert_eq!(
+            log.sample(1, &[1, 2, 3, 4, 5, 6, 7]).unwrap().values,
+            [
+                Some(7.0),
+                Some(0.0),
+                Some(0.0),
+                None,
+                Some(4.0),
+                Some(5.0),
+                None
+            ]
+        );
+        assert_eq!(log.whole_interval().excluded_rows, 2);
+    }
+
+    #[test]
+    fn displaced_switches_invalidate_rediscovered_sensors_even_when_width_recovers() {
+        let log = Recording::parse(concat!(
+            "Date,Time,TxBat(V),RxBatt(V),VFR(%),Rudder,Elevator,Throttle,Aileron,SA,SB,SC,SD,SE,SF,SG,SH,CH1,\n",
+            "2026-01-01,12:00:00,7.5,5.2,97,10,20,-1024,40,1,0,0,-1,1,0,1,0,125,\n",
+            "2026-01-01,12:00:01,7.4,10,20,-1024,40,1,0,0,-1,1,0,1,0,125,\n",
+            "2026-01-01,12:00:02,7.3,97,5.2,10,20,-1024,40,1,0,0,-1,1,0,1,0,125,\n",
+        )).unwrap();
+        assert_eq!(log.whole_interval().excluded_rows, 2);
+        assert_eq!(
+            log.sample(2, &[2, 3, 4, 7, 17]).unwrap().values,
+            [Some(7.3), None, None, Some(-1024.0), Some(125.0)]
+        );
+        assert!(log
+            .interval(1, 2, false)
+            .unwrap()
+            .metrics
+            .iter()
+            .all(|m| m.channel_id != 3 && m.channel_id != 4));
+    }
+
+    #[test]
+    fn sensor_reset_is_detected_when_logical_switches_look_like_physical_switches() {
+        let log = Recording::parse(concat!(
+            "Date,Time,TxBat(V),VFR(%),RxBatt(V),Rudder,Elevator,Throttle,Aileron,SA,SB,SC,SD,SE,SF,SG,SH,LS1,LS2,\n",
+            "2026-01-01,12:00:00,7.5,96,5.1,1,2,-1024,4,-1,0,1,0,0,0,0,0,0,1,\n",
+            "2026-01-01,12:00:01,7.3,1,2,-1024,4,-1,0,1,0,0,0,0,0,0,1,\n",
+            "2026-01-01,12:00:02,7.1,5.2,98,1,2,-1024,4,-1,0,1,0,0,0,0,0,0,1,\n",
+        )).unwrap();
+        assert_eq!(
+            log.sample(2, &[2, 3, 4, 7]).unwrap().values,
+            [Some(7.1), None, None, Some(-1024.0)]
+        );
+    }
+
+    #[test]
+    fn two_consecutive_sensor_swaps_break_identity_but_a_lone_drop_is_preserved() {
+        let data = concat!(
+            "Date,Time,TxBat(V),RX,ADC2(V),RxBatt(V),VFR(%),,Rudder,Elevator,Throttle,Aileron,SA,SB,SC,SD,SE,SF,SG,SH,\n",
+            "2026-01-01,12:00:00,7.5,0,0.00,8.01,98,,1,2,-1024,4,-1,0,1,0,0,0,0,0,\n",
+            "2026-01-01,12:00:01,7.3,0,8.01,0.00,98,,1,2,-1024,4,-1,0,1,0,0,0,0,0,\n",
+            "2026-01-01,12:00:02,7.2,8.01,0,0.00,98,,1,2,-1024,4,-1,0,1,0,0,0,0,0,\n",
+            "2026-01-01,12:00:03,7.1,8.01,0,98,0.00,,1,2,-1024,4,-1,0,1,0,0,0,0,0,\n",
+        );
+        let log = Recording::parse(data).unwrap();
+        assert_eq!(log.whole_interval().excluded_rows, 3);
+        assert_eq!(
+            log.sample(1, &[2, 5, 6, 10]).unwrap().values,
+            [Some(7.3), None, None, Some(-1024.0)]
+        );
+        assert_eq!(
+            log.sample(3, &[2, 5, 6]).unwrap().values,
+            [Some(7.1), None, None]
+        );
+        let lone = Recording::parse(&data.replace("7.2,8.01,0", "7.2,0,8.01")).unwrap();
+        assert_eq!(lone.sample(1, &[5]).unwrap().values, [Some(0.0)]);
+    }
+
+    #[test]
+    fn optional_terminating_delimiters_do_not_shift_ethos_sensors() {
+        for (header, row) in [(",", ""), ("", ",")] {
+            let log = Recording::parse(&format!(
+                "Date,Time,TxBat(V),RxBatt(V),Rx VFR(%){header}\n2026-01-01,12:00:00,7.5,5.1,92{row}\n"
+            )).unwrap();
+            assert_eq!(log.whole_interval().excluded_rows, 0);
+            assert_eq!(
+                log.sample(0, &[3, 4]).unwrap().values,
+                [Some(5.1), Some(92.0)]
+            );
+        }
+    }
+
+    #[test]
+    fn optional_output_banks_do_not_hide_valid_earlier_sensors() {
+        let header = "Date,Time,TxBat(V),RxBatt Left(V),RxBatt Right(V),Rudder,Elevator,Throttle,Aileron,SA,SB,SC,SD,SE,SF,SG,SH,";
+        let base = "2026-01-01,12:00:00,7.5,8.1,7.9,0,0,-1024,50,1,0,0,-1,1,0,1,0,";
+        let channels = (1..=64).map(|i| format!("CH{i},")).collect::<String>();
+        let output = "42,".repeat(64);
+        let long = format!("{header}LS1,LS2,{channels}");
+        let log = Recording::parse(&format!(
+            "{long}\n{base}0,1,{output}\n{base}\n{base}0,{output}\n"
+        ))
+        .unwrap();
+        assert_eq!(
+            log.sample(1, &[3, 4]).unwrap().values,
+            [Some(8.1), Some(7.9)]
+        );
+        assert_eq!(
+            log.sample(2, &[3, 4, 18, 19]).unwrap().values,
+            [Some(8.1), Some(7.9), None, None]
+        );
+        let short = Recording::parse(&format!("{header}\n{base}\n{base}0,1,{output}\n")).unwrap();
+        assert_eq!(
+            short.sample(1, &[3, 4]).unwrap().values,
+            [Some(8.1), Some(7.9)]
+        );
+    }
 
     #[test]
     fn finds_packed_fixes_in_text_columns_without_changing_sensor_ids() {

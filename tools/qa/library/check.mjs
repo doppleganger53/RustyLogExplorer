@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { tileGray } from '../shared/map-pixels.mjs';
 import { appearanceChecks } from './appearance.mjs';
-import { previewChecks, previewRestartChecks } from './preview.mjs';
+import { measurementChecks, previewChecks, previewRestartChecks } from './preview.mjs';
 import { archiveChecks, archiveRestartChecks } from './archive.mjs';
 import { createPackagedSession, waitFor } from '../shared/packaged-session.mjs';
 
@@ -872,6 +872,7 @@ try {
     migration: migrationChecks,
     appearance: () => appearanceChecks({ cdp, dom, button, waitFor, screenshot, evidence }),
     preview: () => previewChecks(session, inputs, evidence),
+    measurements: () => measurementChecks(session, inputs, evidence),
     archive: () => archiveChecks(session, inputs, evidence) };
   for (const [name, check] of Object.entries(cases)) {
     try {

@@ -7,7 +7,7 @@ import { comparisonNotice, comparisonSample, createComparison, matchChannels, re
 import type { Alignment, Comparison } from "./log-comparison";
 import { exactNumber, formatAxisPosition, formatCount, formatElapsed, TelemetryChart } from "./telemetry-chart";
 import { metricReading } from "./metric-reading";
-import { commonMetrics, type SampleTarget } from "./recording-metrics";
+import { commonMetrics, exclusionNotice, type SampleTarget } from "./recording-metrics";
 import type { ExtremaScope, TrackStyle } from "./telemetry-chart";
 import { describeError, icon, required } from "./ui";
 import "./log-comparison.css";
@@ -149,6 +149,7 @@ export class Viewer {
         <section id="recording-summary" popover aria-label="Recording summary">
           <h2>Whole recording</h2>
           <p data-summary-duration></p>
+          <p data-summary-quality hidden></p>
           <div data-summary-readings></div>
         </section>
       </div>
@@ -345,7 +346,9 @@ export class Viewer {
     this.compareBar.hidden = false;
     this.fileTitle.textContent = log.fileName;
     this.fileTitle.title = log.fileName;
-    this.sourceState.textContent = "Log loaded";
+    this.sourceState.textContent = log.recording.excludedRows ? "Log loaded · Some readings excluded" : "Log loaded";
+    this.sourceState.title = exclusionNotice(log.recording);
+    this.sourceState.classList.toggle("has-exclusions", log.recording.excludedRows > 0);
     this.sourceState.parentElement?.classList.add("is-loaded");
     required(this.fileInfo, "[data-file-samples]").textContent = formatCount(log.sampleCount);
     required(this.fileInfo, "[data-file-channels]").textContent = formatCount(log.channels.length);
@@ -368,6 +371,9 @@ export class Viewer {
     const duration = recording.durationSeconds === null ? "Unknown" : formatElapsed(recording.durationSeconds);
     required(this.fileInfo, "[data-file-duration]").textContent = duration;
     required(this.summary, "[data-summary-duration]").textContent = "Recorded duration · " + duration;
+    const warning = required<HTMLElement>(this.summary, "[data-summary-quality]");
+    warning.textContent = exclusionNotice(recording);
+    warning.hidden = !warning.textContent;
     const readings = required(this.summary, "[data-summary-readings]");
     const choices = commonMetrics(recording.metrics);
     readings.replaceChildren(...choices.map(choice => metricReading(choice, target => {
@@ -986,6 +992,7 @@ export class Viewer {
     const x = exactNumber(sample?.x ?? this.data.x[index]);
     const position = axisKind === "elapsedSeconds" ? `${x} s elapsed` : `Index ${x}`;
     this.inspectorTime.textContent = sample?.timestamp ? `${sample.timestamp} · ${position}` : position;
+    if (sample?.hasExclusions) this.inspectorTime.textContent += " · Some readings excluded";
     const compareRow = this.comparison?.compareRows[index];
     this.renderComparisonSample(index);
     this.readingCells.forEach(({ channelId, element, comparison, delta, unit, values }, order) => {

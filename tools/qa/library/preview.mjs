@@ -8,6 +8,8 @@ const second = 'Beacon-2026-07-20.csv';
 const older = 'Trainer-2026-03-01.csv';
 const generic = 'Bench.csv';
 const voice = 'Prompts.csv';
+const receiverPair = 'Receiver Pair-2026-07-21.csv';
+const misaligned = 'Misaligned-2026-07-21.csv';
 
 async function fixtures(root) {
   const write = async (model, name, text) => {
@@ -39,16 +41,16 @@ async function fixtures(root) {
   return sizes;
 }
 
-async function openPreviewLibrary(session, inputs) {
+async function openPreviewLibrary(session, inputs, library = 'Preview Library', count = 5) {
   const { button, pick, dom } = session;
   await button('Library');
-  await pick('Open library', join(inputs, 'Preview Library'));
-  await waitFor(() => dom(() => document.querySelector('[data-library-path]').textContent.endsWith('Preview Library')
+  await pick('Open library', join(inputs, library));
+  await waitFor(() => dom(library => document.querySelector('[data-library-path]').textContent.endsWith(library)
     && !document.querySelector('[data-library-refresh]').disabled
-    && document.querySelector('[data-library-analysis]').hidden), 'preview library metadata');
+    && document.querySelector('[data-library-analysis]').hidden, library), library + ' metadata');
   await button('List');
-  await waitFor(() => dom(() => document.querySelectorAll('[data-library-open]').length === 5 &&
-    !document.querySelector('.library-table').innerText.includes('Checking…')), 'all recordings including unsupported files');
+  await waitFor(() => dom(count => document.querySelectorAll('[data-library-open]').length === count &&
+    !document.querySelector('.library-table').innerText.includes('Checking…'), count), library + ' recordings');
 }
 
 async function choose(session, name) {
@@ -199,4 +201,139 @@ export async function previewRestartChecks(session, inputs, evidence) {
   await session.click('[data-reset-metrics]');
   await waitFor(() => session.dom(() => !!document.querySelector('[data-preview-metrics] [data-metric="min:RxBatt(V)"]')),
     'restore default measurements');
+}
+
+export async function measurementChecks(session, inputs, evidence) {
+  const { button, click, dom, screenshot } = session;
+  const library = 'Measurement Library';
+  const root = join(inputs, library);
+  await mkdir(root, { recursive: true });
+  await writeFile(join(root, receiverPair), [
+    'Date,Time,TxBatt(V),RxBatt Left(V),RxBatt Right(V),Rx VFR(%)',
+    '2026-07-21,09:00:00,7.5,8.12,8.21,94',
+    '2026-07-21,09:00:01,7.3,7.61,8.12,91',
+    '2026-07-21,09:00:02,7.4,8.01,7.84,86',
+  ].join('\n') + '\n');
+  await writeFile(join(root, misaligned), [
+    'Date,Time,TxBat(V),RxBatt Left(V),RxBatt Right(V),Rx VFR(%),Rudder,Elevator,Throttle,Aileron,CH1,CH2,',
+    '2026-07-21,10:00:00,7.4,8.12,8.22,96,0,0,100,0,0,0,',
+    // Three missing sensors shift Rudder, Elevator, and Throttle into their slots.
+    '2026-07-21,10:00:01,6.84,5,4,-1024,0,0,0,',
+    // One extra field shifts the right battery reading into the VFR slot.
+    '2026-07-21,10:00:02,6.91,8.11,1.05,8.24,95,0,0,-1024,0,0,0,',
+    '2026-07-21,10:00:03,7.35,-1,8.3,101,0,0,-1024,0,0,0,',
+    '2026-07-21,10:00:04,7.2,7.71,8.17,81,0,0,100,0,0,0,',
+    '2026-07-21,10:00:05,7.3,8.04,7.72,88,0,0,100,0,0,0,',
+  ].join('\n') + '\n');
+  await openPreviewLibrary(session, inputs, library, 2);
+
+  const preview = '[data-preview-metrics]';
+  const summary = '[data-summary-readings]';
+  const openSummary = () => click('[data-recording-summary]');
+  const inspectMetric = (section, name) => click(`${section} [data-metric="min:${name}"]`);
+  const readings = section => dom(section => Object.fromEntries(
+    [...document.querySelectorAll(`${section} [data-metric]`)].map(button => [button.dataset.metric, {
+      source: button.firstElementChild.querySelector('small')?.textContent,
+      value: button.lastElementChild.querySelector('strong')?.textContent,
+      row: button.lastElementChild.querySelector('small')?.textContent,
+    }]),
+  ), section);
+  const minimum = (source, value, row) => ({ source, value, row: `Row ${row}` });
+  const pinned = async (name, row, expected) => {
+    const values = await waitFor(() => dom((name, row, labels) => {
+      if (document.querySelector('[data-telemetry]').hidden ||
+          document.querySelector('[data-tracks]').inert ||
+          document.querySelector('[data-file-title]').textContent !== name ||
+          document.querySelector('[data-inspector-status]').textContent !== 'Pinned' ||
+          document.querySelector('[data-inspector-row]').textContent !== `Source row ${row}`) return null;
+      const values = Object.fromEntries([...document.querySelectorAll('[data-inspector-values] dt')].map(label =>
+        [label.textContent, label.nextElementSibling.textContent]));
+      if (labels.some(label => !(label in values))) return null;
+      return Object.fromEntries(labels.map(label => [label, values[label]]));
+    }, name, row, Object.keys(expected)), `${name} pinned at source row ${row}`);
+    assert.deepEqual(values, expected, `${name} readings at pinned row ${row}`);
+    return values;
+  };
+  const checkWarning = async selector => {
+    const message = await dom(selector => {
+      const warning = document.querySelector(selector);
+      return warning?.getClientRects().length ? warning.innerText : '';
+    }, selector);
+    assert.match(message, /\b3\b/, `Affected row count in ${selector}`);
+    assert.match(message, /excluded/i, `Visible exclusion warning in ${selector}`);
+    return message;
+  };
+
+  const result = evidence.checks.measurements = {};
+  await choose(session, receiverPair);
+  const receiverMinima = {
+    'min:RxBatt Left(V)': minimum('RxBatt Left(V)', '7.61 V', 1),
+    'min:RxBatt Right(V)': minimum('RxBatt Right(V)', '7.84 V', 2),
+    'min:Rx VFR(%)': minimum('Rx VFR(%)', '86 %', 2),
+    'min:TxBatt(V)': minimum('TxBatt(V)', '7.3 V', 1),
+  };
+  assert.deepEqual(await readings(preview), receiverMinima);
+  await inspectMetric(preview, 'RxBatt Right(V)');
+  const right = await pinned(receiverPair, 2, { 'RxBatt Right': '7.84 V' });
+  await openSummary();
+  assert.deepEqual(await readings(summary), receiverMinima);
+  await screenshot('telemetry-receiver-pair-summary');
+  await inspectMetric(summary, 'RxBatt Left(V)');
+  const left = await pinned(receiverPair, 1, { 'RxBatt Left': '7.61 V' });
+  result.receiverPair = { minima: receiverMinima, pinned: { 1: left, 2: right } };
+
+  await button('Library');
+  await choose(session, misaligned);
+  const trustedMinima = {
+    'min:RxBatt Left(V)': minimum('RxBatt Left(V)', '7.71 V', 4),
+    'min:RxBatt Right(V)': minimum('RxBatt Right(V)', '7.72 V', 5),
+    'min:Rx VFR(%)': minimum('Rx VFR(%)', '81 %', 4),
+    'min:TxBat(V)': minimum('TxBat(V)', '6.84 V', 1),
+  };
+  assert.deepEqual(await readings(preview), trustedMinima);
+  const previewWarning = await checkWarning('[data-preview-quality]');
+  await screenshot('library-misaligned-preview');
+  await inspectMetric(preview, 'TxBat(V)');
+  await pinned(misaligned, 1, { TxBat: '6.84 V' });
+  await openSummary();
+  assert.deepEqual(await readings(summary), trustedMinima);
+  const summaryWarning = await checkWarning('[data-summary-quality]');
+  await screenshot('telemetry-misaligned-summary');
+
+  await inspectMetric(summary, 'RxBatt Right(V)');
+  await pinned(misaligned, 5, { 'RxBatt Right': '7.72 V' });
+  await openSummary();
+  await inspectMetric(summary, 'Rx VFR(%)');
+  await pinned(misaligned, 4, { 'Rx VFR': '81 %' });
+  await openSummary();
+  await inspectMetric(summary, 'RxBatt Left(V)');
+  await pinned(misaligned, 4, { 'RxBatt Left': '7.71 V' });
+
+  const expectedExtrema = {
+    'RxBatt Left': ['7.71', '8.12'],
+    'RxBatt Right': ['7.72', '8.3'],
+    'Rx VFR': ['81', '96'],
+    TxBat: ['6.84', '7.4'],
+  };
+  const chartExtrema = await dom(labels => {
+    const headings = [...document.querySelectorAll('[data-tracks] .track-header')];
+    return Object.fromEntries(labels.map(label => {
+      const heading = headings.find(header => header.querySelector('h3').textContent === label);
+      const bounds = ['min', 'max'].map(bound =>
+        heading?.querySelector(`[data-extreme="${bound}"]`).title.match(/\bvalue (\S+)/)?.[1]);
+      return [label, bounds];
+    }));
+  }, Object.keys(expectedExtrema));
+  assert.deepEqual(chartExtrema, expectedExtrema);
+  const samples = {};
+  const excluded = { 'RxBatt Left': 'Missing', 'RxBatt Right': 'Missing', 'Rx VFR': 'Missing' };
+  for (const [row, expected] of [
+    [3, { ...excluded, 'RxBatt Right': '8.3 V', TxBat: '7.35 V' }],
+    [2, { ...excluded, TxBat: '6.91 V' }],
+    [1, { ...excluded, TxBat: '6.84 V' }],
+  ]) {
+    await click('[data-prev]');
+    samples[row] = await pinned(misaligned, row, expected);
+  }
+  result.misaligned = { trustedMinima, previewWarning, summaryWarning, chartExtrema, samples };
 }

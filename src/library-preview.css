@@ -22,6 +22,8 @@
 .preview-panel [data-preview-model] { font-size: 15px; }
 .preview-panel [data-preview-time] { font-variant-numeric: tabular-nums; color: var(--ink); }
 .preview-panel [data-preview-evidence] { font-size: 12px; }
+.preview-panel [data-preview-quality], #recording-summary [data-summary-quality],
+[data-source-state].has-exclusions { color: #f4bc72; }
 .preview-panel select {
   background: var(--surface);
   border: 1px solid #405864;

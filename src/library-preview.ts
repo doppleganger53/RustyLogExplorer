@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { FlightInterval } from "./flight-api";
 import type { LibraryPreviewSelection, LibraryRecordingMetadata } from "./library-model";
 import { metricReading } from "./metric-reading";
-import { metricKey, previewMetrics, type RecordingInterval, type SampleTarget } from "./recording-metrics";
+import { exclusionNotice, metricKey, previewMetrics, type RecordingInterval, type SampleTarget } from "./recording-metrics";
 import { formatElapsed } from "./telemetry-chart";
 import { describeError, icon, required } from "./ui";
 import "./library-preview.css";
@@ -49,6 +49,7 @@ export function mountPreview(host: HTMLElement, onOpen: (request: PreviewRequest
         <select data-preview-scope aria-label="Preview interval"></select>
         <p data-preview-time></p>
         <p data-preview-evidence></p>
+        <p data-preview-quality hidden></p>
         <div class="preview-durations">
           <div>Recording duration<strong data-preview-total></strong></div>
           <div hidden>Flight duration<strong data-preview-duration></strong></div>
@@ -154,6 +155,9 @@ export function mountPreview(host: HTMLElement, onOpen: (request: PreviewRequest
     element("time").textContent = timestamps(flight ?? preview.recording);
     element("evidence").textContent = flight?.evidence ?? (preview.summary.classification === "generic"
       ? "Generic numeric data" : "");
+    const warning = element("quality");
+    warning.textContent = exclusionNotice(flight ?? preview.recording);
+    warning.hidden = !warning.textContent;
     renderMetrics();
   }
 
