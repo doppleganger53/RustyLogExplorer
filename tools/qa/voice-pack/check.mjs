@@ -64,10 +64,46 @@ function status() {
   });
 }
 
+function dirty() {
+  return browser.dom(() => document.querySelector('[data-voice-dirty]').textContent);
+}
+
+function promptDescription() {
+  return waitFor(() => browser.dom(() =>
+    document.querySelector('[data-voice-prompt]').open && document.querySelector('#voice-prompt-description').textContent),
+  'Voice Pack confirmation');
+}
+
+async function choose(name) {
+  const description = await promptDescription();
+  await browser.button(name, '[data-voice-prompt] button');
+  return description;
+}
+
 function rows() {
   return browser.dom((rowSelector, textSelector, fileSelector) => [...document.querySelectorAll(rowSelector)]
     .map((row) => [row.querySelector(textSelector).value, row.querySelector(fileSelector).value]),
   rowSelector, textSelector, fileSelector);
+}
+
+async function removeRow(text, filename, expectedName) {
+  const before = await rows();
+  const index = before.findIndex(([rowText, rowFilename]) => rowText === text && rowFilename === filename);
+  assert(index >= 0, 'Locate the intended row in the displayed order');
+  const label = await browser.dom((rowSelector, index) => {
+    const button = document.querySelectorAll(rowSelector)[index].querySelector('[data-voice-remove]');
+    button.focus();
+    return button.getAttribute('aria-label');
+  }, rowSelector, index);
+  assert.equal(label, expectedName);
+  for (const type of ['keyDown', 'keyUp']) {
+    await browser.cdp('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  }
+  assert.deepEqual(await rows(), before.filter((_, rowIndex) => rowIndex !== index),
+    'Keyboard removal preserved all other rows and their order');
+  assert(await browser.dom(() => document.activeElement.matches('[data-voice-remove], [data-voice-add]')),
+    'Focus moved to a neighboring Remove button or Add Item');
+  return label;
 }
 
 async function sortBy(column, direction) {
@@ -93,7 +129,7 @@ async function setText(filename, currentText, editedText) {
   }, rowSelector, textSelector, fileSelector, filename, currentText, editedText), 'Locate the input row before changing it');
 }
 
-async function pick(name, path, readySeconds = 45) {
+async function pickNative(name, path) {
   try {
     await browser.pick(name, path);
   } catch (error) {
@@ -110,15 +146,32 @@ async function pick(name, path, readySeconds = 45) {
     await ready();
     await browser.pick(name, path);
   }
+}
+
+async function pick(name, path, readySeconds = 45) {
+  await pickNative(name, path);
   await ready(readySeconds);
 }
 
-async function cancel(selector, title) {
-  await browser.click(selector);
+async function cancelNative(title) {
   const result = await exec('powershell.exe', ['-NoProfile', '-Sta', '-File', join(tools, 'cancel-dialog.ps1'),
     '-Executable', executable, '-Title', title], { timeout: 30000 });
   await ready();
   return result.stdout.trim();
+}
+
+async function saveNative(path, directory = output) {
+  const result = await exec('powershell.exe', ['-NoProfile', '-Sta', '-File', join(tools, '../shared/save-dialog.ps1'),
+    '-Executable', executable, '-ExpectedDestination', path, '-EvidenceDirectory', directory,
+    '-Title', 'Save voice-pack CSV'], { timeout: 35000 });
+  await ready();
+  return result.stdout.trim();
+}
+
+async function requestWindowClose() {
+  await exec('powershell.exe', ['-NoProfile', '-Command',
+    `if (!(Get-Process -Id ${browser.pid}).CloseMainWindow()) { throw 'The app did not receive a native close request' }`],
+  { timeout: 5000 });
 }
 
 async function markComplete() {
@@ -159,24 +212,43 @@ try {
   evidence.sorting.textAscending = await sortBy('text', 'ascending');
   evidence.sorting.filenameDescending = await sortBy('filename', 'descending');
   evidence.sorting.filenameAscending = await sortBy('filename', 'ascending');
+  assert.equal(await dirty(), '', 'Sorting and loading a CSV with draft rows leaves it clean');
+  await browser.click('[data-voice-add]');
+  assert.equal(await dirty(), 'Unsaved changes');
+  const emptyLabel = await removeRow('', '', 'Remove empty row');
+  assert.equal(await dirty(), '', 'Adding and removing an empty row restored the clean state');
   await markComplete();
 
   phase = 'edit and cancel';
   const original = manifest.initialRows.find(([, file]) => file === manifest.edit.filename);
   await setText(manifest.edit.filename, original[0], manifest.edit.text);
+  assert.equal(await dirty(), 'Unsaved changes');
+  await setText(manifest.edit.filename, manifest.edit.text, original[0]);
+  assert.equal(await dirty(), '', 'Reverting an edit restored the clean state');
+  await setText(manifest.edit.filename, original[0], manifest.edit.text);
   await browser.click('[data-voice-add]');
   await setText('', '', manifest.draftText);
+  evidence.removal = {
+    empty: emptyLabel,
+    completed: await removeRow('Completed item to remove', 'remove-me.wav', 'Remove row: remove-me.wav'),
+    partial: await removeRow('', 'missing-text.wav', 'Remove row: missing-text.wav'),
+  };
   evidence.editedTableRows = await rows();
-  assert.equal(evidence.editedTableRows.length, manifest.initialRows.length + 1);
+  assert.equal(evidence.editedTableRows.length, manifest.initialRows.length - 1);
   assert(evidence.editedTableRows.some(([text, file]) => text === manifest.edit.text && file === manifest.edit.filename));
   assert(evidence.editedTableRows.some(([text, file]) => text === manifest.draftText && file === ''));
-  evidence.cancellation = {
-    open: await cancel('[data-voice-open]', 'Open voice-pack CSV'),
-    canceledOpenPreservedRows: true,
-    save: await cancel('[data-voice-save]', 'Save voice-pack CSV'),
-    generate: await cancel('[data-voice-generate]', 'Choose voice-pack output folder'),
-    canceledSaveAndGenerateCreatedNoFiles: true,
-  };
+  await browser.click('[data-voice-open]');
+  const cancelledOpen = await cancelNative('Open voice-pack CSV');
+  await pickNative('Open CSV', inputCopy);
+  const keptDrafts = await choose('Keep editing');
+  assert.match(keptDrafts, /2 incomplete rows/);
+  await ready();
+  await browser.click('[data-voice-save]');
+  await choose('Save complete rows');
+  const cancelledSave = await cancelNative('Save voice-pack CSV');
+  await browser.click('[data-voice-generate]');
+  const cancelledGenerate = await cancelNative('Choose voice-pack output folder');
+  evidence.cancellation = { open: cancelledOpen, keptDrafts, save: cancelledSave, generate: cancelledGenerate };
   assert.deepEqual(await rows(), evidence.editedTableRows, 'Cancel preserved the draft and all edited rows');
   assert(!(await readdir(scratch)).includes('audio_list.csv'), 'Canceled native Save did not create its default CSV');
   assert.deepEqual(await readdir(wavs), [], 'Canceled native Generate did not create WAVs');
@@ -185,31 +257,56 @@ try {
 
   phase = 'save edited CSV';
   await browser.click('[data-voice-save]');
-  const nativeSave = await exec('powershell.exe', ['-NoProfile', '-Sta', '-File', join(tools, '../shared/save-dialog.ps1'),
-    '-Executable', executable, '-ExpectedDestination', suggestedSave, '-EvidenceDirectory', output,
-    '-Title', 'Save voice-pack CSV'], { timeout: 35000 });
-  await ready();
-  evidence.save = { native: nativeSave.stdout.trim(), status: await status() };
-  assert.notEqual(evidence.save.status.state, 'error');
+  const warning = await choose('Save complete rows');
+  assert.match(warning, /2 incomplete rows will stay in the editor/);
+  const native = await saveNative(suggestedSave);
+  evidence.save = { warning, native, status: await status() };
+  assert.equal(evidence.save.status.state, 'warning');
+  assert.match(evidence.save.status.message, /2 incomplete rows skipped/);
+  assert.deepEqual(await rows(), evidence.editedTableRows);
+  assert.equal(await dirty(), 'Unsaved changes');
   await rename(suggestedSave, saved);
+  await pickNative('Open CSV', inputCopy);
+  await choose('Save complete rows');
+  evidence.save.cancelBeforeReopen = await cancelNative('Save voice-pack CSV');
+  assert.deepEqual(await rows(), evidence.editedTableRows, 'Cancelling Save stopped the pending CSV replacement');
+  await pickNative('Open CSV', inputCopy);
+  await choose('Save complete rows');
+  evidence.save.savedBeforeReopen = await saveNative(suggestedSave, scratch);
+  assert.equal((await status()).state, 'warning');
+  assert.equal(await dirty(), 'Unsaved changes');
+  assert.deepEqual(await rows(), evidence.editedTableRows, 'Saving complete rows stopped the pending replacement to protect the drafts');
+  assert.equal(await hash(suggestedSave), await hash(saved), 'Both saves exported the same ordered rows');
+  await rename(suggestedSave, join(scratch, 'partial-save-before-reopen.csv'));
   await markComplete();
 
   phase = 'invalid CSV and empty generation';
-  await pick('Open CSV', join(inputs, manifest.invalidUtf8));
+  await pickNative('Open CSV', join(inputs, manifest.invalidUtf8));
+  await choose('Discard changes');
+  await ready();
   const readError = await status();
   assert.equal(readError.state, 'error', readError.message);
   assert(readError.message, 'Invalid UTF-8 reports a read error');
   assert.deepEqual(await rows(), evidence.editedTableRows, 'Invalid UTF-8 preserved the edited table');
+  assert.equal(await dirty(), 'Unsaved changes');
   evidence.invalidUtf8 = { message: readError.message, preserved: true };
-  await pick('Open CSV', join(inputs, manifest.missingHeader));
+  await pickNative('Open CSV', join(inputs, manifest.missingHeader));
+  await choose('Discard changes');
+  await ready();
   const missingRows = await rows();
   assert.deepEqual(missingRows, [['', 'draft.wav']]);
+  await browser.click('[data-voice-save]');
+  await ready(3);
+  const draftOnly = await status();
+  assert.equal(draftOnly.state, 'warning');
+  assert.match(draftOnly.message, /Complete a row before saving.*1 incomplete row/);
+  assert(!(await readdir(scratch)).includes('audio_list.csv'), 'An incomplete-only save created no CSV');
   await browser.click('[data-voice-generate]');
   await ready(3);
   const emptyError = await status();
   assert.equal(emptyError.state, 'error');
   assert.match(emptyError.message, /Add at least one/i);
-  evidence.missingHeader = { rows: missingRows, generateMessage: emptyError.message };
+  evidence.missingHeader = { rows: missingRows, saveMessage: draftOnly.message, generateMessage: emptyError.message };
   await markComplete();
 
   phase = 'reopen and generate spoken WAVs';
@@ -317,6 +414,54 @@ try {
   assert.match(retryStatus.message, /Generated 3 WAV files/i);
   assert.deepEqual(Object.keys(afterRetry).sort(), ['keep.wav', 'next.wav', 'zulu.wav']);
   assert.notEqual(afterRetry['keep.wav'], beforeCancel['keep.wav']);
+  await markComplete();
+
+  phase = 'save changes and reopen the same CSV';
+  const csvHeader = 'Text to be Spoken,Target WAV Filename\r\n';
+  await writeFile(suggestedSave, csvHeader + 'Radio check,radio.wav\r\n');
+  await pick('Open CSV', suggestedSave);
+  await setText('radio.wav', 'Radio check', 'Radio check complete');
+  await pickNative('Open CSV', suggestedSave);
+  const reopenPrompt = await promptDescription();
+  // The shared native Save helper requires a fresh destination. Move the disposable
+  // original after choosing it in Open, so Save can write the same selected path.
+  await rename(suggestedSave, join(scratch, 'before-reopen.csv'));
+  await choose('Save CSV');
+  const reopenNative = await saveNative(suggestedSave, scratch);
+  assert.deepEqual(await rows(), [['Radio check complete', 'radio.wav']]);
+  assert.equal(await readFile(suggestedSave, 'utf8'), csvHeader + 'Radio check complete,radio.wav\r\n');
+  assert.equal(await dirty(), '');
+  evidence.saveBeforeReopen = { prompt: reopenPrompt, native: reopenNative, rows: await rows() };
+  await markComplete();
+
+  phase = 'protect drafts on native window close';
+  await browser.click('[data-voice-add]');
+  await setText('', '', 'Window close draft');
+  const draftRows = await rows();
+  const beforeClose = await hash(suggestedSave);
+  await browser.button('Library');
+  await waitFor(() => browser.dom(() => document.querySelector('[data-voice-pack]').hidden), 'Library view');
+  await requestWindowClose();
+  const closePrompt = await choose('Keep editing');
+  assert.match(closePrompt, /closing the window/);
+  await ready();
+  assert.deepEqual(await rows(), draftRows, 'Returning to Voice Pack preserved the unsaved rows');
+  assert.equal(await dirty(), 'Unsaved changes');
+
+  const pid = browser.pid;
+  await requestWindowClose();
+  await choose('Discard changes');
+  await waitFor(() => {
+    try {
+      process.kill(pid, 0);
+      return false;
+    } catch (error) {
+      if (error.code === 'ESRCH') return true;
+      throw error;
+    }
+  }, 'the app to close after explicitly discarding the unsaved rows');
+  assert.equal(await hash(suggestedSave), beforeClose, 'Closing without saving preserved the CSV on disk');
+  evidence.windowClose = { prompt: closePrompt, keptDraftRows: draftRows, closedAfterDiscard: true };
   await markComplete();
   console.log('Verified the native Voice Pack workflow');
 } catch (error) {
