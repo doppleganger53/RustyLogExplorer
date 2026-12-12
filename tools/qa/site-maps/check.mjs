@@ -210,6 +210,33 @@ try {
   await runCase('power-correction', async () => {
     evidence.powerCorrection = await checkPowerCorrection(browser, invoke, join(output, '..', 'site-maps-power-correction'));
   });
+  await runCase('sidebar-expansion-persistence', async () => {
+    await browser.button('Site maps');
+    const expanded = () => browser.dom(() => {
+      const normalization = document.querySelector('[data-site-normalization-settings]');
+      const display = document.querySelector('[data-site-display-settings]');
+      return normalization && display ? { normalization: normalization.open, display: display.open } : null;
+    });
+    const before = await waitFor(expanded, 'mounted Site maps disclosures');
+    for (const name of ['normalization', 'display']) {
+      if (before[name]) continue;
+      await browser.dom(name => new Promise(resolve => {
+        const section = document.querySelector(`[data-site-${name}-settings]`);
+        section.addEventListener('toggle', () => resolve(section.open), { once: true });
+        section.querySelector('summary').click();
+      }), name);
+    }
+    const bothExpanded = { normalization: true, display: true };
+    assert.deepEqual(await expanded(), bothExpanded);
+    const originalPage = await browser.dom(() => performance.timeOrigin);
+    await browser.cdp('Page.reload');
+    await waitFor(() => browser.dom(page => performance.timeOrigin !== page &&
+      Boolean(document.querySelector('[data-nav="sites"]')), originalPage), 'reloaded app');
+    await browser.button('Site maps');
+    const restored = await waitFor(expanded, 'Site maps disclosures after a fresh mount');
+    assert.deepEqual(restored, bothExpanded);
+    evidence.sidebarExpansionAfterReload = restored;
+  });
 } catch (error) {
   evidence.errors.runner = error.stack ?? String(error);
   console.error(error);

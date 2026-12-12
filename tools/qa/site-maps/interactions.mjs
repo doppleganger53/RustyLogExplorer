@@ -6,7 +6,10 @@ import { waitFor } from '../shared/packaged-session.mjs';
 
 const controls = {
   site: '[data-site-select]',
-  view: '[data-site-view]',
+  heatmapView: '[data-site-heatmap-view]',
+  historyView: '[data-site-history-view]',
+  normalizationSettings: '[data-site-normalization-settings]',
+  displaySettings: '[data-site-display-settings]',
   from: '[data-site-from]',
   to: '[data-site-to]',
   channel: '[data-site-channel]',
@@ -123,6 +126,13 @@ export async function readVisibleSiteMaps({ browser, input, reference, siteId, e
     ramp: document.querySelector('[data-site-ramp]').style.background,
     opacity: document.querySelector('[data-site-opacity-value]').textContent,
   }));
+  const resultHeader = () => dom(() => ({
+    site: document.querySelector('[data-site-title]').textContent,
+    measurement: document.querySelector('[data-site-result]').textContent,
+    normalization: document.querySelector('[data-site-result-normalization]').innerText,
+    normalized: !document.querySelector('[data-site-result-normalization]').hidden,
+    scale: ['low', 'high'].map(key => document.querySelector(`[data-site-${key}]`).textContent),
+  }));
 
   async function setValue(selector, value, events = ['input', 'change']) {
     await waitFor(() => dom((selector, value, events) => {
@@ -223,7 +233,7 @@ export async function readVisibleSiteMaps({ browser, input, reference, siteId, e
 
   async function generate(expected) {
     const start = performance.now();
-    await button('Generate Heatmap');
+    await button('Generate heatmap');
     const state = await ready('generated Combined ground cells', (state) =>
       state.view === 'combined' && state.displayMode === '2d' && state.cells.length === expected);
     return { state, readyMs: performance.now() - start };
@@ -302,7 +312,7 @@ export async function readVisibleSiteMaps({ browser, input, reference, siteId, e
   async function invalidFilters(reason, previousCells = []) {
     const state = await filterStatus();
     assert.equal(state.disabled, true, 'Invalid filters disable generation');
-    assert.equal(state.button, 'Generate Heatmap');
+    assert.equal(state.button, 'Generate heatmap');
     assert.match(state.status, reason);
     assert.equal(state.status.includes('Showing the heatmap from the last valid run.'), previousCells.length > 0);
     assert.doesNotMatch(state.status + state.notice, /Generate Heatmap|generate a heatmap/i);
@@ -328,8 +338,25 @@ export async function readVisibleSiteMaps({ browser, input, reference, siteId, e
   await select(controls.site, String(siteId));
   evidence.site = await dom((selector) => ({ notes: document.querySelector(selector)?.value }), controls.notes);
   assert.equal(evidence.site.notes, input.manifest.site.notes);
-  await select(controls.view, 'combined');
+  await click(controls.heatmapView);
   await select(controls.channel, input.manifest.channel);
+  evidence.sidebar = await dom(() => {
+    const control = name => document.querySelector(`[data-site-${name}]`);
+    const order = ['heatmap-view', 'select', 'channel', 'from', 'grid', 'generate', 'normalization-settings', 'display-settings'];
+    return {
+      positions: order.map(name => control(name).getBoundingClientRect().top),
+      heatmapActive: control('heatmap-view').getAttribute('aria-pressed'),
+      historyActive: control('history-view').getAttribute('aria-pressed'),
+      normalizationOpen: control('normalization-settings').open,
+      displayOpen: control('display-settings').open,
+    };
+  });
+  assert.deepEqual(evidence.sidebar.positions, [...evidence.sidebar.positions].sort((a, b) => a - b));
+  assert.equal(evidence.sidebar.heatmapActive, 'true');
+  assert.equal(evidence.sidebar.historyActive, 'false');
+  assert.equal(evidence.sidebar.normalizationOpen, false);
+  assert.equal(evidence.sidebar.displayOpen, false);
+  await click(controls.displaySettings + ' summary');
 
   const validation = evidence.filterValidation = {};
   await setValue(controls.to, '2026-10-01', ['input']);
@@ -359,7 +386,7 @@ export async function readVisibleSiteMaps({ browser, input, reference, siteId, e
   await setValue(controls.to, '2026-01-01');
   const progressEvidence = evidence.progress = {};
   await withHeldSiteResponse('site_combined', async received => {
-    await button('Generate Heatmap');
+    await button('Generate heatmap');
     assert.equal(await received(), 'ok');
     progressEvidence.manual = await visibleProgress('Generating heatmap…');
     await screenshot('combined-progress');
@@ -379,11 +406,11 @@ export async function readVisibleSiteMaps({ browser, input, reference, siteId, e
   }), 'Combined generation failure');
   await progressCleared();
   assert.deepEqual((await snapshot()).cells, [], 'A failed grid change clears the obsolete grid');
-  await button('Generate Heatmap');
+  await button('Generate heatmap');
   const weighted = await readyGrid(5, reference.combined.weighted5.ground.cells);
   await setValue(controls.to, '2026-01-31');
   await withHeldSiteResponse('site_combined', async received => {
-    await button('Generate Heatmap');
+    await button('Generate heatmap');
     assert.equal(await received(), 'ok');
     await visibleProgress('Generating heatmap…');
     await setValue(controls.from, '2026-02-01', ['input']);
@@ -397,14 +424,21 @@ export async function readVisibleSiteMaps({ browser, input, reference, siteId, e
   await setValue(controls.to, '2026-01-01', ['input']);
   const corrected = await filterStatus();
   assert.equal(corrected.disabled, false);
-  assert.match(corrected.status, /Generate Heatmap to apply them\. Showing the heatmap from the last valid run\./);
-  await button('Generate Heatmap');
+  assert.match(corrected.status, /Generate heatmap to apply them\. Showing the heatmap from the last valid run\./);
+  await button('Generate heatmap');
   await readyGrid(5, reference.combined.weighted5.ground.cells);
   const combinedCamera = reference.browser.combinedWeighted.camera;
   assertObservations(weighted.camera, combinedCamera, 'Combined default camera', 1e-6);
   const combinedFit = await checkFit(combinedCamera, 'Combined ground');
   const automatic = await legend();
+  const basicHeader = await resultHeader();
+  assert.equal(basicHeader.site, input.manifest.site.name);
+  assert.equal(basicHeader.measurement, input.manifest.channel + ' · 2 recordings');
+  assert.equal(basicHeader.normalized, false);
+  assert(basicHeader.scale.every(value => value.endsWith(' %')));
+  await click(controls.displaySettings + ' summary');
   await screenshot('combined-2d');
+  await click(controls.displaySettings + ' summary');
   const weightedFill = await groundFill(weighted.cells[0], 'Combined 5 m cell');
   await click(controls.autoRange);
   await setValue(controls.colorMin, 0);
@@ -434,6 +468,7 @@ export async function readVisibleSiteMaps({ browser, input, reference, siteId, e
   await readyGrid(5, reference.combined.weighted5.ground.cells);
   assert.equal(await checked(controls.autoRange), false);
   assertObservations(await legend(), { low: '0 %', high: '200 %' }, 'Fixed scale survives grid regeneration');
+  await click(controls.normalizationSettings + ' summary');
   await click(controls.normalize);
   await select(controls.reference, input.manifest.reference);
   await select(controls.normalizationMode, 'ratio');
@@ -442,6 +477,18 @@ export async function readVisibleSiteMaps({ browser, input, reference, siteId, e
   assertObservations(normalized.cells, reference.combined.ratio5.ground.cells, 'visible normalized Combined cells');
   assert.equal(await checked(controls.autoRange), true, 'New normalized readings get their own scale');
   assert.match(await notice('[data-site-range-notice]'), /auto range/i);
+  const ratioHeader = await resultHeader();
+  assert.equal(ratioHeader.site, basicHeader.site);
+  assert.equal(ratioHeader.measurement, basicHeader.measurement);
+  assert.equal(ratioHeader.normalized, true);
+  assert.match(ratioHeader.normalization, /^Ratio · .* ÷ clamp\(/);
+  assert(ratioHeader.normalization.includes(input.manifest.reference));
+  assert(ratioHeader.scale.every(value => value.endsWith(' %/mW')));
+  await click(controls.normalizationSettings + ' summary');
+  await click(controls.displaySettings + ' summary');
+  await screenshot('combined-normalized-2d');
+  await click(controls.displaySettings + ' summary');
+  await click(controls.normalizationSettings + ' summary');
   await select(controls.display, '3d');
   const normalized3d = await ready('normalized GPS volume', (state) => state.displayMode === '3d' && state.cubes.length === reference.combined.ratio5.gps.cubes.length);
   assertObservations(normalized3d.cubes, reference.combined.ratio5.gps.cubes, 'visible normalized Combined volume');
@@ -471,13 +518,15 @@ export async function readVisibleSiteMaps({ browser, input, reference, siteId, e
   await select(controls.normalizationMode, 'difference');
   const { state: difference } = await generate(1);
   assertObservations(difference.cells, reference.combined.difference5.ground.cells, 'visible difference');
+  const differenceHeader = await resultHeader();
   await select(controls.normalizationMode, 'db_power');
   assert.equal(await dom(() => document.querySelector('[data-site-generate]').disabled), true);
   const incompatibleSource = await notice('[data-site-status]');
   assert.match(incompatibleSource, /source channel measured in dB or dBm/);
   assert.deepEqual((await snapshot()).cells, difference.cells, 'Invalid correction preserves the last generated cells');
+  assert.deepEqual(await resultHeader(), differenceHeader, 'The result header keeps describing the previous map');
   await screenshot('combined-power-correction-invalid-source');
-  evidence.combined = { weighted, combinedFit, normalized, normalized3d, restored, clamped,
+  evidence.combined = { weighted, combinedFit, normalized, normalized3d, restored, clamped, basicHeader, ratioHeader,
     transforms: { difference: difference.cells, incompatibleSource },
     color: { automatic, manual, reversed, weightedFill, manualFill, reversedFill } };
 
@@ -572,7 +621,7 @@ export async function readVisibleSiteMaps({ browser, input, reference, siteId, e
     normalizedCells: groupedNormalized.cells, normalizedCubes: groupedVolume.cubes, suffixOnlyCells: suffixOnly.cells };
 
   await withHeldSiteResponse('site_history', async received => {
-    await select(controls.view, 'history');
+    await click(controls.historyView);
     assert.equal(await received(), 'ok');
     progressEvidence.history = await visibleProgress('Preparing reception history…');
   });
@@ -581,6 +630,10 @@ export async function readVisibleSiteMaps({ browser, input, reference, siteId, e
   await select(controls.historyChannel, input.manifest.channel);
   await select(controls.historyGrid, '5');
   const initial = await ready('daily History data', (state) => state.view === 'history' && state.displayMode === '2d');
+  assert(await dom(() => document.querySelector('[data-site-history-view]').getAttribute('aria-pressed') === 'true' &&
+    document.querySelector('[data-site-normalization-settings]').hidden &&
+    document.querySelector('[data-site-combined]').hidden &&
+    document.querySelector('[data-site-display-settings]').open), 'History shows its filters and preserves Display settings expansion');
   await progressCleared();
   assertObservations(initial.periods, reference.browser.historyVolume.periods, 'Daily periods');
   const bounds = await mapBounds();
@@ -792,7 +845,15 @@ export async function readVisibleSiteMaps({ browser, input, reference, siteId, e
       width: originalWidth, height: originalHeight, deviceScaleFactor: originalScale, mobile: false,
     });
   }
-  await select(controls.view, 'combined');
+  await click(controls.heatmapView);
+  const backInHeatmap = await ready('the previous Heatmap after visiting History', state => state.view === 'combined');
+  assert.deepEqual(backInHeatmap.cells, suffixOnly.cells);
+  evidence.sidebar.heatmapAfterHistory = await dom(() => ({
+    mode: document.querySelector('[data-site-heatmap-view]').getAttribute('aria-pressed'),
+    normalizationOpen: document.querySelector('[data-site-normalization-settings]').open,
+    displayOpen: document.querySelector('[data-site-display-settings]').open,
+  }));
+  assert.deepEqual(evidence.sidebar.heatmapAfterHistory, { mode: 'true', normalizationOpen: true, displayOpen: true });
   await setValue(controls.from, '2026-01-01');
   await setValue(controls.to, '2026-01-01');
   await select(controls.channel, input.manifest.channel);
@@ -801,14 +862,14 @@ export async function readVisibleSiteMaps({ browser, input, reference, siteId, e
   await withHeldSiteResponse('site_combined', async received => {
     await setValue(controls.grid, 5);
     assert.equal(await received(), 'ok');
-    await select(controls.view, 'history');
-    await select(controls.view, 'combined');
+    await click(controls.historyView);
+    await click(controls.heatmapView);
     progressEvidence.resumed = await visibleProgress('Generating heatmap…');
     assert.deepEqual((await snapshot()).cells, [], 'The interrupted 5 m request does not show the old 2 m result');
   });
   const resumed = await readyGrid(5, reference.combined.weighted5.ground.cells);
   progressEvidence.resumedCells = resumed.cells;
-  await select(controls.view, 'history');
+  await click(controls.historyView);
   await select(controls.aircraft, 'All aircraft');
   await select(controls.link, 'All links');
   await select(controls.historyChannel, input.manifest.channel);

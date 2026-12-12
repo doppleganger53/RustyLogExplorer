@@ -384,6 +384,7 @@ async function exercise(browser, origin) {
   await quietTiles();
   const beforeOffline = evidence.originRequests.length;
   evidence.phase = 'site-offline-zoom';
+  await browser.click('[data-site-display-settings] summary');
   await selectOffline(browser, sites);
   await zoomIn(browser, sites);
   await quietTiles();

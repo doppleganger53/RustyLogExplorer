@@ -12,7 +12,7 @@ import { HistoryView, offsetText } from "./sites/history";
 import type { PreparedVolume } from "./sites/history-model.js";
 import { SiteMap } from "./sites/map";
 import type { Basemap, Dimension } from "./sites/map";
-import { powerCorrectionIssue } from "./sites/power-correction";
+import { channelUnit, powerCorrectionIssue } from "./sites/power-correction";
 
 type SiteView = "combined" | "history";
 type Mode = NonNullable<CombinedQuery["mode"]>;
@@ -26,6 +26,19 @@ type CombinedResult = { data: CombinedGround; query: CombinedQuery; cells: Groun
 
 const defaultBounds: Bounds = [0, 0, 0, 0];
 const defaults = (): Settings => ({ dimension: "2d", height: "gps", scale: 1, auto: true, reverse: false, range: [0, 1] });
+const normalizationNames: Record<Mode, string> = {
+  ratio: "Ratio", difference: "Difference", db_power: "dB power correction",
+};
+
+function siteName({ id, name }: Site) {
+  return name || "Flying site " + id;
+}
+
+function ratioUnit({ channel, mode, reference }: CombinedQuery) {
+  if (mode !== "ratio" || !reference) return "";
+  const numerator = channelUnit(channel), denominator = channelUnit(reference);
+  return numerator && denominator && numerator !== denominator ? `${numerator}/${denominator}` : "";
+}
 
 function coverageText(coverage: Coverage, height: HeightSource) {
   const { recordings, readings } = coverage[height];
@@ -132,10 +145,11 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
   }
 
   function syncSiteOptions() {
-    options(select("select"), (snapshot?.sites ?? []).map(({ id, name, records }) => {
+    options(select("select"), (snapshot?.sites ?? []).map(site => {
+      const { id, records } = site;
       const latest = records.reduce((latest, { date }) => date > latest ? date : latest, "");
       const context = [quantity(records.length, "recording"), latest && "latest " + latest].filter(Boolean);
-      return [String(id), (name || "Flying site " + id) + " — " + context.join(" · ")];
+      return [String(id), siteName(site) + " — " + context.join(" · ")];
     }));
   }
 
@@ -452,11 +466,11 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     const hasReference = !!select("reference").value;
     for (const field of ["reference-auto", "reference-min", "reference-max"]) input(field).disabled = !hasReference;
     const generating = pending && !isHistory;
-    button("generate").textContent = generating ? "Cancel generation" : "Generate Heatmap";
+    button("generate").textContent = generating ? "Cancel generation" : "Generate heatmap";
     button("generate").disabled = !generating && (!canGenerate || busy);
     select("grid").disabled = busy;
     button("refresh").textContent = busy ? "Cancel scan" : snapshot ? "Refresh site index" : "Open library";
-    button("fit").disabled = !site || !map;
+    button("fit").hidden = !site || !map;
     button("save").disabled = saving;
     syncRecordingAction();
   }
@@ -469,8 +483,8 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     const combinedQuery = !isHistory && site ? currentQuery() : undefined;
     const validation = typeof combinedQuery === "string" ? combinedQuery : "";
     const elevated = current.dimension === "3d";
-    const channel = isHistory ? history.selection?.channel : data?.telemetry_label;
-    const unit = (isHistory ? prepared?.unit : data?.telemetry_unit) ?? "";
+    const channel = isHistory ? history.selection?.channel : result?.query.channel;
+    const unit = (isHistory ? prepared?.unit : result && (data?.telemetry_unit || ratioUnit(result.query))) ?? "";
     const edge = (isHistory ? history.selection?.cellSize : data?.cell_size_m) ?? 5;
     if (current.auto) current.range = (isHistory ? prepared?.range : data?.auto_color_range) ?? [0, 1];
     const reverse = isHistory && prepared?.loss ? !current.reverse : current.reverse;
@@ -484,13 +498,26 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
 
     element("combined").hidden = isHistory;
     element("history").hidden = !isHistory;
+    element("normalization-settings").hidden = isHistory;
+    button("heatmap-view").setAttribute("aria-pressed", String(!isHistory));
+    button("history-view").setAttribute("aria-pressed", String(isHistory));
     element("timeline").hidden = !isHistory || !prepared;
     query<HTMLFieldSetElement>(isHistory ? "history" : "combined").disabled = !site;
+    query<HTMLFieldSetElement>("normalization-fields").disabled = !site;
     element("legend").hidden = !channel;
     element("low").textContent = `${format(current.range[0])} ${unit}`.trim();
     element("high").textContent = `${format(current.range[1])} ${unit}`.trim();
     element("ramp").style.background = `linear-gradient(90deg, ${color(current.range[0])}, ${color((current.range[0] + current.range[1]) / 2)}, ${color(current.range[1])})`;
-    element("title").textContent = channel ?? (isHistory ? "Reception history" : "Combined heatmap");
+    element("title").textContent = site ? siteName(site) : isHistory ? "Reception history" : "Heatmap";
+    const recordingCount = elevated ? displayedCoverage?.[current.height].recordings : data?.logs_used;
+    const recordings = !isHistory && recordingCount !== undefined && data
+      ? recordingCount === data.logs_considered ? quantity(recordingCount, "recording")
+        : `${format(recordingCount)} of ${quantity(data.logs_considered, "recording")}`
+      : "";
+    element("result").textContent = [channel, recordings].filter(Boolean).join(" · ");
+    const mode = !isHistory && result?.query.mode;
+    element("result-normalization").hidden = !mode;
+    element("result-normalization").textContent = mode && data ? `${normalizationNames[mode]} · ${data.telemetry_label}` : "";
     const status = [
       isHistory ? historyStatus() : combinedStatus(validation),
       displayedCoverage ? `${coverageText(displayedCoverage, "gps")} · ${coverageText(displayedCoverage, "altitude")}` : "",
@@ -558,13 +585,15 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     if (validation || edited) {
       const hasCells = settings.combined.dimension === "3d" ? combinedVolume?.cubes.length : result?.cells.length;
       const previous = hasCells ? "Showing the heatmap from the last valid run." : "";
-      const message = validation || (busy ? "" : "Filters changed. Generate Heatmap to apply them.");
+      const message = validation || (busy ? "" : "Filters changed. Generate heatmap to apply them.");
       return [message, previous].filter(Boolean).join(" ");
     }
     if (!result) return "";
     const { data, cells } = result;
     return [
-      `${quantity(cells.length, `${data.cell_size_m} m cell`)} from ${data.logs_used}/${quantity(data.logs_considered, "recording")}`,
+      settings.combined.dimension === "3d"
+        ? combinedVolume && quantity(combinedVolume.cubes.length, `${data.cell_size_m} m cube`)
+        : quantity(cells.length, `${data.cell_size_m} m cell`),
       data.missing_channel_count ? `${format(data.missing_channel_count)} missing channel` : "",
       data.missing_reference_count ? `${format(data.missing_reference_count)} missing reference` : "",
       data.invalid_reference_sample_count ? `${quantity(data.invalid_reference_sample_count, "invalid reference sample")}` : "",
@@ -572,7 +601,6 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
       data.off_site_sample_count ? `${quantity(data.off_site_sample_count, "off-site GPS sample")} excluded` : "",
       data.date_inferred_count ? quantity(data.date_inferred_count, "inferred date") : "",
       data.error_count ? quantity(data.error_count, "read error") : "",
-      combinedVolume ? quantity(combinedVolume.cubes.length, `${data.cell_size_m} m cube`) : "",
     ].filter(Boolean).join(" · ");
   }
 
@@ -629,8 +657,7 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     setSite();
     picker.focus();
   };
-  select("view").onchange = () => {
-    const next = select("view").value as SiteView;
+  function switchView(next: SiteView) {
     if (next === view) return;
     if (pending && view === "combined") cancelCombinedQuery();
     pending = false;
@@ -644,7 +671,9 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
       selectHeight();
       if (view === "history") void loadHistory();
     }
-  };
+  }
+  button("heatmap-view").onclick = () => switchView("combined");
+  button("history-view").onclick = () => switchView("history");
   input("from").oninput = input("to").oninput = () => invalidateCombined(true);
   select("channel").onchange = () => invalidateCombined(true);
   select("grid").onchange = () => void generate(true);
@@ -676,7 +705,10 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
         target.name = label;
         target.notes = details;
         syncSiteOptions();
-        if (site === target) element("save-status").textContent = "Saved";
+        if (site === target) {
+          element("save-status").textContent = "Saved";
+          paint();
+        }
       }
     } catch (error) {
       onError(describeError(error));
