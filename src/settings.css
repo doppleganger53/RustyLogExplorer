@@ -5,7 +5,8 @@ a.settings-link {
   border-radius: 6px; color: var(--muted);
 }
 a.settings-link:hover, a.settings-link[aria-current] { color: var(--accent); background: #1a3235; }
-.settings-page { flex: 1; overflow: auto; padding: 26px var(--app-gutter); }
+#app:has(.settings-page:not([hidden])) { min-height: 0; }
+.settings-page { flex: 1; overflow: auto; scroll-padding-block: 6px; padding: 26px var(--app-gutter); }
 .settings-panel { max-width: 800px; margin: 0 auto; }
 .settings-panel h1 { font-size: 24px; margin-bottom: 20px; }
 .settings-panel section {
