@@ -68,7 +68,7 @@
 .metric-reading:hover:not(:disabled), .metric-reading:focus-visible { border-color: var(--accent); background: #122c2c; }
 .metric-reading strong { font-weight: 550; }
 .metric-reading small { display: block; font-size: 11px; color: var(--muted); margin-top: 3px; }
-.metric-reading span:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.metric-reading span:last-child { flex-shrink: 0; max-width: 42%; text-align: right; font-variant-numeric: tabular-nums; }
 .metric-reading span:last-child strong { font: 600 15px/1.2 var(--mono); color: var(--accent); }
 .metric-reading svg { width: 21%; height: auto; color: #66b9aa; stroke: currentColor; stroke-width: 1.5; fill: none; }
 .metric-reading:nth-child(even) svg { color: #91b8ff; }

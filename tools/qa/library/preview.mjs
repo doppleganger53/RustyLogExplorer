@@ -140,6 +140,23 @@ export async function previewChecks(session, inputs, evidence) {
   result.durations = await dom(() => ['total', 'duration'].map(key => document.querySelector('[data-preview-' + key + ']').textContent));
   assert.deepEqual(result.durations, ['11:00', '02:40']);
   await screenshot('library-flight-preview');
+  try {
+    for (const width of [1120, 760]) {
+      await session.cdp('Emulation.setDeviceMetricsOverride', { width, height: 700, deviceScaleFactor: 1, mobile: false });
+      const layout = await waitFor(() => dom(width => {
+        if (innerWidth !== width) return null;
+        const table = document.querySelector('.library-table');
+        const compare = document.querySelector('.is-previewing [data-library-compare]');
+        const text = document.createRange();
+        text.selectNodeContents(compare);
+        return { overflow: table.scrollWidth - table.clientWidth, compareLines: text.getClientRects().length };
+      }, width), 'Library layout at ' + width);
+      assert.deepEqual(layout, { overflow: 0, compareLines: 1 }, 'List fits with the preview at ' + width);
+      await screenshot('library-flight-preview-' + width);
+    }
+  } finally {
+    await session.cdp('Emulation.clearDeviceMetricsOverride');
+  }
   await click('[data-preview-metrics] [data-metric="min:Rx VFR(%)"]');
   const pinned = row => waitFor(() => dom(row => document.querySelector('[data-inspector-row]').textContent === 'Source row ' + row &&
     !document.querySelector('[data-telemetry]').hidden, row), 'pinned source row ' + row);
