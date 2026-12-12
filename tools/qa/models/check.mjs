@@ -198,9 +198,11 @@ try {
   await session.cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
   await waitFor(() => dom(() => !document.querySelector(':modal')), 'Escape cancels ZIP selection');
   await choose('[data-model-compare]', zip);
-  await select('select[data-member]', member);
+  // The closed dialog still contains the last ZIP's options while the
+  // next listing is in flight. Only select from the newly opened picker.
+  await select('[data-archive]:modal select[data-member]', member);
   await click('[data-member-open]');
-  await visible('[data-model-summary]', 'ETHOS_20260506-1430.zip');
+  await visible('[data-model-summary]', 'ETHOS_20260506-1430.zip › ' + member);
   await fill('[data-model-filter]', '6803');
   evidence.comparison = await differences();
   await screenshot('model-differences');
