@@ -49,6 +49,12 @@ class RoutingTests(unittest.TestCase):
                                     "src-tauri/src/flight_archive/new_writer.rs"),
                          {"documentation", "desktop", "packaged-flight-logs", "packaged-voice-pack"})
 
+    def test_model_explorer_selects_its_packaged_check(self):
+        for path in ("src/models/index.ts", "src-tauri/src/models/mod.rs",
+                     "tools/qa/models/check.mjs", "fixtures/models/model.bin"):
+            with self.subTest(path=path):
+                self.assertEqual(self.route(path), {"desktop", "packaged-models"})
+
     def test_site_frontend_directory_includes_replay_and_offline_maps(self):
         for path in ("src/sites/new_layer.ts", "src/sites/reception-cubes.ts"):
             with self.subTest(path=path):

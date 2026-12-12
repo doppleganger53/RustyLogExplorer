@@ -13,6 +13,7 @@
     "src/log-comparison.ts",
     "src/flight-map-track.ts",
     "src/library-model.ts",
-    "src/recording-metrics.ts"
+    "src/recording-metrics.ts",
+    "src/models/rows.ts"
   ]
 }

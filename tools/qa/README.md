@@ -10,6 +10,7 @@ Use the [Windows workflow](../../.github/workflows/windows.yml) to exercise the 
 | Site maps | Index refresh, ground cells and height bands, grid changes during generation, progress, cancellation, history and cache reuse | [Site map check](site-maps/check.mjs) |
 | Flight logs and archive | Review and cancel, append and rebuild, notes and CSV export, reopening sources, archive moves and junction exclusions | [Flight log check](flight-logs/check.mjs) |
 | Voice packs | CSV editing, native dialogs, filename validation, generated WAV contents, progress, cancellation and retry | [Voice pack check](voice-pack/check.mjs) |
+| Models | Decoded settings and ZIP comparisons, health and references, fleet lookup, backup history, verified copy export and telemetry isolation with simulated file picker responses | [Model check](models/check.mjs) |
 
 ## Run and inspect a check
 

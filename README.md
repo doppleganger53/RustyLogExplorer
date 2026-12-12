@@ -64,6 +64,16 @@ Open **Voice Pack** to load or create a two-column CSV of spoken prompts and WAV
 
 Choose an output folder to generate local Windows speech with the default desktop voice. A missing `.wav` extension is added. Rusty validates all names and renders the pack to staging files before replacing existing voice files.
 
+### Model Explorer
+
+**Models** keeps the open log and its comparison separate from the model you are inspecting. The first source build fetches the pinned [ETHOS model library](NOTICE.md) from GitHub. No second checkout or installed Inspector is needed.
+
+1. Choose **Open model** and select an ETHOS `.bin` file or a model inside a ZIP. Rusty reads format `0.1.37` for X20 Pro AW and X20RS. Other boards and formats report an error. The decoder flags opaque or unresolved settings.
+2. In **Model settings**, choose a section or filter by field or value. Select a row to see its byte offset and stored bytes. **Compare backup** shows the earlier value on the left and current value on the right. Try [throttle-after.bin](fixtures/models/throttle-after.bin) as current and [throttle-before.bin](fixtures/models/throttle-before.bin) as earlier. Filtering for `6803` shows four changes to `6802`.
+3. Use **Dependencies** to follow references in either direction or export a full or focused graph to a new JSON or text file. **Health check** separates confirmed missing references and duplicate S.Port keys from coverage limits. External uses may be invisible.
+4. **Find models** searches folders and ZIPs for a hexadecimal Physical ID or Application ID. **Backup history** traces adjacent dated backups from ZIPs and loose `radio/models/` trees. Confirm ambiguous matches before comparing. ZIP members, history comparisons and X20RS models are read only.
+5. For loose X20 Pro AW models, open **Sensors**. Check one slot or select a sensor name to select matching IDs. Stage ID changes, add or duplicate sensors, or review a deletion and its dependencies. **Preview edits** shows the proposed copy. **Save copy** requires a new `.bin` filename and verifies the result. Staged changes remain in memory until discarded or the app closes. Check the copy in ETHOS before use.
+
 ## Test and package
 
 ```powershell
@@ -102,4 +112,4 @@ The initial `v0.1.0` release uses the already verified installer from commit `28
 
 ## License
 
-GPL-3.0-or-later. See [LICENSE](LICENSE) and [third-party notices](NOTICE.md).
+RustyLogExplorer source is GPL-3.0-or-later. The desktop executable includes the GPL-3.0-only ETHOS model library and is distributed under GPL version 3. See [LICENSE](LICENSE) and [third-party notices](NOTICE.md).
