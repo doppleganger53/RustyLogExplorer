@@ -107,9 +107,10 @@ async function removeRow(text, filename, expectedName, method = 'keyboard') {
       await browser.cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
     }
   } else {
-    for (const type of ['keyDown', 'keyUp']) {
-      await browser.cdp('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
-    }
+    const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 };
+    // Chromium needs the Enter character event to activate a native button.
+    await browser.cdp('Input.dispatchKeyEvent', { ...enter, type: 'keyDown', text: '\r', unmodifiedText: '\r' });
+    await browser.cdp('Input.dispatchKeyEvent', { ...enter, type: 'keyUp' });
   }
   assert.deepEqual(await rows(), before.filter((_, rowIndex) => rowIndex !== index),
     `${method} removal preserved all other rows and their order`);
