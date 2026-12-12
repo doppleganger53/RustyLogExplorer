@@ -5,7 +5,7 @@
   padding: 22px var(--app-gutter) 36px;
 }
 
-.voice-pack-heading, .voice-pack-tools {
+.voice-pack-heading, .voice-pack-title, .voice-pack-tools {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -18,6 +18,7 @@
 }
 
 .voice-pack-heading h1 { font-size: 25px; }
+.voice-pack-dirty { font-size: 13px; color: #ffdc9b; }
 .voice-pack-tools { padding: 0; margin: 0; border: 0; min-width: 0; }
 .voice-pack-feedback {
   display: flex;
@@ -35,6 +36,7 @@
 }
 
 .voice-pack-status[data-state="success"] { color: var(--accent); }
+.voice-pack-status[data-state="warning"] { color: #ffdc9b; }
 .voice-pack-status[data-state="error"] { color: #ffcfbd; }
 .voice-pack-editor {
   background: var(--panel);
@@ -56,7 +58,8 @@
   text-align: left;
 }
 
-.voice-pack-editor th:first-child { width: 62%; }
+.voice-pack-editor th:first-child { width: 55%; }
+.voice-pack-editor th:last-child { width: 6rem; }
 .voice-pack-editor th button {
   display: flex;
   align-items: baseline;
@@ -83,6 +86,7 @@
 }
 
 .voice-pack-editor tbody tr:last-child td { border-bottom: 0; }
+.voice-pack-editor td:last-child { text-align: right; }
 .voice-pack-editor :is(textarea, input) {
   display: block;
   width: 100%;
@@ -98,3 +102,17 @@
 .voice-pack-editor textarea { resize: vertical; field-sizing: content; max-height: 200px; }
 .voice-pack-editor textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .voice-pack-empty { padding: 18px 10px; color: var(--muted); font-size: 13px; }
+
+.voice-pack-prompt {
+  width: min(455px, calc(100% - 32px));
+  padding: 20px;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid #46606f;
+  border-radius: 9px;
+}
+
+.voice-pack-prompt::backdrop { background: #06090ccc; }
+.voice-pack-prompt h2 { font-size: 18px; }
+.voice-pack-prompt p { margin: 8px 0 18px; }
+.voice-pack-prompt form { display: flex; flex-wrap: wrap; justify-content: end; gap: 8px; }

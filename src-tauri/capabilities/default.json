@@ -1,6 +1,6 @@
 {
   "identifier": "main-window",
-  "description": "Allow the local viewer to open a native file dialog.",
+  "description": "Allow native file dialogs and closing the main window after checking Voice Pack changes.",
   "windows": ["main"],
-  "permissions": ["core:default", "dialog:allow-open", "dialog:allow-save"]
+  "permissions": ["core:default", "core:window:allow-destroy", "dialog:allow-open", "dialog:allow-save"]
 }

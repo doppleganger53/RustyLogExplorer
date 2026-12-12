@@ -15,6 +15,7 @@ ORIGINAL = (
     ("Battery reserve is five minutes.", "ALPHA.WAV"),
     ("Café draft, filename pending", ""),
     ("", "missing-text.wav"),
+    ("Completed item to remove", "remove-me.wav"),
 )
 EDITED_PROMPT = "  Battery reserve is six minutes.  "
 NEW_DRAFT = "Draft inserted in the editor"
