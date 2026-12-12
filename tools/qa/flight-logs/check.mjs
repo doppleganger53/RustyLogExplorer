@@ -685,7 +685,7 @@ try {
   const libraryBefore = await hashTree(library);
   await browser.click('[data-library-refresh]');
   await waitUi('junction browsable under Alias', () => [...document.querySelectorAll('.library-model-row')]
-    .some((row) => row.cells[0].textContent.trim() === 'Alias' && row.cells[1].textContent === '3'));
+    .some((row) => row.dataset.libraryModel === 'Alias' && row.cells[1].textContent === '3'));
   await browser.button('Alias', '.library-model-row button');
   evidence.junction = {
     libraryRecordings: await browser.dom(() => [...document.querySelectorAll('.library-file-row button[title]')]

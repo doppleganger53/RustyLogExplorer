@@ -327,6 +327,42 @@ jobs:
           path: ${{ runner.temp }}/voice-pack-acceptance/
           if-no-files-found: ignore
 
+  packaged-models:
+    name: Packaged Model Explorer
+    needs: [plan, desktop]
+    if: ${{ contains(fromJSON(needs.plan.outputs.selected || '[]'), 'packaged-models') }}
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.desktop.outputs.artifact-name }}
+          path: ${{ runner.temp }}/rusty-build
+      - name: Check model browsing, backup comparison, copy export and telemetry isolation
+        shell: pwsh
+        run: |
+          $nsis = @(Get-ChildItem "$env:RUNNER_TEMP/rusty-build/bundle/nsis/*.exe")
+          if ($nsis.Count -ne 1) { throw "Expected a single NSIS installer" }
+          $appDir = Join-Path $env:RUNNER_TEMP 'models-extracted'
+          & "$env:ProgramFiles/7-Zip/7z.exe" x -y "-o$appDir" $nsis[0].FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tools/qa/models/check.mjs "$appDir/rusty-log-explorer.exe" "$env:RUNNER_TEMP/models-acceptance" $env:GITHUB_SHA
+          exit $LASTEXITCODE
+      - name: Save model comparison and export evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: RustyLogExplorer-models
+          path: ${{ runner.temp }}/models-acceptance/
+          if-no-files-found: ignore
+
   release-preview:
     needs: [plan, desktop]
     if: ${{ contains(fromJSON(needs.plan.outputs.selected || '[]'), 'release-preview') }}
@@ -351,6 +387,7 @@ jobs:
       - packaged-site-maps
       - packaged-flight-logs
       - packaged-voice-pack
+      - packaged-models
       - release-preview
     runs-on: ubuntu-latest
     steps:
