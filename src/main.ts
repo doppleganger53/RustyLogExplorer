@@ -305,6 +305,7 @@ async function setRoute(): Promise<void> {
   sitePage.hidden = route !== "sites";
   voicePackPage.hidden = route !== "voice-pack";
   modelsPage.hidden = route !== "models";
+  if (modelsPage.hidden) modelsPage.querySelector<HTMLDialogElement>("dialog[open]")?.close("cancel");
   flightLogsPage.hidden = route !== "flight-logs";
   if (sitePage.hidden) siteView?.deactivate();
   telemetryPage.hidden = ["library", "flight-map", "map-check", "sites", "flight-logs", "voice-pack", "models"].includes(route);

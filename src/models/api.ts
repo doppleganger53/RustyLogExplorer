@@ -51,6 +51,8 @@ export async function pickModel(dialog: HTMLDialogElement, title: string): Promi
   if (!path || !/\.zip$/i.test(path)) return path ? { path } : null;
 
   const members = await invoke<string[]>("models_members", { path });
+  // A modal in a hidden view would make the entire WebView inert.
+  if (dialog.closest("[hidden]")) return null;
   const select = required<HTMLSelectElement>(dialog, "[data-member]");
   select.replaceChildren(...members.map(name => new Option(name, name)));
   required(dialog, "p").textContent = sourceName({ path });

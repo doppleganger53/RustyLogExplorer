@@ -169,6 +169,34 @@ try {
   await click('[data-model-rows] tr');
   await visible('[data-model-detail]', 'application_id');
   await visible('[data-model-detail] pre', '02 68');
+
+  phase = 'leave Models while the archive picker is loading';
+  await dom(() => {
+    const endpoint = window.__TAURI_INTERNALS__.convertFileSrc('models_members', 'ipc');
+    const original = window.fetch;
+    window.fetch = async (url, options) => {
+      if (url !== endpoint) return original(url, options);
+      window.fetch = original;
+      const reply = await original(url, options);
+      await new Promise(resolve => { window.releaseMembers = resolve; });
+      return reply;
+    };
+  });
+  await choose('[data-model-compare]', zip);
+  await waitFor(() => dom(() => !!window.releaseMembers), 'ZIP listing ready');
+  await click('[data-nav=telemetry]');
+  await visible('[data-file-title]', 'midnight.csv');
+  await dom(() => { window.releaseMembers(); delete window.releaseMembers; });
+  await waitFor(() => dom(() => !document.querySelector('[data-model-open]').disabled), 'ZIP listing handled');
+  assert(await dom(() => !document.querySelector(':modal')), 'Hidden view must not open a blocking dialog');
+  await click('[data-nav=models]');
+
+  phase = 'cancel and reopen the archive picker';
+  await choose('[data-model-compare]', zip);
+  await waitFor(() => dom(() => !!document.querySelector('[data-archive]:modal')), 'ZIP picker');
+  await session.cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await session.cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await waitFor(() => dom(() => !document.querySelector(':modal')), 'Escape cancels ZIP selection');
   await choose('[data-model-compare]', zip);
   await select('select[data-member]', member);
   await click('[data-member-open]');

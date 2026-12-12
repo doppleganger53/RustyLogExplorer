@@ -69,6 +69,16 @@ export function mountModels(host: HTMLElement): void {
   const progress = get("[data-model-progress]");
   const archive = required<HTMLDialogElement>(host, "[data-archive]");
   const replace = required<HTMLDialogElement>(host, "[data-replace]");
+  // Keep Escape and the global Open log shortcut inside the active dialog.
+  for (const dialog of [archive, replace]) {
+    dialog.addEventListener("keydown", event => {
+      if (event.key === "Escape") event.stopPropagation();
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "o") {
+        event.stopPropagation();
+        event.preventDefault();
+      }
+    });
+  }
   const nav = [...host.querySelectorAll<HTMLButtonElement>("[data-model-tab]")];
   const intro = get("[data-model-intro]");
   const inspector = get("[data-model-inspector]");
@@ -158,6 +168,7 @@ export function mountModels(host: HTMLElement): void {
   }
 
   async function load(source: ModelSource, earlier?: ModelSource, slot?: number, readOnly = false, runtime?: boolean) {
+    if (host.hidden) return;
     const revision = doc?.revision ?? 0;
     if (doc?.staged.length) {
       replace.returnValue = "";
