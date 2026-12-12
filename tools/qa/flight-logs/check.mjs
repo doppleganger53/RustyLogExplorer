@@ -165,6 +165,15 @@ function appendControls() {
   });
 }
 
+function rebuildControls() {
+  return browser.dom(() => ({
+    notice: document.querySelector('[data-rebuild-notice]').innerText,
+    available: !document.querySelector('[data-approve-rebuild]').matches(':disabled'),
+    proposedBooks: document.querySelectorAll('[data-review-plans] details').length,
+    dialogOpen: document.querySelector('[data-logbook-dialog]').open,
+  }));
+}
+
 function lines(text) {
   return text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
 }
@@ -376,6 +385,60 @@ try {
   assert.deepEqual(await hashTree(library), beforeReview, 'Cancellation and retry wrote no library files');
   complete();
 
+  phase = 'empty rebuild explains how to recover';
+  const rebuildSelector = '[data-approve-rebuild]';
+  evidence.emptyRebuild = {};
+  await selectAircraft(['Skylark']);
+  await review('[data-review-rebuild]');
+  evidence.emptyRebuild.noCandidates = await rebuildControls();
+  assert.equal(evidence.emptyRebuild.noCandidates.available, false);
+  assert.match(evidence.emptyRebuild.noCandidates.notice, /No flight candidates.*Recording analysis/);
+
+  await selectAircraft(['Falcon']);
+  await review('[data-review-rebuild]');
+  const lastAccepted = decisionByFilename(paths.existing);
+  for (const path of [paths.late, paths.append]) {
+    await browser.select(decisionByFilename(path), 'Reject');
+    await ready();
+  }
+  assert.equal((await readCandidates()).filter(({ decision }) => decision === 'accept').length, 1);
+  await browser.select(lastAccepted, 'Pending');
+  await ready();
+  await browser.click(pending);
+  evidence.emptyRebuild.pending = await rebuildControls();
+  assert.equal(evidence.emptyRebuild.pending.available, false);
+  assert.match(evidence.emptyRebuild.pending.notice, /^Resolve all pending decisions/);
+
+  await browser.select(lastAccepted, 'Reject');
+  await ready();
+  assert.deepEqual(await readCandidates(), [], 'Pending-only view hides the rejected rows');
+  evidence.emptyRebuild.rejected = await rebuildControls();
+  assert.deepEqual(evidence.emptyRebuild.rejected, {
+    notice: 'No flights are accepted. Clear Pending decisions only, then choose Accept for a flight to include.',
+    available: false, proposedBooks: 0, dialogOpen: false,
+  });
+  assert.equal(await hash(falcon), beforeReview[manifest.falconBook], 'Rejecting the final flight preserved the one-row book');
+  await browser.screenshot('flight-logs-empty-rebuild');
+
+  await showAllCandidates();
+  assert((await readCandidates()).every(({ decision }) => decision === 'reject'));
+  assert.match((await rebuildControls()).notice, /^No flights are accepted\. Choose Accept/);
+  await browser.select(lastAccepted, 'Accept');
+  await ready();
+  evidence.emptyRebuild.recovered = await rebuildControls();
+  assert.deepEqual(evidence.emptyRebuild.recovered, { notice: '', available: true, proposedBooks: 1, dialogOpen: false });
+  await openDialog(rebuildSelector, 'Review flight-log rebuild', 'Approve and rebuild');
+  await closeDialog('[data-logbook-dialog-cancel]');
+  for (const path of [paths.late, paths.append]) {
+    await browser.select(decisionByFilename(path), 'Accept');
+    await ready();
+  }
+  await selectAircraft(['Falcon', 'Quill']);
+  await review();
+  assert.deepEqual(await readCandidates(), expectedCandidates(expected.reviewed));
+  assert.deepEqual(await hashTree(library), beforeReview, 'Empty rebuild recovery and cancelled approval made no library changes');
+  complete();
+
   phase = 'external note invalidates the append review';
   const externalNote = 'Pilot note entered in an external editor';
   const externalEdit = original.replace('Original pilot note \\| keep', externalNote);
@@ -543,7 +606,6 @@ try {
   assert.equal(await readFile(falcon, 'utf8'), edited);
   await review('[data-review-rebuild]');
   assert.equal(await readFile(falcon, 'utf8'), edited);
-  const rebuildSelector = '[data-approve-rebuild]';
   await openDialog(rebuildSelector, 'Review flight-log rebuild', 'Approve and rebuild');
   evidence.proposedSchema = await browser.dom(() => document.querySelector('[data-logbook-dialog-body]').innerText);
   for (const header of expected.proposedSchema.added) assert(evidence.proposedSchema.includes(header));
