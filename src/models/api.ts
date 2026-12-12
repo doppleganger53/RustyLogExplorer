@@ -33,7 +33,7 @@ export interface Snapshot {
   unused: string[];
   graph: {
     nodes: { path: string; label: string }[];
-    edges: { from: string; to: string; field: string; status: string }[];
+    edges: { from: string; to: string; field: string; status: "resolved" | "missing" | "unresolved" }[];
     coverage: string[];
   };
   sensors: SensorRow[];

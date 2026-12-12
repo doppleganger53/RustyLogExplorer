@@ -15,6 +15,7 @@
     "src/library-model.ts",
     "src/library-format.ts",
     "src/recording-metrics.ts",
-    "src/models/rows.ts"
+    "src/models/rows.ts",
+    "src/models/dependency-model.ts"
   ]
 }

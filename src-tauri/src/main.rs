@@ -368,7 +368,6 @@ fn main() {
             models::models_open,
             models::models_compare,
             models::models_bytes,
-            models::models_graph,
             models::sensors::models_stage,
             models::sensors::models_delete_preview,
             models::sensors::models_save_copy,
