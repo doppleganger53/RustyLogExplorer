@@ -233,6 +233,18 @@ fn map_diagnostics_enabled() -> bool {
     std::env::args_os().any(|arg| arg == "--map-diagnostics")
 }
 
+// The release test harness runs without a console. Capturing output alone
+// can still open a terminal window for each Windows console child.
+#[cfg(all(test, windows))]
+fn hidden_test_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    use std::os::windows::process::CommandExt;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut command = std::process::Command::new(program);
+    command.creation_flags(CREATE_NO_WINDOW);
+    command
+}
+
 #[cfg(test)]
 #[test]
 fn a_late_preview_cannot_replace_the_selected_file_or_the_open_logs() {

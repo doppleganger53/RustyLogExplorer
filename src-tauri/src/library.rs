@@ -378,7 +378,7 @@ mod tests {
     #[test]
     fn traverses_windows_junction_aliases_without_revisiting_ancestors_or_archives() {
         fn junction(path: &Path, target: &Path) {
-            let output = std::process::Command::new("cmd.exe")
+            let output = crate::hidden_test_command("cmd.exe")
                 .args(["/d", "/c", "mklink", "/j"])
                 .arg(path)
                 .arg(target)

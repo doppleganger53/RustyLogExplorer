@@ -723,7 +723,7 @@ fn library_intent_is_locked_across_processes() {
     }
     let fixture = Fixture::new();
     let store = Store::open(&fixture.root, &fixture.database).unwrap();
-    let child = std::process::Command::new(std::env::current_exe().unwrap())
+    let child = crate::hidden_test_command(std::env::current_exe().unwrap())
         .args([
             "--exact",
             "library::state::tests::library_intent_is_locked_across_processes",
