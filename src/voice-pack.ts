@@ -182,9 +182,16 @@ export function mountVoicePack(host: HTMLElement): void {
     }
 
     nameRemoveButton();
+    // Keep the pressed button in place until click. Blurring an edited
+    // field on pointer-down could sort the table under the pointer.
+    remove.addEventListener("pointerdown", event => {
+      if (event.button === 0) event.preventDefault();
+    });
     remove.addEventListener("click", () => {
       const neighbor = row.nextElementSibling ?? row.previousElementSibling;
       row.remove();
+      const focused = document.activeElement;
+      if (focused instanceof HTMLElement && body.contains(focused)) focused.blur();
       empty.hidden = body.rows.length > 0;
       updateDirtyIndicator();
       (neighbor?.querySelector<HTMLButtonElement>("[data-voice-remove]") ?? add).focus();

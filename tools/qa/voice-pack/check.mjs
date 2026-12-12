@@ -86,21 +86,33 @@ function rows() {
   rowSelector, textSelector, fileSelector);
 }
 
-async function removeRow(text, filename, expectedName) {
+async function removeRow(text, filename, expectedName, method = 'keyboard') {
   const before = await rows();
   const index = before.findIndex(([rowText, rowFilename]) => rowText === text && rowFilename === filename);
   assert(index >= 0, 'Locate the intended row in the displayed order');
-  const label = await browser.dom((rowSelector, index) => {
-    const button = document.querySelectorAll(rowSelector)[index].querySelector('[data-voice-remove]');
-    button.focus();
-    return button.getAttribute('aria-label');
-  }, rowSelector, index);
+  const { label, x, y } = await browser.dom((rowSelector, index, method) => {
+    const row = document.querySelectorAll(rowSelector)[index];
+    const button = row.querySelector('[data-voice-remove]');
+    if (method === 'keyboard') button.focus();
+    if (method === 'pointer' && row.querySelector('[data-voice-text]') !== document.activeElement) {
+      throw Error('The edited prompt must still have focus before the pointer presses Remove');
+    }
+    const bounds = button.getBoundingClientRect();
+    return { label: button.getAttribute('aria-label'), x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+  }, rowSelector, index, method);
   assert.equal(label, expectedName);
-  for (const type of ['keyDown', 'keyUp']) {
-    await browser.cdp('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  if (method === 'pointer') {
+    await browser.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await browser.cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+    }
+  } else {
+    for (const type of ['keyDown', 'keyUp']) {
+      await browser.cdp('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    }
   }
   assert.deepEqual(await rows(), before.filter((_, rowIndex) => rowIndex !== index),
-    'Keyboard removal preserved all other rows and their order');
+    `${method} removal preserved all other rows and their order`);
   assert(await browser.dom(() => document.activeElement.matches('[data-voice-remove], [data-voice-add]')),
     'Focus moved to a neighboring Remove button or Add Item');
   return label;
@@ -209,6 +221,20 @@ try {
   await pick('Open CSV', inputCopy);
   evidence.sorting = { loaded: await rows() };
   assert.deepEqual([...evidence.sorting.loaded].sort(), [...manifest.initialRows].sort(), 'Loaded quoted, Unicode and draft rows');
+  const zuluDraft = 'Zulu draft to remove';
+  const zuluRemoveLabel = `Remove row: ${zuluDraft}`;
+  await browser.click('[data-voice-add]');
+  await browser.cdp('Input.insertText', { text: zuluDraft });
+  assert.deepEqual((await rows()).at(-1), [zuluDraft, ''], 'The new prompt starts at the bottom before blur');
+  evidence.sorting.pointerRemovedFocusedDraft = await removeRow(zuluDraft, '', zuluRemoveLabel, 'pointer');
+  assert.equal(await dirty(), '');
+  await browser.click('[data-voice-add]');
+  await browser.cdp('Input.insertText', { text: zuluDraft });
+  for (const type of ['keyDown', 'keyUp']) {
+    await browser.cdp('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+  }
+  assert.deepEqual((await rows())[0], [zuluDraft, ''], 'Tabbing away still sorts the edited prompt');
+  await removeRow(zuluDraft, '', zuluRemoveLabel);
   evidence.sorting.textAscending = await sortBy('text', 'ascending');
   evidence.sorting.filenameDescending = await sortBy('filename', 'descending');
   evidence.sorting.filenameAscending = await sortBy('filename', 'ascending');
