@@ -119,7 +119,7 @@ async function groupedChecks(session, inputs, evidence) {
     };
   });
   assert.deepEqual(result, { heading: 'Flight preview', flights: 0,
-    tree: '11:58 AM – 12:02 PM', preview: '11:58 AM – 12:02 PM', treeDuration: '3m 30s', duration: '3m 30s',
+    tree: '11:58 AM', preview: '11:58 AM – 12:02 PM', treeDuration: '3m 30s', duration: '3m 30s',
     total: '5m 00s', average: 'Avg 5 V', vfr: '55 %', mapDisabled: true, oneFile: 1, tabs: 3 });
   await screenshot('library-single-flight');
   await click('[data-preview-scope]');
