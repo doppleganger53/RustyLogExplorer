@@ -93,13 +93,16 @@ export function mountFlightLogs(
             <h2 data-review-heading>Flight review</h2>
             <label><input type="checkbox" data-pending-only> Pending decisions only</label>
           </div>
-          <p data-review-count tabindex="-1"></p>
+          <div>
+            <p data-review-count tabindex="-1" aria-describedby="flight-log-rebuild-notice"></p>
+            <p id="flight-log-rebuild-notice" data-rebuild-notice role="status" class="logbook-blocker"></p>
+          </div>
           <div class="logbook-scroll" data-review-candidates></div>
           <div data-review-plans></div>
           <details><summary>Recording analysis</summary><ul data-source-reports></ul></details>
           <div class="logbook-tools">
             <button type="button" class="primary-button" data-save-flights>Save reviewed flights</button>
-            <button type="button" class="primary-button" data-approve-rebuild>Review proposed rebuild…</button>
+            <button type="button" class="primary-button" data-approve-rebuild aria-describedby="flight-log-rebuild-notice">Review proposed rebuild…</button>
             <button type="button" class="group-action" data-review-archive>Archive non-flight logs…</button>
           </div>
         </section>
@@ -236,7 +239,23 @@ export function mountFlightLogs(
     button("[data-review-archive]").disabled = !next.archive.length && !next.archiveExclusions.length;
   }
 
+  function rebuildMessage(current: Review): string {
+    if (!current.rebuild || current.canSave) return "";
+    if (current.pending) return "Resolve all pending decisions to review the proposed rebuild.";
+    if (current.blockers.length) return "";
+    if (!current.candidates.length) {
+      return "No flight candidates were found. Check Recording analysis, or change the aircraft selection and run Review rebuild.";
+    }
+    if (current.candidates.some(candidate => candidate.decision === "accept")) {
+      return "The rebuild has no proposed changes.";
+    }
+    return pendingOnly.checked
+      ? "No flights are accepted. Clear Pending decisions only, then choose Accept for a flight to include."
+      : "No flights are accepted. Choose Accept for a flight to include.";
+  }
+
   function renderCandidates(current: Review): void {
+    find("[data-rebuild-notice]").textContent = rebuildMessage(current);
     const reviewTable = table(["Aircraft", "Source", "Date/time", "Flight duration", "Confidence", "Review"], []);
     reviewTable.setAttribute("aria-label", "Flight candidates");
     const columns = reviewTable.tHead!.rows[0].cells;
