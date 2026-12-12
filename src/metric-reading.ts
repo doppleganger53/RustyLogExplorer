@@ -4,7 +4,7 @@ import { channelScale } from "./display-units";
 export function metricReading(choice: MetricChoice, inspect: (target: SampleTarget) => void): HTMLButtonElement {
   const { channel, bound, label, title } = choice;
   const scale = channel && channelScale(channel, Math.max(Math.abs(channel.min.value), Math.abs(channel.max.value)));
-  const displayLabel = scale?.label(label) ?? label;
+  const displayLabel = (scale?.label(label) ?? label) + (choice.qualifier ?? "");
   const button = document.createElement("button");
   button.type = "button";
   button.className = "metric-reading";

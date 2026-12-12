@@ -1,5 +1,6 @@
 import type { PlotData } from "./flight-api";
 import type { ChannelExtrema, MetricChoice, RecordingInterval, SampleTarget } from "./recording-metrics";
+import { metricName } from "./recording-metrics";
 import { lowerBound } from "./chart-extrema";
 import { clockLabel, durationLabel } from "./library-format";
 import { channelScale, type DisplayScale } from "./display-units";
@@ -19,10 +20,10 @@ function metricScale(channel: ChannelExtrema): DisplayScale {
   return channelScale(channel, Math.max(Math.abs(channel.min.value), Math.abs(channel.max.value)));
 }
 
-export function refreshMetricCard(button: HTMLElement, { channel, label, title, bound }: MetricChoice) {
+export function refreshMetricCard(button: HTMLElement, { channel, label, title, bound, qualifier = "" }: MetricChoice) {
   if (!channel) return;
   const scale = metricScale(channel);
-  const name = scale.label(label);
+  const name = scale.label(label) + qualifier;
   required(button, "b").textContent = (bound === "min" ? "Lowest " : "Peak ") + (names.get(title) ?? scale.label(title));
   const source = required<HTMLElement>(button, "[data-source]");
   source.textContent = name;
@@ -141,11 +142,11 @@ export function mountPreviewPlot(host: HTMLElement, cards: HTMLElement, inspect:
     const { startSourceRow: start, endSourceRow: end } = interval;
     const tracks: Track[] = [];
     const buttons = cards.querySelectorAll<HTMLButtonElement>("[data-metric]");
-    for (const [index, { channel, bound }] of readings.entries()) {
+    for (const [index, { channel, bound, qualifier = "" }] of readings.entries()) {
       if (!channel) continue;
       const values = plot.series.find(s => s.channelId === channel.channelId)!.values;
       const color = colors[index];
-      const name = channel.label.replace(/\s*(?:\([^()]*\)|\[[^\[\]]*\])(?=(?:\.\d+)?$)/u, "");
+      const name = metricName(channel.label) + qualifier;
       const label = document.createElement("label");
       const toggle = document.createElement("input");
       toggle.type = "checkbox";

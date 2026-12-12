@@ -116,9 +116,18 @@ try {
 
   phase = 'open and pin telemetry';
   await session.start();
-  await session.cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false });
   await waitFor(() => dom(() => !!document.querySelector('[data-open]') &&
     typeof window.__TAURI_INTERNALS__?.convertFileSrc === 'function'), 'packaged app and Tauri bridge');
+  for (const width of [760, 1024, 1100]) {
+    await session.cdp('Emulation.setDeviceMetricsOverride', { width, height: 700, deviceScaleFactor: 1, mobile: false });
+    await waitFor(() => dom(width => {
+      const nav = document.querySelector('.app-nav');
+      const models = document.querySelector('[data-nav=models]').getBoundingClientRect();
+      const settings = document.querySelector('[data-nav=settings]').getBoundingClientRect();
+      return innerWidth === width && nav.scrollWidth <= nav.clientWidth && models.width > 0 &&
+        models.right <= settings.left && settings.right <= width;
+    }, width), 'Models and Settings both visible at ' + width);
+  }
   await choose('[data-open]', join(fixtures, 'midnight.csv'));
   await waitFor(() => dom(() => {
     const chart = document.querySelector('[data-tracks]');

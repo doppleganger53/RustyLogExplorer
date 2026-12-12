@@ -43,6 +43,23 @@ export interface MetricChoice {
   bound: Bound;
   label: string;
   channel?: ChannelExtrema;
+  qualifier?: string;
+}
+
+export function metricName(label: string): string {
+  return label.replace(/\s*(?:\([^()]*\)|\[[^\[\]]*\])(?=(?:\.\d+)?$)/u, "");
+}
+
+// A unit change can make GPS Alt(m) and GPS Alt(ft) indistinguishable.
+// Use the same column numbers as Telemetry and leave preference keys intact.
+function distinguish(metrics: ChannelExtrema[], choices: MetricChoice[]): MetricChoice[] {
+  const counts = new Map<string, number>();
+  for (const { label } of metrics) {
+    const key = metricName(label).toLowerCase();
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return choices.map(choice => choice.channel && (counts.get(metricName(choice.label).toLowerCase()) ?? 0) > 1
+    ? { ...choice, qualifier: " · Column " + (choice.channel.channelId + 1) } : choice);
 }
 
 const questions = {
@@ -70,19 +87,19 @@ function sources(metrics: ChannelExtrema[], question: keyof typeof questions): M
 }
 
 export function commonMetrics(metrics: ChannelExtrema[]): MetricChoice[] {
-  return (["altitude", "pack", "link", "receiver", "transmitter"] as const)
-    .flatMap(question => sources(metrics, question));
+  return distinguish(metrics, (["altitude", "pack", "link", "receiver", "transmitter"] as const)
+    .flatMap(question => sources(metrics, question)));
 }
 
 export function previewMetrics(metrics: ChannelExtrema[], saved: string[] | null): MetricChoice[] {
   if (saved !== null) {
-    return saved.map(key => {
+    return distinguish(metrics, saved.map(key => {
       const label = key.slice(4);
       return {
         bound: key.startsWith("max:") ? "max" : "min", title: label, label,
         channel: metrics.find(metric => metric.label === label),
       };
-    });
+    }));
   }
   const receivers = sources(metrics, "receiver");
   const left = receivers.find(choice => channelName(choice.label).endsWith("left"));
@@ -93,7 +110,7 @@ export function previewMetrics(metrics: ChannelExtrema[], saved: string[] | null
     const matches = sources(metrics, question);
     if (matches.length) defaults.push(matches[0]);
   }
-  return defaults;
+  return distinguish(metrics, defaults);
 }
 
 export function metricKey({ bound, label }: MetricChoice): string {

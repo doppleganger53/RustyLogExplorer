@@ -52,6 +52,12 @@ const aliases = new Map(Object.entries({
   kn: "knots", knot: "knots", fps: "ft/s", fpm: "ft/min", mps: "m/s",
   psi: "PSI", pa: "Pa", kpa: "kPa", hpa: "hPa", mbar: "hPa", inhg: "inHg",
   "°c": "°C", "°f": "°F", c: "°C", f: "°F", "℃": "°C", "℉": "°F",
+  celsius: "°C", fahrenheit: "°F",
+}));
+
+// Round decimal midpoints consistently (e.g. 1.45 km → 1.5 km).
+const distanceFormats = [1, 2].map(digits => new Intl.NumberFormat("en-US", {
+  useGrouping: false, minimumFractionDigits: digits, maximumFractionDigits: digits,
 }));
 
 const suffix = /(\(([^()]*)\)|\[([^\[\]]*)\])(\.\d+)?$/u;
@@ -69,7 +75,8 @@ export function channelQuantity({ label }: Reading): Quantity | undefined {
   if (/^(?:gps|baro)?(?:vspd|vspeed|vario|verticalspeed|verticalspd|climb|climbrate|rateofclimb|descentrate|sinkrate)$/u.test(name)) return "verticalSpeed";
   if (/^(?:gps|ground|air|g|a|trueair|indicatedair)?(?:speed|spd)$|^(?:tas|ias|sog)$/u.test(name)) return "speed";
   if (/^(?:gps|ground|home|total|flight|trip|horizontal|travel|3d|2d)?(?:dist|distance)(?:tohome|fromhome)?$|^(?:range|odometer)$/u.test(name)) return "distance";
-  if (/^t[12]$/u.test(sensor) || /(?:temp|temperature|temp[ab])$|^tmp$/u.test(name)) return "temperature";
+  if (/^t[12]$/u.test(sensor) || /(?:temp|temperature|temp[ab]|cht|egt)$|^tmp$/u.test(name)
+    || /\b(?:temperature|temp|cht|egt)\b/iu.test(label.replace(suffix, ""))) return "temperature";
   if (/(?:pressure|press|pres)$|^(?:baro|barometer)$/u.test(name)) return "pressure";
   return undefined;
 }
@@ -109,7 +116,7 @@ export function displayScale(quantity: Quantity, unit: string, maxAbs = 0): Disp
   const convert = source === target ? (x: number) => x : (x: number) => (x - from) * ratio + to;
   const invert = source === target ? (x: number) => x : (x: number) => (x - to) / ratio + from;
   const formatDisplay = (x: number, decimals?: number) => {
-    if (fixed !== undefined) return x.toFixed(fixed);
+    if (fixed !== undefined) return distanceFormats[fixed - 1].format(x);
     if (decimals !== undefined) return x.toFixed(decimals);
     return String(Number(x.toPrecision(6)));
   };

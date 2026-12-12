@@ -22,6 +22,10 @@ test('automatic distance uses unrounded magnitude and the selected scale applies
   const scale = displayScale('distance', 'm', 2300);
   assert.equal(scale.format(310), '0.3');
   assert.equal(scale.format(2080), '2.1');
+  assert.equal(scale.format(1450), '1.5');
+  assert.equal(scale.format(1950), '2.0');
+  setDisplayUnits(defaults);
+  assert.equal(displayScale('distance', 'ft', 5940).format(5940), '1.13');
 });
 
 test('vertical speed follows height through climb, descent and recorded mode, independent of speed and distance', () => {
@@ -49,9 +53,11 @@ test('temperature offsets, pressure and duplicate channel suffixes', () => {
   close(scale.convert(-40), -40);
   close(scale.invert(-4), -20);
   assert.equal(channelScale({ label: 'T1(°C)', unit: '°C' }).format(10), '50');
+  assert.equal(channelScale({ label: 'CHT Left(Celsius)', unit: 'Celsius' }).format(100), '212');
   close(channelScale({ label: 'Tank pressure(bar)', unit: 'bar' }).convert(1), 14.503773773);
   setDisplayUnits({ ...defaults, temperature: '°C', pressure: 'inHg' });
   close(channelScale({ label: 'Temp2(°F)', unit: '°F' }).convert(32), 0);
+  assert.equal(channelScale({ label: 'EGT(Fahrenheit)', unit: 'Fahrenheit' }).format(212), '100');
   close(displayScale('pressure', 'hPa').convert(1013.25), 29.921252401895);
   assert.equal(sensor.label, 'Motor Temp[°C].1');
 });
