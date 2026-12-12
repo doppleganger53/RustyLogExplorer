@@ -160,7 +160,10 @@ fn retains_the_verified_archive_and_restores_a_sync_replacement() {
     let destination = files.write("non-flight telemetry/Falcon/bench.csv", b"reviewed");
     fs::write(&source, b"sync replacement").unwrap();
 
-    let error = retire_source(&item, &source, &destination).unwrap_err();
+    let error = retire_source(&source, &destination, &item.source_digest, &|| {
+        verify_logbook(&item)
+    })
+    .unwrap_err();
     assert!(error.contains("Recording changed"));
     assert_eq!(fs::read(&source).unwrap(), b"sync replacement");
     assert_eq!(fs::read(destination).unwrap(), b"reviewed");

@@ -5,7 +5,9 @@ import { createGroupingOverrides, groupChannels, resetGrouping, resolveChannelGr
 import { ChannelSelection } from "./channel-selection";
 import { comparisonNotice, comparisonSample, createComparison, matchChannels, readingDelta, rebasePrimaryWindow } from "./log-comparison";
 import type { Alignment, Comparison } from "./log-comparison";
-import { exactNumber, formatAxisPosition, formatCount, TelemetryChart } from "./telemetry-chart";
+import { exactNumber, formatAxisPosition, formatCount, formatElapsed, TelemetryChart } from "./telemetry-chart";
+import { metricReading } from "./metric-reading";
+import { commonMetrics, type SampleTarget } from "./recording-metrics";
 import type { ExtremaScope, TrackStyle } from "./telemetry-chart";
 import { describeError, icon, required } from "./ui";
 import "./log-comparison.css";
@@ -58,6 +60,7 @@ export class Viewer {
   private readonly fileTitle: HTMLElement;
   private readonly sourceState: HTMLElement;
   private readonly fileInfo: HTMLElement;
+  private readonly summary: HTMLElement;
   private readonly prompt: HTMLElement;
   private readonly chartArea: HTMLElement;
   private readonly chartStatus: HTMLElement;
@@ -118,6 +121,7 @@ export class Viewer {
   private plotRevision = 0;
   private flightInterval: FlightInterval | null = null;
   private showFlightOnPlot = false;
+  private pendingTarget: SampleTarget | null = null;
   private sampleRevision = 0;
   private sampleTimer = 0;
   private plotTimer = 0;
@@ -136,10 +140,17 @@ export class Viewer {
           <h1 data-file-title>Flight telemetry</h1>
         </div>
         <dl class="file-info" hidden>
+          <div><dt>Recording</dt><dd><button type="button" popovertarget="recording-summary" data-recording-summary
+            aria-label="Recording summary"><span data-file-duration></span> Summary ▾</button></dd></div>
           <div><dt>Samples</dt><dd data-file-samples></dd></div>
           <div><dt>Channels</dt><dd data-file-channels></dd></div>
           <div><dt>Horizontal axis</dt><dd data-file-axis></dd></div>
         </dl>
+        <section id="recording-summary" popover aria-label="Recording summary">
+          <h2>Whole recording</h2>
+          <p data-summary-duration></p>
+          <div data-summary-readings></div>
+        </section>
       </div>
       <div class="viewer-layout">
         <aside class="channel-panel" aria-label="Channels">
@@ -239,6 +250,7 @@ export class Viewer {
     this.sourceState = required(host, "[data-source-state]");
     this.fileTitle = required(host, "[data-file-title]");
     this.fileInfo = required(host, ".file-info");
+    this.summary = required(host, "#recording-summary");
     this.prompt = required(host, "[data-prompt]");
     this.chartArea = required(host, "[data-tracks]");
     this.chartStatus = required(host, "[data-chart-status]");
@@ -320,8 +332,9 @@ export class Viewer {
     if (button) button.disabled = busy;
   }
 
-  setLog(log: FlightLog, interval: FlightInterval | null = null): void {
+  setLog(log: FlightLog, interval: FlightInterval | null = null, target?: SampleTarget): void {
     this.disposeChart();
+    this.pendingTarget = target ?? null;
     this.flightInterval = interval;
     this.showFlightOnPlot = interval !== null;
     if (interval) {
@@ -338,14 +351,37 @@ export class Viewer {
     required(this.fileInfo, "[data-file-channels]").textContent = formatCount(log.channels.length);
     required(this.fileInfo, "[data-file-axis]").textContent = log.axisKind === "elapsedSeconds" ? "Elapsed time" : "Sample index";
     this.fileInfo.hidden = false;
+    this.renderSummary(log);
     this.filter.disabled = log.channels.length === 0;
     this.filter.value = "";
     this.editGroups.parentElement!.hidden = log.channels.length === 0;
     this.setEditingGroups(false);
     this.renderedSelection = [];
     this.selected = this.channelSelection.initialChannels(log.channels);
+    if (target) this.selected.add(target.channelId);
     this.buildChannelList(log.channels);
     this.selectionChanged(true);
+  }
+
+  private renderSummary({ recording }: FlightLog): void {
+    this.summary.hidePopover();
+    const duration = recording.durationSeconds === null ? "Unknown" : formatElapsed(recording.durationSeconds);
+    required(this.fileInfo, "[data-file-duration]").textContent = duration;
+    required(this.summary, "[data-summary-duration]").textContent = "Recorded duration · " + duration;
+    const readings = required(this.summary, "[data-summary-readings]");
+    const choices = commonMetrics(recording.metrics);
+    readings.replaceChildren(...choices.map(choice => metricReading(choice, target => {
+      this.summary.hidePopover();
+      if (this.renderedSelection.includes(target.channelId) && !this.chartArea.inert) {
+        this.selectSourceRow(target.sourceRow);
+      } else {
+        // Include the requested reading without overwriting the pilot's saved selection.
+        this.pendingTarget = target;
+        this.selected.add(target.channelId);
+        this.selectionChanged();
+      }
+    })));
+    if (!choices.length) readings.textContent = "No recognized altitude, voltage or link channels.";
   }
 
   setComparison(log: FlightLog): void {
@@ -495,6 +531,10 @@ export class Viewer {
     if (pendingPlot) {
       this.setPlotBusy(false);
       if (this.showFlightOnPlot) this.restoreFlightInterval();
+      if (this.pendingTarget) {
+        this.selectSourceRow(this.pendingTarget.sourceRow);
+        this.pendingTarget = null;
+      }
     }
     this.updateCompareStatus();
   }
@@ -672,6 +712,7 @@ export class Viewer {
     const selected = this.channelRows.map((row) => row.channel.id).filter((id) => this.selected.has(id));
 
     if (selected.length === 0) {
+      this.pendingTarget = null;
       this.disposeChart();
       this.renderedSelection = [];
       this.setPlotBusy(false);
@@ -702,6 +743,7 @@ export class Viewer {
     } catch (error) {
       if (revision !== this.plotRevision) return;
       this.onError(`Could not plot channels. ${describeError(error)}`);
+      this.pendingTarget = null;
       this.selected = new Set(this.renderedSelection);
       this.syncSelection();
       if (!this.chart) this.showPrompt("Could not plot channels", "Select a channel to retry.");

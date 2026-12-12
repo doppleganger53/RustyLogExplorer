@@ -1,3 +1,6 @@
+pub(crate) mod analysis;
+pub(crate) mod state;
+
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
@@ -6,8 +9,9 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
+use tauri::AppHandle;
 
-const ARCHIVE_DIRECTORY: &str = "non-flight telemetry";
+use crate::flight_archive::ARCHIVE_DIRECTORY;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -16,6 +20,8 @@ pub(crate) struct LibraryGroup {
     files: Vec<LibraryFile>,
     latest_ms: Option<f64>,
     total_bytes: u64,
+    aircraft_archived: bool,
+    preview_metrics: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -25,14 +31,22 @@ struct LibraryFile {
     name: String,
     modified_ms: Option<f64>,
     size_bytes: u64,
+    original_relative_path: PathBuf,
+    archived: bool,
+    individually_archived: bool,
+    moved: bool,
+    classification_override: Option<state::ClassificationOverride>,
 }
 
 #[tauri::command]
-pub(crate) async fn scan_library(path: PathBuf) -> Result<Vec<LibraryGroup>, String> {
-    tauri::async_runtime::spawn_blocking(move || scan(&path))
+pub(crate) async fn scan_library(
+    path: PathBuf,
+    app: AppHandle,
+) -> Result<Vec<LibraryGroup>, String> {
+    let database = state::data_dir(&app)?.join("rusty-state.sqlite3");
+    tauri::async_runtime::spawn_blocking(move || state::scan(&path, &database))
         .await
         .map_err(|error| format!("Library scan stopped: {error}"))?
-        .map_err(|error| format!("Could not read the library folder: {error}"))
 }
 
 pub(crate) fn recording_paths(
@@ -47,6 +61,7 @@ pub(crate) fn recording_paths(
     Ok(paths)
 }
 
+#[cfg(test)]
 fn scan(root: &Path) -> io::Result<Vec<LibraryGroup>> {
     scan_with_check(root, || Ok(()))
 }
@@ -94,26 +109,47 @@ fn scan_with_check(
                 continue;
             };
             let model = model_from_path(&path, root);
-            let group = groups.entry(model.clone()).or_insert_with(|| LibraryGroup {
-                model,
-                files: Vec::new(),
-                latest_ms: None,
-                total_bytes: 0,
-            });
-            let modified_ms = metadata.modified().ok().map(epoch_ms);
-            if modified_ms > group.latest_ms {
-                group.latest_ms = modified_ms;
-            }
-            group.total_bytes = group.total_bytes.saturating_add(metadata.len());
-            group.files.push(LibraryFile {
+            let group = groups
+                .entry(model.clone())
+                .or_insert_with(|| LibraryGroup::new(model));
+            group.add(LibraryFile {
                 path: file_path.to_owned(),
                 name: entry.file_name().to_string_lossy().into_owned(),
-                modified_ms,
+                modified_ms: metadata.modified().ok().map(epoch_ms),
                 size_bytes: metadata.len(),
+                original_relative_path: path
+                    .strip_prefix(root)
+                    .expect("scanned path is within its root")
+                    .to_owned(),
+                archived: false,
+                individually_archived: false,
+                moved: false,
+                classification_override: None,
             });
         }
     }
     Ok(groups.into_values().collect())
+}
+
+impl LibraryGroup {
+    fn new(model: String) -> Self {
+        Self {
+            model,
+            files: Vec::new(),
+            latest_ms: None,
+            total_bytes: 0,
+            aircraft_archived: false,
+            preview_metrics: Vec::new(),
+        }
+    }
+
+    fn add(&mut self, file: LibraryFile) {
+        if file.modified_ms > self.latest_ms {
+            self.latest_ms = file.modified_ms;
+        }
+        self.total_bytes = self.total_bytes.saturating_add(file.size_bytes);
+        self.files.push(file);
+    }
 }
 
 fn is_archive_name(name: &OsStr) -> bool {

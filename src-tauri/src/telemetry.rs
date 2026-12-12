@@ -11,7 +11,7 @@ use serde::Serialize;
 
 use crate::gps::{self, AltitudeSource, Fix, GpsReader};
 
-use self::time::{parse_split_timestamp, parse_timestamp};
+use self::time::{parse_split_timestamp, parse_timestamp, Timestamp};
 
 const NANOS_PER_SECOND: i128 = 1_000_000_000;
 const NANOS_PER_DAY: i128 = 86_400 * NANOS_PER_SECOND;
@@ -38,6 +38,39 @@ pub(crate) struct LogInfo {
     pub(crate) sample_count: usize,
     pub(crate) axis_kind: AxisKind,
     pub(crate) channels: Vec<ChannelInfo>,
+    pub(crate) recording: RecordingInterval,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RecordingInterval {
+    pub(crate) start_source_row: usize,
+    pub(crate) end_source_row: usize,
+    pub(crate) start_seconds: Option<f64>,
+    pub(crate) end_seconds: Option<f64>,
+    pub(crate) start_timestamp: Option<String>,
+    pub(crate) end_timestamp: Option<String>,
+    pub(crate) duration_seconds: Option<f64>,
+    pub(crate) metrics: Vec<ChannelExtrema>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ChannelExtrema {
+    pub(crate) channel_id: usize,
+    pub(crate) label: String,
+    pub(crate) unit: Option<String>,
+    pub(crate) min: Extremum,
+    pub(crate) max: Extremum,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) sparkline: Option<Vec<Option<f64>>>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Extremum {
+    pub(crate) value: f64,
+    pub(crate) source_row: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -74,6 +107,7 @@ pub(crate) struct Channel {
 
 pub(crate) struct Recording {
     axis_kind: AxisKind,
+    timeline_kind: Option<TimelineKind>,
     pub(crate) x: Vec<f64>,
     pub(crate) timestamps: Vec<Option<String>>,
     pub(crate) clock_seconds: Vec<Option<f64>>,
@@ -85,17 +119,7 @@ pub(crate) struct Recording {
 
 impl Recording {
     pub(crate) fn open(path: &Path) -> Result<Self, String> {
-        let supported = path
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| {
-                extension.eq_ignore_ascii_case("csv") || extension.eq_ignore_ascii_case("log")
-            });
-        if !supported {
-            return Err("Choose a .csv or text .log telemetry recording.".into());
-        }
-        let bytes = fs::read(path)
-            .map_err(|error| format!("Could not read the telemetry text: {error}"))?;
+        let bytes = read_recording_bytes(path)?;
         Self::parse(&decode_text(&bytes))
     }
 
@@ -193,6 +217,7 @@ impl Recording {
             Some(timeline) => timeline.axes(),
             None => TimeAxes {
                 kind: AxisKind::SampleIndex,
+                timeline_kind: None,
                 x: sample_indices(row_count),
                 timestamps: vec![None; row_count],
                 clock: vec![None; row_count],
@@ -201,6 +226,7 @@ impl Recording {
         };
         Ok(Self {
             axis_kind: axes.kind,
+            timeline_kind: axes.timeline_kind,
             x: axes.x,
             timestamps: axes.timestamps,
             clock_seconds: axes.clock,
@@ -223,7 +249,90 @@ impl Recording {
                 .flatten()
                 .map(|channel| channel.info.clone())
                 .collect(),
+            recording: self.whole_interval(),
         }
+    }
+
+    pub(crate) fn has_timeline(&self) -> bool {
+        self.timeline_kind.is_some()
+    }
+
+    pub(crate) fn first_recorded_timestamp(&self) -> Option<(Timestamp, String)> {
+        if !matches!(
+            self.timeline_kind,
+            Some(TimelineKind::Dated | TimelineKind::Date)
+        ) {
+            return None;
+        }
+        self.timestamps
+            .iter()
+            .find_map(|sample| self.calendar_timestamp(sample.as_deref()?))
+    }
+
+    fn calendar_timestamp(&self, sample: &str) -> Option<(Timestamp, String)> {
+        let format = match self.timeline_kind? {
+            TimelineKind::Dated => "%Y-%m-%dT%H:%M:%S%.f",
+            TimelineKind::Date => "%Y-%m-%d",
+            _ => return None,
+        };
+        let stamp = parse_timestamp(sample)?;
+        let display = stamp.local.format(format).to_string();
+        Some((stamp, display))
+    }
+
+    fn interval_timestamp(&self, row: usize) -> Option<String> {
+        let sample = self.timestamps[row].as_deref()?;
+        if self.timeline_kind == Some(TimelineKind::Clock) {
+            return Some(sample.to_owned());
+        }
+        self.calendar_timestamp(sample).map(|(_, display)| display)
+    }
+
+    pub(crate) fn whole_interval(&self) -> RecordingInterval {
+        // The channel ranges cover every sampled row. When a boundary row
+        // lacks time, the displayed period uses the first/last available times.
+        self.interval(0, self.x.len() - 1, false)
+            .expect("a parsed recording has at least one sample")
+    }
+
+    pub(crate) fn interval(
+        &self,
+        start: usize,
+        end: usize,
+        include_sparklines: bool,
+    ) -> Option<RecordingInterval> {
+        if start > end {
+            return None;
+        }
+        let elapsed = self.elapsed_seconds.get(start..=end)?;
+        let first = elapsed.iter().position(Option::is_some).map(|i| start + i);
+        let last = elapsed.iter().rposition(Option::is_some).map(|i| start + i);
+        let seconds = |row: usize| {
+            if self.timeline_kind == Some(TimelineKind::Date) {
+                None
+            } else {
+                self.elapsed_seconds[row]
+            }
+        };
+        let start_seconds = first.and_then(seconds);
+        let end_seconds = last.and_then(seconds);
+        Some(RecordingInterval {
+            start_source_row: start,
+            end_source_row: end,
+            start_seconds,
+            end_seconds,
+            start_timestamp: first.and_then(|row| self.interval_timestamp(row)),
+            end_timestamp: last.and_then(|row| self.interval_timestamp(row)),
+            duration_seconds: start_seconds.zip(end_seconds).and_then(|(from, to)| {
+                (to >= from && (first != last || start == end)).then_some(to - from)
+            }),
+            metrics: self
+                .channels
+                .iter()
+                .flatten()
+                .filter_map(|channel| channel.extrema(start, end, include_sparklines))
+                .collect(),
+        })
     }
 
     pub(crate) fn plot(&self, channel_ids: &[usize]) -> Result<PlotData, String> {
@@ -277,6 +386,62 @@ impl Recording {
             })
             .collect()
     }
+}
+
+impl Channel {
+    fn extrema(&self, start: usize, end: usize, include_sparkline: bool) -> Option<ChannelExtrema> {
+        let values = &self.values[start..=end];
+        let mut samples = values.iter().copied().enumerate().filter_map(|(i, value)| {
+            finite(value).map(|value| Extremum {
+                value,
+                source_row: start + i,
+            })
+        });
+        let mut min = samples.next()?;
+        let mut max = min;
+        for sample in samples {
+            if sample.value < min.value {
+                min = sample;
+            }
+            if sample.value > max.value {
+                max = sample;
+            }
+        }
+        Some(ChannelExtrema {
+            channel_id: self.info.id,
+            label: self.info.label.clone(),
+            unit: self.info.unit.clone(),
+            min,
+            max,
+            sparkline: include_sparkline.then(|| {
+                values
+                    .chunks(values.len().div_ceil(48))
+                    .map(|chunk| {
+                        let mut count = 0.0;
+                        let mut mean = 0.0;
+                        for value in chunk.iter().copied().filter(|value| value.is_finite()) {
+                            count += 1.0;
+                            mean = mean * ((count - 1.0) / count) + value / count;
+                        }
+                        (count > 0.0).then(|| finite(mean)).flatten()
+                    })
+                    .collect()
+            }),
+        })
+    }
+}
+
+pub(crate) fn read_recording_bytes(path: &Path) -> Result<Vec<u8>, String> {
+    let supported = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            extension.eq_ignore_ascii_case("csv") || extension.eq_ignore_ascii_case("log")
+        });
+    if !supported {
+        return Err("Choose a .csv or text .log telemetry recording.".into());
+    }
+    fs::read(path).map_err(|error| format!("Could not read the telemetry text: {error}"))
 }
 
 pub(crate) fn decode_text(bytes: &[u8]) -> Cow<'_, str> {
@@ -416,11 +581,20 @@ struct TimeField {
 struct Timeline {
     columns: Vec<usize>,
     samples: Vec<Option<(i64, String)>>,
-    clock_only: bool,
+    kind: TimelineKind,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TimelineKind {
+    Dated,
+    Date,
+    Clock,
+    Elapsed,
 }
 
 struct TimeAxes {
     kind: AxisKind,
+    timeline_kind: Option<TimelineKind>,
     x: Vec<f64>,
     timestamps: Vec<Option<String>>,
     clock: Vec<Option<f64>>,
@@ -448,7 +622,7 @@ impl Timeline {
                 continue;
             };
             let nanos = i128::from(nanos);
-            if self.clock_only
+            if self.kind == TimelineKind::Clock
                 && previous_clock_value.is_some_and(|previous| previous - nanos > NANOS_PER_DAY / 2)
             {
                 day_offset += NANOS_PER_DAY;
@@ -472,6 +646,7 @@ impl Timeline {
         };
         TimeAxes {
             kind,
+            timeline_kind: Some(self.kind),
             x,
             timestamps,
             clock,
@@ -533,7 +708,7 @@ fn detect_timeline(columns: &[InputColumn], row_count: usize) -> Option<Timeline
             return Some(Timeline {
                 columns,
                 samples,
-                clock_only: false,
+                kind: TimelineKind::Dated,
             });
         }
     }
@@ -553,10 +728,10 @@ type TimestampParser = fn(&str) -> Option<i64>;
 fn single_field_timeline(id: usize, field: &TimeField, minimum: usize) -> Option<Timeline> {
     // Bare numbers remain elapsed seconds when a compact date has the same
     // spelling. A Date header explicitly identifies a calendar field.
-    let parsers: [(TimestampParser, bool); 3] = [
-        (parse_numeric_seconds, false),
-        (parse_clock_nanos, true),
-        (parse_dated, false),
+    let parsers: [(TimestampParser, TimelineKind); 3] = [
+        (parse_numeric_seconds, TimelineKind::Elapsed),
+        (parse_clock_nanos, TimelineKind::Clock),
+        (parse_dated, TimelineKind::Dated),
     ];
     let allowed = if field.role == TimeRole::Date {
         &parsers[2..]
@@ -565,15 +740,15 @@ fn single_field_timeline(id: usize, field: &TimeField, minimum: usize) -> Option
     };
     let mut best = None;
     let mut best_count = minimum - 1;
-    for &(parse, clock_only) in allowed {
+    for &(parse, kind) in allowed {
         let nanos: Vec<_> = field.cells.iter().map(|cell| parse(cell)).collect();
         let count = nanos.iter().flatten().count();
         if count > best_count {
-            best = Some((nanos, clock_only));
+            best = Some((nanos, kind));
             best_count = count;
         }
     }
-    let (nanos, clock_only) = best?;
+    let (nanos, kind) = best?;
     let samples = nanos
         .into_iter()
         .zip(&field.cells)
@@ -582,7 +757,11 @@ fn single_field_timeline(id: usize, field: &TimeField, minimum: usize) -> Option
     Some(Timeline {
         columns: vec![id],
         samples,
-        clock_only,
+        kind: if field.role == TimeRole::Date {
+            TimelineKind::Date
+        } else {
+            kind
+        },
     })
 }
 
