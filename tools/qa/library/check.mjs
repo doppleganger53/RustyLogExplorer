@@ -7,6 +7,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { tileGray } from '../shared/map-pixels.mjs';
 import { appearanceChecks } from './appearance.mjs';
+import { measurementChecks, previewChecks, previewRestartChecks } from './preview.mjs';
+import { archiveChecks, archiveRestartChecks } from './archive.mjs';
 import { createPackagedSession, waitFor } from '../shared/packaged-session.mjs';
 
 const [executableArg, inputsArg, outputArg, revision] = process.argv.slice(2);
@@ -30,10 +32,8 @@ const evidence = {
 };
 await mkdir(output, { recursive: true });
 
-const session = await createPackagedSession({
-  mapDiagnostics: true,
-  executable, profile: join(output, '..', 'library-webview2'), output, evidence,
-});
+const launchOptions = { mapDiagnostics: true, executable, profile: join(output, '..', 'library-webview2'), output };
+const session = await createPackagedSession({ ...launchOptions, evidence });
 const { cdp, dom, button, click, select, pick, screenshot } = session;
 
 function sameNumber(actual, expected, description, tolerance = 1e-6) {
@@ -120,15 +120,17 @@ async function libraryChecks() {
   assert.deepEqual(initial, withoutFiles(reference.library.initial));
   assert.equal(initial.reduce((count, group) => count + group.count, 0), reference.library.total);
   const collapsed = await libraryLayout();
-  assert(collapsed.namesToLogsGap >= 12 && collapsed.namesToLogsGap <= 40,
-    `Expected a compact, readable gap after the longest model name, got ${collapsed.namesToLogsGap}px`);
+  assert(collapsed.namesToLogsGap >= 12, 'Aircraft actions and counts remain separated');
+  assert.deepEqual(await dom(() => [...document.querySelectorAll('.library-table th button')]
+    .map(button => button.getAttribute('aria-label'))), ['Model / Log', 'Logs', 'Recorded', 'Modified', 'Size']);
   await screenshot('library-collapsed');
   await button('Model / Log');
   const modelSorted = await readGroups(reference.library.model_sort);
   assert.deepEqual(modelSorted, withoutFiles(reference.library.model_sort));
   await button('Aether Glider');
   const filenames = await waitFor(() => dom(() => {
-    const names = [...document.querySelectorAll('tr button')].map((item) => item.textContent.trim());
+    if (document.querySelector('.library-table').innerText.includes('Checking…')) return null;
+    const names = [...document.querySelectorAll('[data-library-open]')].map((item) => item.textContent.trim());
     const files = names.filter((name) => ['primary.csv', 'comparison.log', 'no-gps.csv'].includes(name));
     return files.length === 3 ? files : null;
   }), 'three expanded recordings');
@@ -868,7 +870,10 @@ try {
     packedGpsAltitude: packedGpsAltitudeChecks, feetAndEmptyMap: feetAndEmptyMapChecks, flightMapRange: flightMapRangeChecks,
     mapObservations: mapObservationChecks, mapPause: mapPauseChecks,
     migration: migrationChecks,
-    appearance: () => appearanceChecks({ cdp, dom, button, waitFor, screenshot, evidence }) };
+    appearance: () => appearanceChecks({ cdp, dom, button, waitFor, screenshot, evidence }),
+    preview: () => previewChecks(session, inputs, evidence),
+    measurements: () => measurementChecks(session, inputs, evidence),
+    archive: () => archiveChecks(session, inputs, evidence) };
   for (const [name, check] of Object.entries(cases)) {
     try {
       await check();
@@ -909,4 +914,28 @@ try {
     process.exitCode = 1;
   }
   await writeFile(join(output, 'library.json'), `${JSON.stringify(evidence, null, 2)}\n`, 'utf8');
+}
+
+if (!evidence.error && !evidence.errors.archive && !evidence.policyCleanupError) {
+  await waitFor(() => {
+    try { process.kill(session.pid, 0); return false; } catch (error) { return error.code === 'ESRCH'; }
+  }, 'first Library process to exit');
+  evidence.restart = {};
+  const next = await createPackagedSession({ ...launchOptions, evidence: evidence.restart });
+  try {
+    await next.start();
+    await archiveRestartChecks(next, inputs, evidence);
+    if (!evidence.errors.preview) await previewRestartChecks(next, inputs, evidence);
+    console.log('Verified Library state after restarting the packaged app');
+  } catch (error) {
+    evidence.errors.restart = error.stack;
+    if (next.isConnected()) {
+      await next.screenshot('failure-restart');
+      await writeFile(join(output, 'failure-restart.txt'), await next.dom(() => document.body.innerText));
+    }
+    throw error;
+  } finally {
+    await next.close();
+    await writeFile(join(output, 'library.json'), JSON.stringify(evidence, null, 2) + '\n');
+  }
 }

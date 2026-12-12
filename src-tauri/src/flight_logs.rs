@@ -854,18 +854,31 @@ pub(crate) async fn flight_log_sources(
     aircraft: String,
     start: String,
     duration: String,
+    app: AppHandle,
 ) -> Result<Vec<Candidate>, String> {
+    let database = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?
+        .join("rusty-state.sqlite3");
     blocking(move || {
         let groups = sources(&root, &[], || Ok(()))?;
         let key = default_case_fold_str(&aircraft);
-        let mut matches = Vec::new();
-        for path in groups
-            .iter()
-            .find(|(name, _)| default_case_fold_str(name) == key)
+        let mut paths = groups
             .into_iter()
-            .flat_map(|(_, paths)| paths)
-        {
-            if let Ok(analysis) = flight_detection::analyze(path, &aircraft, &Default::default()) {
+            .find_map(|(name, paths)| (default_case_fold_str(&name) == key).then_some(paths))
+            .unwrap_or_default();
+        if database.exists() {
+            for (original, archived) in crate::library::state::moved_sources(&root, &database)? {
+                let inferred = flight_detection::infer_aircraft(&original, &root);
+                if default_case_fold_str(&inferred) == key {
+                    paths.push(archived);
+                }
+            }
+        }
+        let mut matches = Vec::new();
+        for path in paths {
+            if let Ok(analysis) = flight_detection::analyze(&path, &aircraft, &Default::default()) {
                 matches.extend(analysis.candidates.into_iter().filter(|candidate| {
                     candidate.display_start == start && candidate.duration == duration
                 }));

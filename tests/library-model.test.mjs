@@ -1,0 +1,67 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  canMove, classificationLabel, compareGroups, compareRecordings, matchesRecording, noFilters, recordingBranch, summarizeGroup,
+} from "../test-results/js/library-model.js";
+
+function recording(model, name, { reported, modified, classification = "flight", hasGps = false } = {}) {
+  const path = `Synthetic/${model}/${name}`;
+  return {
+    path, model, name, modifiedMs: modified ? Date.parse(modified) : null,
+    sizeBytes: name.length, classificationOverride: null, archived: false, moved: false,
+    metadata: {
+      path, classification, recordedDate: reported?.slice(0, 10) ?? null, recordedStart: reported ?? null,
+      recordedSortMs: reported ? Date.parse(reported) : null, hasGps, canMoveNonFlight: classification === "nonFlight",
+    },
+  };
+}
+
+test("Recorded uses source timestamps, with missing dates last and Modified available independently", () => {
+  const march = recording("Cedar", "March.csv", { reported: "2026-03-01T12:00:00Z", modified: "2026-12-01" });
+  const july = recording("Juniper", "July.csv", { reported: "2026-07-20T12:00:00Z", modified: "2026-07-21" });
+  const unknownEarliest = recording("Cedar", "Bench.csv", { modified: "2026-04-01", classification: "generic" });
+  const unknownLatest = recording("Juniper", "Prompts.csv", { modified: "2026-10-01", classification: "unreadable" });
+  const files = [july, unknownEarliest, march, unknownLatest];
+  const ordered = (column, direction) => files.toSorted((a, b) => compareRecordings(a, b, column, direction));
+  assert.deepEqual(ordered("recorded", 1), [march, july, unknownEarliest, unknownLatest]);
+  assert.deepEqual(ordered("recorded", -1), [july, march, unknownLatest, unknownEarliest]);
+  assert.deepEqual(ordered("modified", -1), [march, unknownLatest, july, unknownEarliest]);
+  const cedar = summarizeGroup({ model: "Cedar" }, [march, unknownEarliest]);
+  const juniper = summarizeGroup({ model: "Juniper" }, [july, unknownLatest]);
+  assert(compareGroups(cedar, juniper, "recorded", -1) > 0);
+  assert(compareGroups(cedar, juniper, "modified", -1) < 0);
+});
+
+test("model, filename, and recorded date search combine with GPS, site, and inclusive date filters", () => {
+  const cedar = recording("Cedar Trainer", "Cedar-12.csv", { reported: "2026-07-20T09:00:00Z", hasGps: true });
+  const juniper = recording("Juniper Trainer", "Juniper-2026-07-20.csv",
+    { reported: "2026-07-20T10:00:00Z", hasGps: true });
+  const unknown = recording("Trainer", "Bench-2026-07-20.csv", { modified: "2026-07-20", classification: "generic" });
+  const files = [cedar, juniper, unknown];
+  const site = (_meta, file) => file.model === cedar.model ? 4 : 5;
+  const search = (terms, filters = noFilters) => files.filter(file => matchesRecording(file, terms, filters, site));
+  assert.deepEqual(search([]), files);
+  assert.deepEqual(search(["2026-07-20"]), files);
+  assert.deepEqual(search(["juniper", "trainer", "2026-07-20"]), [juniper]);
+  assert.deepEqual(search([], { ...noFilters, hideOther: true }), [cedar, juniper]);
+  const dated = { ...noFilters, from: "2026-07-20", to: "2026-07-20" };
+  assert.deepEqual(search([], dated), [cedar, juniper]);
+  assert.deepEqual(search(["trainer"], { ...dated, gps: true, site: "4" }), [cedar]);
+});
+
+test("manual labels change grouping without changing source-based eligibility", () => {
+  const bench = recording("Cedar", "Bench.csv", { classification: "nonFlight" });
+  assert.equal(recordingBranch(bench), "nonFlights");
+  assert.equal(canMove(bench), false);
+  assert.equal(canMove({ ...bench, archived: true }), true);
+  assert.equal(canMove({ ...bench, archived: true, moved: true }), false);
+  const override = { ...bench, archived: true, classificationOverride: "flight" };
+  assert.equal(recordingBranch(override), "flights");
+  assert.equal(classificationLabel(override), "Flight (manual)");
+  assert.equal(canMove(override), false);
+  const tentative = recording("Cedar", "Short.csv", { classification: "tentative" });
+  assert.equal(recordingBranch(tentative), "flights");
+  assert.equal(classificationLabel(tentative), "Tentative flight");
+  assert.equal(canMove({ ...tentative, archived: true, classificationOverride: "nonFlight" }), false);
+  assert.equal(recordingBranch(recording("Cedar", "Prompts.csv", { classification: "unreadable" })), "other");
+});

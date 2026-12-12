@@ -25,8 +25,12 @@ Use **Open log** to choose a local UTF-8 ETHOS/OpenTX CSV or text LOG recording.
 
 ### Browse, compare and replay
 
-- In **Library**, choose **Open library**, expand an aircraft, then open a recording. The table shows recording counts, latest modification time and size. It starts sorted by latest modification. Select a column heading to change the sort.
-- In **Telemetry**, use **Extrema** to inspect the minimum or maximum for the whole recording, the visible range, or the flight opened from Flight Logs. A **pan** label means the value is outside the visible range.
+- In **Library**, choose **Open library**. **Grouped** shows flights and non-flights by aircraft. **List** sorts across aircraft. **Modified** starts newest first. **Recorded** uses the timestamp in the log, with unknown dates last in modification order. Click a filename to open it or choose **Compare**.
+- Press **Ctrl+F** to search aircraft, filenames and dates. **Filters** combines GPS, flying site and inclusive recording dates. You can also hide generic numeric and unreadable files. Files appear while the app checks them in the background. Clear the search and filters to restore your previous expansion.
+- Select a recording with its checkbox or click its row beside the filename to see **Flight preview**. Choose the whole recording or a detected flight. The small trends show averages over groups of samples. Click a measurement to pin the exact source row in **Telemetry**, or open **Flight Map** at the selected interval. **Choose metrics** saves three or four source readings for that aircraft in this library.
+- When both left and right receiver batteries are recorded, the default preview shows them separately alongside VFR and transmitter voltage. You can still choose altitude or another reading under **Choose metrics**.
+- An **excluded readings** warning means some source rows have unreliable fields. The viewer keeps the row numbers and unaffected values, shows gaps in the chart and excludes suspect readings from extrema. It checks for negative battery voltage, VFR outside 0–100% and changes in the sensor columns of ETHOS recordings. If the sensor order appears to have changed, the viewer may leave sensor readings unavailable for the rest of the recording even if the column count returns to normal. The source file stays unchanged.
+- In **Telemetry**, open **Summary** for recorded duration and available altitude, voltage and link readings. Each matching sensor is listed separately. Select a reading to inspect its source row. Use **Extrema** to inspect minima and maxima for the whole recording, the visible range, or the selected flight. A **pan** label means the value is outside the visible range.
 - Choose **Load Compare** to overlay matching channels. **Absolute** aligns full timestamps, including the date. **Relative** aligns the starts of the two recordings. The inspector shows the nearest comparison row, its offset from the primary sample, and the difference between their readings. With timed recordings, a cursor outside the comparison interval has no counterpart.
 - Open **Flight Map** with a GPS recording loaded. Zoom the telemetry chart to limit the replay interval. Choose a sensor to color the path, scrub or play the recording, switch camera presets, or use the measurement tool to add ground points. Choose **Offline grid** to replay or measure without requesting map tiles.
 - During replay, the map identifies estimated and unavailable GPS readings. Leaving Flight Map pauses playback so you can inspect the same sample in Telemetry.
@@ -46,6 +50,8 @@ The viewer remembers explicit channel selections locally. When a new file contai
 
 ### Aircraft logbooks and non-flight archives
 
+- In **Library**, right-click an aircraft in **Grouped**, or select one or more recordings in either layout and open **Actions**. **Archive** and **Restore** change membership in this library. Files stay in place. Restoring an aircraft leaves individually archived recordings in Archive. Manual flight classifications affect Library grouping only. **Use automatic detection** restores grouping by detected candidates, including tentative flights.
+- To move files on disk, open **Archive** and choose **Move to non-flight telemetry…**. Review the paths before confirming. The app requires evidence of ground activity and checks for overlap with maintained Flight Logs. It verifies each copy before removing its source. Files moved here remain available in Archive under `non-flight telemetry` with their original folder structure. **Restore** moves them back. An occupied destination keeps the source in place.
 - Open a library, then choose **Flight Logs**. Select aircraft and choose **Review flights**. The review shows which recording it is analyzing. **Cancel review** keeps the last completed review and any draft pilot notes. Resolve uncertain candidates before saving. A reviewed append keeps the existing table, rows and pilot notes. Use **Choose output folder** to work with maintained Sloppy Markdown logs.
 - Use **Inspect telemetry** on a review candidate to open its exact recording and interval. **Back to review** returns to the candidate with your pending decisions.
 - Open a maintained logbook to edit pilot notes, export its current columns and rows to CSV, or reopen a flight in its detected telemetry interval. If more than one source matches, choose the recording to open. While exploring Telemetry or Flight Map, use **Restore Flight … interval** to return to that flight’s bounds or **Back to logbook** to return to its entry.
@@ -57,6 +63,16 @@ The viewer remembers explicit channel selections locally. When a new file contai
 Open **Voice Pack** to load or create a two-column CSV of spoken prompts and WAV filenames. Edit either field and select a column heading to sort. **Save CSV** and **Generate WAV Files** use the completed rows in the displayed order. Draft rows stay visible and can be completed later.
 
 Choose an output folder to generate local Windows speech with the default desktop voice. A missing `.wav` extension is added. Rusty validates all names and renders the pack to staging files before replacing existing voice files.
+
+### Model Explorer
+
+**Models** keeps the open log and its comparison separate from the model you are inspecting. The first source build fetches the pinned [ETHOS model library](NOTICE.md) from GitHub. No second checkout or installed Inspector is needed.
+
+1. Choose **Open model** and select an ETHOS `.bin` file or a model inside a ZIP. Rusty reads format `0.1.37` for X20 Pro AW and X20RS. Other boards and formats report an error. The decoder flags opaque or unresolved settings.
+2. In **Model settings**, choose a section or filter by field or value. Select a row to see its byte offset and stored bytes. **Compare backup** shows the earlier value on the left and current value on the right. Try [throttle-after.bin](fixtures/models/throttle-after.bin) as current and [throttle-before.bin](fixtures/models/throttle-before.bin) as earlier. Filtering for `6803` shows four changes to `6802`.
+3. Use **Dependencies** to follow references in either direction or export a full or focused graph to a new JSON or text file. **Health check** separates confirmed missing references and duplicate S.Port keys from coverage limits. External uses may be invisible.
+4. **Find models** searches folders and ZIPs for a hexadecimal Physical ID or Application ID. **Backup history** traces adjacent dated backups from ZIPs and loose `radio/models/` trees. Confirm ambiguous matches before comparing. ZIP members, history comparisons and X20RS models are read only.
+5. For loose X20 Pro AW models, open **Sensors**. Check one slot or select a sensor name to select matching IDs. Stage ID changes, add or duplicate sensors, or review a deletion and its dependencies. **Preview edits** shows the proposed copy. **Save copy** requires a new `.bin` filename and verifies the result. Staged changes remain in memory until discarded or the app closes. Check the copy in ETHOS before use.
 
 ## Test and package
 
@@ -96,4 +112,4 @@ The initial `v0.1.0` release uses the already verified installer from commit `28
 
 ## License
 
-GPL-3.0-or-later. See [LICENSE](LICENSE) and [third-party notices](NOTICE.md).
+RustyLogExplorer source is GPL-3.0-or-later. The desktop executable includes the GPL-3.0-only ETHOS model library and is distributed under GPL version 3. See [LICENSE](LICENSE) and [third-party notices](NOTICE.md).

@@ -1,223 +1,559 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { describeError, icon, required } from "./ui";
+import {
+  activeFilterCount, canMove, matchesRecording, noFilters, summarizeGroup,
+} from "./library-model";
+import type {
+  LibraryFilters, LibraryFlyingSite, LibraryGroup, LibraryPreviewSelection, LibraryRecordingMetadata, SortColumn,
+} from "./library-model";
+import {
+  actionLabels, confirmLibraryMoves, mountLibraryMenu, runLibraryAction, showActionResults,
+} from "./library-actions";
+import type { LibraryAction, MenuItem } from "./library-actions";
+import { highlightLibraryRows, renderLibraryHeadings, renderLibraryRows } from "./library-table";
+import type { LibraryLayout } from "./library-table";
+import { libraryMarkup } from "./library-markup";
+import { describeError, required } from "./ui";
 import "./library.css";
 
-interface LibraryFile {
-  path: string;
-  name: string;
-  modifiedMs: number | null;
-  sizeBytes: number;
-}
-
-interface LibraryGroup {
-  model: string;
-  files: LibraryFile[];
-  latestMs: number | null;
-  totalBytes: number;
-}
-
 const storageKey = "rusty-log-explorer.library-root";
-const headings = [
-  ["name", "Model / Log"],
-  ["count", "Logs"],
-  ["latest", "Latest"],
-  ["size", "Size"],
-] as const;
-type SortColumn = typeof headings[number][0];
+const metadataBatchSize = 16;
+
 type LogRole = "primary" | "compare";
-const filenames = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
-const dates = new Intl.DateTimeFormat("sv-SE", {
-  year: "numeric", month: "2-digit", day: "2-digit",
-  hour: "2-digit", minute: "2-digit", second: "2-digit",
-});
+type LibraryView = "active" | "archive";
+
+interface LibraryOptions {
+  mountPreview: (host: HTMLElement) => { select: (selection: LibraryPreviewSelection | null) => void };
+  getFlyingSites: () => readonly LibraryFlyingSite[];
+  matchSite: (metadata: LibraryRecordingMetadata, file: LibraryPreviewSelection) => string | number | null;
+}
 
 export function mountLibrary(
   host: HTMLElement,
   onOpen: (path: string, role: LogRole) => Promise<void>,
   onError: (message: string) => void,
   onScanned: (path: string, refresh: boolean) => void,
+  options: LibraryOptions,
 ) {
-  host.innerHTML = `
-    <div class="library-heading">
-      <h1>Log library</h1>
-      <div class="library-actions">
-        <button type="button" class="open-button" data-library-pick>${icon("folder")} Open library</button>
-        <button type="button" class="group-action" data-library-refresh disabled>Refresh</button>
-      </div>
-    </div>
-    <div class="library-summary">
-      <p data-library-path hidden></p>
-      <div class="library-status">
-        <p id="library-status" role="status" data-library-status>Choose a folder to browse its recordings.</p>
-        <progress aria-labelledby="library-status" data-library-progress hidden></progress>
-      </div>
-    </div>
-    <div class="library-table" hidden>
-      <table aria-label="Library recordings">
-        <thead><tr>${headings.map(([column, label]) =>
-          `<th scope="col" data-sort="${column}"><button type="button" aria-label="${label}">${label}<span aria-hidden="true"></span></button></th>`,
-        ).join("")}</tr></thead>
-        <tbody></tbody>
-      </table>
-    </div>`;
+  host.innerHTML = libraryMarkup;
+  const find = <T extends Element>(selector: string) => required<T>(host, selector);
+  const pick = find<HTMLButtonElement>("[data-library-pick]");
+  const refresh = find<HTMLButtonElement>("[data-library-refresh]");
+  const status = find<HTMLElement>("[data-library-status]");
+  const progress = find<HTMLProgressElement>("[data-library-progress]");
+  const pathLabel = find<HTMLElement>("[data-library-path]");
+  const analysisLabel = find<HTMLElement>("[data-library-analysis]");
+  const workspace = find<HTMLElement>("[data-library-workspace]");
+  const header = find<HTMLTableRowElement>("thead tr");
+  const table = find<HTMLElement>(".library-table");
+  const body = find<HTMLTableSectionElement>("tbody");
+  const empty = find<HTMLElement>("[data-library-empty]");
+  const previewHost = find<HTMLElement>("[data-library-preview]");
+  const resultHost = find<HTMLElement>("[data-library-result]");
+  const menu = mountLibraryMenu(find("[data-library-menu]"), () => {
+    if (rowsDirty) scheduleRows();
+  });
+  const dialog = find<HTMLDialogElement>("[data-library-move-dialog]");
+  const preview = options.mountPreview(previewHost);
+  const search = find<HTMLInputElement>("[data-library-search]");
+  const filterPanel = find<HTMLDetailsElement>("[data-library-filters]");
+  const gpsFilter = find<HTMLInputElement>("[data-library-gps]");
+  const formatFilter = find<HTMLInputElement>("[data-library-hide-other]");
+  const siteFilter = find<HTMLSelectElement>("[data-library-site]");
+  const fromFilter = find<HTMLInputElement>("[data-library-from]");
+  const toFilter = find<HTMLInputElement>("[data-library-to]");
+  const filterChips = find<HTMLElement>("[data-library-filter-chips]");
+  const dateLabel = find<HTMLElement>("[data-library-date-label]");
+  const dateError = find<HTMLElement>("[data-library-date-error]");
+  const filterCount = find<HTMLElement>("[data-library-filter-count]");
+  const batch = find<HTMLButtonElement>("[data-library-batch]");
+  const viewButtons = host.querySelectorAll<HTMLButtonElement>("[data-library-view]");
+  const layoutButtons = host.querySelectorAll<HTMLButtonElement>("[data-library-layout]");
 
-  const pick = required<HTMLButtonElement>(host, "[data-library-pick]");
-  const refresh = required<HTMLButtonElement>(host, "[data-library-refresh]");
-  const status = required<HTMLElement>(host, "[data-library-status]");
-  const progress = required<HTMLProgressElement>(host, "[data-library-progress]");
-  const pathLabel = required<HTMLElement>(host, "[data-library-path]");
-  const table = required<HTMLElement>(host, ".library-table");
-  const body = required<HTMLTableSectionElement>(table, "tbody");
-  const headers = table.querySelectorAll<HTMLTableCellElement>("[data-sort]");
-  const expandedModels = new Set<string>();
+  const expanded = { active: new Set<string>(), archive: new Set<string>() };
+  const collapsedBranches = { active: new Set<string>(), archive: new Set<string>() };
+  const metadata = new Map<string, LibraryRecordingMetadata>();
+  const selected = new Set<string>();
   let root: string | null = null;
   let groups: LibraryGroup[] = [];
-  let sort: SortColumn = "latest";
+  let matchingFiles = new Map<string, LibraryPreviewSelection>();
+  let displayedPaths: string[] = [];
+  let preferredPath: string | null = null;
+  let selectionAnchor: string | null = null;
+  let previewSelection: LibraryPreviewSelection | null = null;
+  let view: LibraryView = "active";
+  let layout: LibraryLayout = "grouped";
+  let sort: SortColumn = "modified";
   let descending = true;
+  let filters: LibraryFilters = { ...noFilters };
+  let recordingCount = 0;
+  let modelCount = 0;
   let browsing = false;
   let scanning = false;
   let opening: string | null = null;
+  let managing: LibraryAction | null = null;
+  let analysisRevision = 0;
+  let analysisActive = false;
+  let renderTimer: number | undefined;
+  let rowsDirty = false;
 
-  function renderRows(focusModel?: string): void {
-    for (const header of headers) {
-      const active = header.dataset.sort === sort;
-      if (active) header.setAttribute("aria-sort", descending ? "descending" : "ascending");
-      else header.removeAttribute("aria-sort");
-      required(header, "span").textContent = active ? (descending ? "↓" : "↑") : "";
+  function updateControls(): void {
+    pick.disabled = browsing || managing !== null;
+    refresh.disabled = root === null || browsing || managing !== null;
+    batch.disabled = scanning || managing !== null;
+    for (const button of viewButtons) button.setAttribute("aria-pressed", String(button.dataset.libraryView === view));
+    for (const button of layoutButtons) button.setAttribute("aria-pressed", String(button.dataset.libraryLayout === layout));
+    const activity = [scanning ? "Scanning library…" : null, opening,
+      managing ? (managing === "planMove" ? "Checking proposed moves…" : "Updating library…") : null]
+      .filter(Boolean).join(" ");
+    if (progress.hidden !== !activity) progress.hidden = !activity;
+    const message = activity || (!root ? "Choose a folder to browse its recordings."
+      : `${recordingCount} ${recordingCount === 1 ? "log" : "logs"} · ${modelCount} ${modelCount === 1 ? "model" : "models"}`);
+    if (status.textContent !== message) status.textContent = message;
+  }
+
+  function visibleSelection(): LibraryPreviewSelection[] {
+    // Each collapsed group keeps its selected children. Filtered-out children are excluded from actions.
+    return [...selected].flatMap(path => {
+      const file = matchingFiles.get(path);
+      return file ? [file] : [];
+    });
+  }
+
+  function refreshSelection(highlight: boolean): void {
+    if (highlight) highlightLibraryRows(body, selected, preferredPath);
+    const count = visibleSelection().length;
+    batch.hidden = count === 0;
+    batch.disabled = scanning || managing !== null;
+    batch.textContent = `${count} selected · Actions`;
+    const next = preferredPath && selected.has(preferredPath) ? matchingFiles.get(preferredPath) ?? null : null;
+    if (next === previewSelection || (next && previewSelection && next.path === previewSelection.path
+      && next.root === previewSelection.root && next.metadata === previewSelection.metadata
+      && next.previewMetrics === previewSelection.previewMetrics && next.modifiedMs === previewSelection.modifiedMs
+      && next.sizeBytes === previewSelection.sizeBytes && next.classificationOverride === previewSelection.classificationOverride
+      && next.archived === previewSelection.archived)) return;
+    previewSelection = next;
+    preview.select(next);
+  }
+
+  function selectPath(path: string, mode: "single" | "toggle" | "range"): void {
+    if (mode === "toggle") {
+      if (!selected.delete(path)) selected.add(path);
+    } else if (mode === "range") {
+      const first = displayedPaths.indexOf(selectionAnchor ?? "");
+      const last = displayedPaths.indexOf(path);
+      selected.clear();
+      if (first >= 0 && last >= 0) {
+        for (const entry of displayedPaths.slice(Math.min(first, last), Math.max(first, last) + 1)) selected.add(entry);
+      } else selected.add(path);
+    } else {
+      selected.clear();
+      selected.add(path);
     }
+    if (mode !== "range") selectionAnchor = path;
+    preferredPath = selected.has(path) ? path : visibleSelection().at(-1)?.path ?? null;
+    refreshSelection(true);
+  }
 
-    const fragment = document.createDocumentFragment();
-    let focusButton: HTMLButtonElement | undefined;
-    const direction = descending ? -1 : 1;
-    const orderedGroups = groups.slice().sort((a, b) =>
-      direction * (compareGroups(a, b, sort) || filenames.compare(a.model, b.model)),
-    );
-    for (const group of orderedGroups) {
-      const expanded = expandedModels.has(group.model);
-      const row = appendRow(fragment, "library-model-row");
-      const modelButton = addRowButton(row, group.model, expanded ? "chevronLeft" : "chevronRight");
-      modelButton.setAttribute("aria-expanded", String(expanded));
-      if (group.model === focusModel) focusButton = modelButton;
-      modelButton.addEventListener("click", () => {
-        if (expanded) expandedModels.delete(group.model);
-        else expandedModels.add(group.model);
-        renderRows(group.model);
-      });
-      appendCell(row, String(group.files.length));
-      appendCell(row, formatDate(group.latestMs));
-      appendSize(row, group.totalBytes);
-      if (!expanded) continue;
+  function resetSelection(): void {
+    selected.clear();
+    preferredPath = null;
+    selectionAnchor = null;
+  }
 
-      const duplicates = new Set<string>();
-      const seen = new Set<string>();
-      for (const { name } of group.files) {
-        if (seen.has(name)) duplicates.add(name);
-        seen.add(name);
-      }
-      const orderedFiles = group.files.slice().sort((a, b) =>
-        direction * (compareFiles(a, b, sort) || filenames.compare(a.name, b.name)
-          || filenames.compare(a.path, b.path)),
-      );
-      for (const file of orderedFiles) {
-        const fileRow = appendRow(fragment, "library-file-row");
-        const fileButton = addRowButton(fileRow, file.name, "file");
-        const compareButton = document.createElement("button");
-        compareButton.type = "button";
-        compareButton.className = "library-compare";
-        compareButton.textContent = "Compare";
-        compareButton.setAttribute("aria-label", `Compare ${file.name}`);
-        fileButton.parentElement?.append(compareButton);
-        fileButton.title = file.path;
-        if (duplicates.has(file.name) && root) {
-          const parent = file.path.slice(root.length).replace(/^[/\\]+/, "").split(/[/\\]/).slice(0, -1);
-          const label = document.createElement("span");
-          label.className = "library-relative-path";
-          label.textContent = parent.join(" / ") || "Library folder";
-          fileButton.setAttribute("aria-description", label.textContent);
-          compareButton.setAttribute("aria-description", label.textContent);
-          fileButton.parentElement?.append(label);
+  function isFiltering(): boolean {
+    return !!search.value.trim() || activeFilterCount(filters) > 0;
+  }
+
+  function renderRows(): void {
+    rowsDirty = true;
+    if (renderTimer !== undefined) window.clearTimeout(renderTimer);
+    renderTimer = undefined;
+    if (menu.isOpen()) return;
+    rowsDirty = false;
+    const terms = search.value.toLocaleLowerCase().trim().split(/\s+/u).filter(Boolean);
+    const revealing = isFiltering();
+    const archive = view === "archive";
+    const visible = [];
+    let total = 0;
+    let models = 0;
+    matchingFiles = new Map();
+    if (root) {
+      for (const group of groups) {
+        const files = [];
+        let modelTotal = 0;
+        for (const file of group.files) {
+          if (!!file.archived !== archive) continue;
+          modelTotal++;
+          const entry: LibraryPreviewSelection = {
+            ...file, root, model: group.model, metadata: metadata.get(file.path) ?? null, previewMetrics: group.previewMetrics,
+          };
+          if (dateError.hidden && matchesRecording(entry, terms, filters, options.matchSite)) {
+            files.push(entry);
+            matchingFiles.set(file.path, entry);
+          }
         }
-        fileButton.addEventListener("click", () => void openRecording(file, "primary", fileButton));
-        compareButton.addEventListener("click", () => void openRecording(file, "compare", compareButton));
-        appendCell(fileRow, "");
-        appendCell(fileRow, formatDate(file.modifiedMs));
-        appendSize(fileRow, file.sizeBytes);
+        if (modelTotal || (archive && group.aircraftArchived)) models++;
+        total += modelTotal;
+        if (files.length || (archive && group.aircraftArchived && !revealing)) visible.push(summarizeGroup(group, files));
       }
     }
-    body.replaceChildren(fragment);
-    focusButton?.focus({ preventScroll: true });
+    recordingCount = revealing ? matchingFiles.size : total;
+    modelCount = revealing ? visible.length : models;
+    table.dataset.layout = layout;
+    table.hidden = !visible.length;
+    workspace.hidden = !root;
+    if (preferredPath && !selected.has(preferredPath)) preferredPath = visibleSelection().at(-1)?.path ?? null;
+    const scrollTop = table.scrollTop;
+    displayedPaths = renderLibraryRows(body, visible, {
+      layout, sort, descending, archive, revealing, expanded: expanded[view],
+      collapsedBranches: collapsedBranches[view], selected, preferredPath,
+    });
+    table.scrollTop = scrollTop;
+    empty.hidden = !!visible.length && !(layout === "list" && !displayedPaths.length);
+    empty.textContent = revealing
+      ? analysisActive ? "Checking recordings for matches…" : "No recordings match the current search and filters."
+      : archive ? "No archived recordings." : "No active CSV or text LOG recordings.";
+    refreshSelection(false);
+    updateControls();
   }
 
-  async function openRecording(file: LibraryFile, role: LogRole, button: HTMLButtonElement): Promise<void> {
-    if (opening) return;
-    opening = role === "compare" ? `Opening ${file.name} for comparison…` : `Opening ${file.name}…`;
-    updateStatus();
-    button.disabled = true;
-    try {
-      await onOpen(file.path, role);
-    } catch (error) {
-      onError(`Could not open ${file.name}. ${describeError(error)}`);
-    } finally {
-      opening = null;
-      button.disabled = false;
-      updateStatus();
-    }
+  function scheduleRows(): void {
+    rowsDirty = true;
+    if (renderTimer !== undefined || menu.isOpen()) return;
+    renderTimer = window.setTimeout(renderRows, 220);
   }
 
-  function updateStatus(): void {
-    const activity = [scanning ? "Scanning library…" : null, opening].filter(Boolean).join(" ");
-    progress.hidden = !activity;
-    if (activity) {
-      status.textContent = activity;
-      return;
-    }
-    const count = groups.reduce((total, group) => total + group.files.length, 0);
-    status.textContent = !root ? "Choose a folder to browse its recordings."
-      : count === 0 ? "This folder contains no CSV or text LOG recordings."
-      : `${count} ${count === 1 ? "log" : "logs"} · ${groups.length} ${groups.length === 1 ? "model" : "models"}`;
+  function updateFilters(): void {
+    filters = { gps: gpsFilter.checked, hideOther: formatFilter.checked, site: siteFilter.value,
+      from: fromFilter.value, to: toFilter.value };
+    const count = activeFilterCount(filters);
+    filterCount.textContent = String(count);
+    filterCount.hidden = count === 0;
+    dateError.hidden = !filters.from || !filters.to || filters.to >= filters.from;
+    dateLabel.hidden = !!(filters.from || filters.to);
+    const chips: string[] = [];
+    if (filters.gps) chips.push("GPS only");
+    if (filters.hideOther) chips.push("Hide generic and unreadable");
+    if (filters.site) chips.push(siteFilter.selectedOptions[0]?.text ?? "Flying site");
+    if (filters.from && filters.to) chips.push(`${filters.from} to ${filters.to}`);
+    else if (filters.from) chips.push(`From ${filters.from}`);
+    else if (filters.to) chips.push(`Through ${filters.to}`);
+    filterChips.replaceChildren(...chips.map(text => {
+      const chip = document.createElement("span");
+      chip.textContent = text;
+      return chip;
+    }));
+    renderRows();
+  }
+
+  function clearFilters(): void {
+    gpsFilter.checked = false;
+    formatFilter.checked = false;
+    siteFilter.value = "";
+    fromFilter.value = "";
+    toFilter.value = "";
+    updateFilters();
+  }
+
+  function refreshSites(): void {
+    const previous = siteFilter.value;
+    siteFilter.replaceChildren(new Option("All flying sites", ""),
+      ...options.getFlyingSites().map(site => new Option(site.name.trim() || `Flying site ${site.id}`, String(site.id))));
+    if (Array.from(siteFilter.options).some(option => option.value === previous)) siteFilter.value = previous;
+    updateFilters();
   }
 
   async function browseLibrary(getFolder: () => Promise<string | null>, restore = false, refreshIndex = false): Promise<void> {
-    if (browsing) return;
+    if (browsing || managing !== null) return;
     browsing = true;
-    pick.disabled = true;
-    refresh.disabled = true;
+    updateControls();
     try {
       const path = await getFolder();
       if (!path) return;
       scanning = true;
-      updateStatus();
+      menu.close(false);
+      updateControls();
       const scanned = await invoke<LibraryGroup[]>("scan_library", { path });
-      if (root !== path) expandedModels.clear();
+      if (root !== path) {
+        for (const sets of [expanded, collapsedBranches]) {
+          sets.active.clear();
+          sets.archive.clear();
+        }
+        view = "active";
+        layout = "grouped";
+        sort = "modified";
+        descending = true;
+        resetSelection();
+      }
       root = path;
       groups = scanned;
+      metadata.clear();
       pathLabel.textContent = path;
       pathLabel.title = path;
       pathLabel.hidden = false;
-      table.hidden = groups.length === 0;
-      renderRows();
+      resultHost.hidden = true;
       try { localStorage.setItem(storageKey, path); } catch { /* The folder stays open for this session. */ }
+      renderLibraryHeadings(header, layout, sort, descending);
+      if (!refreshIndex) {
+        search.value = "";
+        clearFilters();
+      } else renderRows();
       onScanned(path, refreshIndex);
+      void analyzeRecordings();
     } catch (error) {
       if (!restore) onError(`Could not open the library. ${describeError(error)}`);
     } finally {
       browsing = false;
       scanning = false;
-      pick.disabled = false;
-      refresh.disabled = root === null;
-      updateStatus();
+      updateControls();
     }
   }
 
-  for (const header of headers) {
-    required(header, "button").addEventListener("click", () => {
-      const column = header.dataset.sort as SortColumn;
-      descending = sort === column ? !descending : column !== "name";
-      sort = column;
-      renderRows();
-    });
+  async function analyzeRecordings(): Promise<void> {
+    const revision = ++analysisRevision;
+    const paths = groups.flatMap(group => group.files.map(file => file.path));
+    const remaining = new Set(paths.filter(path => !metadata.has(path)));
+    const total = paths.length;
+    let done = total - remaining.size;
+    let failed = 0;
+    analysisActive = remaining.size > 0;
+    analysisLabel.hidden = !analysisActive;
+    while (revision === analysisRevision && remaining.size) {
+      analysisLabel.textContent = `Checking recordings · ${done} of ${total}`;
+      const batchPaths = new Set<string>();
+      if (preferredPath && remaining.has(preferredPath)) batchPaths.add(preferredPath);
+      for (const path of remaining) {
+        batchPaths.add(path);
+        if (batchPaths.size >= metadataBatchSize) break;
+      }
+      try {
+        const results = await invoke<LibraryRecordingMetadata[]>("library_recording_summaries", { paths: [...batchPaths] });
+        if (revision !== analysisRevision) return;
+        for (const result of results) metadata.set(result.path, result);
+      } catch {
+        if (revision !== analysisRevision) return;
+      }
+      for (const path of batchPaths) {
+        remaining.delete(path);
+        if (!metadata.has(path)) {
+          failed++;
+          metadata.set(path, { path, classification: "unknown", detail: "Analysis unavailable.", recordedStart: null,
+            recordedDate: null, recordedSortMs: null, hasGps: false, flightCount: 0, canMoveNonFlight: false });
+        }
+      }
+      done += batchPaths.size;
+      scheduleRows();
+      await new Promise<void>(resolve => window.setTimeout(resolve, 0));
+    }
+    if (revision !== analysisRevision) return;
+    analysisActive = false;
+    analysisLabel.hidden = failed === 0;
+    if (failed) analysisLabel.textContent = `Could not check ${failed} recording${failed === 1 ? "" : "s"}. Refresh to retry.`;
+    scheduleRows();
   }
+
+  async function openRecording(file: LibraryPreviewSelection, role: LogRole): Promise<void> {
+    if (opening || managing !== null) return;
+    selectPath(file.path, "single");
+    opening = role === "compare" ? `Opening ${file.name} for comparison…` : `Opening ${file.name}…`;
+    updateControls();
+    try {
+      await onOpen(file.path, role);
+    } catch (error) {
+      const detail = file.metadata?.classification === "unreadable" ? file.metadata.detail : null;
+      onError(`Could not open ${file.name}. ${detail || describeError(error)}`);
+    } finally {
+      opening = null;
+      updateControls();
+    }
+  }
+
+  async function manage(action: LibraryAction, paths?: string[], model?: string): Promise<void> {
+    if (!root || managing || scanning || opening) return;
+    const path = root;
+    managing = action;
+    updateControls();
+    resultHost.hidden = true;
+    try {
+      let response = await runLibraryAction(path, action, { files: paths, model });
+      if (action === "planMove") {
+        if (!response.moves.length) {
+          showActionResults(resultHost, path, action, response.results);
+          return;
+        }
+        if (!await confirmLibraryMoves(dialog, path, response)) return;
+        managing = "move";
+        updateControls();
+        const excluded = response.results.filter(result => result.status !== "ready");
+        response = await runLibraryAction(path, "move", { moves: response.moves });
+        response.results.push(...excluded);
+      }
+      showActionResults(resultHost, path, managing, response.results);
+      ++analysisRevision;
+      for (const result of response.results) {
+        if ((result.status === "moved" || result.status === "restored") && result.destination) {
+          if (selected.delete(result.path)) selected.add(result.destination);
+          if (preferredPath === result.path) preferredPath = result.destination;
+          if (selectionAnchor === result.path) selectionAnchor = result.destination;
+          const previous = metadata.get(result.path);
+          if (previous) metadata.set(result.destination, { ...previous, path: result.destination });
+          metadata.delete(result.path);
+        }
+      }
+      const moves = response.results.some(result => result.status === "moved" || result.status === "restored");
+      if (moves) onScanned(path, true);
+      try {
+        groups = await invoke<LibraryGroup[]>("scan_library", { path });
+        const remaining = new Set(groups.flatMap(group => group.files.filter(file => !!file.archived === (view === "archive"))
+          .map(file => file.path)));
+        for (const entry of selected) if (!remaining.has(entry)) selected.delete(entry);
+        renderRows();
+      } finally {
+        void analyzeRecordings();
+      }
+    } catch (error) {
+      onError(`Could not update the library. ${describeError(error)}`);
+    } finally {
+      managing = null;
+      updateControls();
+    }
+  }
+
+  function openFileMenu(
+    files: LibraryPreviewSelection[], anchor: HTMLElement, position?: { x: number; y: number },
+  ): void {
+    if (!files.length || scanning || managing || opening) return;
+    const count = files.length;
+    const paths = files.map(file => file.path);
+    const items: MenuItem[] = [];
+    if (count === 1) {
+      items.push({ label: "Open recording", run: () => void openRecording(files[0], "primary") },
+        { label: "Compare", run: () => void openRecording(files[0], "compare") });
+    }
+    if (view === "archive") {
+      items.push({ label: count === 1 ? "Restore recording" : `Restore ${count} recordings`, run: () => void manage("restore", paths) });
+      const eligible = files.some(canMove);
+      const checking = files.some(file => file.metadata === null);
+      items.push({ label: actionLabels.planMove, run: () => void manage("planMove", paths), disabled: !eligible,
+        title: eligible ? undefined : checking ? "Checking selected recordings."
+          : "Requires an archived, unmoved recording with evidence of ground activity." });
+    } else {
+      items.push({ label: count === 1 ? actionLabels.archive : `Archive ${count} recordings`, run: () => void manage("archive", paths) });
+    }
+    for (const action of ["markFlight", "markNonFlight", "useAutomatic"] as const) {
+      items.push({ label: actionLabels[action], run: () => void manage(action, paths) });
+    }
+    menu.open(count === 1 ? files[0].name : `${count} recordings selected`, items, anchor, position);
+  }
+
+  function openRowMenu(row: HTMLElement, anchor: HTMLElement, position?: { x: number; y: number }): void {
+    if (menu.isOpen() && !position && anchor.getAttribute("aria-expanded") === "true") {
+      menu.close();
+      return;
+    }
+    if (row.dataset.libraryFile) {
+      const path = row.dataset.libraryFile;
+      if (!selected.has(path)) selectPath(path, "single");
+      openFileMenu(visibleSelection(), anchor, position);
+      return;
+    }
+    if (scanning || managing || opening) return;
+    const group = groups.find(entry => entry.model === row.dataset.libraryModel);
+    if (!group || (view === "archive" && !group.aircraftArchived)) return;
+    const action = view === "archive" ? "restoreAircraft" : "archiveAircraft";
+    menu.open(group.model, [{ label: actionLabels[action], run: () => void manage(action, undefined, group.model) }], anchor, position);
+  }
+
+  header.addEventListener("click", event => {
+    const column = (event.target as HTMLElement).closest<HTMLElement>("[data-sort]")?.dataset.sort as SortColumn | undefined;
+    if (!column) return;
+    descending = sort === column ? !descending : column !== "name";
+    sort = column;
+    renderLibraryHeadings(header, layout, sort, descending);
+    renderRows();
+  });
+
+  body.addEventListener("click", event => {
+    const target = event.target as HTMLElement;
+    const row = target.closest<HTMLElement>("tr");
+    if (!row) return;
+    const more = target.closest<HTMLElement>("[data-library-more]");
+    if (more) {
+      openRowMenu(row, more);
+      return;
+    }
+    const path = row.dataset.libraryFile;
+    if (path) {
+      const file = matchingFiles.get(path);
+      if (!file) return;
+      if (event.shiftKey) selectPath(path, "range");
+      else if (event.ctrlKey || event.metaKey || target.matches("[data-library-select]")) selectPath(path, "toggle");
+      else if (target.closest("[data-library-open]")) void openRecording(file, "primary");
+      else if (target.closest("[data-library-compare]")) void openRecording(file, "compare");
+      else selectPath(path, "single");
+      return;
+    }
+    if (isFiltering()) return;
+    const model = target.closest<HTMLElement>("[data-library-model-toggle]")?.dataset.libraryModelToggle;
+    const branch = target.closest<HTMLElement>("[data-library-branch]")?.dataset.libraryBranch;
+    const entries = model !== undefined ? expanded[view] : collapsedBranches[view];
+    const key = model ?? branch;
+    if (key !== undefined) {
+      if (!entries.delete(key)) entries.add(key);
+      renderRows();
+    }
+  });
+  body.addEventListener("contextmenu", event => {
+    const row = (event.target as HTMLElement).closest<HTMLElement>(".library-file-row, .library-model-row");
+    if (!row) return;
+    const anchor = row.querySelector<HTMLElement>("[data-library-more]");
+    if (!anchor) return;
+    event.preventDefault();
+    const position = event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : undefined;
+    openRowMenu(row, anchor, position);
+  });
+
+  batch.addEventListener("click", () => {
+    if (menu.isOpen() && batch.getAttribute("aria-expanded") === "true") menu.close();
+    else openFileMenu(visibleSelection(), batch);
+  });
+  search.addEventListener("input", renderRows);
+  for (const control of [gpsFilter, formatFilter, siteFilter, fromFilter, toFilter]) {
+    control.addEventListener("change", updateFilters);
+  }
+  find("[data-library-clear]").addEventListener("click", () => clearFilters());
+  document.addEventListener("pointerdown", event => {
+    if (filterPanel.open && event.target instanceof Node && !filterPanel.contains(event.target)) filterPanel.open = false;
+  });
+  document.addEventListener("keydown", event => {
+    if (workspace.getClientRects().length === 0 || dialog.open) return;
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
+      event.preventDefault();
+      menu.close(false);
+      search.focus();
+      search.select();
+    }
+    if (event.key === "Escape" && filterPanel.open) {
+      filterPanel.open = false;
+      filterPanel.querySelector<HTMLElement>("summary")?.focus();
+    }
+  });
+  for (const button of viewButtons) button.addEventListener("click", () => {
+    const next = button.dataset.libraryView === "archive" ? "archive" : "active";
+    if (view === next) return;
+    view = next;
+    resetSelection();
+    renderRows();
+  });
+  for (const button of layoutButtons) button.addEventListener("click", () => {
+    const next = button.dataset.libraryLayout === "list" ? "list" : "grouped";
+    if (layout === next) return;
+    layout = next;
+    if (sort === "count" && next === "list") sort = "modified";
+    renderLibraryHeadings(header, layout, sort, descending);
+    renderRows();
+  });
   pick.addEventListener("click", () => {
     if (!isTauri()) {
       onError("Open the desktop app to choose a local library folder.");
@@ -231,58 +567,12 @@ export function mountLibrary(
   const refreshLibrary = () => void browseLibrary(async () => root, false, true);
   refresh.addEventListener("click", refreshLibrary);
 
+  renderLibraryHeadings(header, layout, sort, descending);
   if (isTauri()) {
     try {
       const previous = localStorage.getItem(storageKey);
       if (previous) void browseLibrary(async () => previous, true);
     } catch { /* The folder picker is available without WebView storage. */ }
   }
-  return { refresh: refreshLibrary };
-}
-
-function compareGroups(a: LibraryGroup, b: LibraryGroup, sort: SortColumn): number {
-  switch (sort) {
-    case "count": return a.files.length - b.files.length;
-    case "latest": return (a.latestMs ?? 0) - (b.latestMs ?? 0);
-    case "size": return a.totalBytes - b.totalBytes;
-    case "name": return 0;
-  }
-}
-
-function compareFiles(a: LibraryFile, b: LibraryFile, sort: SortColumn): number {
-  if (sort === "latest") return (a.modifiedMs ?? 0) - (b.modifiedMs ?? 0);
-  if (sort === "size") return a.sizeBytes - b.sizeBytes;
-  return 0;
-}
-
-function formatDate(ms: number | null): string {
-  return ms === null ? "" : dates.format(ms);
-}
-
-function appendRow(parent: DocumentFragment, className: string): HTMLTableRowElement {
-  const row = document.createElement("tr");
-  row.className = className;
-  parent.append(row);
-  return row;
-}
-
-function appendCell(row: HTMLTableRowElement, value: string): HTMLTableCellElement {
-  const cell = row.insertCell();
-  cell.textContent = value;
-  return cell;
-}
-
-function appendSize(row: HTMLTableRowElement, bytes: number): void {
-  const cell = appendCell(row, `${(bytes / 1048576).toFixed(1)} MB`);
-  cell.title = `${bytes.toLocaleString()} bytes`;
-}
-
-function addRowButton(row: HTMLTableRowElement, label: string, glyph: "chevronLeft" | "chevronRight" | "file"): HTMLButtonElement {
-  const cell = row.insertCell();
-  const button = document.createElement("button");
-  button.type = "button";
-  button.innerHTML = icon(glyph);
-  button.append(label);
-  cell.append(button);
-  return button;
+  return { refresh: refreshLibrary, refreshSites };
 }

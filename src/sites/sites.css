@@ -24,12 +24,20 @@
 
 .sites-sidebar h2 { font-size: 17px; }
 .sites-filter, .sites-filter form { display: grid; gap: 8px; min-width: 0; }
-.sites-filter + .sites-filter, .sites-filter + fieldset { margin-top: 13px; }
+.sites-sidebar > .sites-filter + .sites-filter, .sites-sidebar > .sites-filter + fieldset { margin-top: 10px; }
 .sites-sidebar fieldset { margin-inline: 0; border: 1px solid var(--border); border-radius: 7px; padding: 9px; }
+.sites-sidebar .sites-run { margin-block-end: 12px; padding: 0; border: 0; }
 .sites-sidebar legend { padding: 0 4px; color: var(--muted); }
 .sites-sidebar details { padding: 7px 0; }
 .sites-sidebar summary { cursor: pointer; color: var(--muted); }
 .sites-sidebar details form, .sites-sidebar details p { margin-top: 8px; }
+.sites-sidebar .sites-disclosure { margin-top: 6px; padding: 0; border: 1px solid var(--border); border-radius: 7px; }
+.sites-disclosure > summary { padding: 9px; font-weight: 650; color: var(--ink); }
+.sites-disclosure > summary::marker { color: var(--muted); }
+.sites-disclosure > summary:focus-visible { outline-offset: -2px; }
+.sites-disclosure > fieldset { margin: 0; padding-top: 0; border: 0; }
+.sites-index { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+.sites-index p:empty { display: none; }
 .sites-sidebar label { display: grid; align-items: center; gap: 4px; min-width: 0; color: var(--muted); }
 .sites-sidebar label:has([type="checkbox"]) { display: flex; gap: 6px; }
 .sites-sidebar select, .sites-sidebar input:not([type="checkbox"]), .sites-sidebar textarea { width: 100%; min-width: 0; }
@@ -41,7 +49,7 @@
 .sites-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
 .sites-layout input[type="checkbox"], .sites-layout input[type="range"] { accent-color: var(--accent); }
 .sites-layout select, .sites-layout input:not([type="range"], [type="checkbox"]), .sites-layout textarea,
-.sites-layout button:not(.primary-button, .maplibregl-ctrl button) {
+.sites-layout button:not(:where(.primary-button, .maplibregl-ctrl button)) {
   min-height: 27px;
   border: 1px solid #3a4c58;
   border-radius: 5px;
@@ -51,8 +59,12 @@
   font: inherit;
 }
 .sites-layout button:disabled { opacity: .55; }
-.sites-layout button:hover:not(:disabled, .primary-button, .maplibregl-ctrl button) { background: #243640; }
-.sites-layout .sites-generate { justify-content: center; min-height: 32px; }
+.sites-layout button:hover:not(:where(:disabled, .primary-button, .maplibregl-ctrl button)) { background: #243640; }
+.sites-view { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: 7px; }
+.sites-layout .sites-view button { border-color: transparent; font-weight: 650; }
+.sites-layout .sites-view button[aria-pressed="true"] { background: var(--accent); color: #102521; }
+.sites-layout .sites-run input[type="date"] { padding-inline: 3px; }
+.sites-layout .sites-generate { margin-top: 2px; }
 .sites-muted { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 
 .sites-main { display: flex; flex-direction: column; overflow: hidden; }
@@ -65,11 +77,14 @@
   min-height: 48px;
   padding: 7px 10px;
 }
-.sites-summary strong:empty { display: none; }
-.sites-legend { display: flex; align-items: center; gap: 6px; font: 11px var(--mono); }
-.sites-legend [data-site-ramp] { display: block; width: 76px; height: 8px; border-radius: 3px; }
+.sites-summary-text { flex: 1 1 230px; min-width: 0; }
+.sites-summary strong { font-size: 15px; overflow-wrap: anywhere; }
+.sites-summary span:not(:empty) + span:not(:empty)::before { content: " · "; }
+.sites-legend { display: flex; align-items: center; gap: 6px; font: 11px var(--mono); white-space: nowrap; }
+.sites-legend [data-site-ramp] { display: block; width: 90px; height: 8px; border-radius: 3px; }
 .sites-map-stage { flex: 1; position: relative; min-height: 230px; background: #16232d; }
 .sites-map-stage .sites-map { position: absolute; inset: 0; }
+.sites-fit { position: absolute; z-index: 2; top: 75px; right: 10px; }
 .sites-map-message {
   position: absolute; z-index: 2; top: 50%; left: 50%; transform: translate(-50%, -50%);
   width: max-content; max-width: calc(100% - 76px); padding: 8px 12px; border-radius: 6px;
@@ -116,5 +131,5 @@
 .sites-series i { flex: none; width: 12px; height: 4px; }
 
 @media (max-width: 880px) {
-  .sites-layout { grid-template-columns: minmax(224px, 28%) minmax(0, 1fr); }
+  .sites-layout { grid-template-columns: minmax(248px, 28%) minmax(0, 1fr); }
 }

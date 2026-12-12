@@ -1,0 +1,21 @@
+.models-page .sensor-panel {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--panel);
+}
+.models-page .sensor-panel .models-error, .models-page [data-sensor-status] { white-space: pre-line; }
+.models-page [data-sensor-status]:not(:empty), .models-page [data-sensor-help] { margin: 8px 0; }
+.models-page .sensor-list th { vertical-align: bottom; }
+.models-page .sensor-list th input { display: block; width: 100%; min-width: 62px; margin-top: 4px; }
+.models-page .sensor-list .text-button { font-size: inherit; color: var(--accent); }
+.models-page .sensor-list tr:has(input:checked) { background: #193732; }
+.models-page .sensor-list td:nth-child(3), .models-page .sensor-list td:nth-child(4) { font-family: var(--mono); }
+.models-page .sensor-list td:first-child { white-space: nowrap; }
+.models-page [data-sensor-ids] { margin-top: 10px; }
+.models-page [data-sensor-ids] label { white-space: nowrap; }
+.models-page .sensor-panel ul { margin: 0; }
+.models-page .sensor-panel table { width: 100%; }

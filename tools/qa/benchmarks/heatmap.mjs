@@ -57,7 +57,7 @@ const evidence = {
     cache: 'fresh process and first GPS request each leg, followed by a 2D round trip in the same process' },
   boundaries: {
     ground: {
-      start: 'Activate the visible Generate Heatmap button after selecting the same filters',
+      start: 'Activate the visible Generate heatmap button after selecting the same filters',
       draw: 'First ground-layer draw with cells (Rusty) or completed MapLibre render with the central cell (Sloppy)',
       paintAndPick: 'First following animation callback with a matching hover readout at the same central cell',
     },
@@ -145,7 +145,8 @@ async function rustLeg(trial, fixture, screenshots) {
       return /\b0 scanned · 135 cached\b/.test(text) && text;
     }), 'warm Rusty site index', 25);
     await browser.select('[data-site-select]', String(site.id));
-    await browser.select('[data-site-view]', 'combined');
+    await browser.click('[data-site-heatmap-view]');
+    await browser.click('[data-site-display-settings] summary');
     await browser.select('[data-site-basemap]', 'osm');
     await browser.select('[data-site-channel]', scope.channel);
     assert.equal(await browser.dom(() => Number(document.querySelector('[data-site-grid]').value)), scope.edge,
@@ -196,7 +197,7 @@ async function rustLeg(trial, fixture, screenshots) {
     const groundStart = await browser.dom(() => {
       const button = document.querySelector('[data-site-generate]');
       const state = window.__rustySitesQa.getState();
-      if (!button?.getClientRects().length || button.disabled || button.textContent !== 'Generate Heatmap'
+      if (!button?.getClientRects().length || button.disabled || button.textContent !== 'Generate heatmap'
         || state.displayMode !== '2d' || state.cells.length) throw new Error('Expected first visible 2D Generate');
       const start = window.heatmapBenchmark.armGround();
       button.click();
@@ -205,8 +206,9 @@ async function rustLeg(trial, fixture, screenshots) {
     const groundResult = await paintResult('painted and pickable Rusty Combined ground heatmap');
     const groundRequests = rasterRequests.length - groundRequestsBefore;
     const recordings = await browser.dom(() => {
-      const status = document.querySelector('[data-site-status]').textContent;
-      return status.match(/ from ([\d,]+)\/([\d,]+) recording/)?.slice(1).map(value => Number(value.replaceAll(',', '')));
+      const result = document.querySelector('[data-site-result]').textContent;
+      const match = result.match(/ · ([\d,]+)(?: of ([\d,]+))? recordings?$/);
+      return match && [match[1], match[2] ?? match[1]].map(value => Number(value.replaceAll(',', '')));
     });
     assert.equal(groundResult.volumeQueryCount, 0);
     leg.groundCount = groundResult.cells.length;

@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
+import type { RecordingInterval } from "./recording-metrics";
 
 export interface Channel {
   id: number;
@@ -14,6 +15,7 @@ export interface FlightLog {
   sampleCount: number;
   axisKind: "elapsedSeconds" | "sampleIndex";
   channels: Channel[];
+  recording: RecordingInterval;
 }
 
 export interface SourceInterval {
@@ -37,6 +39,7 @@ export interface PlotData {
 
 export interface Sample {
   sourceRow: number;
+  hasExclusions: boolean;
   x: number;
   timestamp: string | null;
   values: (number | null)[];
