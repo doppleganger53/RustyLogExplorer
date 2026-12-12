@@ -187,7 +187,7 @@ export function mountSensors(host: HTMLElement, update: (snapshot: Snapshot) => 
       const show = document.createElement("button");
       show.className = "group-action";
       show.textContent = "Inspect";
-      show.onclick = () => inspect(`telemetry.sensors[${sensor.slot}].name`);
+      show.onclick = () => inspect(`telemetry.sensors[${sensor.slot}]${sensor.name ? ".name" : ""}`);
       row.insertCell().append(show);
     }
     el("[data-sensor-empty]").textContent = visible.length ? ""

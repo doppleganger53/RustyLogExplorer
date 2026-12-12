@@ -160,6 +160,7 @@ export function mountModels(host: HTMLElement): void {
       await task();
     } catch (e) {
       error.textContent = describeError(e);
+      if (!host.hidden) error.scrollIntoView({ block: "nearest" });
     } finally {
       busy = false;
       progress.textContent = "";

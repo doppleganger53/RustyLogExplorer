@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFile, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -105,6 +105,11 @@ try {
   await promisify(execFile)('python', ['-m', 'zipfile', '-c', zip, 'radio', 'layout-references.bin'], { cwd: scratch });
   evidence.executable = await sha256(executable);
   evidence.before = await inputs();
+  evidence.notices = {};
+  for (const file of ['NOTICE.md', 'licenses/zip.txt', 'licenses/typed-path.txt']) {
+    evidence.notices[file] = await sha256(join(dirname(executable), file));
+    assert.equal(evidence.notices[file], await sha256(join(fixtures, '..', file)), file + ' bundled unchanged');
+  }
 
   phase = 'open and pin telemetry';
   await session.start();
@@ -151,6 +156,33 @@ try {
   assert.match(evidence.fleet, /Unaffected models \(1\)/);
   await choose('[data-model-backups]', backups);
   await click('[data-model-trace]');
+  await visible('[data-model-compare-pair]', 'Compare');
+
+  phase = 'recover from a missing file in scrolled backup results';
+  const held = join(scratch, 'held.bin');
+  await rename(latest, held);
+  try {
+    // A short viewport makes the outer Models page scroll as well as the results.
+    await session.cdp('Emulation.setDeviceMetricsOverride', { width: 760, height: 360, deviceScaleFactor: 1, mobile: false });
+    await dom(() => {
+      const page = document.querySelector('[data-models]');
+      page.scrollTop = page.scrollHeight;
+    });
+    await click('[data-model-compare-pair]');
+    evidence.missingBackup = await waitFor(() => dom(() => {
+      const error = document.querySelector('[data-model-error]');
+      const panel = document.querySelector('[data-models]').getBoundingClientRect();
+      const bounds = error.getBoundingClientRect();
+      return !document.querySelector('.models-discovery').inert && error.innerText &&
+        Math.round(bounds.top) >= panel.top && Math.round(bounds.bottom) <= panel.bottom && error.innerText;
+    }), 'visible error after opening a missing backup');
+  } finally {
+    await rename(held, latest);
+    await session.cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false });
+  }
+  assert.equal(await visible('[data-model-summary]', 'layout-references.bin'), initial);
+
+  phase = 'retry comparison and inspect the matched sensor';
   await click('[data-model-compare-pair]');
   await visible('[data-model-summary]', 'throttle.bin');
   await fill('[data-model-filter]', '6803');
@@ -159,6 +191,8 @@ try {
   await visible('[data-sensor-help]', 'Read only');
   assert(await dom(() => !document.querySelector('[data-sensor-stage]').getClientRects().length),
     'The loose current model in a backup timeline stays read only');
+  await click('[data-sensor-slot="1"] td:last-child button');
+  evidence.inspected = await visible('[data-model-detail] h3', 'telemetry.sensors[1].name');
 
   phase = 'inspect settings, select a ZIP member and filter differences';
   await choose('[data-model-open]', current);
