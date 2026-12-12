@@ -1,9 +1,18 @@
 import assert from "node:assert/strict";
 import test, { afterEach } from "node:test";
-import { defaults, setDisplayUnits } from "../test-results/js/display-units.js";
-import { differenceScale, heightBand, mapDistance, replayAltitude } from "../test-results/js/flight-map-units.js";
+import { channelScale, defaults, setDisplayUnits } from "../test-results/js/display-units.js";
+import { differenceScale, heightBand, mapChannelLabels, mapDistance, replayAltitude } from "../test-results/js/flight-map-units.js";
 
 afterEach(() => setDisplayUnits(defaults));
+
+test("short replay samples retain both distance sensor identities on a long plotted scale", () => {
+  const channels = ["m", "ft"].map((unit, id) => ({ id, label: `Distance(${unit})`, unit }));
+  const label = mapChannelLabels(channels);
+  for (const channel of channels) {
+    assert.equal(label(channel, channelScale(channel, 5280)), `Distance(mi) · recorded ${channel.unit}`);
+    assert.equal(label(channel, channelScale(channel, 100)), `Distance(ft) · recorded ${channel.unit}`);
+  }
+});
 
 test("ground measurements use the unrounded fix distance and preserve automatic precision", () => {
   assert.equal(mapDistance(304.8, 1), "1000.0 ft");

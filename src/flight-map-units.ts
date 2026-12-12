@@ -4,6 +4,17 @@ import { channelQuantity, channelScale, displayScale, type DisplayScale } from "
 import type { Channel } from "./flight-api";
 import { recordedFix, type FlightMapTrack } from "./flight-map-track.js";
 
+// A short replay sample and a long color scale may use different distance
+// units. Determine collisions once across sensors, independent of magnitude.
+export function mapChannelLabels(channels: Channel[]) {
+  const labels = channels.map(channel => channelScale(channel).label(channel.label));
+  const counts = new Map<string, number>();
+  for (const label of labels) counts.set(label, (counts.get(label) ?? 0) + 1);
+  const qualifiers = new Map(channels.map((channel, i) =>
+    [channel.id, counts.get(labels[i])! > 1 ? ` · recorded ${channel.unit}` : ""]));
+  return (channel: Channel, scale: DisplayScale) => scale.label(channel.label) + qualifiers.get(channel.id);
+}
+
 export function mapDistance(meters: number, decimals?: number): string {
   const scale = displayScale("distance", "m", Math.abs(meters));
   // For fixed mi or km, small grid cells still need distinct labels.

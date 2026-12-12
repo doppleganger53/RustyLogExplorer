@@ -12,7 +12,7 @@ import { ReceptionCubeLayer } from "./sites/reception-cubes.js";
 import { makeFlightCanvas } from "./flight-map-layer";
 import type { FlightGeometry, ProjectFlightPoint } from "./flight-map-layer";
 import { addDistanceScale, addMeasurement } from "./flight-map-measurement";
-import { mapReading, replayAltitude } from "./flight-map-units";
+import { mapChannelLabels, mapReading, replayAltitude } from "./flight-map-units";
 import {
   altitudeRange, flightPosition, groundPitch, initialBearing, nearestRow, pathFor, playbackTimeline, recordedAltitude, renderedAltitude,
   scopeFor, segmentColors, sensorRange,
@@ -222,19 +222,15 @@ export async function mountFlightMap(
   const channelControls = [color, ...marker];
   const scales = new Map<number, DisplayScale>();
   const labels = new Map<number, string>();
+  let labelFor: ReturnType<typeof mapChannelLabels>;
   function refreshLabels() {
     const magnitudes = new Map(log.recording.metrics.map(m =>
       [m.channelId, Math.max(Math.abs(m.min.value), Math.abs(m.max.value))]));
-    const counts = new Map<string, number>();
+    labelFor = mapChannelLabels(log.channels);
     for (const channel of log.channels) {
       const scale = channelScale(channel, magnitudes.get(channel.id));
-      const label = scale.label(channel.label);
       scales.set(channel.id, scale);
-      labels.set(channel.id, label);
-      counts.set(label, (counts.get(label) ?? 0) + 1);
-    }
-    for (const [id, label] of labels) {
-      if (counts.get(label)! > 1) labels.set(id, `${label} · recorded ${channels.get(id)!.unit}`);
+      labels.set(channel.id, labelFor(channel, scale));
     }
     for (const select of channelControls) {
       for (const option of select.options) if (option.value) option.text = labels.get(Number(option.value))!;
@@ -437,7 +433,7 @@ export async function mountFlightMap(
       const value = values.get(id)?.[row];
       const channel = channels.get(id)!;
       const scale = value == null ? scales.get(id)! : channelScale(channel, Math.abs(value));
-      const label = scale.unit === scales.get(id)!.unit ? labels.get(id)! : scale.label(channel.label);
+      const label = labelFor(channel, scale);
       rows.push(...textPair(label, value == null ? "—" : mapReading(scale, value)));
     }
     readout.replaceChildren(...rows);
