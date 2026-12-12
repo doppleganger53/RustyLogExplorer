@@ -7,6 +7,7 @@ mod gps;
 mod legacy;
 mod library;
 mod logbook;
+mod models;
 mod site_aggregate;
 mod site_data;
 mod site_index;
@@ -85,21 +86,24 @@ async fn open_log(
         .ok_or("Choose a telemetry file")?
         .to_string_lossy()
         .into_owned();
-    let recording = tauri::async_runtime::spawn_blocking(move || Recording::open(&path))
-        .await
-        .map_err(|error| format!("Log reader stopped: {error}"))??;
     let id = match role {
         Role::Primary => format!("primary-{request}"),
         Role::Compare => format!("compare-{request}"),
     };
-    let info = recording.info(&id, &file_name);
+    let (recording, info) = tauri::async_runtime::spawn_blocking(move || {
+        let recording = Recording::open(&path)?;
+        let info = recording.info(&id, &file_name);
+        Ok::<_, String>((recording, info))
+    })
+    .await
+    .map_err(|error| format!("Log reader stopped: {error}"))??;
     let mut current = slot
         .lock()
         .map_err(|_| "Cannot replace the open recording")?;
     if request != current.generation {
         return Err("A newer open request replaced this one".into());
     }
-    current.open = Some((id, Arc::new(recording)));
+    current.open = Some((info.log_id.clone(), Arc::new(recording)));
     Ok(info)
 }
 
@@ -152,6 +156,8 @@ fn main() {
         })
         .plugin(tauri_plugin_dialog::init())
         .manage(Session::default())
+        .manage(Arc::new(models::ModelSession::default()))
+        .manage(models::discovery::HistorySession::default())
         .manage(Arc::new(flight_logs::FlightLogSession::default()))
         .manage(Arc::new(sites::SiteSession::default()))
         .manage(Arc::new(voice_pack::VoiceSession::default()))
@@ -160,8 +166,24 @@ fn main() {
             map_diagnostics_enabled,
             plot_channels,
             inspect_sample,
+            models::models_members,
+            models::models_resume,
+            models::models_open,
+            models::models_compare,
+            models::models_bytes,
+            models::models_graph,
+            models::sensors::models_stage,
+            models::sensors::models_delete_preview,
+            models::sensors::models_save_copy,
+            models::discovery::models_find,
+            models::discovery::models_history,
+            models::discovery::models_trace,
             gps::flight_map_track,
             library::scan_library,
+            library::analysis::library_recording_summaries,
+            library::analysis::library_recording_preview,
+            library::state::library_action,
+            library::state::save_library_metrics,
             legacy::import_legacy,
             flight_logs::flight_log_catalog,
             flight_logs::flight_log_review,

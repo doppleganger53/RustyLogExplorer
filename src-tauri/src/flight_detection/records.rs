@@ -211,6 +211,7 @@ pub(super) struct Telemetry {
     pub(super) buckets: Vec<Bucket>,
     pub(super) vfr_present: [bool; VFR_NAMES.len()],
     pub(super) detail: &'static str,
+    pub(super) has_telemetry_schema: bool,
     pub(super) complete: bool,
 }
 
@@ -221,6 +222,7 @@ impl Telemetry {
             buckets: Vec::new(),
             vfr_present: [false; VFR_NAMES.len()],
             detail,
+            has_telemetry_schema: false,
             complete: false,
         }
     }
@@ -302,6 +304,7 @@ pub(super) fn load(
         buckets: buckets.into_values().collect(),
         vfr_present,
         detail: "",
+        has_telemetry_schema: true,
         complete,
     })
 }
