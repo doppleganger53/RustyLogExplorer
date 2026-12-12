@@ -85,21 +85,24 @@ async fn open_log(
         .ok_or("Choose a telemetry file")?
         .to_string_lossy()
         .into_owned();
-    let recording = tauri::async_runtime::spawn_blocking(move || Recording::open(&path))
-        .await
-        .map_err(|error| format!("Log reader stopped: {error}"))??;
     let id = match role {
         Role::Primary => format!("primary-{request}"),
         Role::Compare => format!("compare-{request}"),
     };
-    let info = recording.info(&id, &file_name);
+    let (recording, info) = tauri::async_runtime::spawn_blocking(move || {
+        let recording = Recording::open(&path)?;
+        let info = recording.info(&id, &file_name);
+        Ok::<_, String>((recording, info))
+    })
+    .await
+    .map_err(|error| format!("Log reader stopped: {error}"))??;
     let mut current = slot
         .lock()
         .map_err(|_| "Cannot replace the open recording")?;
     if request != current.generation {
         return Err("A newer open request replaced this one".into());
     }
-    current.open = Some((id, Arc::new(recording)));
+    current.open = Some((info.log_id.clone(), Arc::new(recording)));
     Ok(info)
 }
 
@@ -162,6 +165,10 @@ fn main() {
             inspect_sample,
             gps::flight_map_track,
             library::scan_library,
+            library::analysis::library_recording_summaries,
+            library::analysis::library_recording_preview,
+            library::state::library_action,
+            library::state::save_library_metrics,
             legacy::import_legacy,
             flight_logs::flight_log_catalog,
             flight_logs::flight_log_review,

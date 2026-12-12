@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 export interface SiteRecord {
   id: number;
   key: string;
+  memberOrdinal: number | null;
   model: string;
   date: string;
   inferred: boolean;
