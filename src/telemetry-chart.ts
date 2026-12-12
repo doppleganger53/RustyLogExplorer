@@ -5,8 +5,8 @@ import { extremaInRows, lowerBound, rowsInRange } from "./chart-extrema";
 import type { Extrema, RowRange } from "./chart-extrema";
 import type { ChannelGroup } from "./channel-grouping";
 import type { FlightInterval, PlotData } from "./flight-api";
-import { alignValues } from "./log-comparison";
-import type { Comparison, HorizontalAxis } from "./log-comparison";
+import { alignValues, comparisonDash } from "./log-comparison";
+import type { ComparisonSet, HorizontalAxis } from "./log-comparison";
 import "uplot/dist/uPlot.min.css";
 
 export interface TrackStyle {
@@ -188,9 +188,10 @@ export class TelemetryChart {
     private readonly onView: (current: WindowBounds, full: boolean) => void,
     previousView: ChartViewState | null,
     private readonly onRangesChanged: () => void,
-    private readonly comparison: Comparison | null,
+    private readonly comparison: ComparisonSet | null,
     private extremaScope: ExtremaScope,
     private readonly flightInterval: FlightInterval | null,
+    private readonly comparisonColors: string[],
   ) {
     this.x = comparison?.plotX ?? data.x;
     this.sampleX = comparison?.primaryX ?? data.x;
@@ -475,17 +476,17 @@ export class TelemetryChart {
     const allSeries = groups.flatMap(({ series }) => series);
     const comparison = this.comparison;
     const chartSeries = groups.flatMap(({ key, series }) => series.flatMap(({ channelId, color, values, stats }) => {
-      const trace = (samples: PlotSeries["values"], isolated: number[], slots?: number[], dash?: number[]) => ({
+      const trace = (samples: PlotSeries["values"], isolated: number[], slots?: number[], dash?: number[], stroke = color) => ({
         options: {
           scale: key,
-          stroke: color,
+          stroke,
           width: dash ? 1.35 : 1.55,
           dash,
           spanGaps: false,
           points: {
             show: false,
             size: 4.5,
-            fill: color,
+            fill: stroke,
             filter: () => isolated.length ? isolated : null,
           },
         } satisfies uPlot.Series,
@@ -494,11 +495,16 @@ export class TelemetryChart {
       const mainSlots = comparison?.primarySlots;
       const mainPoints = mainSlots ? stats.isolated.map((row) => mainSlots[row]) : stats.isolated;
       const primary = trace(values, mainPoints, mainSlots);
-      const paired = comparison?.values.get(channelId);
-      if (!comparison || !paired) return [primary];
-      const compareSlots = comparison.comparisonSlots;
-      const comparePoints = describeValues(paired).isolated.map((row) => compareSlots[row]);
-      return [primary, trace(paired, comparePoints, compareSlots, [6, 4])];
+      const traces = [primary];
+      for (const file of comparison?.files ?? []) {
+        const paired = file.values.get(channelId);
+        if (!paired) continue;
+        const slots = file.comparisonSlots;
+        const isolated = describeValues(paired).isolated.map(row => slots[row]);
+        const stroke = this.comparisonColors.length ? this.comparisonColors[file.fileIndex % this.comparisonColors.length] : color;
+        traces.push(trace(paired, isolated, slots, comparisonDash(file.fileIndex), stroke));
+      }
+      return traces;
     }));
     const section = document.createElement("section");
     section.className = overlay ? "chart-track overlay-track" : "chart-track";
@@ -561,7 +567,7 @@ export class TelemetryChart {
     }, [this.x, ...chartSeries.map(({ values }) => values)], body);
 
     if (allSeries.every(({ stats, channelId }) => stats.min === null
-      && !comparison?.values.get(channelId)?.some((value) => value !== null))) {
+      && !comparison?.files.some(file => file.values.has(channelId)))) {
       const missing = document.createElement("div");
       missing.className = "track-no-values";
       missing.textContent = "No numeric values";

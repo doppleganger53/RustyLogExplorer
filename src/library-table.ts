@@ -49,8 +49,6 @@ interface RowsState {
   revealing: boolean;
   expanded: Set<string>;
   expansion: Map<string, boolean>;
-  selected: Set<string>;
-  preferredPath: string | null;
 }
 
 export function renderLibraryRows(body: HTMLTableSectionElement, groups: VisibleGroup[], state: RowsState): string[] {
@@ -101,7 +99,7 @@ export function renderLibraryRows(body: HTMLTableSectionElement, groups: Visible
   return paths;
 }
 
-export function highlightLibraryRows(body: HTMLElement, selected: Set<string>, preferredPath: string | null): void {
+export function highlightLibraryRows(body: HTMLElement, selected: Set<string>, preferredPath: string | null, count: number): void {
   for (const row of body.querySelectorAll<HTMLTableRowElement>("[data-library-file]")) {
     const path = row.dataset.libraryFile!;
     const checked = selected.has(path);
@@ -110,6 +108,12 @@ export function highlightLibraryRows(body: HTMLElement, selected: Set<string>, p
     row.querySelector("[data-library-preview-file]")?.setAttribute("aria-current", String(path === preferredPath));
     const check = row.querySelector<HTMLInputElement>("[data-library-select]");
     if (check) check.checked = checked;
+    const compare = row.querySelector<HTMLButtonElement>("[data-library-compare]")!;
+    const others = count - Number(checked);
+    const name = row.querySelector("[data-library-filename]")!.textContent;
+    compare.title = !count ? "Compare with the recording open in Telemetry"
+      : !others ? "Check another recording or click Compare on a different row"
+      : `Use ${name} as primary and compare with ${others} checked ${others === 1 ? "log" : "logs"}`;
   }
 }
 
@@ -180,9 +184,6 @@ function makeFileRow(file: LibraryPreviewSelection, duplicate: boolean, state: R
   const row = document.createElement("tr");
   row.className = "library-file-row";
   row.dataset.libraryFile = file.path;
-  const selected = state.selected.has(file.path);
-  row.classList.toggle("is-selected", selected);
-  row.classList.toggle("is-previewing", state.preferredPath === file.path);
   const grouped = state.layout === "grouped";
   const first = row.insertCell();
   if (grouped) first.colSpan = 2;
@@ -191,12 +192,10 @@ function makeFileRow(file: LibraryPreviewSelection, duplicate: boolean, state: R
   const select = document.createElement("input");
   select.type = "checkbox";
   select.dataset.librarySelect = "";
-  select.checked = selected;
   select.setAttribute("aria-label", `Select ${file.name}`);
-  select.title = state.archive ? "Check to restore or classify logs" : "Check to archive or classify logs";
+  select.title = state.archive ? "Check to compare, restore or classify logs" : "Check to compare, archive or classify logs";
   select.dataset.libraryFocus = `select:${file.path}`;
   const preview = previewButton(file, grouped);
-  preview.setAttribute("aria-current", String(state.preferredPath === file.path));
   const open = makeButton("", "library-open-file");
   open.innerHTML = icon("open");
   open.setAttribute("aria-label", `Open recording ${file.name}`);
@@ -204,7 +203,6 @@ function makeFileRow(file: LibraryPreviewSelection, duplicate: boolean, state: R
   open.dataset.libraryFocus = `open:${file.path}`;
   open.title = "Open recording";
   const compare = makeButton("", "library-compare");
-  compare.title = "Compare";
   compare.innerHTML = icon("compare");
   compare.dataset.libraryCompare = "";
   compare.dataset.libraryFocus = `compare:${file.path}`;

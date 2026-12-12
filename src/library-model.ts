@@ -64,6 +64,18 @@ export const noFilters: LibraryFilters = { gps: false, site: "", from: "", to: "
 export type SortColumn = "name" | "count" | "recorded" | "modified" | "size";
 export const filenames = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
+export type LibraryOpenRequest =
+  | { role: "primary" | "compare"; path: string }
+  | { role: "set"; paths: string[] };
+
+// With no checks, Compare adds a single log to the current Telemetry chart.
+// With checks, the clicked row leads the set, even if it wasn't checked.
+export function libraryComparison(path: string, checked: readonly string[]): LibraryOpenRequest | null {
+  if (!checked.length) return { role: "compare", path };
+  const others = checked.filter(other => other !== path);
+  return others.length ? { role: "set", paths: [path, ...others] } : null;
+}
+
 export const branches: { id: LibraryBranch; name: string }[] = [
   { id: "flights", name: "Flights" },
   { id: "nonFlights", name: "Non-flights" },

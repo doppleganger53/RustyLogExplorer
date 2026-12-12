@@ -1,10 +1,10 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
-  activeFilterCount, canMove, matchesRecording, noFilters, summarizeGroup,
+  activeFilterCount, canMove, libraryComparison, matchesRecording, noFilters, summarizeGroup,
 } from "./library-model";
 import type {
-  LibraryFilters, LibraryFlyingSite, LibraryGroup, LibraryPreviewSelection, LibraryRecordingMetadata, SortColumn,
+  LibraryFilters, LibraryFlyingSite, LibraryGroup, LibraryOpenRequest, LibraryPreviewSelection, LibraryRecordingMetadata, SortColumn,
 } from "./library-model";
 import {
   actionLabels, confirmLibraryMoves, mountLibraryMenu, runLibraryAction, showActionResults,
@@ -19,7 +19,6 @@ import "./library.css";
 const storageKey = "rusty-log-explorer.library-root";
 const metadataBatchSize = 16;
 
-type LogRole = "primary" | "compare";
 type LibraryView = "active" | "archive";
 
 interface LibraryOptions {
@@ -30,7 +29,7 @@ interface LibraryOptions {
 
 export function mountLibrary(
   host: HTMLElement,
-  onOpen: (path: string, role: LogRole) => Promise<void>,
+  onOpen: (request: LibraryOpenRequest) => Promise<void>,
   onError: (message: string) => void,
   onScanned: (path: string, refresh: boolean) => void,
   options: LibraryOptions,
@@ -102,8 +101,8 @@ export function mountLibrary(
   let rowsDirty = false;
 
   function updateControls(): void {
-    pick.disabled = browsing || managing !== null;
-    refresh.disabled = root === null || browsing || managing !== null;
+    pick.disabled = browsing || managing !== null || opening !== null;
+    refresh.disabled = root === null || pick.disabled;
     batch.disabled = scanning || managing !== null || !!batch.hidden;
     sortField.value = sort;
     direction.title = descending ? "Sort ascending" : "Sort descending";
@@ -128,16 +127,16 @@ export function mountLibrary(
     });
   }
 
-  function refreshSelection(highlight: boolean): void {
-    if (highlight) highlightLibraryRows(body, selected, preferredPath);
+  function refreshSelection(): void {
     const count = visibleSelection().length;
+    highlightLibraryRows(body, selected, preferredPath, count);
     table.classList.toggle("has-selection", selected.size > 0);
     batch.hidden = count === 0;
     clearSelection.hidden = selected.size === 0;
     clearSelection.textContent = count === selected.size ? "Clear" : `Clear all (${selected.size})`;
     batch.disabled = scanning || managing !== null || !!batch.hidden;
     batch.textContent = `${count} selected · Actions ▾`;
-    batch.title = view === "archive" ? "Restore or classify checked logs" : "Archive or classify checked logs";
+    batch.title = view === "archive" ? "Compare, restore or classify checked logs" : "Compare, archive or classify checked logs";
     const next = preferredPath ? matchingFiles.get(preferredPath) ?? null : null;
     if (next === previewSelection || (next && previewSelection && next.path === previewSelection.path
       && next.root === previewSelection.root && next.metadata === previewSelection.metadata
@@ -165,13 +164,24 @@ export function mountLibrary(
       }
       if (selected.has(path)) preferredPath = path;
     }
-    refreshSelection(true);
+    refreshSelection();
   }
 
   function resetSelection(): void {
     selected.clear();
     preferredPath = null;
     selectionAnchor = null;
+  }
+
+  function replaceGroups(scanned: LibraryGroup[]): void {
+    groups = scanned;
+    // Only a scan can retire checks. Filtering or collapsing a branch must
+    // leave its checked paths available when the user returns to them.
+    const remaining = new Set(groups.flatMap(group => group.files.filter(file => !!file.archived === (view === "archive"))
+      .map(file => file.path)));
+    for (const path of selected) if (!remaining.has(path)) selected.delete(path);
+    if (selectionAnchor && !remaining.has(selectionAnchor)) selectionAnchor = null;
+    if (preferredPath && !remaining.has(preferredPath)) preferredPath = visibleSelection().at(-1)?.path ?? null;
   }
 
   function isFiltering(): boolean {
@@ -220,14 +230,14 @@ export function mountLibrary(
     const scrollTop = table.scrollTop;
     displayedPaths = renderLibraryRows(body, visible, {
       layout, sort, descending, archive, revealing, expanded: expanded[view],
-      expansion: expansion[view], selected, preferredPath,
+      expansion: expansion[view],
     });
     table.scrollTop = scrollTop;
     empty.hidden = !!visible.length && !(layout === "list" && !displayedPaths.length);
     empty.textContent = revealing
       ? analysisActive ? "Checking recordings for matches…" : "No recordings match the current search and filters."
       : archive ? "No archived recordings." : "No active CSV or text LOG recordings.";
-    refreshSelection(false);
+    refreshSelection();
     updateControls();
   }
 
@@ -278,7 +288,7 @@ export function mountLibrary(
   }
 
   async function browseLibrary(getFolder: () => Promise<string | null>, restore = false, refreshIndex = false): Promise<void> {
-    if (browsing || managing !== null) return;
+    if (browsing || managing !== null || opening) return;
     browsing = true;
     updateControls();
     try {
@@ -300,7 +310,7 @@ export function mountLibrary(
         resetSelection();
       }
       root = path;
-      groups = scanned;
+      replaceGroups(scanned);
       metadata.clear();
       pathLabel.textContent = path;
       pathLabel.title = path;
@@ -366,16 +376,24 @@ export function mountLibrary(
     renderRows();
   }
 
-  async function openRecording(file: LibraryPreviewSelection, role: LogRole): Promise<void> {
-    if (opening || managing !== null) return;
+  async function openRecording(file: LibraryPreviewSelection, role: "primary" | "compare"): Promise<void> {
+    if (opening || browsing || managing !== null) return;
+    const request: LibraryOpenRequest | null = role === "compare" ? libraryComparison(file.path, visibleSelection().map(entry => entry.path))
+      : { role, path: file.path };
+    if (!request) {
+      onError("Check another recording or click Compare on a different row. The clicked recording is primary.");
+      return;
+    }
     selectPath(file.path, "single");
-    opening = role === "compare" ? `Opening ${file.name} for comparison…` : `Opening ${file.name}…`;
+    opening = request.role === "set" ? `Comparing ${request.paths.length} logs…`
+      : role === "compare" ? `Opening ${file.name} for comparison…` : `Opening ${file.name}…`;
     updateControls();
     try {
-      await onOpen(file.path, role);
+      await onOpen(request);
     } catch (error) {
       const detail = file.metadata?.classification === "unreadable" ? file.metadata.detail : null;
-      onError(`Could not open ${file.name}. ${detail || describeError(error)}`);
+      onError(request.role === "set" ? `Could not compare logs. ${describeError(error)}`
+        : `Could not open ${file.name}. ${detail || describeError(error)}`);
     } finally {
       opening = null;
       updateControls();
@@ -417,11 +435,7 @@ export function mountLibrary(
       const moves = response.results.some(result => result.status === "moved" || result.status === "restored");
       if (moves) onScanned(path, true);
       try {
-        groups = await invoke<LibraryGroup[]>("scan_library", { path });
-        const remaining = new Set(groups.flatMap(group => group.files.filter(file => !!file.archived === (view === "archive"))
-          .map(file => file.path)));
-        for (const entry of selected) if (!remaining.has(entry)) selected.delete(entry);
-        if (preferredPath && !remaining.has(preferredPath)) preferredPath = visibleSelection().at(-1)?.path ?? null;
+        replaceGroups(await invoke<LibraryGroup[]>("scan_library", { path }));
         renderRows();
       } finally {
         void analyzeRecordings();
@@ -436,6 +450,7 @@ export function mountLibrary(
 
   function openFileMenu(
     files: LibraryPreviewSelection[], anchor: HTMLElement, position?: { x: number; y: number },
+    primary = files[0],
   ): void {
     if (!files.length || scanning || managing || opening) return;
     const count = files.length;
@@ -444,6 +459,9 @@ export function mountLibrary(
     if (count === 1) {
       items.push({ label: "Open recording", run: () => void openRecording(files[0], "primary") },
         { label: "Compare", run: () => void openRecording(files[0], "compare") });
+    } else {
+      items.push({ label: "Compare selected logs", title: `Use ${primary.name} as primary`,
+        run: () => void openRecording(primary, "compare") });
     }
     if (view === "archive") {
       items.push({ label: count === 1 ? "Restore recording" : `Restore ${count} recordings`, run: () => void manage("restore", paths) });
@@ -469,7 +487,7 @@ export function mountLibrary(
     if (row.dataset.libraryFile) {
       const path = row.dataset.libraryFile;
       const file = matchingFiles.get(path);
-      if (file) openFileMenu(selected.has(path) ? visibleSelection() : [file], anchor, position);
+      if (file) openFileMenu(selected.has(path) ? visibleSelection() : [file], anchor, position, file);
       return;
     }
     if (scanning || managing || opening) return;
@@ -495,7 +513,7 @@ export function mountLibrary(
   clearSelection.addEventListener("click", () => {
     selected.clear();
     selectionAnchor = null;
-    refreshSelection(true);
+    refreshSelection();
   });
 
   body.addEventListener("click", event => {

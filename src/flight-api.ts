@@ -47,12 +47,24 @@ export interface Sample {
 
 type RecordingRole = "primary" | "compare";
 
+export function sameLogPath(left: string, right: string): boolean {
+  // A Library row and the Windows file picker can represent the same path differently.
+  const key = (path: string) => path.replaceAll("\\", "/").toLowerCase()
+    .replace(/^\/\/\?\/unc\//, "//").replace(/^\/\/\?\//, "");
+  return key(left) === key(right);
+}
+
 export async function openLogPath(path: string, role: RecordingRole = "primary"): Promise<FlightLog> {
   const log = await invoke<Omit<FlightLog, "sourcePath">>("open_log", { path, role });
   return { ...log, sourcePath: path };
 }
 
-export async function pickLog(role: RecordingRole = "primary"): Promise<FlightLog | null> {
+export async function openLogSet(paths: string[]): Promise<FlightLog[]> {
+  const logs = await invoke<Omit<FlightLog, "sourcePath">[]>("open_log_set", { paths });
+  return logs.map((log, i) => ({ ...log, sourcePath: paths[i] }));
+}
+
+export async function pickLog(role: RecordingRole = "primary", primaryPath?: string): Promise<FlightLog | null> {
   const path = await open({
     title: role === "primary" ? "Open telemetry log" : "Load comparison recording",
     multiple: false,
@@ -60,7 +72,9 @@ export async function pickLog(role: RecordingRole = "primary"): Promise<FlightLo
     filters: [{ name: "Telemetry logs", extensions: ["csv", "log"] }],
   });
 
-  return typeof path === "string" ? openLogPath(path, role) : null;
+  if (typeof path !== "string") return null;
+  if (primaryPath && sameLogPath(path, primaryPath)) throw new Error("Choose a different recording from the primary.");
+  return openLogPath(path, role);
 }
 
 export function plotChannels(logId: string, channelIds: number[]): Promise<PlotData> {

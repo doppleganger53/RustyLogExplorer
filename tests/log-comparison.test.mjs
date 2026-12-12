@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  alignValues, comparisonNotice, comparisonSample, createComparison, matchChannels, readingDelta, rebasePrimaryWindow,
+  alignValues, comparisonChannels, comparisonDash, comparisonNotice, comparisonSample, createComparison,
+  createComparisonSet, matchChannels, readingDelta, rebasePrimaryWindow,
 } from "../test-results/js/log-comparison.js";
 
 function data(x, clockSeconds, elapsedSeconds, series = []) {
@@ -12,6 +13,78 @@ const compare = data([0, 1.5, 2.75, 4.25],
   [101.25, 102.75, 104, 105.5], [0, 1.5, 2.75, 4.25],
   [{ channelId: 8, values: [2, 7, null, 20] }]);
 const matches = new Map([[1, 8]]);
+
+test("a checked set keeps every file's own clocks, nearest rows, missing values and signed deltas", () => {
+  const third = data([0, 2, 3], [400, 402, 403], [0, 2, 3],
+    [{ channelId: 8, values: [55, null, 42] }]);
+  third.sourceRows = [10, 19, 24];
+  const inputs = [{ data: compare, matches }, { data: third, matches }];
+  const relative = createComparisonSet(primary, inputs, "relative");
+  assert.equal(relative.axis, "elapsedSeconds");
+  assert.deepEqual(relative.plotX, [0, 1, 1.5, 2, 2.75, 3, 4, 4.25, 6]);
+  assert.deepEqual(relative.primarySlots, [0, 1, 3, 5, 6, 8]);
+  const [first, second] = relative.files;
+  assert.deepEqual(first.compareRows, [0, 1, 1, 2, 3, null]);
+  assert.deepEqual(second.compareRows, [0, 0, 1, 2, null, null]);
+  assert.deepEqual(comparisonSample(second, 3),
+    { sourceRow: 24, position: 3, offset: 0, distant: false, estimatedTime: false });
+  assert.equal(comparisonSample(second, 4), null);
+  assert.equal(readingDelta(12, first.values.get(1)[first.compareRows[2]]), 5);
+  assert.equal(readingDelta(12, second.values.get(1)[second.compareRows[2]]), null);
+  assert.equal(readingDelta(12, second.values.get(1)[second.compareRows[3]]), -30);
+  assert.deepEqual(alignValues(second.values.get(1), second.comparisonSlots, relative.plotX.length),
+    [55, undefined, undefined, null, undefined, 42, undefined, undefined, undefined]);
+  const absolute = createComparisonSet(primary, inputs, "absolute");
+  assert.equal(absolute.axis, "clockSeconds");
+  assert.equal(comparisonNotice(absolute.files[0]), "Dashed");
+  assert.equal(comparisonNotice(absolute.files[1]), "No overlapping samples");
+  assert.equal(comparisonSample(absolute.files[1], 2), null);
+});
+
+test("merging unordered sets preserves the multiplicity and order of duplicate timestamps", () => {
+  const recording = times => data(times, times, times, [{ channelId: 8, values: times.map((_, i) => i) }]);
+  const a = recording([2, 1, 1]);
+  const b = recording([1, 2, 2, 1, 1]);
+  const c = recording([0, 1, 2]);
+  const set = createComparisonSet(a, [{ data: b, matches }, { data: c, matches }], "absolute");
+  assert.deepEqual(set.plotX, [0, 1, 1, 1, 2, 2]);
+  assert.deepEqual(set.primaryOrder, [1, 2, 0]);
+  assert.deepEqual(set.primarySlots, [4, 1, 2]);
+  assert.deepEqual(set.files[0].comparisonSlots, [1, 4, 5, 2, 3]);
+  assert.deepEqual(set.files[1].comparisonSlots, [0, 1, 4]);
+  assert.deepEqual(set.files[0].compareRows, [1, 0, 0]);
+  assert.deepEqual(set.files[1].compareRows, [2, 1, 1]);
+});
+
+test("unmatched logs never shift file identity, add plot slots or change a timed axis", () => {
+  const unrelated = data([0, 1], undefined, undefined, [{ channelId: 3, values: [22, 24] }]);
+  const unmatched = { data: unrelated, matches };
+  const blank = { data: data([0], [200], [0], [{ channelId: 8, values: [null] }]), matches };
+  assert.equal(createComparisonSet(primary, [unmatched, null, blank], "absolute"), null);
+  const set = createComparisonSet(primary, [unmatched, null, blank, { data: compare, matches }], "absolute");
+  assert.equal(set.axis, "clockSeconds");
+  assert.deepEqual(set.files.map(file => file.fileIndex), [3]);
+  assert.deepEqual(set.plotX, createComparison(primary, compare, matches, "absolute").plotX);
+  const mixed = createComparisonSet(primary, [
+    { data: compare, matches }, { data: unrelated, matches: new Map([[2, 3]]) },
+  ], "absolute");
+  assert.equal(mixed.axis, "sampleIndex");
+  assert.deepEqual(mixed.files[1].compareRows, [0, 1, 1, 1, 1, 1]);
+  assert.equal(mixed.files[1].values.has(1), false);
+  assert.deepEqual(mixed.files[1].values.get(2), [22, 24]);
+});
+
+test("Library starts with a shared channel when possible without replacing saved choices", () => {
+  const channels = (...labels) => labels.map((label, id) => ({ id, label }));
+  const primary = channels("Other", "GPS", "Rx", "VFR");
+  const selected = new Set([0]);
+  const others = [channels("GPS", "VFR"), channels("VFR", "Rx"), channels("No match")];
+  assert.deepEqual([...comparisonChannels(selected, primary, others)], [0, 3]);
+  assert.deepEqual([...comparisonChannels(selected, primary, [channels("GPS"), channels("Rx")])], [0, 1, 2]);
+  assert.deepEqual([...comparisonChannels(selected, primary, [channels("No match")])], [0]);
+  assert.deepEqual([...selected], [0]);
+  assert.equal(new Set(Array.from({ length: 20 }, (_, i) => comparisonDash(i).join(","))).size, 20);
+});
 
 test("absolute alignment uses recorded clock, ties go earlier and timed overhangs stay blank", () => {
   const aligned = createComparison(primary, compare, matches, "absolute");

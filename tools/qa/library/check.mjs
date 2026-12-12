@@ -9,6 +9,7 @@ import { tileGray } from '../shared/map-pixels.mjs';
 import { appearanceChecks } from './appearance.mjs';
 import { measurementChecks, previewChecks, previewRestartChecks } from './preview.mjs';
 import { archiveChecks, archiveRestartChecks } from './archive.mjs';
+import { checkedComparisonChecks } from './checked-compare.mjs';
 import { createPackagedSession, waitFor } from '../shared/packaged-session.mjs';
 
 const [executableArg, inputsArg, outputArg, revision] = process.argv.slice(2);
@@ -889,6 +890,7 @@ try {
     appearance: () => appearanceChecks({ cdp, dom, button, waitFor, screenshot, evidence }),
     preview: () => previewChecks(session, inputs, evidence),
     measurements: () => measurementChecks(session, inputs, evidence),
+    checkedComparison: () => checkedComparisonChecks(session, inputs, evidence),
     archive: () => archiveChecks(session, inputs, evidence) };
   for (const [name, check] of Object.entries(cases)) {
     try {

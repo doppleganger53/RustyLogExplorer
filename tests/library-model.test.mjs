@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  canMove, classificationLabel, compareGroups, compareRecordings, matchesRecording, noFilters, recordingBranch, recordingDays, summarizeGroup,
+  canMove, classificationLabel, compareGroups, compareRecordings, libraryComparison, matchesRecording, noFilters,
+  recordingBranch, recordingDays, summarizeGroup,
 } from "../test-results/js/library-model.js";
 
+import { sameLogPath } from "../test-results/js/flight-api.js";
 import { clockLabel, durationLabel, intervalLabel, timestampLabel } from "../test-results/js/library-format.js";
 
 function recording(model, name, { reported, modified, classification = "flight", hasGps = false } = {}) {
@@ -100,4 +102,21 @@ test("US clock labels never shift source zones or drop seconds from duration cal
   assert.equal(durationLabel(3599.9), "1h 0m 00s");
   assert.equal(durationLabel(null), "Unknown");
   assert.equal(durationLabel(0.01), "<1s");
+});
+
+test("Compare uses the clicked recording as primary and all remaining checked logs in check order", () => {
+  const checked = ["first", "second", "third", "fourth", "fifth"];
+  assert.deepEqual(libraryComparison("third", checked), {
+    role: "set", paths: ["third", "first", "second", "fourth", "fifth"],
+  });
+  assert.deepEqual(libraryComparison("sixth", checked), { role: "set", paths: ["sixth", ...checked] });
+  assert.deepEqual(libraryComparison("second", ["first"]), { role: "set", paths: ["second", "first"] });
+  assert.equal(libraryComparison("first", ["first"]), null);
+  assert.deepEqual(libraryComparison("first", []), { role: "compare", path: "first" });
+});
+
+test("equivalent Windows log paths are distinct from same-named logs in different folders", () => {
+  assert(sameLogPath("//?/C:/Library/Trainer.CSV", "c:\\library\\trainer.csv"));
+  assert(sameLogPath("//?/UNC/Server/Logs/B.csv", "//server/logs/b.csv"));
+  assert(!sameLogPath("A/flight.csv", "B/flight.csv"));
 });
