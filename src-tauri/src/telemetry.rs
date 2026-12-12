@@ -43,7 +43,7 @@ pub(crate) struct LogInfo {
     pub(crate) recording: RecordingInterval,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, serde::Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct IntervalTiming {
     pub(crate) start_source_row: usize,

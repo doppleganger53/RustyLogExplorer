@@ -23,6 +23,7 @@ export interface LibraryRecordingMetadata {
 export interface LibraryFile {
   path: string;
   name: string;
+  metadata: LibraryRecordingMetadata | null;
   modifiedMs: number | null;
   sizeBytes: number;
   originalRelativePath: string;
@@ -42,8 +43,7 @@ export interface LibraryGroup {
 export interface LibraryPreviewSelection extends LibraryFile {
   root: string;
   model: string;
-  metadata: LibraryRecordingMetadata | null;
-  settings: Pick<LibraryGroup, "previewMetrics">;
+  settings: LibraryGroup;
 }
 
 export interface LibraryFlyingSite {
@@ -65,7 +65,7 @@ export type SortColumn = "name" | "count" | "recorded" | "modified" | "size";
 export const filenames = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
 export type LibraryOpenRequest =
-  | { role: "primary" | "compare"; path: string }
+  | { role: "primary" | "compare" | "solo"; path: string }
   | { role: "set"; paths: string[] };
 
 // With no checks, Compare adds a single log to the current Telemetry chart.
@@ -81,6 +81,20 @@ export const branches: { id: LibraryBranch; name: string }[] = [
   { id: "nonFlights", name: "Non-flights" },
   { id: "other", name: "Other recordings" },
 ];
+
+export function libraryScanPlan(groups: readonly LibraryGroup[]) {
+  const pending = new Map<string, LibraryFile>();
+  let cached = 0;
+  let archived = 0;
+  for (const group of groups) {
+    for (const file of group.files) {
+      if (file.archived) archived++;
+      if (file.metadata) cached++;
+      else if (!file.archived) pending.set(file.path, file);
+    }
+  }
+  return { cached, archived, pending };
+}
 
 export function recordingBranch(file: LibraryPreviewSelection): LibraryBranch {
   const classification = file.classificationOverride ?? file.metadata?.classification;
@@ -100,7 +114,7 @@ export function classificationLabel(file: LibraryPreviewSelection): string {
     case "generic": return "Generic numeric";
     case "unreadable": return "Unreadable / unsupported";
     case "unknown": return "Unknown type";
-    default: return "Checking…";
+    default: return file.archived ? "Not indexed" : "Checking…";
   }
 }
 

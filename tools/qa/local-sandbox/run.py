@@ -27,7 +27,8 @@ TOOLS = {
 SHARED = ["tools/qa/shared/packaged-session.mjs", "tools/qa/shared/native-picker.ps1"]
 LIBRARY = ["tools/qa/shared/map-pixels.mjs"] + [
     "tools/qa/library/" + name for name in (
-        "appearance.mjs", "archive.mjs", "check.mjs", "checked-compare.mjs", "expectations.json", "fixtures.py", "preview.mjs")
+        "appearance.mjs", "archive.mjs", "catalog.mjs", "check.mjs", "checked-compare.mjs",
+        "expectations.json", "fixtures.py", "preview.mjs")
 ] + ["fixtures/library/" + name for name in (
     "comparison.log", "feet-altitude.csv", "legacy-schema.sql", "no-gps.csv",
     "packed-gps-altitude.csv", "primary.csv", "replay-gps-gaps.csv")]

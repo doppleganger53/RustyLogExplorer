@@ -30,7 +30,10 @@ struct LibraryFile {
     path: String,
     name: String,
     modified_ms: Option<f64>,
+    #[serde(skip)]
+    modified_ns: Option<i64>,
     size_bytes: u64,
+    metadata: Option<analysis::RecordingSummary>,
     original_relative_path: PathBuf,
     archived: bool,
     individually_archived: bool,
@@ -49,26 +52,34 @@ pub(crate) async fn scan_library(
         .map_err(|error| format!("Library scan stopped: {error}"))?
 }
 
-pub(crate) fn recording_paths(
+pub(crate) fn active_recording_paths(
     root: &Path,
+    policy: &state::ArchivePolicy,
     check: impl Fn() -> io::Result<()>,
 ) -> io::Result<Vec<PathBuf>> {
-    let mut paths: Vec<_> = scan_with_check(root, check)?
-        .into_iter()
-        .flat_map(|group| group.files.into_iter().map(|file| PathBuf::from(file.path)))
-        .collect();
+    let mut paths: Vec<_> = inventory(root, check, |path, directory| {
+        if directory {
+            !policy.skip_directory(path.strip_prefix(root).unwrap())
+        } else {
+            !policy.archived(root, path)
+        }
+    })?
+    .into_iter()
+    .flat_map(|group| group.files.into_iter().map(|file| PathBuf::from(file.path)))
+    .collect();
     paths.sort();
     Ok(paths)
 }
 
 #[cfg(test)]
 fn scan(root: &Path) -> io::Result<Vec<LibraryGroup>> {
-    scan_with_check(root, || Ok(()))
+    inventory(root, || Ok(()), |_, _| true)
 }
 
-fn scan_with_check(
+fn inventory(
     root: &Path,
     check: impl Fn() -> io::Result<()>,
+    include: impl Fn(&Path, bool) -> bool,
 ) -> io::Result<Vec<LibraryGroup>> {
     let mut pending = vec![root.to_owned()];
     let mut groups = BTreeMap::<String, LibraryGroup>::new();
@@ -86,12 +97,12 @@ fn scan_with_check(
             };
             let path = entry.path();
             if kind.is_dir() || follow_junction(&path, root, kind) {
-                if !is_archive_name(&entry.file_name()) {
+                if !is_archive_name(&entry.file_name()) && include(&path, true) {
                     pending.push(path);
                 }
                 continue;
             }
-            if !supported_extension(&path) {
+            if !supported_extension(&path) || !include(&path, false) {
                 continue;
             }
             let metadata = if kind.is_symlink() {
@@ -116,7 +127,9 @@ fn scan_with_check(
                 path: file_path.to_owned(),
                 name: entry.file_name().to_string_lossy().into_owned(),
                 modified_ms: metadata.modified().ok().map(epoch_ms),
+                modified_ns: modified_ns(&metadata),
                 size_bytes: metadata.len(),
+                metadata: None,
                 original_relative_path: path
                     .strip_prefix(root)
                     .expect("scanned path is within its root")
@@ -267,6 +280,15 @@ fn epoch_ms(time: SystemTime) -> f64 {
         Ok(duration) => duration.as_secs_f64() * 1000.0,
         Err(error) => -error.duration().as_secs_f64() * 1000.0,
     }
+}
+
+fn modified_ns(metadata: &fs::Metadata) -> Option<i64> {
+    let modified = metadata.modified().ok()?.duration_since(UNIX_EPOCH);
+    let ns = modified.map_or_else(
+        |before| -(before.duration().as_nanos() as i128),
+        |after| after.as_nanos() as i128,
+    );
+    i64::try_from(ns).ok()
 }
 
 #[cfg(test)]

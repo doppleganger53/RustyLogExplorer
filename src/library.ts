@@ -1,7 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
-  activeFilterCount, canMove, libraryComparison, matchesRecording, noFilters, summarizeGroup,
+  activeFilterCount, canMove, libraryComparison, libraryScanPlan, matchesRecording, noFilters, summarizeGroup,
 } from "./library-model";
 import type {
   LibraryFilters, LibraryFlyingSite, LibraryGroup, LibraryOpenRequest, LibraryPreviewSelection, LibraryRecordingMetadata, SortColumn,
@@ -22,7 +22,9 @@ const metadataBatchSize = 16;
 type LibraryView = "active" | "archive";
 
 interface LibraryOptions {
-  mountPreview: (host: HTMLElement) => { select: (selection: LibraryPreviewSelection | null) => void };
+  mountPreview: (host: HTMLElement, onSummary: (file: LibraryPreviewSelection, summary: LibraryRecordingMetadata) => void) =>
+    { select: (selection: LibraryPreviewSelection | null, explicit: boolean) => void };
+  invalidateMembership: () => void;
   getFlyingSites: () => readonly LibraryFlyingSite[];
   matchSite: (metadata: LibraryRecordingMetadata, file: LibraryPreviewSelection) => string | number | null;
 }
@@ -57,7 +59,14 @@ export function mountLibrary(
     if (rowsDirty) scheduleRows();
   });
   const dialog = find<HTMLDialogElement>("[data-library-move-dialog]");
-  const preview = options.mountPreview(previewHost);
+  const preview = options.mountPreview(previewHost, (file, summary) => {
+    const current = matchingFiles.get(file.path);
+    if (file.settings !== current?.settings) return;
+    const source = file.settings.files.find(entry => entry.path === file.path);
+    if (!source || !source.archived || source.metadata) return;
+    current.metadata = source.metadata = summary;
+    scheduleRows();
+  });
   const search = find<HTMLInputElement>("[data-library-search]");
   const filterPanel = find<HTMLDetailsElement>("[data-library-filters]");
   const gpsFilter = find<HTMLInputElement>("[data-library-gps]");
@@ -75,7 +84,6 @@ export function mountLibrary(
 
   const expanded = { active: new Set<string>(), archive: new Set<string>() };
   const expansion = { active: new Map<string, boolean>(), archive: new Map<string, boolean>() };
-  const metadata = new Map<string, LibraryRecordingMetadata>();
   const selected = new Set<string>();
   let root: string | null = null;
   let groups: LibraryGroup[] = [];
@@ -99,6 +107,7 @@ export function mountLibrary(
   let analysisActive = false;
   let renderTimer: number | undefined;
   let rowsDirty = false;
+  let lastPreviewClick = -Infinity;
 
   function updateControls(): void {
     pick.disabled = browsing || managing !== null || opening !== null;
@@ -127,7 +136,7 @@ export function mountLibrary(
     });
   }
 
-  function refreshSelection(): void {
+  function refreshSelection(explicit = false): void {
     const count = visibleSelection().length;
     highlightLibraryRows(body, selected, preferredPath, count);
     table.classList.toggle("has-selection", selected.size > 0);
@@ -138,13 +147,13 @@ export function mountLibrary(
     batch.textContent = `${count} selected · Actions ▾`;
     batch.title = view === "archive" ? "Compare, restore or classify checked logs" : "Compare, archive or classify checked logs";
     const next = preferredPath ? matchingFiles.get(preferredPath) ?? null : null;
-    if (next === previewSelection || (next && previewSelection && next.path === previewSelection.path
+    if (!explicit && (next === previewSelection || (next && previewSelection && next.path === previewSelection.path
       && next.root === previewSelection.root && next.metadata === previewSelection.metadata
       && next.settings === previewSelection.settings && next.modifiedMs === previewSelection.modifiedMs
       && next.sizeBytes === previewSelection.sizeBytes && next.classificationOverride === previewSelection.classificationOverride
-      && next.archived === previewSelection.archived)) return;
+      && next.archived === previewSelection.archived))) return;
     previewSelection = next;
-    preview.select(next);
+    preview.select(next, explicit);
   }
 
   function selectPath(path: string, mode: "single" | "toggle" | "range"): void {
@@ -164,7 +173,7 @@ export function mountLibrary(
       }
       if (selected.has(path)) preferredPath = path;
     }
-    refreshSelection();
+    refreshSelection(mode === "single");
   }
 
   function resetSelection(): void {
@@ -175,6 +184,7 @@ export function mountLibrary(
 
   function replaceGroups(scanned: LibraryGroup[]): void {
     groups = scanned;
+    analysisActive = groups.some(group => group.files.some(file => !file.archived && !file.metadata));
     // Only a scan can retire checks. Filtering or collapsing a branch must
     // leave its checked paths available when the user returns to them.
     const remaining = new Set(groups.flatMap(group => group.files.filter(file => !!file.archived === (view === "archive"))
@@ -209,7 +219,7 @@ export function mountLibrary(
           if (!!file.archived !== archive) continue;
           modelTotal++;
           const entry: LibraryPreviewSelection = {
-            ...file, root, model: group.model, metadata: metadata.get(file.path) ?? null, settings: group,
+            ...file, root, model: group.model, settings: group,
           };
           if (dateError.hidden && matchesRecording(entry, terms, filters, options.matchSite)) {
             files.push(entry);
@@ -244,7 +254,12 @@ export function mountLibrary(
   function scheduleRows(): void {
     rowsDirty = true;
     if (renderTimer !== undefined || menu.isOpen()) return;
-    renderTimer = window.setTimeout(renderRows, 220);
+    renderTimer = window.setTimeout(() => {
+      renderTimer = undefined;
+      // Keep the second click on the same row while summaries arrive.
+      if (performance.now() - lastPreviewClick < 500) scheduleRows();
+      else renderRows();
+    }, 220);
   }
 
   function updateFilters(): void {
@@ -284,7 +299,7 @@ export function mountLibrary(
     siteFilter.replaceChildren(new Option("All flying sites", ""),
       ...options.getFlyingSites().map(site => new Option(site.name.trim() || `Flying site ${site.id}`, String(site.id))));
     if (Array.from(siteFilter.options).some(option => option.value === previous)) siteFilter.value = previous;
-    updateFilters();
+    if (previous) updateFilters();
   }
 
   async function browseLibrary(getFolder: () => Promise<string | null>, restore = false, refreshIndex = false): Promise<void> {
@@ -295,6 +310,7 @@ export function mountLibrary(
       const path = await getFolder();
       if (!path) return;
       scanning = true;
+      ++analysisRevision;
       menu.close(false);
       updateControls();
       const scanned = await invoke<LibraryGroup[]>("scan_library", { path });
@@ -311,7 +327,6 @@ export function mountLibrary(
       }
       root = path;
       replaceGroups(scanned);
-      metadata.clear();
       pathLabel.textContent = path;
       pathLabel.title = path;
       pathLabel.hidden = false;
@@ -325,6 +340,7 @@ export function mountLibrary(
       onScanned(path, refreshIndex);
       void analyzeRecordings();
     } catch (error) {
+      if (scanning && analysisActive) void analyzeRecordings();
       if (!restore) onError(`Could not open the library. ${describeError(error)}`);
     } finally {
       browsing = false;
@@ -334,38 +350,46 @@ export function mountLibrary(
   }
 
   async function analyzeRecordings(): Promise<void> {
+    if (!root) return;
     const revision = ++analysisRevision;
-    const paths = groups.flatMap(group => group.files.map(file => file.path));
-    const remaining = new Set(paths.filter(path => !metadata.has(path)));
-    const total = paths.length;
-    let done = total - remaining.size;
+    const { cached, archived, pending } = libraryScanPlan(groups);
+    const total = pending.size;
+    let inspected = 0;
     let failed = 0;
-    analysisActive = remaining.size > 0;
+    Object.assign(analysisLabel.dataset, { cached, archived, inspected, pending: total });
+    analysisActive = total > 0;
     analysisLabel.hidden = !analysisActive;
-    while (revision === analysisRevision && remaining.size) {
-      analysisLabel.textContent = `Checking recordings · ${done} of ${total}`;
+    while (revision === analysisRevision && pending.size) {
+      analysisLabel.textContent = `Checking recordings · ${total - pending.size} of ${total}`;
       const batchPaths = new Set<string>();
-      if (preferredPath && remaining.has(preferredPath)) batchPaths.add(preferredPath);
-      for (const path of remaining) {
+      if (preferredPath && pending.has(preferredPath)) batchPaths.add(preferredPath);
+      for (const path of pending.keys()) {
         batchPaths.add(path);
         if (batchPaths.size >= metadataBatchSize) break;
       }
       try {
-        const results = await invoke<LibraryRecordingMetadata[]>("library_recording_summaries", { paths: [...batchPaths] });
+        const results = await invoke<LibraryRecordingMetadata[]>("library_recording_summaries", { root, paths: [...batchPaths] });
         if (revision !== analysisRevision) return;
-        for (const result of results) metadata.set(result.path, result);
+        for (const result of results) {
+          const file = pending.get(result.path);
+          if (file) {
+            file.metadata = result;
+            inspected++;
+          }
+        }
       } catch {
         if (revision !== analysisRevision) return;
       }
       for (const path of batchPaths) {
-        remaining.delete(path);
-        if (!metadata.has(path)) {
+        const file = pending.get(path)!;
+        pending.delete(path);
+        if (!file.metadata) {
           failed++;
-          metadata.set(path, { path, classification: "unknown", detail: "Analysis unavailable.", recordedStart: null,
-            displayInterval: null, recordedDate: null, recordedSortMs: null, hasGps: false, flightCount: 0, canMoveNonFlight: false });
+          file.metadata = { path, classification: "unknown", detail: "Analysis unavailable.", recordedStart: null,
+            displayInterval: null, recordedDate: null, recordedSortMs: null, hasGps: false, flightCount: 0, canMoveNonFlight: false };
         }
       }
-      done += batchPaths.size;
+      Object.assign(analysisLabel.dataset, { inspected, pending: pending.size });
       scheduleRows();
       await new Promise<void>(resolve => window.setTimeout(resolve, 0));
     }
@@ -373,10 +397,13 @@ export function mountLibrary(
     analysisActive = false;
     analysisLabel.hidden = failed === 0;
     if (failed) analysisLabel.textContent = `Could not check ${failed} recording${failed === 1 ? "" : "s"}. Refresh to retry.`;
-    renderRows();
+    status.title = `${cached} cached · ${inspected} checked · ${archived} archived`;
+    if (!total) return;
+    if (performance.now() - lastPreviewClick < 500) scheduleRows();
+    else renderRows();
   }
 
-  async function openRecording(file: LibraryPreviewSelection, role: "primary" | "compare"): Promise<void> {
+  async function openRecording(file: LibraryPreviewSelection, role: "primary" | "compare" | "solo"): Promise<void> {
     if (opening || browsing || managing !== null) return;
     const request: LibraryOpenRequest | null = role === "compare" ? libraryComparison(file.path, visibleSelection().map(entry => entry.path))
       : { role, path: file.path };
@@ -384,7 +411,8 @@ export function mountLibrary(
       onError("Check another recording or click Compare on a different row. The clicked recording is primary.");
       return;
     }
-    selectPath(file.path, "single");
+    preferredPath = file.path;
+    refreshSelection();
     opening = request.role === "set" ? `Comparing ${request.paths.length} logs…`
       : role === "compare" ? `Opening ${file.name} for comparison…` : `Opening ${file.name}…`;
     updateControls();
@@ -404,9 +432,16 @@ export function mountLibrary(
     if (!root || managing || scanning || opening) return;
     const path = root;
     managing = action;
+    let membershipChange = false;
+    function changingMembership() {
+      membershipChange = true;
+      ++analysisRevision;
+      options.invalidateMembership();
+    }
     updateControls();
     resultHost.hidden = true;
     try {
+      if (["archive", "restore", "archiveAircraft", "restoreAircraft"].includes(action)) changingMembership();
       let response = await runLibraryAction(path, action, { files: paths, model });
       if (action === "planMove") {
         if (!response.moves.length) {
@@ -415,6 +450,7 @@ export function mountLibrary(
         }
         if (!await confirmLibraryMoves(dialog, path, response)) return;
         managing = "move";
+        changingMembership();
         updateControls();
         const excluded = response.results.filter(result => result.status !== "ready");
         response = await runLibraryAction(path, "move", { moves: response.moves });
@@ -427,22 +463,15 @@ export function mountLibrary(
           if (selected.delete(result.path)) selected.add(result.destination);
           if (preferredPath === result.path) preferredPath = result.destination;
           if (selectionAnchor === result.path) selectionAnchor = result.destination;
-          const previous = metadata.get(result.path);
-          if (previous) metadata.set(result.destination, { ...previous, path: result.destination });
-          metadata.delete(result.path);
         }
       }
-      const moves = response.results.some(result => result.status === "moved" || result.status === "restored");
-      if (moves) onScanned(path, true);
-      try {
-        replaceGroups(await invoke<LibraryGroup[]>("scan_library", { path }));
-        renderRows();
-      } finally {
-        void analyzeRecordings();
-      }
+      replaceGroups(await invoke<LibraryGroup[]>("scan_library", { path }));
+      renderRows();
     } catch (error) {
       onError(`Could not update the library. ${describeError(error)}`);
     } finally {
+      if (membershipChange) onScanned(path, true);
+      if (action !== "planMove" || membershipChange) void analyzeRecordings();
       managing = null;
       updateControls();
     }
@@ -468,7 +497,7 @@ export function mountLibrary(
       const eligible = files.some(canMove);
       const checking = files.some(file => file.metadata === null);
       items.push({ label: actionLabels.planMove, run: () => void manage("planMove", paths), disabled: !eligible,
-        title: eligible ? undefined : checking ? "Checking selected recordings."
+        title: eligible ? undefined : checking ? "Preview an unindexed archived log to check its ground activity."
           : "Requires an archived, unmoved recording with evidence of ground activity." });
     } else {
       items.push({ label: count === 1 ? actionLabels.archive : `Archive ${count} recordings`, run: () => void manage("archive", paths) });
@@ -533,7 +562,10 @@ export function mountLibrary(
       else if (target.closest("[data-library-compare]")) void openRecording(file, "compare");
       else if (target.matches("[data-library-select]") || event.shiftKey || event.ctrlKey || event.metaKey) {
         selectPath(path, event.shiftKey ? "range" : "toggle");
-      } else selectPath(path, "single");
+      } else if (event.detail < 2) {
+        lastPreviewClick = performance.now();
+        selectPath(path, "single");
+      }
       return;
     }
     if (isFiltering()) return;
@@ -546,6 +578,18 @@ export function mountLibrary(
       expansion[view].set((libraryBranch ?? libraryDay)!, toggle.getAttribute("aria-expanded") !== "true");
     }
     renderRows();
+  });
+  body.addEventListener("dblclick", event => {
+    if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const target = event.target as Element;
+    if (target.closest("input, .library-file-mark, button:not([data-library-preview-file])")) return;
+    const path = target.closest<HTMLElement>("[data-library-file]")?.dataset.libraryFile;
+    const file = path && matchingFiles.get(path);
+    if (file) void openRecording(file, "solo");
+  });
+  previewHost.addEventListener("dblclick", event => {
+    if (event.button || !(event.target as Element).closest("[data-preview-name]")) return;
+    if (previewSelection) void openRecording(previewSelection, "solo");
   });
   body.addEventListener("contextmenu", event => {
     const row = (event.target as HTMLElement).closest<HTMLElement>(".library-file-row, .library-model-row");

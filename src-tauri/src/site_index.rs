@@ -10,13 +10,14 @@ mod tlm;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use chrono::NaiveDate;
 use rc_zip_sync::ArchiveHandle;
 use serde::{Deserialize, Serialize};
 
+use crate::library::state::{archive_policy, archive_policy_for_db, lock_library, ArchivePolicy};
 use crate::site_data::{path_key, root_key, SiteData};
 use source::{Format, Source};
 
@@ -28,6 +29,30 @@ pub(crate) struct IndexSnapshot {
     pub cached: usize,
     pub removed: usize,
     pub status_counts: BTreeMap<&'static str, usize>,
+    #[serde(skip)]
+    membership: SiteMembership,
+}
+
+#[derive(Clone)]
+struct SiteMembership {
+    root: PathBuf,
+    database: PathBuf,
+    policy: ArchivePolicy,
+}
+
+const STALE_ARCHIVE: &str = "Library archive membership changed. Refresh the site index.";
+
+impl IndexSnapshot {
+    pub(crate) fn check_membership(&self) -> Result<(), String> {
+        let state = &self.membership;
+        // Other app processes do not share the in-memory generation counter.
+        // Serialize just this membership lookup with Archive and Restore.
+        let _lease = lock_library(&state.database)?;
+        if archive_policy(&state.root, &state.database)? != state.policy {
+            return Err(STALE_ARCHIVE.into());
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -185,8 +210,48 @@ pub(crate) fn scan(
         .map_err(|e| format!("Could not open the library folder: {e}"))?;
     let root_identity = root_key(&root);
     let mut database = store::open(db)?;
+    let version = || {
+        database
+            .query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0))
+            .map_err(|error| error.to_string())
+    };
+    let mut observed_version = version()?;
+    let policy = archive_policy_for_db(&root, &database)?;
+    // Only lease a single payload read at a time. Recheck archive membership
+    // on other connections' commits, not on every cached recording.
+    let mut begin_read = || -> Result<fs::File, String> {
+        let lease = lock_library(db)?;
+        let current = version()?;
+        if current != observed_version {
+            if archive_policy_for_db(&root, &database)? != policy {
+                return Err(STALE_ARCHIVE.into());
+            }
+            observed_version = current;
+        }
+        Ok(lease)
+    };
     let previous = store::cached(&database, &root_identity)?;
-    let inventory = source::inventory(&root, cancel)?;
+    // Keep prior cache keys while their sources are intentionally absent.
+    // They protect the original site identity and are verified on restore.
+    let hidden_model = |key: &str, model: &str| {
+        policy.archived_model(model) && !policy.explicitly_active(Path::new(key))
+    };
+    let retained: HashSet<&str> = previous
+        .iter()
+        .filter_map(|(key, entry)| {
+            (hidden_model(key, &entry.summary.model) || policy.archived(&root, &root.join(key)))
+                .then_some(key.as_str())
+        })
+        .collect();
+    let mut inventory = source::inventory(&root, &policy, cancel)?;
+    // An opaque TLM filename may not identify its aircraft, but a prior
+    // successful decode does. Never re-open that payload while archived.
+    inventory.sources.retain(|source| {
+        source.format != Format::Tlm
+            || !previous
+                .get(&source.key)
+                .is_some_and(|entry| hidden_model(&source.key, &entry.summary.model))
+    });
     let mut by_size = HashMap::<u64, usize>::new();
     for source in &inventory.sources {
         *by_size.entry(source.fingerprint.size).or_default() += 1;
@@ -211,6 +276,7 @@ pub(crate) fn scan(
             });
             let mut hash = previous.and_then(|entry| entry.summary.hash);
             if hash.is_none() && !source.unavailable() && by_size[&source.fingerprint.size] > 1 {
+                let _lease = begin_read()?;
                 hash = accept_read_failure(source.digest(zip.as_ref(), cancel))?.ok();
             }
             let duplicate = hash.as_ref().is_some_and(|hash| seen.contains(hash));
@@ -220,6 +286,7 @@ pub(crate) fn scan(
                 cached += 1;
                 entry.summary.clone()
             } else {
+                let _lease = begin_read()?;
                 scanned += 1;
                 if member_dates.is_none() {
                     member_dates = Some(
@@ -239,6 +306,12 @@ pub(crate) fn scan(
                     }
                 }
             };
+            if source.format == Format::Tlm && hidden_model(&source.key, &summary.model) {
+                // First encounter of a model known only inside a TLM payload.
+                // Persist the discovery, but exclude it from active data.
+                records.push((source, summary));
+                continue;
+            }
             if summary.status != Status::IoError {
                 if let Some(hash) = &hash {
                     seen.insert(*hash);
@@ -253,15 +326,34 @@ pub(crate) fn scan(
     let points: Vec<_> = records
         .iter()
         .enumerate()
+        .filter(|(_, (source, summary))| {
+            source.format != Format::Tlm || !hidden_model(&source.key, &summary.model)
+        })
         .filter_map(|(index, (_, summary))| Some((index, summary.center?)))
         .collect();
     let clusters = geometry::cluster(&points);
-    let (sites, removed) =
-        store::publish(&mut database, &root_identity, &records, clusters, || {
+    let (sites, removed) = store::publish(
+        &mut database,
+        &root_identity,
+        &records,
+        clusters,
+        &retained,
+        |tx| {
+            // Publish only if this is still the active inventory. The SQLite
+            // writer transaction excludes archive changes through commit.
+            if archive_policy_for_db(&root, tx)? != policy {
+                return Err(STALE_ARCHIVE.into());
+            }
             inventory.verify(cancel).map_err(Failure::message)?;
             check_cancel(cancel).map_err(Failure::message)
-        })?;
+        },
+    )?;
     Ok(IndexSnapshot {
+        membership: SiteMembership {
+            root,
+            database: db.to_owned(),
+            policy,
+        },
         sites,
         scanned,
         cached,
@@ -337,6 +429,7 @@ fn inspect(
 }
 
 pub(crate) fn recording_site(snapshot: &IndexSnapshot, root: &Path, path: &Path) -> Option<i64> {
+    snapshot.check_membership().ok()?;
     let find = |root: &str, path: &str| {
         let relative = Path::new(path).strip_prefix(root).ok()?;
         let key = source::source_key(relative);

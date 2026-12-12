@@ -13,7 +13,7 @@ use rc_zip_sync::{rc_zip::parse::MsdosTimestamp, ArchiveHandle, ReadZip};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::library::{follow_junction, model_from_path};
+use crate::library::{follow_junction, model_from_path, state::ArchivePolicy};
 
 use super::{check_cancel, Failure};
 
@@ -248,7 +248,11 @@ impl Inventory {
     }
 }
 
-pub(super) fn inventory(root: &Path, cancel: &dyn Fn() -> bool) -> Result<Inventory, String> {
+pub(super) fn inventory(
+    root: &Path,
+    policy: &ArchivePolicy,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Inventory, String> {
     let mut inventory = Inventory {
         sources: Vec::new(),
         physical: Vec::new(),
@@ -267,11 +271,16 @@ pub(super) fn inventory(root: &Path, cancel: &dyn Fn() -> bool) -> Result<Invent
             let entry =
                 entry.map_err(|error| format!("Could not enumerate the library: {error}"))?;
             let path = entry.path();
+            let relative = path
+                .strip_prefix(root)
+                .expect("source is inside the library");
             let kind = entry
                 .file_type()
                 .map_err(|error| format!("Could not inspect {}: {error}", path.display()))?;
             if kind.is_dir() || follow_junction(&path, root, kind) {
-                if !entry.file_name().eq_ignore_ascii_case(ARCHIVE_FOLDER) {
+                if !entry.file_name().eq_ignore_ascii_case(ARCHIVE_FOLDER)
+                    && !policy.skip_directory(relative)
+                {
                     pending.push(path);
                 }
                 continue;
@@ -279,6 +288,9 @@ pub(super) fn inventory(root: &Path, cancel: &dyn Fn() -> bool) -> Result<Invent
             let Some(format) = format_from_extension(&path) else {
                 continue;
             };
+            if policy.archived(root, &path) {
+                continue;
+            }
             let metadata = entry.metadata().ok();
             let metadata = if kind.is_symlink() {
                 fs::metadata(&path).ok()
@@ -296,9 +308,6 @@ pub(super) fn inventory(root: &Path, cancel: &dyn Fn() -> bool) -> Result<Invent
                 .and_then(|meta| meta.modified().ok())
                 .unwrap_or(UNIX_EPOCH);
             let file_date = DateTime::<Local>::from(modified).date_naive();
-            let relative = path
-                .strip_prefix(root)
-                .expect("source is inside the library");
             let key = source_key(relative);
             if format == Format::Zip && stamp.is_some() {
                 if let Ok(file) = open_zip(&path) {
@@ -325,6 +334,9 @@ pub(super) fn inventory(root: &Path, cancel: &dyn Fn() -> bool) -> Result<Invent
                                 .unwrap_or_default()
                                 .to_string_lossy();
                             let model = zip_model(root, relative, &logical, member_path);
+                            if policy.archived_model(&model) {
+                                continue;
+                            }
                             inventory.sources.push(Source {
                                 key: format!(
                                     "{key}/member-{ordinal}.{}",

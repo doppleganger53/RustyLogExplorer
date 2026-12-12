@@ -29,7 +29,11 @@ export interface PreviewRequest {
   target?: SampleTarget;
 }
 
-export function mountPreview(host: HTMLElement, onOpen: (request: PreviewRequest) => Promise<void>) {
+export function mountPreview(
+  host: HTMLElement,
+  onOpen: (request: PreviewRequest) => Promise<void>,
+  onSummary: (file: LibraryPreviewSelection, summary: LibraryRecordingMetadata) => void,
+) {
   host.innerHTML = `
     <div class="preview-panel">
       <header class="preview-heading">
@@ -71,6 +75,7 @@ export function mountPreview(host: HTMLElement, onOpen: (request: PreviewRequest
           <div class="preview-file">${icon("file")}
             <div><strong data-preview-name></strong><span data-preview-file-info></span></div>
           </div>
+          <button type="button" class="open-button" data-preview-read hidden>Preview archived log</button>
           <div class="preview-actions">
             <button type="button" class="primary-button" data-preview-open>${icon("activity")} Open Telemetry</button>
             <button type="button" class="open-button" data-preview-map>${icon("map")} Flight Map</button>
@@ -81,6 +86,7 @@ export function mountPreview(host: HTMLElement, onOpen: (request: PreviewRequest
   const element = (key: string) => required<HTMLElement>(host, "[data-preview-" + key + "]");
   const status = element("status");
   const details = element("details");
+  const read = required<HTMLButtonElement>(host, "[data-preview-read]");
   const scope = required<HTMLButtonElement>(host, "[data-preview-scope]");
   const open = required<HTMLButtonElement>(host, "[data-preview-open]");
   const map = required<HTMLButtonElement>(host, "[data-preview-map]");
@@ -106,11 +112,12 @@ export function mountPreview(host: HTMLElement, onOpen: (request: PreviewRequest
     status.textContent = text;
   }
 
-  async function select(file: LibraryPreviewSelection | null) {
+  async function select(file: LibraryPreviewSelection | null, explicit: boolean) {
     const previous = selection;
     selection = file;
     if (file && previous && file.root === previous.root && file.path === previous.path &&
-        file.modifiedMs === previous.modifiedMs && file.sizeBytes === previous.sizeBytes) {
+        file.modifiedMs === previous.modifiedMs && file.sizeBytes === previous.sizeBytes &&
+        (!file.archived || (file.settings === previous.settings && (!explicit || read.hidden)))) {
       if (preview && previous.settings !== file.settings) renderMetrics();
       return;
     }
@@ -119,6 +126,8 @@ export function mountPreview(host: HTMLElement, onOpen: (request: PreviewRequest
     plot = null;
     ++chartRevision;
     chart.clear();
+    read.hidden = true;
+    details.classList.remove("archived-summary");
     details.hidden = edit.hidden = element("model").hidden = element("date").hidden = true;
     element("heading").textContent = "Flight preview";
     setEditing(false);
@@ -127,10 +136,23 @@ export function mountPreview(host: HTMLElement, onOpen: (request: PreviewRequest
       message("Select a recording to preview its flights and measurements.");
       return;
     }
+    element("name").textContent = file.name;
+    element("name").title = "Double-click to open only this log in Telemetry";
+    if (file.archived && !explicit) {
+      // Checking a box, filtering, and refreshing may change the highlighted
+      // file, but only a deliberate preview should open an archived source.
+      element("heading").textContent = "Archived recording";
+      element("file-info").textContent = fileSize(file.sizeBytes);
+      details.classList.add("archived-summary");
+      details.hidden = read.hidden = false;
+      message("Archived logs are not checked automatically.");
+      return;
+    }
     message("Reading " + file.name + "…");
     try {
-      const result = await invoke<Preview>("library_recording_preview", { path: file.path });
+      const result = await invoke<Preview>("library_recording_preview", { root: file.root, path: file.path });
       if (revision !== request) return;
+      onSummary(file, result.summary);
       if (!result.recording) {
         message(result.summary.detail || "This file has no readable telemetry.");
         return;
@@ -139,8 +161,6 @@ export function mountPreview(host: HTMLElement, onOpen: (request: PreviewRequest
       flightIndex = 0;
       whole = result.flights.length === 0;
       element("model").textContent = file.model;
-      element("name").textContent = file.name;
-      element("name").title = file.path;
       const duration = durationLabel(result.recording.durationSeconds);
       element("total").textContent = duration;
       required(element("recording-total"), "strong").textContent = duration;
@@ -323,6 +343,7 @@ export function mountPreview(host: HTMLElement, onOpen: (request: PreviewRequest
     whole = !whole;
     renderInterval();
   };
+  read.onclick = () => { if (selection) void select(selection, true); };
   open.onclick = () => void navigate("telemetry");
   map.onclick = () => void navigate("flight-map");
   edit.onclick = () => setEditing(!!form.hidden);
@@ -341,6 +362,6 @@ export function mountPreview(host: HTMLElement, onOpen: (request: PreviewRequest
     setEditing(false);
     edit.focus();
   };
-  void select(null);
+  void select(null, false);
   return { select };
 }

@@ -35,6 +35,9 @@
 .preview-panel button svg { width: 16px; height: 16px; }
 [data-preview-status] { color: var(--muted); line-height: 1.5; }
 [data-preview-details] { display: flex; flex: 1; flex-direction: column; gap: 16px; }
+.archived-summary > :not(.preview-footer), .archived-summary .preview-actions { display: none; }
+[data-preview-name] { cursor: pointer; }
+[data-preview-name]:hover { text-decoration: underline; }
 [data-metric-error], [data-preview-evidence], [data-preview-quality], #recording-summary [data-summary-quality],
 [data-source-state].has-exclusions { color: #f4bc72; line-height: 1.45; }
 [data-preview-settings] { padding: 14px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }

@@ -30,6 +30,69 @@ fn flight(latitude: f64) -> String {
 }
 
 #[test]
+fn archived_models_skip_zip_members_and_cached_tlm_model_names() {
+    use std::io::Write;
+    let fixture = Fixture::new();
+    let root = fixture.0.join("library");
+    let db = fixture.0.join("state.sqlite3");
+    fs::create_dir_all(root.join("Backups")).unwrap();
+    let connection = store::open(&db).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TABLE library_aircraft(library TEXT,model TEXT,archived INTEGER);
+         CREATE TABLE library_recordings(library TEXT,relative TEXT,membership INTEGER);",
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO library_aircraft VALUES (?1,'Falcon',1)",
+            [root_key(&root)],
+        )
+        .unwrap();
+    let mut archive = rawzip::ZipArchiveWriter::new(Vec::new());
+    for name in ["Falcon/hide.csv", "Other/show.csv"] {
+        let (mut entry, config) = archive.new_file(name).start().unwrap();
+        let mut writer = config.wrap(&mut entry);
+        writer.write_all(flight(39.0).as_bytes()).unwrap();
+        let (_, descriptor) = writer.finish().unwrap();
+        entry.finish(descriptor).unwrap();
+    }
+    fs::write(root.join("Backups/mixed.zip"), archive.finish().unwrap()).unwrap();
+    fs::write(root.join("Falcon-2026-04-01.tlm"), b"must be skipped").unwrap();
+    let mut tlm = vec![0xff; 4];
+    let mut header = [0; 32];
+    header[0] = 0x12;
+    header[6..12].copy_from_slice(b"Falcon");
+    tlm.extend(header);
+    let mut fix = [0; 16];
+    fix[0] = 0x26;
+    fix[4..8].copy_from_slice(&390_000_000i32.to_be_bytes());
+    fix[8..12].copy_from_slice(&(-750_000_000i32).to_be_bytes());
+    fix[15] = 8;
+    let mut signal = [0; 16];
+    signal[0] = 0x7e;
+    signal[9] = 85;
+    for (tick, frame) in [(0u32, fix), (1, signal), (2, fix), (3, signal)] {
+        tlm.extend(tick.to_le_bytes());
+        tlm.extend(frame);
+    }
+    let opaque = root.join("opaque.tlm");
+    fs::write(&opaque, tlm).unwrap();
+    let snapshot = scan(&root, &db, true, &|| false).unwrap();
+    assert_eq!(
+        snapshot.scanned, 2,
+        "only the active ZIP member and unknown TLM were read"
+    );
+    assert_eq!(snapshot.sites.len(), 1);
+    assert_eq!(snapshot.sites[0].records.len(), 1);
+    assert_eq!(snapshot.sites[0].records[0].source_name, "show.csv");
+    fs::write(&opaque, b"external change").unwrap();
+    let warm = scan(&root, &db, true, &|| false).unwrap();
+    assert_eq!((warm.scanned, warm.cached), (0, 1));
+    assert_eq!(warm.status_counts, BTreeMap::from([("ok", 1)]));
+}
+
+#[test]
 fn recording_site_matches_indexed_path_in_its_library() {
     let fixture = Fixture::new();
     let root = fixture.0.join("library");
@@ -231,6 +294,48 @@ fn refresh_promotes_duplicates_and_retains_the_saved_site() {
 }
 
 #[test]
+fn archive_change_during_scan_prevents_stale_publication() {
+    let fixture = Fixture::new();
+    let db = fixture.0.join("state.sqlite3");
+    let root = fixture.0.join("library");
+    fs::create_dir_all(root.join("Falcon")).unwrap();
+    fs::write(root.join("Falcon/one.csv"), flight(39.0)).unwrap();
+    let other = store::open(&db).unwrap();
+    other
+        .execute_batch(
+            "CREATE TABLE library_aircraft(library TEXT,model TEXT,archived INTEGER);
+         CREATE TABLE library_recordings(library TEXT,relative TEXT,membership INTEGER);",
+        )
+        .unwrap();
+    // The cold scan must abort before reading the source. The warm scan
+    // reads no payloads, so the final transaction must catch it instead.
+    for cached in 0..=1 {
+        if cached == 1 {
+            other.execute("DELETE FROM library_aircraft", []).unwrap();
+            assert_eq!(scan(&root, &db, false, &|| false).unwrap().scanned, 1);
+        }
+        let calls = std::cell::Cell::new(0);
+        let result = scan(&root, &db, false, &|| {
+            if calls.replace(calls.get() + 1) == 1 {
+                other
+                    .execute(
+                        "INSERT INTO library_aircraft VALUES (?1,'Falcon',1)",
+                        [root_key(&root)],
+                    )
+                    .unwrap();
+            }
+            false
+        });
+        assert_eq!(result.err().as_deref(), Some(STALE_ARCHIVE));
+        assert_eq!(
+            store::cached(&other, &root_key(&root)).unwrap().len(),
+            cached
+        );
+        assert!(scan(&root, &db, false, &|| false).unwrap().sites.is_empty());
+    }
+}
+
+#[test]
 fn canceled_publication_rolls_back_buffers_memberships_and_sites() {
     let fixture = Fixture::new();
     let db = fixture.0.join("state.sqlite3");
@@ -239,9 +344,14 @@ fn canceled_publication_rolls_back_buffers_memberships_and_sites() {
     fs::write(root.join("a.csv"), flight(39.0)).unwrap();
     let initial = scan(&root, &db, false, &|| false).unwrap();
     let mut connection = store::open(&db).unwrap();
-    let aborted = store::publish(&mut connection, &root_key(&root), &[], Vec::new(), || {
-        Err(Failure::Cancelled.message())
-    });
+    let aborted = store::publish(
+        &mut connection,
+        &root_key(&root),
+        &[],
+        Vec::new(),
+        &HashSet::new(),
+        |_| Err(Failure::Cancelled.message()),
+    );
     assert!(aborted.is_err());
     let current = scan(&root, &db, false, &|| false).unwrap();
     assert_eq!(

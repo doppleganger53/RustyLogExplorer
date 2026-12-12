@@ -106,6 +106,7 @@ pub(crate) struct Summary {
     pub rebuilt: bool,
     pub added: usize,
     pub retained: usize,
+    pub protected_history: usize,
     pub duplicates: usize,
     pub late: Vec<LateRow>,
     pub removed: Vec<RemovedRow>,
@@ -250,11 +251,24 @@ fn slug(aircraft: &str) -> String {
     }
 }
 
+pub(crate) type ArchivedFlights = HashSet<(String, String)>;
+
+#[cfg(test)]
 pub(crate) fn plan(
     output_dir: &Path,
     aircraft: &str,
     flights: &[&Candidate],
     rebuild: bool,
+) -> Result<Plan, String> {
+    plan_with_history(output_dir, aircraft, flights, rebuild, None)
+}
+
+pub(crate) fn plan_with_history(
+    output_dir: &Path,
+    aircraft: &str,
+    flights: &[&Candidate],
+    rebuild: bool,
+    archived: Option<&ArchivedFlights>,
 ) -> Result<Plan, String> {
     let target = log_target(output_dir, aircraft)?;
     let bytes = read_bytes(&target.path)?;
@@ -321,6 +335,7 @@ pub(crate) fn plan(
     };
     let mut late = Vec::new();
     let mut removed = Vec::new();
+    let mut protected = Vec::new();
     let added;
     let retained;
     let replacement;
@@ -391,7 +406,19 @@ pub(crate) fn plan(
     } else {
         if let Some(table) = &old_table {
             for row in &table.rows {
-                if !flight_keys.contains(&(row.start, row.duration.as_str())) {
+                let key = (row.start, row.duration.as_str());
+                let unmatched = !flight_keys.contains(&key);
+                // Markdown rows lack a source path. In mixed books an unmatched row
+                // can belong to an archive even when its cached interval changed.
+                if archived.is_some_and(|keys| {
+                    unmatched
+                        || keys.contains(&(
+                            row.start.format(DATE_FORMAT).to_string(),
+                            row.duration.clone(),
+                        ))
+                }) {
+                    protected.push(row);
+                } else if unmatched {
                     removed.push(RemovedRow {
                         datetime: row.start.format(DATE_FORMAT).to_string(),
                         duration: row.duration.clone(),
@@ -404,25 +431,49 @@ pub(crate) fn plan(
             .iter()
             .filter(|key| !old_keys.contains_key(key))
             .count();
-        retained = distinct.len() - added;
+        let protected_keys = protected
+            .iter()
+            .map(|row| (row.start, row.duration.as_str()))
+            .collect::<HashSet<_>>();
+        distinct.retain(|(key, _)| !protected_keys.contains(key));
+        retained = distinct.len() - added + protected.len();
 
         let mut headers = canonical_columns(new_columns);
+        if !protected.is_empty() {
+            // Retain old-only sensors for archived rows. Newly introduced
+            // sensors are blank for those rows, never synthesized from a log.
+            for name in before {
+                if !headers.iter().any(|new| markdown::same_metric(name, new)) {
+                    headers.insert(headers.len() - 1, name.clone());
+                }
+            }
+        }
         let column_order = settings::column_order(output_dir, &target.aircraft)?;
         if !column_order.is_empty() {
             prefer_columns(&mut headers, &column_order);
         } else if !markdown::has_canonical_order(before) {
             prefer_columns(&mut headers, before);
         }
-        let rows = distinct
-            .into_iter()
-            .enumerate()
-            .map(|(index, (key, flight))| {
-                let notes = preserve_notes(
-                    old_keys.get(&key).copied().unwrap_or_default(),
-                    &flight.notes,
-                );
-                format_flight(index as u64 + 1, flight, &notes, &headers)
-            });
+        let mut history = protected.iter().peekable();
+        let mut active = distinct.into_iter().peekable();
+        let mut number = 0;
+        let rows = std::iter::from_fn(|| {
+            number += 1;
+            if history
+                .peek()
+                .is_some_and(|row| active.peek().is_none_or(|(key, _)| row.start <= key.0))
+            {
+                return history
+                    .next()
+                    .map(|row| markdown::format_history(number, row, before, &headers));
+            }
+            let (key, flight) = active.next()?;
+            let notes = preserve_notes(
+                old_keys.get(&key).copied().unwrap_or_default(),
+                &flight.notes,
+            );
+            Some(format_flight(number, flight, &notes, &headers))
+        });
         let table = table_text(&headers, rows, newline);
         replacement = if let (Some(text), Some(old_table)) = (old_text, &old_table) {
             format!(
@@ -443,6 +494,7 @@ pub(crate) fn plan(
         rebuilt: rebuild,
         added,
         retained,
+        protected_history: protected.len(),
         duplicates,
         late,
         unmatched_notes: removed

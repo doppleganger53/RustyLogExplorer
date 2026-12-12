@@ -10,6 +10,7 @@ import { appearanceChecks } from './appearance.mjs';
 import { measurementChecks, previewChecks, previewRestartChecks } from './preview.mjs';
 import { archiveChecks, archiveRestartChecks } from './archive.mjs';
 import { checkedComparisonChecks } from './checked-compare.mjs';
+import { catalogChecks, catalogRestartChecks } from './catalog.mjs';
 import { createPackagedSession, waitFor } from '../shared/packaged-session.mjs';
 
 const [executableArg, inputsArg, outputArg, revision] = process.argv.slice(2);
@@ -891,6 +892,7 @@ try {
     preview: () => previewChecks(session, inputs, evidence),
     measurements: () => measurementChecks(session, inputs, evidence),
     checkedComparison: () => checkedComparisonChecks(session, inputs, evidence),
+    catalog: () => catalogChecks(session, inputs, evidence),
     archive: () => archiveChecks(session, inputs, evidence) };
   for (const [name, check] of Object.entries(cases)) {
     try {
@@ -944,6 +946,7 @@ if (!evidence.error && !evidence.errors.archive && !evidence.policyCleanupError)
     await next.start();
     await archiveRestartChecks(next, inputs, evidence);
     if (!evidence.errors.preview) await previewRestartChecks(next, inputs, evidence);
+    if (!evidence.errors.catalog) await catalogRestartChecks(next, inputs, evidence);
     console.log('Verified Library state after restarting the packaged app');
   } catch (error) {
     evidence.errors.restart = error.stack;

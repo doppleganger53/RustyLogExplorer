@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  canMove, classificationLabel, compareGroups, compareRecordings, libraryComparison, matchesRecording, noFilters,
+  canMove, classificationLabel, compareGroups, compareRecordings, libraryComparison, libraryScanPlan, matchesRecording, noFilters,
   recordingBranch, recordingDays, summarizeGroup,
 } from "../test-results/js/library-model.js";
 
@@ -119,4 +119,20 @@ test("equivalent Windows log paths are distinct from same-named logs in differen
   assert(sameLogPath("//?/C:/Library/Trainer.CSV", "c:\\library\\trainer.csv"));
   assert(sameLogPath("//?/UNC/Server/Logs/B.csv", "//server/logs/b.csv"));
   assert(!sameLogPath("A/flight.csv", "B/flight.csv"));
+});
+
+test("Library queues only active metadata misses and keeps uncached archive entries idle", () => {
+  const active = recording("Cedar", "known.csv");
+  const missing = { ...recording("Cedar", "added.csv"), metadata: null };
+  const archived = { ...recording("Cedar", "parked.csv"), archived: true };
+  const cold = { ...recording("Glider", "old.csv"), metadata: null, archived: true };
+  const files = [{ files: [active, missing, archived] }, { files: [cold] }];
+  const plan = libraryScanPlan(files);
+  assert.deepEqual([...plan.pending.keys()], [missing.path]);
+  assert.equal(plan.cached, 2);
+  assert.equal(plan.archived, 2);
+  assert.equal(classificationLabel(cold), "Not indexed");
+  assert.equal(classificationLabel(missing), "Checking…");
+  cold.archived = false;
+  assert.deepEqual([...libraryScanPlan(files).pending.keys()], [missing.path, cold.path]);
 });

@@ -365,6 +365,28 @@ fn format_metric(value: Option<f64>) -> String {
     }
 }
 
+pub(super) fn format_history(
+    number: u64,
+    row: &Row,
+    before: &[String],
+    headers: &[String],
+) -> String {
+    let cells = headers
+        .iter()
+        .map(|name| {
+            if name == NUMBER {
+                return number.to_string();
+            }
+            before
+                .iter()
+                .position(|old| same_metric(old, name))
+                .map(|index| escape_cell(&row.cells[index]))
+                .unwrap_or_default()
+        })
+        .collect::<Vec<_>>();
+    format!("| {} |", cells.join(" | "))
+}
+
 pub(super) fn format_flight(
     number: u64,
     flight: &Candidate,

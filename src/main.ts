@@ -105,8 +105,8 @@ let mountedFlight: { log: FlightLog; host: HTMLElement; dispose?: () => void; pa
 const viewer = new Viewer(telemetryPage, () => void browse(), showError);
 const library = mountLibrary(required(libraryPage, "[data-library-content]"), async request => {
   clearError();
-  if (request.role === "set") {
-    const [primary, ...comparisons] = await openLogSet(request.paths);
+  if (request.role === "set" || request.role === "solo") {
+    const [primary, ...comparisons] = await openLogSet(request.role === "set" ? request.paths : [request.path]);
     showRecording(primary, null, { comparisons });
   } else if (request.role === "compare") {
     if (!currentLog) throw new Error("Open the primary recording first or check the logs to compare in Library.");
@@ -120,7 +120,16 @@ const library = mountLibrary(required(libraryPage, "[data-library-content]"), as
   logbookView?.setLibrary(path, retryErrors);
   void refreshSites(path, retryErrors);
 }, {
-  mountPreview: host => mountPreview(host, openPreview),
+  mountPreview: (host, onSummary) => mountPreview(host, openPreview, onSummary),
+  invalidateMembership() {
+    // Retire pending UI callbacks as well as the native readers. A failed
+    // refresh must not leave an old site's archived recordings queryable.
+    ++siteRequest;
+    logbookView?.invalidateReview();
+    siteSnapshot = null;
+    sitesByRecording.clear();
+    siteView?.setIndex({ revision: "", sites: [], scanned: 0, cached: 0, removed: 0, statusCounts: {} });
+  },
   getFlyingSites: () => siteSnapshot?.sites ?? [],
   matchSite: (_, file) => file.moved ? null :
     sitesByRecording.get(file.originalRelativePath.replaceAll("\\", "/").toLowerCase()) ?? null,

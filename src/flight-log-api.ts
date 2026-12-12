@@ -49,6 +49,7 @@ export interface LogPlan extends LogEntry {
   rebuilt: boolean;
   added: number;
   retained: number;
+  protectedHistory: number;
   duplicates: number;
   late: { datetime: string; source: string }[];
   removed: RemovedFlight[];

@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use tauri::AppHandle;
 
 use crate::flight_detection::{self, Analysis, Candidate, MetricPolicy};
 use crate::telemetry::{
@@ -8,7 +9,7 @@ use crate::telemetry::{
 };
 use crate::{Session, Slot};
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 enum Classification {
     Flight,
@@ -19,10 +20,10 @@ enum Classification {
     Unknown,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RecordingSummary {
-    path: PathBuf,
+    pub(super) path: PathBuf,
     classification: Classification,
     detail: Option<String>,
     recorded_start: Option<String>,
@@ -31,7 +32,21 @@ pub(crate) struct RecordingSummary {
     display_interval: Option<IntervalTiming>,
     has_gps: bool,
     flight_count: usize,
+    flights: Vec<FlightSummary>,
     can_move_non_flight: bool,
+}
+
+// Cache timing and lookup keys, never the sample arrays or channel statistics.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FlightSummary {
+    id: String,
+    display_start: String,
+    duration: String,
+    confidence: String,
+    evidence: String,
+    #[serde(flatten)]
+    timing: IntervalTiming,
 }
 
 #[derive(Serialize)]
@@ -53,13 +68,13 @@ struct DetectedFlight {
     evidence: String,
 }
 
-struct InspectedRecording {
+pub(super) struct InspectedRecording {
     recording: Recording,
     detection: Result<Analysis, String>,
 }
 
 impl RecordingSummary {
-    fn unreadable(path: PathBuf, error: String) -> Self {
+    pub(super) fn unreadable(path: PathBuf, error: String) -> Self {
         Self {
             path,
             classification: Classification::Unreadable,
@@ -70,8 +85,43 @@ impl RecordingSummary {
             display_interval: None,
             has_gps: false,
             flight_count: 0,
+            flights: Vec::new(),
             can_move_non_flight: false,
         }
+    }
+
+    pub(super) fn source_flights(self, path: &Path, aircraft: &str) -> Option<Vec<Candidate>> {
+        if matches!(
+            self.classification,
+            Classification::Unreadable | Classification::Unknown
+        ) {
+            return None;
+        }
+        self.flights
+            .into_iter()
+            .map(|flight| {
+                let timing = flight.timing;
+                Some(Candidate {
+                    id: flight.id,
+                    path: path.to_owned(),
+                    aircraft: aircraft.to_owned(),
+                    start: timing.start_timestamp?,
+                    end: timing.end_timestamp?,
+                    start_seconds: timing.start_seconds?,
+                    end_seconds: timing.end_seconds?,
+                    start_source_row: timing.start_source_row,
+                    end_source_row: timing.end_source_row,
+                    display_start: flight.display_start,
+                    duration: flight.duration,
+                    confidence: flight.confidence,
+                    evidence: flight.evidence,
+                    notes: String::new(),
+                    metrics: Default::default(),
+                    maximum_headers: Vec::new(),
+                    temperature_headers: Vec::new(),
+                })
+            })
+            .collect()
     }
 }
 
@@ -90,14 +140,9 @@ fn flight_timing(mut timing: IntervalTiming, candidate: &Candidate) -> IntervalT
 }
 
 impl InspectedRecording {
-    fn open(path: &Path) -> Result<Self, String> {
-        let bytes = read_recording_bytes(path)?;
-        Self::from_bytes(path, &bytes)
-    }
-
-    fn from_bytes(path: &Path, bytes: &[u8]) -> Result<Self, String> {
+    pub(super) fn from_bytes(root: &Path, path: &Path, bytes: &[u8]) -> Result<Self, String> {
         let recording = Recording::parse(&decode_text(bytes))?;
-        let aircraft = flight_detection::infer_aircraft(path, path.parent().unwrap_or(path));
+        let aircraft = flight_detection::infer_aircraft(path, root);
         let detection =
             flight_detection::analyze_bytes(path, &aircraft, &MetricPolicy::default(), bytes);
         Ok(Self {
@@ -106,7 +151,7 @@ impl InspectedRecording {
         })
     }
 
-    fn summary(&self, path: PathBuf) -> RecordingSummary {
+    pub(super) fn summary(&self, path: PathBuf) -> RecordingSummary {
         let has_gps = self.recording.gps_fixes.iter().any(Option::is_some);
         let (classification, detail, flight_count, can_move_non_flight) = match &self.detection {
             Ok(detection) => {
@@ -156,11 +201,26 @@ impl InspectedRecording {
             .unwrap_or_default();
         // A file is a single tree leaf even when it contains several flights.
         // Avoid calculating every channel's statistics during the library scan.
-        let display_interval = match self.detection.as_ref().map(|a| a.candidates.as_slice()) {
-            Ok([flight]) => self
-                .recording
-                .timing(flight.start_source_row, flight.end_source_row)
-                .map(|timing| flight_timing(timing, flight)),
+        let flights: Vec<_> = self
+            .detection
+            .iter()
+            .flat_map(|analysis| &analysis.candidates)
+            .filter_map(|flight| {
+                let timing = self
+                    .recording
+                    .timing(flight.start_source_row, flight.end_source_row)?;
+                Some(FlightSummary {
+                    id: flight.id.clone(),
+                    display_start: flight.display_start.clone(),
+                    duration: flight.duration.clone(),
+                    confidence: flight.confidence.clone(),
+                    evidence: flight.evidence.clone(),
+                    timing: flight_timing(timing, flight),
+                })
+            })
+            .collect();
+        let display_interval = match flights.as_slice() {
+            [flight] => Some(flight.timing.clone()),
             _ => self.recording.timing(0, self.recording.x.len() - 1),
         };
         RecordingSummary {
@@ -173,6 +233,7 @@ impl InspectedRecording {
             recorded_sort_ms,
             has_gps,
             flight_count,
+            flights,
             can_move_non_flight,
         }
     }
@@ -206,34 +267,45 @@ impl InspectedRecording {
 
 #[tauri::command]
 pub(crate) async fn library_recording_summaries(
+    root: PathBuf,
     paths: Vec<PathBuf>,
+    app: AppHandle,
 ) -> Result<Vec<RecordingSummary>, String> {
+    let database = super::state::data_dir(&app)?.join("rusty-state.sqlite3");
     tauri::async_runtime::spawn_blocking(move || {
-        paths
-            .into_iter()
-            .map(|path| match InspectedRecording::open(&path) {
-                Ok(inspected) => inspected.summary(path),
-                Err(error) => RecordingSummary::unreadable(path, error),
-            })
-            .collect()
+        super::state::recording_summaries(&root, &database, paths)
     })
     .await
-    .map_err(|error| format!("Library analysis stopped: {error}"))
+    .map_err(|error| format!("Library analysis stopped: {error}"))?
 }
 
 #[tauri::command]
 pub(crate) async fn library_recording_preview(
+    root: PathBuf,
     path: PathBuf,
+    app: AppHandle,
     state: tauri::State<'_, Session>,
 ) -> Result<RecordingPreview, String> {
     // Keep one independent reader for plot_channels. Changing the preview must
     // neither replace an open Telemetry log nor reparse the file for each scope.
     let slot = &state.preview;
     let request = Slot::begin(slot)?;
+    let database = super::state::data_dir(&app)?.join("rusty-state.sqlite3");
     let (preview, recording) = tauri::async_runtime::spawn_blocking(move || {
         let id = format!("preview-{request}");
-        match InspectedRecording::open(&path) {
-            Ok(inspected) => (inspected.preview(path, id), Some(inspected.recording)),
+        let before = std::fs::metadata(&path).ok();
+        match read_recording_bytes(&path)
+            .and_then(|bytes| InspectedRecording::from_bytes(&root, &path, &bytes))
+        {
+            Ok(inspected) => {
+                let preview = inspected.preview(path, id);
+                if let Some(before) = before {
+                    // A cache write failure must not prevent an explicit preview.
+                    let _ =
+                        super::state::cache_preview(&root, &database, &preview.summary, &before);
+                }
+                (preview, Some(inspected.recording))
+            }
             Err(error) => (
                 RecordingPreview {
                     log_id: id,
@@ -319,8 +391,12 @@ mod tests {
     }
 
     fn inspect(text: &str) -> InspectedRecording {
-        InspectedRecording::from_bytes(Path::new("Trainer-2025-10-01.csv"), text.as_bytes())
-            .unwrap()
+        InspectedRecording::from_bytes(
+            Path::new(""),
+            Path::new("Trainer-2025-10-01.csv"),
+            text.as_bytes(),
+        )
+        .unwrap()
     }
 
     #[test]
@@ -436,8 +512,11 @@ mod tests {
         assert!(generic.recording.unwrap().timing.duration_seconds.is_none());
         assert!(!generic.summary.has_gps);
         assert!(!generic.summary.can_move_non_flight);
-        let voice =
-            InspectedRecording::from_bytes(Path::new("voice.csv"), b"File,Text\nready.wav,Ready");
+        let voice = InspectedRecording::from_bytes(
+            Path::new(""),
+            Path::new("voice.csv"),
+            b"File,Text\nready.wav,Ready",
+        );
         assert_eq!(
             voice.err().as_deref(),
             Some("The recording has no usable numeric telemetry channels.")

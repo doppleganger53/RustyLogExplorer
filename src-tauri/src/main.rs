@@ -176,8 +176,8 @@ fn read_comparison(
     paths: &[PathBuf],
     (primary, compare): (u64, u64),
 ) -> Result<Vec<(Recording, LogInfo)>, String> {
-    if paths.len() < 2 || paths.iter().collect::<HashSet<_>>().len() != paths.len() {
-        return Err("Choose at least two distinct recordings to compare.".into());
+    if paths.is_empty() || paths.iter().collect::<HashSet<_>>().len() != paths.len() {
+        return Err("Choose one or more distinct recordings.".into());
     }
     // Parse sequentially to limit transient memory while opening many recordings.
     paths
@@ -269,7 +269,7 @@ fn comparison_sets_publish_together_and_keep_independent_sources() {
         .collect();
     let session = Session::default();
     let request = session.begin_comparison().unwrap();
-    assert!(read_comparison(&paths[..1], request).is_err());
+    assert!(read_comparison(&[], request).is_err());
     assert!(read_comparison(&[paths[0].clone(), paths[0].clone()], request).is_err());
     let logs = read_comparison(&paths, request).unwrap();
     let infos = session.publish_comparison(request, logs).unwrap();
@@ -305,6 +305,17 @@ fn comparison_sets_publish_together_and_keep_independent_sources() {
     for info in &infos[1..] {
         assert!(session.recording(&info.log_id).is_err());
     }
+    // A solo Library open should clear comparisons only after the file loaded.
+    let request = session.begin_comparison().unwrap();
+    assert!(read_comparison(&broken[paths.len()..], request).is_err());
+    assert!(session.recording("compare-new").is_ok());
+    assert!(session.recording(&infos[0].log_id).is_ok());
+    let request = session.begin_comparison().unwrap();
+    let solo = read_comparison(&paths[1..2], request).unwrap();
+    let next = session.publish_comparison(request, solo).unwrap();
+    assert_eq!(next.len(), 1);
+    assert!(session.recording("compare-new").is_err());
+    assert!(session.recording(&next[0].log_id).is_ok());
 }
 
 fn main() {

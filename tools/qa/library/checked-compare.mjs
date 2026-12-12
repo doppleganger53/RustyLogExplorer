@@ -125,6 +125,27 @@ export async function checkedComparisonChecks(session, inputs, evidence) {
   result.batch = await expectComparison(last, [first, primary]);
   await button('Library');
   await button('List');
+  const point = await dom(selector => {
+    const target = document.querySelector(selector + ' [data-library-filename]');
+    target.scrollIntoView({ block: 'nearest' });
+    const rect = target.getBoundingClientRect();
+    return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+  }, row(primary));
+  await session.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+  for (const clickCount of [1, 2]) {
+    await session.cdp('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', buttons: 1, clickCount });
+    await session.cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', buttons: 0, clickCount });
+  }
+  result.solo = await waitFor(() => dom(name => {
+    if (document.querySelector('[data-telemetry]').hidden || document.querySelector('[data-tracks]').inert ||
+      document.querySelector('[data-file-title]').textContent !== name || document.querySelector('[data-next]').disabled) return null;
+    const toggle = document.querySelector('[data-compare-toggle]');
+    return { enabled: !toggle.disabled, active: toggle.checked, otherFiles: document.querySelectorAll('[data-compare-name]').length,
+      range: document.querySelector('[data-range]').textContent };
+  }, primary), 'double-click opens the entire log by itself');
+  assert.deepEqual(result.solo, { enabled: false, active: false, otherFiles: 0, range: '00:00 – 00:03 elapsed' });
+  await button('Library');
+  assert.deepEqual(await checked(), [first, primary, last], 'opening a log alone preserves the checked set');
   await click('[data-library-batch]');
   await button('Archive 3 recordings', menuItems);
   await waitFor(() => dom(() => document.querySelectorAll('[data-library-file]').length === 1 &&
