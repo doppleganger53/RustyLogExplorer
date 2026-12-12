@@ -11,7 +11,7 @@ export interface ChannelExtrema {
   unit: string | null;
   min: Extreme;
   max: Extreme;
-  sparkline?: (number | null)[];
+  average: number | null;
 }
 
 export interface RecordingInterval extends SourceInterval {
@@ -20,6 +20,7 @@ export interface RecordingInterval extends SourceInterval {
   durationSeconds: number | null;
   startTimestamp: string | null;
   endTimestamp: string | null;
+  hasGps: boolean;
   excludedRows: number;
   metrics: ChannelExtrema[];
 }

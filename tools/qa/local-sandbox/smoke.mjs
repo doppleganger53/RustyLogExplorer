@@ -29,9 +29,9 @@ try {
   await button('List');
   await waitFor(() => dom(name => {
     const row = [...document.querySelectorAll('[data-library-file]')].find(row =>
-      row.querySelector('[data-library-open]')?.textContent === name);
+      row.querySelector('[data-library-filename]')?.textContent === name);
     if (!row) return false;
-    row.cells[1].click();
+    row.querySelector('[data-library-filename]').click();
     return true;
   }, name), 'synthetic file');
   evidence.preview = await waitFor(() => dom(name => {

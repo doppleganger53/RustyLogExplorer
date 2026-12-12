@@ -1,0 +1,290 @@
+import type { PlotData } from "./flight-api";
+import type { ChannelExtrema, MetricChoice, RecordingInterval, SampleTarget } from "./recording-metrics";
+import { lowerBound } from "./chart-extrema";
+import { clockLabel, durationLabel } from "./library-format";
+import { exactNumber } from "./telemetry-chart";
+import { icon, required } from "./ui";
+
+const colors = ["#76e1ca", "#92bcff", "#deb1fd", "#f3c488"];
+const names = new Map([
+  ["Receiver voltage", "Rx voltage"], ["Transmitter voltage", "Tx voltage"],
+  ["Altitude", "altitude"], ["VFR", "VFR"],
+]);
+
+function reading(value: number, unit: string | null): string {
+  return exactNumber(value) + (unit ? " " + unit : "");
+}
+
+export function metricCard(choice: MetricChoice, index: number, time: string | null,
+  inspect: (target: SampleTarget) => void): HTMLButtonElement {
+  const { channel, bound, title, label } = choice;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "preview-metric";
+  button.style.setProperty("--tone", colors[index]);
+  const glyph = title === "Altitude" ? "mountain" : title === "VFR" ? "signal" :
+    title === "Transmitter voltage" ? "radio" : title === "Receiver voltage" ? "battery" : "activity";
+  button.innerHTML = `
+    <span class="preview-metric-title">${icon(glyph)}<b></b>${icon("chevronRight")}</span>
+    <strong data-value></strong>
+    <span class="preview-metric-time">${icon("time")}<span></span></span>
+    <span class="preview-metric-source"><span data-source></span><span data-average></span></span>`;
+  required(button, "b").textContent = (bound === "min" ? "Lowest " : "Peak ") + (names.get(title) ?? title);
+  required(button, "[data-source]").textContent = label;
+  if (!channel) {
+    button.disabled = true;
+    required(button, "[data-value]").textContent = "Unavailable";
+    required<HTMLElement>(button, ".preview-metric-time").hidden = true;
+    return button;
+  }
+  const { value, sourceRow } = channel[bound];
+  button.dataset.metric = bound + ":" + label;
+  button.dataset.sourceRow = String(sourceRow);
+  const number = required(button, "[data-value]");
+  number.textContent = exactNumber(value);
+  if (channel.unit) {
+    const unit = document.createElement("small");
+    unit.textContent = " " + channel.unit;
+    number.append(unit);
+  }
+  if (channel.average !== null) {
+    required(button, "[data-average]").textContent = "Avg " + reading(Number(channel.average.toFixed(2)), channel.unit);
+  }
+  required(button, ".preview-metric-time span").textContent = time ?? "Row " + sourceRow;
+  button.title = `Inspect ${label} at source row ${sourceRow}`;
+  button.onclick = () => inspect({ sourceRow, channelId: channel.channelId });
+  return button;
+}
+
+interface Track {
+  channel: ChannelExtrema;
+  bound: MetricChoice["bound"];
+  color: string;
+  name: string;
+  values: (number | null)[];
+  toggle: HTMLInputElement;
+  marker: HTMLButtonElement;
+  dot: HTMLElement;
+}
+
+// Plot data is in original row order. Keep all samples, including ties and gaps.
+// The canvas only redraws for a resize or channel change. Cursor motion updates
+// the lightweight overlay without repainting the traces.
+export function mountPreviewPlot(host: HTMLElement, cards: HTMLElement, inspect: (target: SampleTarget) => void) {
+  host.innerHTML = `
+    <div class="preview-plot-heading"><h3>Telemetry summary</h3><div data-plot-toggles></div></div>
+    <div class="preview-plot-area">
+      <canvas tabindex="0" aria-label="Telemetry summary. Click a sample or use arrow keys to change sample and channel. Enter to inspect."></canvas>
+      <div data-plot-markers></div>
+      <span data-plot-cursor></span>
+    </div>
+    <div class="preview-inspect">
+      ${icon("crosshair")} <strong data-plot-reading></strong><span data-plot-time></span><span data-plot-row></span>
+      <button type="button" data-inspect-sample>${icon("open")} Inspect sample</button>
+    </div>`;
+  const toggles = required(host, "[data-plot-toggles]");
+  const canvas = required<HTMLCanvasElement>(host, "canvas");
+  const markers = required(host, "[data-plot-markers]");
+  const cursor = required<HTMLElement>(host, "[data-plot-cursor]");
+  const value = required<HTMLElement>(host, "[data-plot-reading]");
+  const time = required(host, "[data-plot-time]");
+  const row = required<HTMLElement>(host, "[data-plot-row]");
+  const inspectButton = required<HTMLButtonElement>(host, "[data-inspect-sample]");
+  let redraw: (() => void) | undefined;
+  new ResizeObserver(() => redraw?.()).observe(canvas);
+
+  function clear() {
+    host.hidden = true;
+    redraw = undefined;
+    canvas.onclick = canvas.onkeydown = inspectButton.onclick = null;
+    toggles.replaceChildren();
+    markers.replaceChildren();
+  }
+
+  function show(plot: PlotData, minutes: (number | null)[], interval: RecordingInterval, readings: MetricChoice[]) {
+    const { startSourceRow: start, endSourceRow: end } = interval;
+    const tracks: Track[] = [];
+    const buttons = cards.querySelectorAll<HTMLButtonElement>("[data-metric]");
+    for (const [index, { channel, bound }] of readings.entries()) {
+      if (!channel) continue;
+      const values = plot.series.find(s => s.channelId === channel.channelId)!.values;
+      const color = colors[index];
+      const name = channel.label.replace(/\s*\([^()]*\)$/u, "");
+      const label = document.createElement("label");
+      const toggle = document.createElement("input");
+      toggle.type = "checkbox";
+      toggle.checked = true;
+      toggle.style.accentColor = color;
+      const same = readings.filter(r => r.channel === channel).length > 1;
+      label.append(toggle, same ? name + " " + bound : name);
+      label.title = channel.label;
+      toggles.append(label);
+      const marker = document.createElement("button");
+      const dot = document.createElement("span");
+      marker.type = "button";
+      marker.style.setProperty("--tone", color);
+      dot.style.background = color;
+      const extreme = channel[bound];
+      marker.title = `Inspect ${name} ${bound} at row ${extreme.sourceRow}`;
+      marker.setAttribute("aria-label", marker.title);
+      marker.dataset.extreme = bound + ":" + channel.label;
+      marker.dataset.sourceRow = String(extreme.sourceRow);
+      marker.onclick = () => inspect({ channelId: channel.channelId, sourceRow: extreme.sourceRow });
+      const badge = document.createElement("span");
+      badge.textContent = reading(extreme.value, channel.unit);
+      marker.append(badge);
+      markers.append(marker, dot);
+      tracks.push({ channel, bound, color, name, values, toggle, marker, dot });
+    }
+    let visible = tracks;
+    let active = visible[0];
+    let selected = active.channel[active.bound].sourceRow;
+    const x = plot.x[end] > plot.x[start] ? plot.x : plot.sourceRows;
+    const range = x[end] - x[start];
+    let left = 0, right = 0, step = 0;
+    const top = 6;
+    const position = (r: number) => left + (right - left) * (range ? (x[r] - x[start]) / range : 0.5);
+    const height = (track: Track, i: number, n: number) => {
+      const { min, max } = track.channel;
+      const fraction = max.value === min.value ? 0.5 : (max.value - n) / (max.value - min.value);
+      return top + i * step + 8 + (step - 16) * fraction;
+    };
+    const atX = (pixel: number) => {
+      const point = x[start] + (pixel - left) * range / (right - left);
+      const next = Math.max(start, lowerBound(x, point));
+      if (next > end) return end;
+      return next > start && point - x[next - 1] < x[next] - point ? next - 1 : next;
+    };
+    const sampleLabel = (r: number) => {
+      if (minutes[r] != null) return clockLabel(minutes[r]);
+      const elapsed = plot.elapsedSeconds?.[r];
+      return interval.durationSeconds !== null && elapsed != null && elapsed >= 0 ? durationLabel(elapsed) : "Row " + r.toLocaleString("en-US");
+    };
+
+    function updateCursor() {
+      const pixel = position(selected);
+      cursor.style.left = pixel + "px";
+      visible.forEach((track, i) => {
+        const n = track.values[selected];
+        track.dot.hidden = n === null;
+        track.dot.style.left = pixel + "px";
+        if (n !== null) track.dot.style.top = height(track, i, n) + "px";
+        track.marker.classList.toggle("is-active", active === track && selected === track.channel[track.bound].sourceRow);
+      });
+      buttons.forEach(button => button.classList.toggle("is-inspecting", button.dataset.metric === active.marker.dataset.extreme));
+      const n = active.values[selected];
+      const bound = active.channel[active.bound].sourceRow === selected ? " " + active.bound : "";
+      value.style.color = active.color;
+      value.textContent = active.name + bound + "   " + (n === null ? "Missing" : reading(n, active.channel.unit));
+      time.textContent = sampleLabel(selected);
+      row.textContent = "Row " + selected.toLocaleString("en-US");
+      row.hidden = time.textContent === row.textContent;
+      inspectButton.disabled = n === null;
+    }
+
+    inspectButton.onclick = () => inspect({ channelId: active.channel.channelId, sourceRow: selected });
+    canvas.onclick = event => {
+      selected = atX(event.offsetX);
+      active = visible[Math.max(0, Math.min(visible.length - 1, Math.floor((event.offsetY - top) / step)))];
+      updateCursor();
+    };
+    canvas.onkeydown = event => {
+      if (event.key === "ArrowLeft") selected = Math.max(start, selected - 1);
+      else if (event.key === "ArrowRight") selected = Math.min(end, selected + 1);
+      else if (event.key === "ArrowUp") active = visible[Math.max(0, visible.indexOf(active) - 1)];
+      else if (event.key === "ArrowDown") active = visible[Math.min(visible.length - 1, visible.indexOf(active) + 1)];
+      else if (event.key === "Enter") inspectButton.click();
+      else return;
+      event.preventDefault();
+      updateCursor();
+    };
+
+    redraw = () => {
+      const w = canvas.clientWidth, h = canvas.clientHeight;
+      if (!w || !h) return;
+      const ctx = canvas.getContext("2d")!;
+      const scale = window.devicePixelRatio || 1;
+      canvas.width = Math.round(w * scale);
+      canvas.height = Math.round(h * scale);
+      ctx.scale(scale, scale);
+      left = w > 625 ? 112 : 86;
+      right = w - 32;
+      const bottom = h - 26;
+      step = (bottom - top) / visible.length;
+      ctx.font = '12px "Segoe UI", sans-serif';
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#a1b5c1";
+      ctx.strokeStyle = "#253943";
+      const ticks = Math.min(8, Math.max(2, Math.floor((right - left) / 105)));
+      let lastLabel = "";
+      ctx.beginPath();
+      for (let i = 0; i <= ticks; i++) {
+        const px = left + (right - left) * i / ticks;
+        const label = sampleLabel(atX(px));
+        if (label === lastLabel) continue;
+        ctx.fillText(label, px, bottom + 18, 68);
+        lastLabel = label;
+        ctx.moveTo(px, top);
+        ctx.lineTo(px, bottom);
+      }
+      for (let i = 0; i <= visible.length; i++) {
+        ctx.moveTo(left, top + step * i);
+        ctx.lineTo(right, top + step * i);
+      }
+      ctx.stroke();
+      visible.forEach((track, i) => {
+        const { channel, values, marker, color } = track;
+        const y = top + i * step;
+        ctx.fillStyle = color;
+        ctx.textAlign = "left";
+        ctx.fillText(track.name, 6, y + step / 2 - 1, left - 14);
+        ctx.fillStyle = "#a1b5c1";
+        ctx.fillText(channel.unit ?? "", 6, y + step / 2 + 14, left - 16);
+        ctx.textAlign = "right";
+        const axis = (n: number) => String(Number(n.toPrecision(5)));
+        ctx.fillText(axis(channel.max.value), left - 7, y + 12, left - 16);
+        if (channel.min.value !== channel.max.value) ctx.fillText(axis(channel.min.value), left - 7, y + step - 5, left - 16);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.5;
+        ctx.lineJoin = ctx.lineCap = "round";
+        ctx.beginPath();
+        let connected = false;
+        for (let r = start; r <= end; r++) {
+          const v = values[r];
+          if (v === null) {
+            connected = false;
+            continue;
+          }
+          const px = position(r), py = height(track, i, v);
+          if (!connected) ctx.moveTo(px, py);
+          ctx.lineTo(px, py);
+          connected = true;
+        }
+        ctx.stroke();
+        const extreme = channel[track.bound];
+        const px = position(extreme.sourceRow);
+        marker.style.left = px + "px";
+        marker.style.top = height(track, i, extreme.value) + "px";
+        marker.classList.toggle("near-end", px > right - 100);
+        marker.classList.toggle("peak", track.bound === "max");
+      });
+      updateCursor();
+    };
+    const change = () => {
+      visible = tracks.filter(track => track.toggle.checked);
+      for (const track of tracks) {
+        track.marker.hidden = track.dot.hidden = !track.toggle.checked;
+        track.toggle.disabled = track.toggle.checked && visible.length === 1;
+      }
+      if (!visible.includes(active)) {
+        active = visible[0];
+        selected = active.channel[active.bound].sourceRow;
+      }
+      redraw?.();
+    };
+    for (const track of tracks) track.toggle.onchange = change;
+    host.hidden = false;
+    change();
+  }
+  return { clear, show };
+}

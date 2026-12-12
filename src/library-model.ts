@@ -1,10 +1,17 @@
 export type RecordingClassification = "flight" | "tentative" | "nonFlight" | "generic" | "unreadable" | "unknown";
 export type LibraryBranch = "flights" | "nonFlights" | "other";
 
+export interface LibraryInterval {
+  startTimestamp: string | null;
+  endTimestamp: string | null;
+  durationSeconds: number | null;
+}
+
 export interface LibraryRecordingMetadata {
   path: string;
   classification: RecordingClassification;
   detail: string | null;
+  displayInterval: LibraryInterval | null;
   recordedStart: string | null;
   recordedDate: string | null;
   recordedSortMs: number | null;
@@ -117,6 +124,26 @@ export function matchesRecording(
   const text = [file.model, file.name, metadata?.recordedDate, metadata?.recordedStart]
     .join(" ").toLocaleLowerCase();
   return terms.every((term) => text.includes(term));
+}
+
+// Input is already ordered by the selected file sort. Always use the source
+// calendar date for grouping, even if the flight started after midnight.
+export function recordingDays(files: LibraryPreviewSelection[], sort: SortColumn, descending: boolean) {
+  const days = new Map<string, LibraryPreviewSelection[]>();
+  for (const file of files) {
+    const day = file.metadata?.recordedDate ?? "";
+    const entries = days.get(day);
+    if (entries) entries.push(file);
+    else days.set(day, [file]);
+  }
+  const dates = [...days.keys()].filter(Boolean);
+  const newest = dates.reduce((a, b) => a > b ? a : b, "");
+  if (sort === "recorded") {
+    dates.sort();
+    if (descending) dates.reverse();
+  }
+  if (days.has("")) dates.push("");
+  return dates.map(date => ({ date, files: days.get(date)!, latest: date === newest }));
 }
 
 export interface VisibleGroup {

@@ -31,6 +31,7 @@ struct Slot {
 struct Session {
     primary: Mutex<Slot>,
     compare: Mutex<Slot>,
+    preview: Mutex<Slot>,
 }
 
 #[derive(Clone, Copy, Default, serde::Deserialize)]
@@ -50,19 +51,46 @@ impl Session {
     }
 
     fn recording(&self, id: &str) -> Result<Arc<Recording>, String> {
-        let role = if id.starts_with("compare-") {
-            Role::Compare
+        let slot = if id.starts_with("preview-") {
+            &self.preview
+        } else if id.starts_with("compare-") {
+            &self.compare
         } else {
-            Role::Primary
+            &self.primary
         };
-        self.slot(role)
-            .lock()
+        slot.lock()
             .map_err(|_| "Cannot access the open recording")?
             .open
             .as_ref()
             .filter(|(current, _)| current == id)
             .map(|(_, recording)| Arc::clone(recording))
             .ok_or_else(|| "This recording is no longer open".into())
+    }
+}
+
+impl Slot {
+    fn begin(slot: &Mutex<Self>) -> Result<u64, String> {
+        let mut current = slot
+            .lock()
+            .map_err(|_| "Cannot access the open recording")?;
+        current.generation += 1;
+        Ok(current.generation)
+    }
+
+    fn store(
+        slot: &Mutex<Self>,
+        request: u64,
+        id: &str,
+        recording: Recording,
+    ) -> Result<(), String> {
+        let mut current = slot
+            .lock()
+            .map_err(|_| "Cannot replace the open recording")?;
+        if request != current.generation {
+            return Err("A newer open request replaced this one".into());
+        }
+        current.open = Some((id.to_owned(), Arc::new(recording)));
+        Ok(())
     }
 }
 
@@ -74,13 +102,7 @@ async fn open_log(
 ) -> Result<LogInfo, String> {
     let role = role.unwrap_or_default();
     let slot = state.slot(role);
-    let request = {
-        let mut current = slot
-            .lock()
-            .map_err(|_| "Cannot access the open recording")?;
-        current.generation += 1;
-        current.generation
-    };
+    let request = Slot::begin(slot)?;
     let file_name = path
         .file_name()
         .ok_or("Choose a telemetry file")?
@@ -97,13 +119,7 @@ async fn open_log(
     })
     .await
     .map_err(|error| format!("Log reader stopped: {error}"))??;
-    let mut current = slot
-        .lock()
-        .map_err(|_| "Cannot replace the open recording")?;
-    if request != current.generation {
-        return Err("A newer open request replaced this one".into());
-    }
-    current.open = Some((info.log_id.clone(), Arc::new(recording)));
+    Slot::store(slot, request, &info.log_id, recording)?;
     Ok(info)
 }
 
@@ -132,6 +148,27 @@ fn inspect_sample(
 #[tauri::command]
 fn map_diagnostics_enabled() -> bool {
     std::env::args_os().any(|arg| arg == "--map-diagnostics")
+}
+
+#[cfg(test)]
+#[test]
+fn a_late_preview_cannot_replace_the_selected_file_or_the_open_logs() {
+    let session = Session::default();
+    let log = || Recording::parse("Time,Voltage(V)\n0,5\n1,4").unwrap();
+    for (slot, id) in [
+        (&session.primary, "primary-1"),
+        (&session.compare, "compare-1"),
+    ] {
+        Slot::store(slot, Slot::begin(slot).unwrap(), id, log()).unwrap();
+    }
+    let first = Slot::begin(&session.preview).unwrap();
+    let second = Slot::begin(&session.preview).unwrap();
+    Slot::store(&session.preview, second, "preview-2", log()).unwrap();
+    assert!(Slot::store(&session.preview, first, "preview-1", log()).is_err());
+    assert!(session.recording("preview-1").is_err());
+    for id in ["preview-2", "primary-1", "compare-1"] {
+        assert!(session.recording(id).is_ok());
+    }
 }
 
 fn main() {

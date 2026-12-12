@@ -190,7 +190,7 @@ async function rustLeg(library, path, database, leg) {
       leg.phases[phase] = result;
       const items = await browser.dom(bottom => ({
         groups: [...document.querySelectorAll('.library-model-row')].map(row => ({
-          name: row.cells[0].querySelector('button').textContent.trim(), count: Number(row.cells[1].textContent),
+          name: row.cells[0].querySelector('button').textContent.trim(), count: parseInt(row.cells[1].textContent, 10),
           collapsed: row.cells[0].querySelector('button').getAttribute('aria-expanded') === 'false',
           visible: !!row.getClientRects().length && row.getBoundingClientRect().bottom <= bottom,
         })),
@@ -209,7 +209,10 @@ async function rustLeg(library, path, database, leg) {
       assert.deepEqual(await webViewport(), viewport);
     }
     await browser.button('Aether Glider');
-    const first = await browser.dom(() => document.querySelector('.library-file-row button').title);
+    const first = await waitFor(() => browser.dom(() => {
+      if (!document.querySelector('[data-library-analysis]').hidden) return;
+      return document.querySelector('[data-library-preview-file]')?.title;
+    }), 'most recent recorded day', 90);
     // The runner's temp path can use an 8.3 alias that differs from the native picker result.
     leg.addedBrowsePath = relative(await realpath(library), await realpath(first)).replaceAll('\\', '/');
     assert.equal(leg.addedBrowsePath, addedPath, 'Newest added recording appears in its browsable aircraft');

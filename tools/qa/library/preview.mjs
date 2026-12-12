@@ -49,15 +49,15 @@ async function openPreviewLibrary(session, inputs, library = 'Preview Library', 
     && !document.querySelector('[data-library-refresh]').disabled
     && document.querySelector('[data-library-analysis]').hidden, library), library + ' metadata');
   await button('List');
-  await waitFor(() => dom(count => document.querySelectorAll('[data-library-open]').length === count &&
+  await waitFor(() => dom(count => document.querySelectorAll('[data-library-filename]').length === count &&
     !document.querySelector('.library-table').innerText.includes('Checking…'), count), library + ' recordings');
 }
 
 async function choose(session, name) {
   await session.dom(name => {
     const row = [...document.querySelectorAll('[data-library-file]')].find(row =>
-      row.querySelector('[data-library-open]').textContent === name);
-    row.cells[1].click();
+      row.querySelector('[data-library-filename]').textContent === name);
+    row.querySelector('[data-library-filename]').click();
   }, name);
   await waitFor(() => session.dom(name => !document.querySelector('[data-preview-details]').hidden &&
     document.querySelector('[data-preview-name]').textContent === name, name), 'preview ' + name);
@@ -67,11 +67,100 @@ const custom = ['min:VFAS(V)', 'min:Rx VFR(%)', 'min:TxBatt(V)'];
 const displayed = session => session.dom(() =>
   [...document.querySelectorAll('[data-preview-metrics] button')].map(button => button.dataset.metric));
 
+// Test the normal case independently of the multi-flight recording and List fixture.
+async function groupedChecks(session, inputs, evidence) {
+  const { button, click, dom, pick, screenshot } = session;
+  const folder = join(inputs, 'Recorded days');
+  const model = 'Beacon';
+  const latest = 'Very-long-name-' + 'Trainer-'.repeat(12) + 'a.csv';
+  const second = 'Shorter-flight.csv';
+  const previous = 'Earlier-day.csv';
+  const tentative = 'Tentative.csv';
+  const dir = join(folder, model);
+  await mkdir(dir, { recursive: true });
+  for (const [name, date, offset] of [[latest, '2026-11-21', 0], [second, '2026-11-21', -3600],
+    [previous, '2026-11-08', 0], [tentative, '2026-10-01', 0]]) {
+    const speed = name !== tentative;
+    const rows = ['Date,Time,Rudder,Elevator,Aileron,Throttle,Rx VFR(%),RxBatt(V),TxBatt(V)' + (speed ? ',GPS speed(mph)' : '')];
+    for (let i = 0; i <= 300; i++) {
+      const flying = i >= 30 && i <= 240;
+      const axis = flying ? (i % 20) * 50 - 500 : 0;
+      const time = new Date(Date.UTC(2026, 10, 21, 11, 58, offset + i)).toISOString().slice(11, 19);
+      rows.push([date, time, axis, axis, axis, flying ? 200 : -1024, i === 5 ? 4 : i === 100 ? 55 : flying ? 95 + i % 5 : 99,
+        i === 112 ? 4.75 : 5, 7.6, ...(speed ? [flying ? 35 : 0] : [])].join(','));
+    }
+    await writeFile(join(dir, name), rows.join('\n'));
+  }
+  await button('Library');
+  await pick('Open library', folder);
+  await waitFor(() => dom(() => document.querySelector('[data-library-path]').textContent.endsWith('Recorded days') &&
+    document.querySelector('[data-library-analysis]').hidden), 'recorded day analysis');
+  await button(model, '[data-library-model-toggle]');
+  const days = () => dom(() => [...document.querySelectorAll('[data-library-day]')]
+    .map(el => [el.textContent.trim(), el.getAttribute('aria-expanded')]));
+  const names = () => dom(() => [...document.querySelectorAll('[data-library-filename]')].map(el => el.textContent));
+  const expected = [['2026-11-21', 'true'], ['2026-11-08', 'false'], ['2026-10-01', 'false']];
+  assert.deepEqual(await days(), expected);
+  assert.deepEqual(await names(), [latest, second]);
+  await choose(session, latest);
+  await waitFor(() => dom(() => document.querySelector('[data-plot-markers] button')?.getClientRects().length), 'single-flight plot');
+  const result = evidence.checks.singleFlight = await dom(() => {
+    const text = s => document.querySelector(s).textContent;
+    const card = '[data-preview-metrics] [data-metric="min:RxBatt(V)"]';
+    return {
+      heading: text('[data-preview-heading]'), flights: document.querySelectorAll('[data-flight-index]').length,
+      tree: text('.is-previewing .library-file-summary span:first-child'), preview: text('[data-preview-time]'),
+      treeDuration: text('.is-previewing .library-duration'), duration: text('[data-preview-duration]'),
+      total: text('[data-preview-total]'), average: text(card + ' [data-average]'),
+      vfr: text('[data-preview-metrics] [data-metric="min:Rx VFR(%)"] [data-value]'),
+      mapDisabled: document.querySelector('[data-preview-map]').disabled,
+      oneFile: document.querySelectorAll('.is-previewing').length,
+      tabs: document.querySelectorAll('[data-plot-toggles] input').length,
+    };
+  });
+  assert.deepEqual(result, { heading: 'Flight preview', flights: 0,
+    tree: '11:58 AM – 12:02 PM', preview: '11:58 AM – 12:02 PM', treeDuration: '3m 30s', duration: '3m 30s',
+    total: '5m 00s', average: 'Avg 5 V', vfr: '55 %', mapDisabled: true, oneFile: 1, tabs: 3 });
+  await screenshot('library-single-flight');
+  await click('[data-preview-scope]');
+  assert.equal(await dom(() => document.querySelector('[data-preview-metrics] [data-metric="min:Rx VFR(%)"] [data-value]').textContent), '4 %');
+  await click('[data-preview-scope]');
+  await click('[data-library-selection]');
+  await click('[data-library-select]');
+  await choose(session, second);
+  assert.deepEqual(await dom(() => [...document.querySelectorAll('[data-library-select]')].map(el => el.checked)), [true,false],
+    'browsing a different log leaves the batch unchanged');
+  await click('[data-library-selection]');
+  await button('2026-11-21', '[data-library-day]');
+  await button('2026-10-01', '[data-library-day]');
+  await choose(session, tentative);
+  assert.match(await dom(() => document.querySelector('[data-preview-evidence]').innerText), /Tentative flight/);
+  const before = await days();
+  for (const term of ['Beacon', '']) {
+    await dom(term => {
+      const input = document.querySelector('[data-library-search]');
+      input.value = term;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }, term);
+    if (term) assert.equal((await names()).length, 4);
+  }
+  assert.deepEqual(await days(), before);
+  assert.deepEqual(await names(), [tentative]);
+  await click('[data-preview-open]');
+  await waitFor(() => dom(() => !document.querySelector('[data-telemetry]').hidden &&
+    document.querySelector('[data-range]').textContent === '00:30 – 04:00 elapsed'), 'Telemetry uses the flight range');
+  await button('Back to Library');
+  await button('Open recording ' + tentative);
+  await waitFor(() => dom(() => !document.querySelector('[data-telemetry]').hidden &&
+    document.querySelector('[data-range]').textContent === '00:00 – 05:00 elapsed'), 'direct Open uses the recording range');
+}
+
 export async function previewChecks(session, inputs, evidence) {
   const { button, dom, click, select, screenshot } = session;
+  await groupedChecks(session, inputs, evidence);
   const sizes = await fixtures(join(inputs, 'Preview Library'));
   await openPreviewLibrary(session, inputs);
-  const names = () => dom(() => [...document.querySelectorAll('[data-library-open]')].map(item => item.textContent));
+  const names = () => dom(() => [...document.querySelectorAll('[data-library-filename]')].map(item => item.textContent));
   const setInput = (field, value) => dom((field, value) => {
     const input = document.querySelector('[data-library-' + field + ']');
     input.value = value;
@@ -81,6 +170,8 @@ export async function previewChecks(session, inputs, evidence) {
   const result = evidence.checks.preview = {};
   assert.match(await dom(() => document.querySelector('.library-table').innerText), /Generic numeric/);
   assert.match(await dom(() => document.querySelector('.library-table').innerText), /Unreadable/);
+  assert.deepEqual((await names()).slice(0, 3), [second, trainer, older], 'Recorded starts newest first');
+  await click('[data-sort="modified"] button');
   const order = await names();
   assert(order.indexOf(older) < order.indexOf(trainer), 'Modified orders the March import ahead of July');
   for (const column of ['name', 'size', 'recorded']) {
@@ -138,28 +229,79 @@ export async function previewChecks(session, inputs, evidence) {
   assert.deepEqual(await displayed(session), ['min:RxBatt(V)', 'min:VFR(%)']);
   await choose(session, trainer);
   assert.deepEqual(await displayed(session), ['min:RxBatt(V)', 'min:Rx VFR(%)', 'min:TxBatt(V)', 'max:GPS Alt(m)']);
-  await select('[data-preview-scope]', '2');
-  result.durations = await dom(() => ['total', 'duration'].map(key => document.querySelector('[data-preview-' + key + ']').textContent));
-  assert.deepEqual(result.durations, ['11:00', '02:40']);
-  await screenshot('library-flight-preview');
+  const heading = () => dom(() => document.querySelector('[data-preview-heading]').textContent);
+  const flight = () => dom(() => document.querySelector('[data-preview-period]').textContent);
+  const vfr = () => dom(() => {
+    const card = document.querySelector('[data-preview-metrics] [data-metric="min:Rx VFR(%)"]');
+    return [card.querySelector('[data-value]').textContent, card.dataset.sourceRow, card.querySelector('.preview-metric-time').textContent];
+  });
+  assert.equal(await flight(), 'Flight 1 of 2');
+  assert.equal(await heading(), 'Flight preview');
   try {
     for (const width of [1120, 760]) {
+      await session.cdp('Emulation.setDeviceMetricsOverride', { width, height: 700, deviceScaleFactor: 1, mobile: false });
+      await waitFor(() => dom(width => {
+        const table = document.querySelector('.library-table');
+        return innerWidth === width && table.scrollWidth <= table.clientWidth &&
+          document.querySelector('.is-previewing [data-library-compare]').getBoundingClientRect().width > 0;
+      }, width), 'List and Compare fit at ' + width);
+    }
+  } finally {
+    await session.cdp('Emulation.clearDeviceMetricsOverride');
+  }
+  await button('Grouped');
+  await button('Trainer', '[data-library-model-toggle]');
+  assert.equal(await dom(() => document.querySelectorAll('.library-flight-count').length), 1);
+  assert.equal(await dom(() => document.querySelector('.library-flight-count').textContent), '2 flights');
+  await click('[data-flight-index="1"]');
+  assert.equal(await flight(), 'Flight 2 of 2');
+  assert.deepEqual(await vfr(), ['53 %', '464', '9:07 AM']);
+  await click('[data-preview-scope]');
+  assert.equal(await heading(), 'Recording preview');
+  assert.deepEqual(await vfr(), ['3 %', '260', '9:04 AM']);
+  assert.match(await dom(() => document.querySelector('[data-preview-scope]').textContent), /Back to flight 2/);
+  await screenshot('library-whole-recording');
+  await click('[data-preview-scope]');
+  assert.equal(await flight(), 'Flight 2 of 2');
+  assert.deepEqual(await vfr(), ['53 %', '464', '9:07 AM']);
+  assert.equal(await dom(() => document.querySelector('.is-previewing [data-library-filename]').textContent), trainer);
+  result.durations = await dom(() => ['total', 'duration'].map(key => document.querySelector('[data-preview-' + key + ']').textContent));
+  assert.deepEqual(result.durations, ['11m 00s', '2m 40s']);
+  const marker = '[data-extreme="min:Rx VFR(%)"]';
+  await waitFor(() => dom(selector => document.querySelector(selector)?.dataset.sourceRow === '464', marker), 'source VFR marker');
+  const toggle = '[data-plot-toggles] label:last-child input';
+  await click(toggle);
+  assert.equal(await dom(() => document.querySelectorAll('[data-plot-markers] button:not([hidden])').length), 3);
+  await click(toggle);
+  await dom(() => {
+    const canvas = document.querySelector('.preview-plot-area canvas');
+    canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+  });
+  assert.equal(await dom(() => document.querySelector('[data-plot-row]').textContent), 'Row 464');
+  await screenshot('library-flight-preview');
+  try {
+    for (const width of [1920, 1280, 1120, 760]) {
       await session.cdp('Emulation.setDeviceMetricsOverride', { width, height: 700, deviceScaleFactor: 1, mobile: false });
       const layout = await waitFor(() => dom(width => {
         if (innerWidth !== width) return null;
         const table = document.querySelector('.library-table');
         const compare = document.querySelector('.is-previewing [data-library-compare]');
-        const text = document.createRange();
-        text.selectNodeContents(compare);
-        return { overflow: table.scrollWidth - table.clientWidth, compareLines: text.getClientRects().length };
+        const nav = document.querySelector('.library-browser').getBoundingClientRect();
+        const preview = document.querySelector('[data-library-preview]');
+        const plot = document.querySelector('.preview-plot-area canvas').getBoundingClientRect();
+        return { tableOverflow: table.scrollWidth - table.clientWidth, previewOverflow: preview.scrollWidth - preview.clientWidth,
+          compare: compare.getBoundingClientRect().width > 0, ratio: nav.width / width, plot: [plot.width, plot.height] };
       }, width), 'Library layout at ' + width);
-      assert.deepEqual(layout, { overflow: 0, compareLines: 1 }, 'List fits with the preview at ' + width);
+      assert.equal(layout.tableOverflow, 0);
+      assert.equal(layout.previewOverflow, 0);
+      assert(layout.compare && layout.plot[0] > 400 && layout.plot[1] > 180);
+      if (width >= 1120) assert(layout.ratio > 0.24 && layout.ratio < 0.39);
       await screenshot('library-flight-preview-' + width);
     }
   } finally {
     await session.cdp('Emulation.clearDeviceMetricsOverride');
   }
-  await click('[data-preview-metrics] [data-metric="min:Rx VFR(%)"]');
+  await click('[data-inspect-sample]');
   const pinned = row => waitFor(() => dom(row => document.querySelector('[data-inspector-row]').textContent === 'Source row ' + row &&
     !document.querySelector('[data-telemetry]').hidden, row), 'pinned source row ' + row);
   await pinned(464);
@@ -170,6 +312,9 @@ export async function previewChecks(session, inputs, evidence) {
   await click('[data-summary-readings] [data-metric="min:VFAS(V)"]');
   await pinned(332);
   result.pinnedRows = [464, 332];
+  await button('Back to Library');
+  await click('[data-preview-metrics] [data-metric="min:Rx VFR(%)"]');
+  await pinned(464);
   await button('Back to Library');
   await click('[data-preview-map]');
   await waitFor(() => dom(() => {
@@ -184,6 +329,7 @@ export async function previewChecks(session, inputs, evidence) {
   await click('[data-save-metrics]');
   await waitFor(() => dom(() => document.querySelector('[data-preview-settings]').hidden), 'per-aircraft metric save');
   assert.deepEqual(await displayed(session), custom);
+  await button('List');
   await choose(session, second);
   assert.deepEqual(await displayed(session), ['min:RxBatt(V)', 'min:VFR(%)']);
   await button('Compare ' + second);
@@ -227,8 +373,10 @@ export async function measurementChecks(session, inputs, evidence) {
   ].join('\n') + '\n');
   const intervals = [
     ['Date.csv', 'Date', '2026-07-21', '2026-07-21', '2026-07-21'],
-    ['Clock.csv', 'Time', '12:00:00', '12:00:00', '12:00:00'],
-    ['Fractional.csv', 'Time', '12:00:00.001', '12:00:00.002', '12:00:00.001 – 12:00:00.002'],
+    ['Clock.csv', 'Time', '12:00:00', '12:00:00', '12:00 PM'],
+    ['Fractional.csv', 'Time', '12:00:00.001', '12:00:00.002', '12:00 PM'],
+    ['Midnight.csv', 'Time', '23:59:45', '00:00:05', '11:59 PM – 12:00 AM'],
+    ['Noon.csv', 'Time', '11:59:59', '12:01:01', '11:59 AM – 12:01 PM'],
   ];
   for (const [name, field, start, end] of intervals) {
     await writeFile(join(root, name), `${field},RxBatt(V)\n${start},5.1\n${end},5.2\n`);
@@ -241,9 +389,9 @@ export async function measurementChecks(session, inputs, evidence) {
   const inspectMetric = (section, name) => click(`${section} [data-metric="min:${name}"]`);
   const readings = section => dom(section => Object.fromEntries(
     [...document.querySelectorAll(`${section} [data-metric]`)].map(button => [button.dataset.metric, {
-      source: button.firstElementChild.querySelector('small')?.textContent,
-      value: button.lastElementChild.querySelector('strong')?.textContent,
-      row: button.lastElementChild.querySelector('small')?.textContent,
+      source: button.querySelector('[data-source], span:first-child > small')?.textContent,
+      value: button.querySelector('[data-value], span:last-child > strong')?.textContent,
+      row: button.dataset.sourceRow ? 'Row ' + button.dataset.sourceRow : button.lastElementChild.querySelector('small')?.textContent,
     }]),
   ), section);
   const minimum = (source, value, row) => ({ source, value, row: `Row ${row}` });
@@ -281,7 +429,9 @@ export async function measurementChecks(session, inputs, evidence) {
   }
   await choose(session, receiverPair);
   assert.equal(await dom(() => document.querySelector('[data-preview-time]').textContent),
-    '2026-07-21 09:00:00 – 09:00:02');
+    '9:00 AM');
+  assert.equal(await dom(() => document.querySelector('[data-preview-total]').textContent), '0m 02s');
+  assert.equal(await dom(() => document.querySelector('[data-preview-date]').textContent), '2026-07-21');
   const receiverMinima = {
     'min:RxBatt Left(V)': minimum('RxBatt Left(V)', '7.61 V', 1),
     'min:RxBatt Right(V)': minimum('RxBatt Right(V)', '7.84 V', 2),

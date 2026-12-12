@@ -685,12 +685,18 @@ try {
   const libraryBefore = await hashTree(library);
   await browser.click('[data-library-refresh]');
   await waitUi('junction browsable under Alias', () => [...document.querySelectorAll('.library-model-row')]
-    .some((row) => row.dataset.libraryModel === 'Alias' && row.cells[1].textContent === '3'));
+    .some((row) => row.dataset.libraryModel === 'Alias' && row.cells[1].textContent === '3 logs'));
   await browser.button('Alias', '.library-model-row button');
+  // Search exposes all matching days and branches, including Unknown date.
+  await browser.dom(() => {
+    const input = document.querySelector('[data-library-search]');
+    input.value = 'Alias';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
   evidence.junction = {
-    libraryRecordings: await browser.dom(() => [...document.querySelectorAll('.library-file-row button[title]')]
-      .filter((button) => button.title.split('\\').at(-2) === 'Alias')
-      .map((button) => button.textContent.trim()).sort()),
+    libraryRecordings: await browser.dom(() => [...document.querySelectorAll('[data-library-file]')]
+      .filter(row => row.dataset.libraryFile.split('\\').at(-2) === 'Alias')
+      .map(row => row.querySelector('[data-library-filename]').textContent).sort()),
   };
   assert.deepEqual(evidence.junction.libraryRecordings, [dated, 'bench.csv', 'flight.csv'].sort(),
     'Library uses the alias folder for both dated and undated filenames');

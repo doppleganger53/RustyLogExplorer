@@ -1,9 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { FlightInterval } from "./flight-api";
+import { plotChannels, type FlightInterval, type PlotData } from "./flight-api";
 import type { LibraryPreviewSelection, LibraryRecordingMetadata } from "./library-model";
-import { metricReading } from "./metric-reading";
+import { clockLabel, durationLabel, fileSize, intervalLabel } from "./library-format";
+import { metricCard, mountPreviewPlot } from "./library-plot";
 import { exclusionNotice, metricKey, previewMetrics, type RecordingInterval, type SampleTarget } from "./recording-metrics";
-import { formatElapsed } from "./telemetry-chart";
 import { describeError, icon, required } from "./ui";
 import "./library-preview.css";
 
@@ -15,6 +15,8 @@ interface DetectedFlight extends RecordingInterval {
 }
 
 interface Preview {
+  logId: string;
+  clockMinutes: (number | null)[];
   summary: LibraryRecordingMetadata;
   recording: RecordingInterval | null;
   flights: DetectedFlight[];
@@ -27,38 +29,17 @@ export interface PreviewRequest {
   target?: SampleTarget;
 }
 
-function duration(interval: RecordingInterval): string {
-  return interval.durationSeconds === null ? "Unknown" : formatElapsed(interval.durationSeconds);
-}
-
-function timestamps({ startTimestamp, endTimestamp }: RecordingInterval): string {
-  if (!startTimestamp || !endTimestamp) return "Recorded time unavailable";
-  const start = startTimestamp.replace("T", " ");
-  const end = endTimestamp.replace("T", " ");
-  if (start === end) return start;
-  const sameDay = start[10] === " " && start.slice(0, 11) === end.slice(0, 11);
-  return start + " – " + (sameDay ? end.slice(11) : end);
-}
-
 export function mountPreview(host: HTMLElement, onOpen: (request: PreviewRequest) => Promise<void>) {
   host.innerHTML = `
     <div class="preview-panel">
-      <h2>Flight preview</h2>
+      <header class="preview-heading">
+        <h2 data-preview-heading>Flight preview</h2>
+        <strong data-preview-model hidden></strong>
+        <span data-preview-date hidden></span>
+        <button type="button" class="group-action" data-edit-metrics aria-expanded="false" hidden>${icon("adjust")} Choose metrics</button>
+      </header>
       <p data-preview-status role="status"></p>
       <div data-preview-details hidden>
-        <strong data-preview-model></strong>
-        <p data-preview-name></p>
-        <select data-preview-scope aria-label="Preview interval"></select>
-        <p data-preview-time></p>
-        <p data-preview-evidence></p>
-        <p data-preview-quality hidden></p>
-        <div class="preview-durations">
-          <div>Recording duration<strong data-preview-total></strong></div>
-          <div hidden>Flight duration<strong data-preview-duration></strong></div>
-        </div>
-        <div class="preview-heading"><h3>Measurements</h3>
-          <button type="button" class="group-action" data-edit-metrics aria-expanded="false">Choose metrics</button>
-        </div>
         <form data-preview-settings hidden>
           <p>Choose three or four readings for this aircraft.</p>
           <div data-metric-choices></div>
@@ -68,17 +49,37 @@ export function mountPreview(host: HTMLElement, onOpen: (request: PreviewRequest
             <button type="button" class="group-action" data-cancel-metrics>Cancel</button>
           </div>
         </form>
-        <div data-preview-metrics></div>
-        <div class="preview-actions">
-          <button type="button" class="primary-button" data-preview-open>${icon("activity")} Open Telemetry</button>
-          <button type="button" class="open-button" data-preview-map>${icon("map")} Flight Map</button>
+        <div data-preview-flights role="group" aria-label="Detected flights"></div>
+        <div class="preview-durations">
+          <div class="preview-stopwatch">${icon("stopwatch")}</div>
+          <div data-preview-flight-duration>Flight duration<strong data-preview-duration></strong></div>
+          <div data-preview-recording-duration>Recording duration<strong data-preview-total></strong></div>
+          <div class="preview-period"><span data-preview-period></span><strong data-preview-time></strong></div>
+          <div class="preview-switch">
+            <div data-preview-recording-total>Recording duration <strong></strong></div>
+            <button type="button" data-preview-scope></button>
+            <span data-preview-none>No flight detected</span>
+          </div>
         </div>
+        <p data-preview-evidence hidden></p>
+        <p data-preview-quality hidden></p>
+        <div data-preview-metrics></div>
+        <div data-preview-plot hidden></div>
+        <footer class="preview-footer">
+          <div class="preview-file">${icon("file")}
+            <div><strong data-preview-name></strong><span data-preview-file-info></span></div>
+          </div>
+          <div class="preview-actions">
+            <button type="button" class="primary-button" data-preview-open>${icon("activity")} Open Telemetry</button>
+            <button type="button" class="open-button" data-preview-map>${icon("map")} Flight Map</button>
+          </div>
+        </footer>
       </div>
     </div>`;
   const element = (key: string) => required<HTMLElement>(host, "[data-preview-" + key + "]");
   const status = element("status");
   const details = element("details");
-  const scope = required<HTMLSelectElement>(host, "[data-preview-scope]");
+  const scope = required<HTMLButtonElement>(host, "[data-preview-scope]");
   const open = required<HTMLButtonElement>(host, "[data-preview-open]");
   const map = required<HTMLButtonElement>(host, "[data-preview-map]");
   const metrics = element("metrics");
@@ -87,6 +88,12 @@ export function mountPreview(host: HTMLElement, onOpen: (request: PreviewRequest
   const choices = required<HTMLElement>(form, "[data-metric-choices]");
   const save = required<HTMLButtonElement>(form, "[data-save-metrics]");
   const reset = required<HTMLButtonElement>(form, "[data-reset-metrics]");
+  const inspect = (target: SampleTarget) => void navigate("telemetry", target);
+  const chart = mountPreviewPlot(element("plot"), metrics, inspect);
+  let plot: { key: string; data: Promise<PlotData> } | null = null;
+  let chartRevision = 0;
+  let flightIndex = 0;
+  let whole = false;
   let selection: LibraryPreviewSelection | null = null;
   let preview: Preview | null = null;
   let revision = 0;
@@ -107,7 +114,11 @@ export function mountPreview(host: HTMLElement, onOpen: (request: PreviewRequest
     }
     const request = ++revision;
     preview = null;
-    details.hidden = true;
+    plot = null;
+    ++chartRevision;
+    chart.clear();
+    details.hidden = edit.hidden = element("model").hidden = element("date").hidden = true;
+    element("heading").textContent = "Flight preview";
     setEditing(false);
     host.scrollTop = 0;
     if (!file) {
@@ -123,20 +134,38 @@ export function mountPreview(host: HTMLElement, onOpen: (request: PreviewRequest
         return;
       }
       preview = result;
+      flightIndex = 0;
+      whole = result.flights.length === 0;
       element("model").textContent = file.model;
       element("name").textContent = file.name;
       element("name").title = file.path;
-      element("total").textContent = duration(result.recording);
-      scope.replaceChildren(new Option("Whole recording", ""));
-      for (const [index, flight] of result.flights.entries()) {
-        const tentative = flight.confidence === "confirmed" ? "" : " · Tentative";
-        scope.add(new Option("Flight " + (index + 1) + " of " + result.flights.length + " · " + duration(flight) + tentative,
-          String(index + 1)));
+      const duration = durationLabel(result.recording.durationSeconds);
+      element("total").textContent = duration;
+      required(element("recording-total"), "strong").textContent = duration;
+      const recorded = result.recording.startTimestamp ? "Recorded " + intervalLabel(result.recording) : "Recorded time unavailable";
+      element("file-info").textContent = `${recorded} · ${fileSize(file.sizeBytes)}`;
+      const flights = element("flights");
+      flights.hidden = result.flights.length < 2;
+      flights.replaceChildren();
+      if (!flights.hidden) {
+        result.flights.forEach((flight, index) => {
+          const choice = document.createElement("button");
+          choice.type = "button";
+          choice.dataset.flightIndex = String(index);
+          const label = document.createElement("strong");
+          label.textContent = `Flight ${index + 1}` + (flight.confidence === "confirmed" ? "" : " · Tentative");
+          const length = document.createElement("strong");
+          length.textContent = durationLabel(flight.durationSeconds);
+          choice.append(label, intervalLabel(flight), length);
+          choice.onclick = () => {
+            whole = false;
+            flightIndex = index;
+            renderInterval();
+          };
+          flights.append(choice);
+        });
       }
-      scope.hidden = result.flights.length === 0;
-      map.disabled = !result.summary.hasGps;
-      map.title = map.disabled ? "No usable GPS positions in this recording" : "";
-      details.hidden = false;
+      details.hidden = edit.hidden = element("model").hidden = element("date").hidden = false;
       message("");
       renderInterval();
     } catch (error) {
@@ -145,21 +174,39 @@ export function mountPreview(host: HTMLElement, onOpen: (request: PreviewRequest
   }
 
   function selectedFlight() {
-    return preview?.flights[scope.selectedIndex - 1];
+    return whole ? undefined : preview?.flights[flightIndex];
   }
 
   function renderInterval() {
     if (!preview?.recording) return;
     const flight = selectedFlight();
-    const time = element("duration");
-    time.parentElement!.hidden = !flight;
-    time.textContent = flight ? duration(flight) : "";
-    element("time").textContent = timestamps(flight ?? preview.recording);
-    element("evidence").textContent = flight?.evidence ?? (preview.summary.classification === "generic"
-      ? "Generic numeric data" : "");
+    const interval = flight ?? preview.recording;
+    const count = preview.flights.length;
+    for (const button of element("flights").querySelectorAll("button")) {
+      button.setAttribute("aria-pressed", String(!whole && Number(button.dataset.flightIndex) === flightIndex));
+    }
+    element("heading").textContent = flight ? "Flight preview" : "Recording preview";
+    element("flight-duration").hidden = element("recording-total").hidden = !flight;
+    element("recording-duration").hidden = !!flight;
+    element("duration").textContent = flight ? durationLabel(flight.durationSeconds) : "";
+    element("period").textContent = !flight ? "Recorded interval" : count === 1 ? "Flight interval"
+      : `Flight ${flightIndex + 1} of ${count}`;
+    element("time").textContent = intervalLabel(interval);
+    element("date").textContent = interval.startTimestamp?.match(/^\d{4}-\d\d-\d\d/u)?.[0]
+      ?? preview.summary.recordedDate ?? "Unknown date";
+    scope.hidden = !count;
+    scope.textContent = flight ? "View whole recording" : "Back to flight" + (count > 1 ? " " + (flightIndex + 1) : "");
+    scope.insertAdjacentHTML("beforeend", icon("arrow"));
+    element("none").hidden = count > 0;
+    const evidence = element("evidence");
+    evidence.textContent = flight && flight.confidence !== "confirmed" ? "Tentative flight · " + flight.evidence
+      : preview.summary.classification === "generic" ? "Generic numeric data" : "";
+    evidence.hidden = !evidence.textContent;
     const warning = element("quality");
-    warning.textContent = exclusionNotice(flight ?? preview.recording);
+    warning.textContent = exclusionNotice(interval);
     warning.hidden = !warning.textContent;
+    map.disabled = !interval.hasGps;
+    map.title = map.disabled ? "No usable GPS positions in this interval" : "";
     renderMetrics();
   }
 
@@ -167,9 +214,26 @@ export function mountPreview(host: HTMLElement, onOpen: (request: PreviewRequest
     if (!selection || !preview?.recording) return;
     const interval = selectedFlight() ?? preview.recording;
     const readings = previewMetrics(interval.metrics, selection.previewMetrics);
-    metrics.replaceChildren(...readings.map(choice => metricReading(choice, target => void navigate("telemetry", target))));
+    const { logId, clockMinutes } = preview;
+    metrics.replaceChildren(...readings.map((choice, i) => {
+      const minute = choice.channel && clockMinutes[choice.channel[choice.bound].sourceRow];
+      return metricCard(choice, i, minute == null ? null : clockLabel(minute), inspect);
+    }));
     if (!readings.length) metrics.textContent = "No default measurements available for this interval.";
     edit.disabled = preview.recording.metrics.length === 0 && !selection.previewMetrics.length;
+    const request = ++chartRevision;
+    const channels = [...new Set(readings.flatMap(({ channel }) => channel ? [channel.channelId] : []))];
+    chart.clear();
+    if (!channels.length) return;
+    const key = channels.join(",");
+    if (plot?.key !== key) plot = { key, data: plotChannels(logId, channels) };
+    void plot.data.then(data => {
+      if (request === chartRevision) chart.show(data, clockMinutes, interval, readings);
+    }).catch(error => {
+      if (request !== chartRevision) return;
+      plot = null;
+      message("Could not plot the selected readings. " + describeError(error));
+    });
   }
 
   function setEditing(active: boolean) {
@@ -231,13 +295,13 @@ export function mountPreview(host: HTMLElement, onOpen: (request: PreviewRequest
     const file = selection;
     const flight = selectedFlight();
     opening = true;
-    details.inert = true;
+    details.inert = edit.disabled = true;
     message("Opening " + file.name + "…");
     try {
       await onOpen({
         path: file.path, destination, target,
         flight: flight && {
-          label: "Flight " + scope.selectedIndex,
+          label: "Flight " + (flightIndex + 1),
           startSeconds: flight.startSeconds, endSeconds: flight.endSeconds,
           startSourceRow: flight.startSourceRow, endSourceRow: flight.endSourceRow,
         },
@@ -247,10 +311,14 @@ export function mountPreview(host: HTMLElement, onOpen: (request: PreviewRequest
       if (selection?.path === file.path) message("Could not open " + file.name + ". " + describeError(error));
     } finally {
       opening = details.inert = false;
+      edit.disabled = !preview?.recording?.metrics.length && !selection?.previewMetrics.length;
     }
   }
 
-  scope.onchange = renderInterval;
+  scope.onclick = () => {
+    whole = !whole;
+    renderInterval();
+  };
   open.onclick = () => void navigate("telemetry");
   map.onclick = () => void navigate("flight-map");
   edit.onclick = () => setEditing(!!form.hidden);

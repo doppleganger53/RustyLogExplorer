@@ -44,7 +44,7 @@ app.innerHTML = `
     </div>
   </section>
   <main class="app-main">
-    <section class="library-page" aria-label="Library" data-library hidden><div data-library-content></div><div data-import></div></section>
+    <section class="library-page" aria-label="Library" data-library hidden><div data-library-content></div></section>
     <section class="telemetry-page" data-telemetry></section>
     <section class="map-page" aria-label="Recorded flight" data-flight-page hidden></section>
     <section class="logbook-page" aria-label="Flight Logs" data-flight-logs hidden></section>
