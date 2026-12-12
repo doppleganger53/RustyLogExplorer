@@ -12,9 +12,13 @@
     "src/chart-extrema.ts",
     "src/log-comparison.ts",
     "src/flight-map-track.ts",
+    "src/flight-map-units.ts",
     "src/library-model.ts",
     "src/library-format.ts",
     "src/recording-metrics.ts",
+    "src/display-units.ts",
+    "src/telemetry-units.ts",
+    "src/flight-log-units.ts",
     "src/models/rows.ts",
     "src/models/dependency-model.ts"
   ]

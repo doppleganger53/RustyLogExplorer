@@ -23,7 +23,7 @@ type LibraryView = "active" | "archive";
 
 interface LibraryOptions {
   mountPreview: (host: HTMLElement, onSummary: (file: LibraryPreviewSelection, summary: LibraryRecordingMetadata) => void) =>
-    { select: (selection: LibraryPreviewSelection | null, explicit: boolean) => void };
+    { select: (selection: LibraryPreviewSelection | null, explicit: boolean) => void; refreshUnits: () => void };
   invalidateMembership: () => void;
   getFlyingSites: () => readonly LibraryFlyingSite[];
   matchSite: (metadata: LibraryRecordingMetadata, file: LibraryPreviewSelection) => string | number | null;
@@ -661,5 +661,5 @@ export function mountLibrary(
       if (previous) void browseLibrary(async () => previous, true);
     } catch { /* The folder picker is available without WebView storage. */ }
   }
-  return { refresh: refreshLibrary, refreshSites };
+  return { refresh: refreshLibrary, refreshSites, refreshUnits: preview.refreshUnits };
 }

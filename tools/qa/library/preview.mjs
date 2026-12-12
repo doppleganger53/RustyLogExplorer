@@ -41,7 +41,7 @@ async function fixtures(root) {
   return sizes;
 }
 
-async function openPreviewLibrary(session, inputs, library = 'Preview Library', count = 5) {
+export async function openPreviewLibrary(session, inputs, library = 'Preview Library', count = 5) {
   const { button, pick, dom } = session;
   await button('Library');
   await pick('Open library', join(inputs, library));
@@ -53,7 +53,7 @@ async function openPreviewLibrary(session, inputs, library = 'Preview Library', 
     !document.querySelector('.library-table').innerText.includes('Checking…'), count), library + ' recordings');
 }
 
-async function choose(session, name) {
+export async function choose(session, name) {
   await session.dom(name => {
     const row = [...document.querySelectorAll('[data-library-file]')].find(row =>
       row.querySelector('[data-library-filename]').textContent === name);

@@ -23,12 +23,20 @@ Use **Open log** to choose a local UTF-8 ETHOS/OpenTX CSV or text LOG recording.
 
 `fixtures/midnight.csv` has duplicate sensor names and a missing value. `fixtures/grouping.csv` has two temperatures, cell and pack voltage, and two currents.
 
+### Display units
+
+Open **Settings** beside **Open log** to change the units for all aircraft and libraries. Changes apply to open recordings and are saved on this computer. **Restore defaults** selects automatic feet / miles, feet for altitude, mph, PSI and °F.
+
+- Automatic distance uses feet through 1,000 ft and miles above that, or meters through 1,000 m and kilometers above that. A plotted scale keeps one unit across its range.
+- Altitude stays in feet or meters at every height. Vertical speed follows it in ft/s or m/s. Speed controls horizontal ground and air speeds.
+- **As recorded** keeps the source unit. Unknown measurements and unsupported units stay as logged. Map calculations use their original geometry. Generated logbooks and CSV exports keep the source measurements regardless of display settings.
+
 ### Browse, compare and replay
 
 - In **Library**, choose **Open library**. **Grouped** shows the logs for each aircraft under Flights, Non-flights and Other recordings. Expand an aircraft to see its newest flight day. Dates come from the recording, newest first, with **Unknown date** last. **List** sorts across aircraft. Use **Modified** to sort by filesystem time.
 - Library saves recording summaries and detected flight intervals in its local SQLite database. On refresh or restart it reuses matching entries and checks new or changed active files in the background. The recording count’s tooltip shows how many summaries were cached, checked and archived. Detailed readings and plots load when you preview a log.
 - Press **Ctrl+F** to search aircraft, filenames and dates. **Filters** combines GPS, flying site and inclusive recording dates. You can also hide generic numeric and unreadable files. Files appear while the app checks them in the background. Clear the search and filters to restore your previous expansion.
-- Click a filename or row to preview the first detected flight. For a log with several flights, pick another flight above the duration. **View whole recording** includes ground time and **Back to flight** restores the last selection. If no flight was detected, the preview shows the recording. Times use the recorded clock in US 12-hour format. Durations retain seconds.
+- Click a filename or row to preview the first detected flight. The grouped row shows its start time and the preview shows the full interval. For a log with several flights, pick another flight above the duration. **View whole recording** includes ground time and **Back to flight** restores the last selection. If no flight was detected, the preview shows the recording. Times use the recorded clock in US 12-hour format. Durations retain seconds.
 - Click a measurement card or its marker to locate the extreme on the preview chart. The card’s **›** button opens **Telemetry** at that exact reading. In **Telemetry summary**, toggle channels and click the chart to move the shared cursor. The arrow keys step between samples and channels, and **Inspect sample** opens the selected reading. **Open Telemetry** and **Flight Map** use the displayed interval.
 - **Choose metrics** saves up to four source readings per aircraft in this library. Use **Clear all** and **Save** to hide the cards and chart. **Use defaults** restores automatic choices.
 - Use **Open recording** on a file row to open the full recording directly. Hover over a row or focus it with the keyboard to reveal its checkbox. Check logs to show **Actions** for comparing, archiving, restoring or classifying them. **Clear** clears the checked set. You can keep previewing other files without changing it.
@@ -50,7 +58,7 @@ Opening a library starts the site index in the background. **Site maps** include
 - **Combined heatmap.** Choose a date range and channel, then choose **Generate Heatmap**. If a filter is invalid, the status explains how to fix it and identifies the last generated map. Changing the grid between 2 m and 5 m regenerates the heatmap automatically. Each recording contributes one median per occupied cell. The 3D view groups readings into height bands using GPS or barometric altitude.
 - **Normalize.** Choose a second channel for ratio or difference. For dB power correction, choose a signal in dB or dBm and a power reference in mW or W. The map shows the corrected value in dB.
 - **Reception history.** Choose an aircraft, radio link or channel, step through days or months, and pin a cell to inspect subsequent visits. Carry history forward with the selected half-life. Switch to the offline grid to inspect measurements without downloading tiles.
-- The 1×/5× height control changes how tall the cubes appear. It preserves the recorded units and the membership of each band.
+- Distance settings change the grid labels while the cells stay 2 m or 5 m across. Height bands follow the altitude setting. The 1×/5× control changes how tall the cubes appear, preserving the membership of each band. Normalization uses the original measurements.
 
 The viewer remembers explicit channel selections locally. When a new file contains any of those labels, it plots the matches. Otherwise it suggests up to five channels using the same priorities as SloppyLogExplorer. Suggestions leave the saved choices intact until you change them.
 

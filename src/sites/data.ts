@@ -76,7 +76,7 @@ export interface HistoryVolume {
   logs: (HistoryRecording & { cubes: VolumeReading[]; coverage: Coverage })[];
 }
 
-export const heightLabels = { gps: "GPS altitude", altitude: "Altitude (m)" };
+export const heightLabels = { gps: "GPS altitude", altitude: "Altitude" };
 export const millisecondsPerDay = 86_400_000;
 export const calendarDay = (date: string) => Date.parse(date) / millisecondsPerDay;
 export const format = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format;

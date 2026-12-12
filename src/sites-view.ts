@@ -2,6 +2,8 @@
 import { siteCancelQuery, siteCombined, siteForRecording, siteHistory, siteSave, siteVolume } from "./site-api";
 import type { CombinedQuery, Site, SiteSnapshot } from "./site-api";
 import { describeError } from "./ui";
+import { channelScale, maxMagnitude, type DisplayScale } from "./display-units";
+import { differenceScale, heightBand, mapDistance } from "./flight-map-units";
 import { options, siteControls } from "./sites/controls";
 import { colorFor, format, groundCells, heightLabels, quantity } from "./sites/data";
 import type {
@@ -38,6 +40,10 @@ function ratioUnit({ channel, mode, reference }: CombinedQuery) {
   if (mode !== "ratio" || !reference) return "";
   const numerator = channelUnit(channel), denominator = channelUnit(reference);
   return numerator && denominator && numerator !== denominator ? `${numerator}/${denominator}` : "";
+}
+
+function reading(scale: DisplayScale, value: number) {
+  return `${scale.changed ? scale.format(value) : format(value)} ${scale.unit}`.trim();
 }
 
 function coverageText(coverage: Coverage, height: HeightSource) {
@@ -436,7 +442,24 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     paint();
   }
 
-  function syncPresentation(canGenerate: boolean) {
+  function colorScale(): DisplayScale {
+    // Reception history contains link metrics only. Paired channels and
+    // ratios are computed on the original values, even in mixed-unit logs.
+    const measured = view === "combined" ? result?.query ?? selectedMeasurement() : undefined;
+    if (!measured) return channelScale({ label: "", unit: history.prepared?.unit });
+    const { channel, reference, mode } = measured;
+    const data = result?.data;
+    const magnitude = maxMagnitude([data?.value_min ?? 0, data?.value_max ?? 0]);
+    const unit = channelUnit(channel);
+    if (!mode) return channelScale({ label: channel, unit }, magnitude);
+    if (mode === "difference" && reference && channelUnit(reference) === unit) {
+      return differenceScale(channel, reference, unit, magnitude);
+    }
+    const derived = result && (data?.telemetry_unit || ratioUnit(result.query));
+    return channelScale({ label: "", unit: derived });
+  }
+
+  function syncPresentation(canGenerate: boolean, scale: DisplayScale) {
     const current = settings[view];
     const isHistory = view === "history";
     const elevated = current.dimension === "3d";
@@ -457,8 +480,11 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     input("imagery-opacity").disabled = select("basemap").value !== "imagery";
     element("imagery-value").textContent = `${input("imagery-opacity").value}%`;
     element("opacity-value").textContent = `${input("opacity").value}%`;
-    if (document.activeElement !== input("min")) input("min").value = String(current.range[0]);
-    if (document.activeElement !== input("max")) input("max").value = String(current.range[1]);
+    const unit = scale.unit ? ` (${scale.unit})` : "";
+    element("min-label").textContent = "Min" + unit;
+    element("max-label").textContent = "Max" + unit;
+    if (document.activeElement !== input("min")) input("min").value = scale.format(current.range[0]);
+    if (document.activeElement !== input("max")) input("max").value = scale.format(current.range[1]);
     const normalize = input("normalize").checked;
     element("normalization").hidden = !normalize;
     element("ratio").hidden = select("normalization-mode").value !== "ratio";
@@ -484,7 +510,7 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     const validation = typeof combinedQuery === "string" ? combinedQuery : "";
     const elevated = current.dimension === "3d";
     const channel = isHistory ? history.selection?.channel : result?.query.channel;
-    const unit = (isHistory ? prepared?.unit : result && (data?.telemetry_unit || ratioUnit(result.query))) ?? "";
+    const scale = colorScale();
     const edge = (isHistory ? history.selection?.cellSize : data?.cell_size_m) ?? 5;
     if (current.auto) current.range = (isHistory ? prepared?.range : data?.auto_color_range) ?? [0, 1];
     const reverse = isHistory && prepared?.loss ? !current.reverse : current.reverse;
@@ -505,8 +531,8 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     query<HTMLFieldSetElement>(isHistory ? "history" : "combined").disabled = !site;
     query<HTMLFieldSetElement>("normalization-fields").disabled = !site;
     element("legend").hidden = !channel;
-    element("low").textContent = `${format(current.range[0])} ${unit}`.trim();
-    element("high").textContent = `${format(current.range[1])} ${unit}`.trim();
+    element("low").textContent = reading(scale, current.range[0]);
+    element("high").textContent = reading(scale, current.range[1]);
     element("ramp").style.background = `linear-gradient(90deg, ${color(current.range[0])}, ${color((current.range[0] + current.range[1]) / 2)}, ${color(current.range[1])})`;
     element("title").textContent = site ? siteName(site) : isHistory ? "Reception history" : "Heatmap";
     const recordingCount = elevated ? displayedCoverage?.[current.height].recordings : data?.logs_used;
@@ -514,10 +540,10 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
       ? recordingCount === data.logs_considered ? quantity(recordingCount, "recording")
         : `${format(recordingCount)} of ${quantity(data.logs_considered, "recording")}`
       : "";
-    element("result").textContent = [channel, recordings].filter(Boolean).join(" · ");
+    element("result").textContent = [channel && scale.label(channel), recordings].filter(Boolean).join(" · ");
     const mode = !isHistory && result?.query.mode;
     element("result-normalization").hidden = !mode;
-    element("result-normalization").textContent = mode && data ? `${normalizationNames[mode]} · ${data.telemetry_label}` : "";
+    element("result-normalization").textContent = mode ? `${normalizationNames[mode]} · ${resultLabel(scale)}` : "";
     const status = [
       isHistory ? historyStatus() : combinedStatus(validation),
       displayedCoverage ? `${coverageText(displayedCoverage, "gps")} · ${coverageText(displayedCoverage, "altitude")}` : "",
@@ -537,7 +563,7 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     progress.hidden = !working;
     mapHost.setAttribute("aria-busy", String(Boolean(working)));
     ensureMap();
-    syncPresentation(typeof combinedQuery === "object");
+    syncPresentation(typeof combinedQuery === "object", scale);
     mapHost.hidden = !site || !map;
     if (!active || !site || !map) return;
 
@@ -560,7 +586,7 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
         : picked ? { x: picked[0], y: picked[1], z: elevated ? picked[2] : undefined } : null,
       colorKey: `${view}:${current.range.join(",")}:${reverse}`,
       sourceLabel: heightLabels[current.height],
-      describe: cube => describe(cube, edge, elevated, unit),
+      describe: cube => describe(cube, edge, elevated, scale),
       onPick: cube => {
         picked = cube;
         if (isHistory) history.pinCell(cube);
@@ -577,7 +603,7 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
         }
       },
     });
-    paintInspection(edge, elevated, unit);
+    paintInspection(edge, elevated, scale);
   }
 
   function combinedStatus(validation: string) {
@@ -592,8 +618,8 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     const { data, cells } = result;
     return [
       settings.combined.dimension === "3d"
-        ? combinedVolume && quantity(combinedVolume.cubes.length, `${data.cell_size_m} m cube`)
-        : quantity(cells.length, `${data.cell_size_m} m cell`),
+        ? combinedVolume && quantity(combinedVolume.cubes.length, `${mapDistance(data.cell_size_m)} cube`)
+        : quantity(cells.length, `${mapDistance(data.cell_size_m)} cell`),
       data.missing_channel_count ? `${format(data.missing_channel_count)} missing channel` : "",
       data.missing_reference_count ? `${format(data.missing_reference_count)} missing reference` : "",
       data.invalid_reference_sample_count ? `${quantity(data.invalid_reference_sample_count, "invalid reference sample")}` : "",
@@ -612,29 +638,36 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     return [`${quantity(count, "recording")} with paired reception`, skipped.length ? `Skipped ${skipped.join(", ")}` : ""].filter(Boolean).join(" · ");
   }
 
-  function describe(cube: Cube, edge: Grid, elevated: boolean, unit: string) {
+  function resultLabel(scale: DisplayScale) {
+    if (!result) return "";
+    const { channel, mode, reference } = result.query;
+    if (mode === "difference" && reference) return `${scale.label(channel)} − ${scale.label(reference)}`;
+    return mode ? result.data.telemetry_label : scale.label(channel);
+  }
+
+  function describe(cube: Cube, edge: Grid, elevated: boolean, scale: DisplayScale) {
     if (view === "history") return history.describe(cube, elevated);
     const [x, y, z, value, samples, recordings] = cube;
     const lines = [
-      result?.data.telemetry_label ?? "", offsetText({ x, y }, edge),
-      elevated ? `Height ${format(z * edge)} to ${format((z + 1) * edge)} m` : `${edge} m cell`,
-      `${format(value)} ${unit}`.trim(), `${quantity(samples, "sample")} · ${quantity(recordings, "recording")}`,
+      resultLabel(scale), offsetText({ x, y }, edge),
+      elevated ? `Height ${heightBand(z, edge)}` : `${mapDistance(edge)} cell`,
+      reading(scale, value), `${quantity(samples, "sample")} · ${quantity(recordings, "recording")}`,
     ];
     return lines.filter(Boolean).join("\n");
   }
 
-  function paintInspection(edge: Grid, elevated: boolean, unit: string) {
+  function paintInspection(edge: Grid, elevated: boolean, scale: DisplayScale) {
     if (view === "history") {
       const pin = history.selectedPin();
       const revisit = history.revisit();
       if (pin && revisit && !Array.isArray(revisit)) {
         const from = revisit.carried ? "Carried" : "Measured";
-        const lines = [`Pinned cell · ${offsetText(pin, edge)}`, `${from} ${format(revisit.value)} ${unit}`.trim(),
+        const lines = [`Pinned cell · ${offsetText(pin, edge)}`, `${from} ${reading(scale, revisit.value)}`,
           `Last measured ${revisit.lastSeen}`];
         const bands = elevated ? history.revisit(historyVolume) : undefined;
         if (Array.isArray(bands)) {
           for (const { z, value, lastSeen } of bands) if (z !== undefined) {
-            lines.push(`${format(z * edge)}–${format((z + 1) * edge)} m · ${format(value)} ${unit} · ${lastSeen}`);
+            lines.push(`${heightBand(z, edge, "–")} · ${reading(scale, value)} · ${lastSeen}`);
           }
         }
         element("inspected").textContent = lines.join("\n");
@@ -645,7 +678,7 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
       return;
     }
     if (!picked) return;
-    element("inspected").textContent = describe(picked, edge, elevated, unit);
+    element("inspected").textContent = describe(picked, edge, elevated, scale);
     element("inspection").hidden = false;
   }
 
@@ -747,7 +780,11 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     const valid = Number.isFinite(low) && Number.isFinite(high) && low < high;
     element("range-error").hidden = valid;
     if (valid) {
-      setManualRange([low, high]);
+      const scale = colorScale();
+      const source = (value: number, previous: number) =>
+        value === Number(scale.format(previous)) ? previous : scale.invert(value);
+      const [min, max] = settings[view].range;
+      setManualRange([source(low, min), source(high, max)]);
       paint();
     }
   };
@@ -784,6 +821,12 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
   new ResizeObserver(() => { if (active) map?.resize(); }).observe(layout);
   paint();
   return {
+    refreshUnits() {
+      controls.refreshUnits();
+      map?.refreshScale();
+      history.refreshUnits();
+      paint();
+    },
     setIndex(index: SiteSnapshot) {
       const previous = snapshot;
       snapshot = index;

@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { plotChannels, type FlightInterval, type PlotData } from "./flight-api";
 import type { LibraryPreviewSelection, LibraryRecordingMetadata } from "./library-model";
 import { clockLabel, durationLabel, fileSize, intervalLabel } from "./library-format";
-import { metricCard, mountPreviewPlot } from "./library-plot";
+import { metricCard, mountPreviewPlot, refreshMetricCard } from "./library-plot";
 import { exclusionNotice, metricKey, previewMetrics, type RecordingInterval, type SampleTarget } from "./recording-metrics";
 import { describeError, icon, required } from "./ui";
 import "./library-preview.css";
@@ -363,5 +363,15 @@ export function mountPreview(
     edit.focus();
   };
   void select(null, false);
-  return { select };
+  function refreshUnits() {
+    if (!selection || !preview?.recording) return;
+    const interval = selectedFlight() ?? preview.recording;
+    const readings = previewMetrics(interval.metrics, selection.settings.previewMetrics);
+    for (const [i, card] of metrics.querySelectorAll<HTMLElement>(".preview-metric").entries()) {
+      if (readings[i]) refreshMetricCard(card, readings[i]);
+    }
+    chart.refreshUnits();
+  }
+
+  return { select, refreshUnits };
 }

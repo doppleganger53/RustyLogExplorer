@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // History interactions and period blending follow SloppyLogExplorer's history-viewer.html at ba1659f.
 import { options } from "./controls";
+import { heightBand, mapDistance } from "../flight-map-units";
 import type { siteControls } from "./controls";
 import { calendarDay, format, millisecondsPerDay, quantity } from "./data";
 import type { Cube, Grid, HistoryDataset, Period } from "./data";
@@ -22,7 +23,8 @@ function cubesFor(frame: Map<string, HistoryCell>) {
   return result;
 }
 
-export const offsetText = ({ x, y }: CellPosition, edge: Grid) => `East ${format(x * edge)} m · North ${format(y * edge)} m`;
+export const offsetText = ({ x, y }: CellPosition, edge: Grid) =>
+  `East ${mapDistance(x * edge)} · North ${mapDistance(y * edge)}`;
 
 export class HistoryView {
   dataset?: HistoryDataset;
@@ -174,7 +176,7 @@ export class HistoryView {
     this.trend = this.prepared.series(pin);
     button("clear-pin").hidden = !pin;
     element("trend-title").textContent = pin
-      ? `Pinned cell · ${offsetText(pin, cellSize)} · ${cellSize} m grid`
+      ? `Pinned cell · ${offsetText(pin, cellSize)} · ${mapDistance(cellSize)} grid`
       : `Field-wide trend · ${this.prepared.loss ? "90th" : "10th"} percentile of cell values`;
     element("series").replaceChildren(...this.trend.map(({ name }, i) => {
       const choice = document.createElement("button");
@@ -188,6 +190,10 @@ export class HistoryView {
     }));
     this.chart.setData(this.prepared.chartPeriods, this.periods, this.trend, channel, granularity);
     this.chart.setPosition(this.position);
+  }
+
+  refreshUnits() {
+    if (this.pin) this.rebuildTrend();
   }
 
   private seek(value: number) {
@@ -272,10 +278,10 @@ export class HistoryView {
       `${format(v)}${unit ? " " + unit : ""} · ${quantity(rows, "sample")} · ${quantity(flights, "recording")}`;
     const offset = offsetText({ x, y }, edge);
     if (elevated) return [
-      `${offset} · ${format(z * edge)} to ${format((z + 1) * edge)} m`,
+      `${offset} · ${heightBand(z, edge)}`,
       reading(value, samples, recordings), `Last measured ${seen}`,
     ].join("\n");
-    const lines = [`${edge} m cell · ${offset}`];
+    const lines = [`${mapDistance(edge)} cell · ${offset}`];
     const indices = this.selection.history ? [this.frameIndex] : [Math.floor(this.position), Math.ceil(this.position)];
     for (const index of new Set(indices)) {
       const cell = this.prepared.frameAt(index).get(`${x},${y}`);

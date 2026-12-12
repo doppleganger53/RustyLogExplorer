@@ -9,6 +9,7 @@ export interface Fix {
   latitude: number;
   longitude: number;
   altitudeMeters: number | null;
+  packedAltitudeUnit?: "m" | "ft";
 }
 
 export interface FlightMapTrack {
@@ -16,6 +17,7 @@ export interface FlightMapTrack {
   x: number[];
   elapsedSeconds: (number | null)[];
   externalAltitudes: (number | null)[] | null;
+  externalAltitudeSource: { column: number; metersPerUnit: number } | null;
 }
 
 export interface PathPoint {
@@ -175,8 +177,12 @@ export function flightPosition(parts: readonly PathPoint[][], fixes: readonly Fi
 
 export function recordedAltitude(track: FlightMapTrack, sourceRow: number): number | null {
   if (track.externalAltitudes) return track.externalAltitudes[sourceRow] ?? null;
+  return recordedFix(track, sourceRow)?.altitudeMeters ?? null;
+}
+
+export function recordedFix(track: FlightMapTrack, sourceRow: number): Fix | undefined {
   const fix = track.fixes[lowerBound(track.fixes, sourceRow, pointRow)];
-  return fix?.sourceRow === sourceRow ? fix.altitudeMeters : null;
+  return fix?.sourceRow === sourceRow ? fix : undefined;
 }
 
 export function altitudeRange(parts: readonly PathPoint[][]): [number, number] {

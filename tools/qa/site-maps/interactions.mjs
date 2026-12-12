@@ -324,7 +324,8 @@ export async function readVisibleSiteMaps({ browser, input, reference, siteId, e
   async function readyGrid(edge, expectedCells) {
     const state = await ready(`generated Combined ${edge} m grid`, state =>
       state.view === 'combined' && state.displayMode === '2d' && state.cells.length === expectedCells.length);
-    assert.match(await dom(() => document.querySelector('[data-site-status]').textContent), new RegExp(`\\b${edge} m cells?\\b`));
+    const feet = edge === 2 ? '6.56 ft' : '16.4 ft';
+    assert((await dom(() => document.querySelector('[data-site-status]').textContent)).includes(`${feet} cell`));
     assertObservations(state.cells, expectedCells, `visible Combined ${edge} m cells`);
     await progressCleared();
     return state;
@@ -535,14 +536,34 @@ export async function readVisibleSiteMaps({ browser, input, reference, siteId, e
   await setValue(controls.grid, 2);
   await readyGrid(2, reference.combined.recordedFeet2.ground.cells);
   await select(controls.display, '3d');
-  const feetMetric = await ready('Raw feet readings plotted within metre bands', (state) =>
+  const feetMetric = await ready('Raw feet readings plotted within the original metre bins', (state) =>
     state.displayMode === '3d' && state.cubes.length === reference.combined.recordedFeet2.gps.cubes.length);
   assertObservations(feetMetric.cubes, reference.combined.recordedFeet2.gps.cubes, 'Raw 100 ft and 110 ft cell values');
   await pickPoint(() => cubePoint(feetMetric.cubes[1]), (state) => state.pickedCube?.[3] === 110,
     'original feet unit shown in the inspected cube');
   const feetReadout = await visibleInspection();
   assert.match(feetReadout, /110 ft/);
-  assert.match(feetReadout, /32 to 34 m/);
+  assert.match(feetReadout, /104\.99 to 111\.55 ft/);
+  assert.match(feetReadout, /East .* ft · North .* ft/);
+  await click('[data-nav="settings"]');
+  await select('[data-unit="altitude"]', 'm');
+  await select('[data-unit="distance"]', 'auto-m');
+  await button('Site maps');
+  const metric = await ready('Recovered the same inspected cube in metric units', state => state.pickedCube?.[3] === 110);
+  const metricReadout = await visibleInspection();
+  assert.match(metricReadout, /32 to 34 m/);
+  assert.match(metricReadout, /33\.528 m/);
+  assert.match(metricReadout, /GPS alt\(m\)/);
+  assert.match(metricReadout, /East .* m · North .* m/);
+  assert((await resultHeader()).scale.every(value => value.endsWith(' m')));
+  assert.deepEqual(metric.cubes, feetMetric.cubes, 'Display units never move or re-bin the readings');
+  assert.equal(metric.volumeQueryCount, feetMetric.volumeQueryCount);
+  assert.equal(await dom(() => document.querySelector('[data-site-grid]').selectedOptions[0].text), '2 m');
+  await click('[data-nav="settings"]');
+  await click('[data-restore-units]');
+  await button('Site maps');
+  await ready('Original cube stays selected after restoring defaults', state => state.pickedCube?.[3] === 110);
+  assert.equal(await visibleInspection(), feetReadout);
   await select(controls.display, '2d');
   await setValue(controls.to, '2026-02-02');
   await setValue(controls.from, '2026-02-01');
@@ -579,7 +600,7 @@ export async function readVisibleSiteMaps({ browser, input, reference, siteId, e
   await select(controls.height, 'altitude');
   const barometric = await ready('barometric height source', (state) => state.heightSource === 'altitude');
   assertObservations(barometric.cubes, reference.combined.altitude2.altitude.cubes, 'barometric height bands');
-  evidence.altitude = { feetReadout, trueScale, pick, exaggerated, highPick, rawRise, barometric };
+  evidence.altitude = { feetReadout, metricReadout, trueScale, pick, exaggerated, highPick, rawRise, barometric };
   await screenshot('combined-altitude');
 
   await select(controls.display, '2d');
@@ -751,7 +772,7 @@ export async function readVisibleSiteMaps({ browser, input, reference, siteId, e
   await click(controls.carry);
   const carried3d = await ready('History aged GPS cube after the revisit', (state) =>
     state.cubes.some((cell) => cell[2] === 6 && cell[3] === reference.browser.volumeCarry.revisit.value));
-  assert.match(await visibleInspection(), /30–35 m · 40 % · 2026-01-31/);
+  assert.match(await visibleInspection(), /98\.43–114\.83 ft · 40 % · 2026-01-31/);
   await select(controls.date, '2026-09-01');
   const carried3dLater = await ready('History retains the aged cube after panning time', (state) =>
     state.position === 2 && state.cubes.some((cell) => cell[2] === 6 && cell[6] === '2026-01-31'));

@@ -1,0 +1,84 @@
+import test, { beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { channelScale, defaults, displayScale, options, setDisplayUnits, validUnits } from '../test-results/js/display-units.js';
+
+beforeEach(() => setDisplayUnits(defaults));
+const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, a + ' ≈ ' + b);
+
+test('automatic distance uses unrounded magnitude and the selected scale applies to every point', () => {
+  for (const [distance, unit, cases] of [
+    ['auto-ft', 'ft', [[999.999, 'ft'], [1000, 'ft'], [1000.001, 'mi', '0.19'], [1001, 'mi', '0.19'], [5280, 'mi', '1.00']]],
+    ['auto-m', 'm', [[999.999, 'm'], [1000, 'm'], [1000.001, 'km', '1.0'], [1001, 'km', '1.0'], [1250, 'km', '1.3']]],
+  ]) {
+    setDisplayUnits({ ...defaults, distance });
+    for (const [value, target, expected] of cases) {
+      const scale = displayScale('distance', unit, value);
+      assert.equal(scale.unit, target);
+      if (expected) assert.equal(scale.format(value), expected);
+      close(scale.invert(scale.convert(value)), value);
+    }
+  }
+  assert.equal(displayScale('distance', 'km', 1).unit, 'm');
+  const scale = displayScale('distance', 'm', 2300);
+  assert.equal(scale.format(310), '0.3');
+  assert.equal(scale.format(2080), '2.1');
+});
+
+test('vertical speed follows height through climb, descent and recorded mode, independent of speed and distance', () => {
+  const read = (label, unit) => channelScale({ label, unit }, 5000);
+  close(read('GPS Alt(m)', 'm').convert(30.48), 100);
+  close(read('VSpd(m/s)', 'm/s').convert(-30.48), -100);
+  close(read('GPS speed(km/h)', 'km/h').convert(160.9344), 100);
+  setDisplayUnits({ ...defaults, altitude: 'm' });
+  assert.equal(read('Altitude(m)', 'm').format(1000), '1000');
+  assert.equal(read('Altitude(m)', 'm').unit, 'm');
+  close(read('Baro Alt(ft)', 'ft').convert(100), 30.48);
+  close(read('Vertical speed(ft/s)', 'ft/s').convert(100), 30.48);
+  close(read('Vario(ft/min)', 'ft/min').convert(-600), -3.048);
+  assert.equal(read('Air speed(m/s)', 'm/s').unit, 'mph');
+  setDisplayUnits({ ...defaults, altitude: 'recorded' });
+  assert.equal(read('Vario(ft/min)', 'ft/min').unit, 'ft/min');
+  assert.equal(read('Vario(m/s)', 'm/s').unit, 'm/s');
+});
+
+test('temperature offsets, pressure and duplicate channel suffixes', () => {
+  const sensor = { label: 'Motor Temp[°C].1', unit: '°C' };
+  const scale = channelScale(sensor);
+  assert.equal(scale.label(sensor.label), 'Motor Temp[°F].1');
+  assert.equal(scale.format(0), '32');
+  close(scale.convert(-40), -40);
+  close(scale.invert(-4), -20);
+  assert.equal(channelScale({ label: 'T1(°C)', unit: '°C' }).format(10), '50');
+  close(channelScale({ label: 'Tank pressure(bar)', unit: 'bar' }).convert(1), 14.503773773);
+  setDisplayUnits({ ...defaults, temperature: '°C', pressure: 'inHg' });
+  close(channelScale({ label: 'Temp2(°F)', unit: '°F' }).convert(32), 0);
+  close(displayScale('pressure', 'hPa').convert(1013.25), 29.921252401895);
+  assert.equal(sensor.label, 'Motor Temp[°C].1');
+});
+
+test('unknown, mismatched, missing, same-unit and as-recorded readings retain their source values', () => {
+  for (const [label, unit] of [['GPS', 'm'], ['Temperature', null], ['Speed', 'm'], ['Altitude', 'steps'],
+    ['Distance', 'toString'], ['Load', '°C'], ['Mystery', 'm/s'], ['Altitude', 'ft'], ['VFR', '%']]) {
+    const scale = channelScale({ label, unit });
+    assert.equal(scale.changed, false);
+    assert.equal(scale.unit, unit ?? '');
+    assert.equal(scale.format(1.234567890123), '1.234567890123');
+  }
+  const recorded = Object.fromEntries(Object.keys(defaults).map(key => [key, 'recorded']));
+  setDisplayUnits(recorded);
+  assert.ok(validUnits(recorded));
+  assert.equal(validUnits({ ...defaults, distance: 'ft' }), false);
+  assert.equal(validUnits(null), false);
+  assert.equal(channelScale({ label: 'Distance(m)', unit: 'm' }, 12345).unit, 'm');
+});
+
+test('all selectors round-trip without mutating source readings', () => {
+  for (const [quantity, choices] of Object.entries(options)) {
+    for (const choice of choices) {
+      setDisplayUnits({ ...defaults, [quantity]: choice });
+      const source = { distance: 'm', altitude: 'ft', speed: 'knots', pressure: 'PSI', temperature: '°C' }[quantity];
+      const scale = displayScale(quantity, source, 2500);
+      close(scale.invert(scale.convert(-123.456)), -123.456);
+    }
+  }
+});

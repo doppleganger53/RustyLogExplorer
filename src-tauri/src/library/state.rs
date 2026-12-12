@@ -501,7 +501,7 @@ pub(crate) fn moved_sources(
         .collect())
 }
 
-pub(super) fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app
         .path()
         .app_data_dir()

@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod display_units;
 mod flight_archive;
 mod flight_detection;
 mod flight_logs;
@@ -363,6 +364,8 @@ fn main() {
             map_diagnostics_enabled,
             plot_channels,
             inspect_sample,
+            display_units::load_display_units,
+            display_units::save_display_units,
             models::models_members,
             models::models_resume,
             models::models_open,

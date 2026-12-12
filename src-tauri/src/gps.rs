@@ -30,6 +30,8 @@ pub(crate) struct Fix {
     altitude_meters: Option<f64>,
     #[serde(skip)]
     pub(crate) packed_altitude_meters: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    packed_altitude_unit: Option<AltitudeUnit>,
 }
 
 impl Fix {
@@ -42,19 +44,21 @@ impl Fix {
                 longitude,
                 altitude_meters,
                 packed_altitude_meters: None,
+                packed_altitude_unit: None,
             })
     }
 }
 
 pub(crate) struct GpsReader {
     packed: Option<usize>,
-    packed_meters_per_unit: f64,
+    packed_unit: Option<AltitudeUnit>,
     split: Option<(usize, usize)>,
     packed_fixes: Vec<Option<Fix>>,
     split_fixes: Vec<Option<Fix>>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct AltitudeSource {
     column: usize,
     meters_per_unit: f64,
@@ -92,9 +96,7 @@ impl GpsReader {
         let split = latitude.zip(longitude).filter(|(lat, lon)| lat != lon);
         Self {
             packed,
-            packed_meters_per_unit: packed
-                .and_then(|index| altitude_scale(&names[index]))
-                .unwrap_or(1.0),
+            packed_unit: packed.and_then(|index| altitude_unit(&names[index])),
             split,
             packed_fixes: Vec::new(),
             split_fixes: Vec::new(),
@@ -105,7 +107,7 @@ impl GpsReader {
         let field = |index| row.get(index).unwrap_or_default();
         if let Some(index) = self.packed {
             self.packed_fixes
-                .push(parse_packed(field(index), self.packed_meters_per_unit));
+                .push(parse_packed(field(index), self.packed_unit));
         }
         if let Some((latitude, longitude)) = self.split {
             self.split_fixes.push(
@@ -188,7 +190,7 @@ fn available_altitude(
         .or_else(|| find(&["gps", "z"]))
         .map(|column| AltitudeSource {
             column,
-            meters_per_unit: altitude_scale(&names[column]).unwrap_or(1.0),
+            meters_per_unit: altitude_unit(&names[column]).map_or(1.0, AltitudeUnit::meters),
         })
 }
 
@@ -240,13 +242,7 @@ pub(crate) fn packed_from_text(
         .filter(|&(index, candidate)| {
             *candidate && (columns[index].is_none() || coordinate_hint(&names[index]))
         })
-        .map(|(index, _)| {
-            (
-                index,
-                altitude_scale(&names[index]).unwrap_or(1.0),
-                Vec::new(),
-            )
-        })
+        .map(|(index, _)| (index, altitude_unit(&names[index]), Vec::new()))
         .collect();
     if candidates.is_empty() {
         return Ok(None);
@@ -462,16 +458,33 @@ fn coordinate(text: &str, axis: Hemisphere) -> Option<f64> {
         .then_some(value)
 }
 
-fn altitude_scale(text: &str) -> Option<f64> {
+#[derive(Clone, Copy, Debug, Serialize)]
+pub(crate) enum AltitudeUnit {
+    #[serde(rename = "ft")]
+    Feet,
+    #[serde(rename = "m")]
+    Meters,
+}
+
+impl AltitudeUnit {
+    fn meters(self) -> f64 {
+        match self {
+            Self::Feet => 0.3048,
+            Self::Meters => 1.0,
+        }
+    }
+}
+
+fn altitude_unit(text: &str) -> Option<AltitudeUnit> {
     text.split(|c: char| !c.is_ascii_alphabetic())
         .find_map(|word| match word.to_ascii_lowercase().as_str() {
-            "ft" | "feet" | "foot" => Some(0.3048),
-            "m" | "meter" | "meters" | "metre" | "metres" => Some(1.0),
+            "ft" | "feet" | "foot" => Some(AltitudeUnit::Feet),
+            "m" | "meter" | "meters" | "metre" | "metres" => Some(AltitudeUnit::Meters),
             _ => None,
         })
 }
 
-pub(crate) fn parse_packed(text: &str, meters_per_unit: f64) -> Option<Fix> {
+pub(crate) fn parse_packed(text: &str, header_unit: Option<AltitudeUnit>) -> Option<Fix> {
     let cleaned = text
         .trim()
         .trim_matches(|c| "()[]{}".contains(c))
@@ -479,8 +492,7 @@ pub(crate) fn parse_packed(text: &str, meters_per_unit: f64) -> Option<Fix> {
     let mut parts: Vec<String> = Vec::new();
     let mut prefix = None;
     for part in cleaned.split(|c: char| c.is_whitespace() || ",;|/".contains(c)) {
-        if part.is_empty()
-            || altitude_scale(part).is_some() && part.chars().all(char::is_alphabetic)
+        if part.is_empty() || altitude_unit(part).is_some() && part.chars().all(char::is_alphabetic)
         {
             continue;
         }
@@ -508,13 +520,19 @@ pub(crate) fn parse_packed(text: &str, meters_per_unit: f64) -> Option<Fix> {
     } else {
         (first, second)
     };
+    // Keep the historical geometry fallback, but don't treat an omitted unit
+    // as evidence that a packed reading was recorded in metres.
+    let unit = parts
+        .get(2)
+        .and_then(|_| altitude_unit(&cleaned).or(header_unit));
     let altitude = parts.get(2).and_then(|value| {
         let value = value.trim_matches(|c| "()[]{}".contains(c));
         let amount = numeric(value.trim_end_matches(|c: char| c.is_ascii_alphabetic()))?;
-        Some(amount * altitude_scale(&cleaned).unwrap_or(meters_per_unit))
+        Some(amount * unit.map_or(1.0, AltitudeUnit::meters))
     });
     let mut fix = Fix::new(latitude, longitude, altitude)?;
     fix.packed_altitude_meters = altitude;
+    fix.packed_altitude_unit = altitude.and(unit);
     Some(fix)
 }
 
@@ -525,6 +543,7 @@ pub(crate) struct FlightMapTrack {
     x: Vec<f64>,
     elapsed_seconds: Vec<Option<f64>>,
     external_altitudes: Option<Vec<Option<f64>>>,
+    external_altitude_source: Option<AltitudeSource>,
 }
 
 #[derive(Serialize)]
@@ -580,6 +599,7 @@ pub(crate) async fn flight_map_track(
                 Vec::new()
             },
             external_altitudes,
+            external_altitude_source: recording.map_altitude_source,
         }
     })
     .await
@@ -594,15 +614,20 @@ mod tests {
     fn parses_packed_signed_and_hemisphere_coordinates() {
         assert!(!possible_packed("Normal Cruise"));
         assert!(possible_packed("N 0.125 W 140.25"));
-        let signed = parse_packed("(-140.25,0.125,100)", 1.0).unwrap();
-        let hemi = parse_packed("140.25 W 0.125 N 328.084 ft", 1.0).unwrap();
+        let signed = parse_packed("(-140.25,0.125,100)", None).unwrap();
+        let hemi = parse_packed("140.25 W 0.125 N 328.084 ft", Some(AltitudeUnit::Meters)).unwrap();
+        assert!(signed.packed_altitude_unit.is_none());
+        assert_eq!(
+            serde_json::to_value(hemi).unwrap()["packedAltitudeUnit"],
+            "ft"
+        );
         for fix in [signed, hemi] {
             assert_eq!(fix.latitude, 0.125);
             assert_eq!(fix.longitude, -140.25);
             assert!((fix.altitude_meters.unwrap() - 100.0).abs() < 1e-4);
         }
-        assert!(parse_packed("0,0", 1.0).is_none());
-        assert!(parse_packed("45N, 181E", 1.0).is_none());
+        assert!(parse_packed("0,0", None).is_none());
+        assert!(parse_packed("45N, 181E", None).is_none());
     }
 
     #[test]

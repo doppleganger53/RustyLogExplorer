@@ -10,6 +10,7 @@ import type { mountSites } from "./sites-view";
 import { formatAxisPosition } from "./telemetry-chart";
 import { describeError, icon, required } from "./ui";
 import { Viewer } from "./viewer";
+import { mountSettings } from "./settings";
 import "./style.css";
 
 const app = required<HTMLDivElement>(document, "#app");
@@ -26,6 +27,7 @@ app.innerHTML = `
       <a href="#models" data-nav="models">${icon("layers")} Models</a>
     </nav>
     <div class="app-actions">
+      <a class="settings-link" href="#settings" data-nav="settings">${icon("settings")} Settings</a>
       <button type="button" class="open-button" data-open aria-keyshortcuts="Control+O">
         ${icon("folder")} <span data-open-label>Open log</span> <kbd>Ctrl O</kbd>
       </button>
@@ -44,6 +46,7 @@ app.innerHTML = `
     </div>
   </section>
   <main class="app-main">
+    <section class="settings-page" aria-label="Settings" data-settings hidden></section>
     <section class="library-page" aria-label="Library" data-library hidden><div data-library-content></div></section>
     <section class="telemetry-page" data-telemetry></section>
     <section class="map-page" aria-label="Recorded flight" data-flight-page hidden></section>
@@ -65,6 +68,7 @@ const flightLogsPage = required<HTMLElement>(app, "[data-flight-logs]");
 const sitePage = required<HTMLElement>(app, "[data-sites]");
 const voicePackPage = required<HTMLElement>(app, "[data-voice-pack]");
 const modelsPage = required<HTMLElement>(app, "[data-models]");
+const settingsPage = required<HTMLElement>(app, "[data-settings]");
 const mapPage = required<HTMLElement>(app, "[data-map]");
 const errorBanner = required<HTMLElement>(app, ".error-banner");
 const errorText = required<HTMLElement>(errorBanner, "[data-error]");
@@ -100,7 +104,7 @@ let siteRequest = 0;
 let scanningSites = false;
 let logbookView: ReturnType<typeof mountFlightLogs> | null = null;
 let siteView: ReturnType<typeof mountSites> | null = null;
-let mountedFlight: { log: FlightLog; host: HTMLElement; dispose?: () => void; pause?: () => void } | null = null;
+let mountedFlight: { log: FlightLog; host: HTMLElement; dispose?: () => void; pause?: () => void; refreshUnits?: () => void } | null = null;
 
 const viewer = new Viewer(telemetryPage, () => void browse(), showError);
 const library = mountLibrary(required(libraryPage, "[data-library-content]"), async request => {
@@ -305,6 +309,7 @@ async function showFlightMap(): Promise<void> {
     if (mountedFlight === instance) {
       instance.dispose = map.dispose;
       instance.pause = map.pause;
+      instance.refreshUnits = map.refreshUnits;
       const selection = viewer.mapSelection();
       module.updateFlightMap(instance.host, selection.range, selection.sourceRow);
     } else map.dispose();
@@ -348,7 +353,7 @@ async function setRoute(): Promise<void> {
   if (route === "map-check" && !await mapDiagnostics) route = "telemetry";
   if (revision !== routeRevision) return;
 
-  for (const link of navigation.querySelectorAll<HTMLAnchorElement>("[data-nav]")) {
+  for (const link of app.querySelectorAll<HTMLAnchorElement>("[data-nav]")) {
     if (link.dataset.nav === route) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
@@ -359,10 +364,11 @@ async function setRoute(): Promise<void> {
   sitePage.hidden = route !== "sites";
   voicePackPage.hidden = route !== "voice-pack";
   modelsPage.hidden = route !== "models";
+  settingsPage.hidden = route !== "settings";
   if (modelsPage.hidden) modelsPage.querySelector<HTMLDialogElement>("dialog[open]")?.close("cancel");
   flightLogsPage.hidden = route !== "flight-logs";
   if (sitePage.hidden) siteView?.deactivate();
-  telemetryPage.hidden = ["library", "flight-map", "map-check", "sites", "flight-logs", "voice-pack", "models"].includes(route);
+  telemetryPage.hidden = ["library", "flight-map", "map-check", "sites", "flight-logs", "voice-pack", "models", "settings"].includes(route);
   mapPage.hidden = route !== "map-check";
   updateFlightOrigin();
   if (route !== "map-check") {
@@ -430,4 +436,12 @@ async function setRoute(): Promise<void> {
   }
 }
 
-void setRoute();
+void mountSettings(settingsPage, refreshUnits, showError).then(() => setRoute());
+
+function refreshUnits() {
+  viewer.refreshUnits();
+  library.refreshUnits();
+  logbookView?.refreshUnits();
+  mountedFlight?.refreshUnits?.();
+  siteView?.refreshUnits();
+}

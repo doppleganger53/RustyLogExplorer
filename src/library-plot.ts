@@ -2,7 +2,7 @@ import type { PlotData } from "./flight-api";
 import type { ChannelExtrema, MetricChoice, RecordingInterval, SampleTarget } from "./recording-metrics";
 import { lowerBound } from "./chart-extrema";
 import { clockLabel, durationLabel } from "./library-format";
-import { exactNumber } from "./telemetry-chart";
+import { channelScale, type DisplayScale } from "./display-units";
 import { icon, required } from "./ui";
 
 const colors = ["#76e1ca", "#92bcff", "#deb1fd", "#f3c488"];
@@ -11,8 +11,36 @@ const names = new Map([
   ["Altitude", "altitude"], ["VFR", "VFR"],
 ]);
 
-function reading(value: number, unit: string | null): string {
-  return exactNumber(value) + (unit ? " " + unit : "");
+function reading(value: number, scale: DisplayScale): string {
+  return scale.format(value) + (scale.unit ? " " + scale.unit : "");
+}
+
+function metricScale(channel: ChannelExtrema): DisplayScale {
+  return channelScale(channel, Math.max(Math.abs(channel.min.value), Math.abs(channel.max.value)));
+}
+
+export function refreshMetricCard(button: HTMLElement, { channel, label, title, bound }: MetricChoice) {
+  if (!channel) return;
+  const scale = metricScale(channel);
+  const name = scale.label(label);
+  required(button, "b").textContent = (bound === "min" ? "Lowest " : "Peak ") + (names.get(title) ?? scale.label(title));
+  const source = required<HTMLElement>(button, "[data-source]");
+  source.textContent = name;
+  source.title = label;
+  const number = required(button, "[data-value]");
+  number.textContent = scale.format(channel[bound].value);
+  if (scale.unit) {
+    const unit = document.createElement("small");
+    unit.textContent = " " + scale.unit;
+    number.append(unit);
+  }
+  if (channel.average !== null) {
+    const average = scale.changed ? channel.average : Number(channel.average.toFixed(2));
+    required(button, "[data-average]").textContent = "Avg " + reading(average, scale);
+  }
+  const jump = required(button, ".preview-jump");
+  const extreme = bound === "min" ? "minimum" : "maximum";
+  jump.setAttribute("aria-label", `Open ${name} ${extreme} in Telemetry at row ${channel[bound].sourceRow}`);
 }
 
 export function metricCard(choice: MetricChoice, index: number, time: string | null,
@@ -41,19 +69,9 @@ export function metricCard(choice: MetricChoice, index: number, time: string | n
     required<HTMLElement>(button, ".preview-metric-time").hidden = true;
     return card;
   }
-  const { value, sourceRow } = channel[bound];
+  const { sourceRow } = channel[bound];
   button.dataset.metric = bound + ":" + label;
   button.dataset.sourceRow = String(sourceRow);
-  const number = required(button, "[data-value]");
-  number.textContent = exactNumber(value);
-  if (channel.unit) {
-    const unit = document.createElement("small");
-    unit.textContent = " " + channel.unit;
-    number.append(unit);
-  }
-  if (channel.average !== null) {
-    required(button, "[data-average]").textContent = "Avg " + reading(Number(channel.average.toFixed(2)), channel.unit);
-  }
   required(button, ".preview-metric-time span").textContent = time ?? "Row " + sourceRow;
   const extreme = bound === "min" ? "minimum" : "maximum";
   button.dataset.hint = `Show ${extreme} on chart`;
@@ -63,15 +81,16 @@ export function metricCard(choice: MetricChoice, index: number, time: string | n
   open.className = "preview-jump";
   open.dataset.openExtreme = button.dataset.metric;
   open.dataset.hint = "Open in Telemetry";
-  open.setAttribute("aria-label", `Open ${label} ${extreme} in Telemetry at row ${sourceRow}`);
   open.innerHTML = icon("chevronRight");
   open.onclick = () => inspect({ sourceRow, channelId: channel.channelId });
   card.append(open);
+  refreshMetricCard(card, choice);
   return card;
 }
 
 interface Track {
   channel: ChannelExtrema;
+  scale: DisplayScale;
   bound: MetricChoice["bound"];
   color: string;
   name: string;
@@ -106,11 +125,13 @@ export function mountPreviewPlot(host: HTMLElement, cards: HTMLElement, inspect:
   const row = required<HTMLElement>(host, "[data-plot-row]");
   const inspectButton = required<HTMLButtonElement>(host, "[data-inspect-sample]");
   let redraw: (() => void) | undefined;
+  let refresh: (() => void) | undefined;
   new ResizeObserver(() => redraw?.()).observe(canvas);
 
   function clear() {
     host.hidden = true;
     redraw = undefined;
+    refresh = undefined;
     canvas.onclick = canvas.onkeydown = inspectButton.onclick = null;
     toggles.replaceChildren();
     markers.replaceChildren();
@@ -124,7 +145,7 @@ export function mountPreviewPlot(host: HTMLElement, cards: HTMLElement, inspect:
       if (!channel) continue;
       const values = plot.series.find(s => s.channelId === channel.channelId)!.values;
       const color = colors[index];
-      const name = channel.label.replace(/\s*\([^()]*\)$/u, "");
+      const name = channel.label.replace(/\s*(?:\([^()]*\)|\[[^\[\]]*\])(?=(?:\.\d+)?$)/u, "");
       const label = document.createElement("label");
       const toggle = document.createElement("input");
       toggle.type = "checkbox";
@@ -147,10 +168,11 @@ export function mountPreviewPlot(host: HTMLElement, cards: HTMLElement, inspect:
       const card = buttons[tracks.length];
       card.disabled = false;
       const badge = document.createElement("span");
-      badge.textContent = reading(extreme.value, channel.unit);
+      const scale = metricScale(channel);
+      badge.textContent = reading(extreme.value, scale);
       marker.append(badge);
       markers.append(marker, dot);
-      tracks.push({ channel, bound, color, name, values, card, toggle, marker, dot });
+      tracks.push({ channel, scale, bound, color, name, values, card, toggle, marker, dot });
     }
     let visible = tracks;
     let active = visible[0];
@@ -194,7 +216,7 @@ export function mountPreviewPlot(host: HTMLElement, cards: HTMLElement, inspect:
       const n = active.values[selected];
       const bound = active.channel[active.bound].sourceRow === selected ? " " + active.bound : "";
       value.style.color = active.color;
-      value.textContent = active.name + bound + "   " + (n === null ? "Missing" : reading(n, active.channel.unit));
+      value.textContent = active.name + bound + "   " + (n === null ? "Missing" : reading(n, active.scale));
       time.textContent = sampleLabel(selected);
       row.textContent = "Row " + selected.toLocaleString("en-US");
       row.hidden = time.textContent === row.textContent;
@@ -258,9 +280,9 @@ export function mountPreviewPlot(host: HTMLElement, cards: HTMLElement, inspect:
         ctx.textAlign = "left";
         ctx.fillText(track.name, 6, y + step / 2 - 1, left - 14);
         ctx.fillStyle = "#a1b5c1";
-        ctx.fillText(channel.unit ?? "", 6, y + step / 2 + 14, left - 16);
+        ctx.fillText(track.scale.unit, 6, y + step / 2 + 14, left - 16);
         ctx.textAlign = "right";
-        const axis = (n: number) => String(Number(n.toPrecision(5)));
+        const axis = (n: number) => track.scale.changed ? track.scale.format(n) : String(Number(n.toPrecision(5)));
         ctx.fillText(axis(channel.max.value), left - 7, y + 12, left - 16);
         if (channel.min.value !== channel.max.value) ctx.fillText(axis(channel.min.value), left - 7, y + step - 5, left - 16);
         ctx.strokeStyle = color;
@@ -313,7 +335,15 @@ export function mountPreviewPlot(host: HTMLElement, cards: HTMLElement, inspect:
       };
     }
     host.hidden = false;
+    refresh = () => {
+      for (const track of tracks) {
+        track.scale = metricScale(track.channel);
+        required(track.marker, "span").textContent = reading(track.channel[track.bound].value, track.scale);
+      }
+      updateCursor();
+      redraw?.();
+    };
     change();
   }
-  return { clear, show };
+  return { clear, show, refreshUnits: () => refresh?.() };
 }

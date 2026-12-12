@@ -3,9 +3,48 @@
 import { Marker } from "maplibre-gl";
 import type { GeoJSONSource, Map as MapLibreMap } from "maplibre-gl";
 import type { Feature, FeatureCollection, LineString } from "geojson";
+import { displayScale } from "./display-units";
 import { groundDistance, relativeLongitude } from "./flight-map-track";
 import type { Coordinate } from "./flight-map-track";
+import { mapDistance } from "./flight-map-units";
 import { required } from "./ui";
+
+// MapLibre's built-in scale switches at one mile and only supports unit
+// systems. Measure an interval across the centre for the app's scale bar.
+export function addDistanceScale(map: MapLibreMap) {
+  const bar = document.createElement("div");
+  bar.className = "maplibregl-ctrl maplibregl-ctrl-scale";
+  function refresh() {
+    const { clientWidth, clientHeight } = map.getContainer();
+    if (!clientWidth || !clientHeight) return;
+    const x = clientWidth / 2, y = clientHeight / 2;
+    const left = map.unproject([x - 50, y]), right = map.unproject([x + 50, y]);
+    if (!left || !right) return;
+    const meters = left.distanceTo(right);
+    if (!Number.isFinite(meters) || meters <= 0) return;
+    const scale = displayScale("distance", "m", meters);
+    const limit = scale.convert(meters);
+    const step = 10 ** Math.floor(Math.log10(limit));
+    const length = step * (limit >= 5 * step ? 5 : limit >= 2 * step ? 2 : 1);
+    const label = mapDistance(scale.invert(length));
+    bar.style.width = `${100 * length / limit}px`;
+    if (bar.textContent !== label) bar.textContent = label;
+  }
+  map.addControl({
+    onAdd() {
+      map.on("move", refresh);
+      map.on("resize", refresh);
+      refresh();
+      return bar;
+    },
+    onRemove() {
+      map.off("move", refresh);
+      map.off("resize", refresh);
+      bar.remove();
+    },
+  }, "bottom-left");
+  return refresh;
+}
 
 export function addMeasurement(map: MapLibreMap, root: HTMLElement, signal: AbortSignal) {
   const toggle = required<HTMLButtonElement>(root, '[data-measure="toggle"]');
@@ -50,10 +89,7 @@ export function addMeasurement(map: MapLibreMap, root: HTMLElement, signal: Abor
     toggle.textContent = active ? "Done" : "Measure";
     toggle.setAttribute("aria-pressed", String(active));
     undo.disabled = clear.disabled = markers.length === 0;
-    const metric = meters >= 1000 ? `${(meters / 1000).toFixed(2)} km` : `${meters.toFixed(1)} m`;
-    const feet = meters / 0.3048;
-    const imperial = feet >= 5280 ? `${(feet / 5280).toFixed(2)} mi` : `${feet.toFixed(1)} ft`;
-    output.value = `${metric} / ${imperial}`;
+    output.value = mapDistance(meters, 1);
     output.dataset.meters = String(meters);
     output.dataset.pointCount = String(points.length);
     hint.textContent = active ? "Click the map to add points. Drag to move." : "Ground distance";
@@ -105,4 +141,5 @@ export function addMeasurement(map: MapLibreMap, root: HTMLElement, signal: Abor
   });
   signal.addEventListener("abort", () => markers.splice(0).forEach(marker => marker.remove()), { once: true });
   update();
+  return () => { output.value = mapDistance(Number(output.dataset.meters), 1); };
 }
