@@ -44,7 +44,7 @@ try {
   assert.match(evidence.preview.readings, /83\s*%/);
   assert.equal(evidence.preview.mapDisabled, true);
   await screenshot('preview');
-  await session.click('[data-preview-metrics] [data-metric="min:RxBatt(V)"]');
+  await session.click('[data-preview-metrics] [data-open-extreme="min:RxBatt(V)"]');
   await waitFor(() => dom(() => document.querySelector('[data-inspector-row]')?.textContent === 'Source row 1'
     && !document.querySelector('[data-telemetry]').hidden), 'exact receiver minimum');
   evidence.sourceRow = 1;

@@ -442,8 +442,13 @@ fn scan_managed(root: &Path, store: &Store) -> Result<Vec<LibraryGroup>, String>
     for group in groups.values_mut() {
         let (archived, metrics) = store.aircraft(&group.model).map_err(database_error)?;
         group.aircraft_archived = archived;
-        group.preview_metrics =
+        let keys: Vec<String> =
             serde_json::from_str(&metrics).map_err(|error| error.to_string())?;
+        group.preview_metrics = match keys.as_slice() {
+            [] => None,
+            [key] if key == NO_METRICS => Some(Vec::new()),
+            _ => Some(keys),
+        };
         for file in group.files.iter_mut().filter(|file| !file.moved) {
             let preference = preferences
                 .get(&path_key(&file.original_relative_path))
@@ -759,11 +764,32 @@ pub(crate) async fn library_action(
     .map_err(|error| error.to_string())?
 }
 
+// Keep the existing JSON array format. [] already means "use defaults" in
+// saved libraries. A reserved non-channel key distinguishes hiding all cards
+// without breaking readers that deserialize the column as Vec<String>.
+const NO_METRICS: &str = "none";
+
+fn encode_metrics(metrics: Option<&[String]>) -> Result<String, String> {
+    let Some(keys) = metrics else {
+        return Ok("[]".into());
+    };
+    if keys.is_empty() {
+        return serde_json::to_string(&[NO_METRICS]).map_err(|error| error.to_string());
+    }
+    if keys.len() > 4
+        || keys.iter().any(|key| !matches!(key.split_once(':'), Some(("min" | "max", label)) if !label.trim().is_empty()))
+        || keys.iter().collect::<BTreeSet<_>>().len() != keys.len()
+    {
+        return Err("Choose up to four distinct readings".into());
+    }
+    serde_json::to_string(keys).map_err(|error| error.to_string())
+}
+
 #[tauri::command]
 pub(crate) async fn save_library_metrics(
     path: PathBuf,
     model: String,
-    metrics: Vec<String>,
+    metrics: Option<Vec<String>>,
     app: AppHandle,
 ) -> Result<(), String> {
     let database = data_dir(&app)?.join("rusty-state.sqlite3");
@@ -771,13 +797,7 @@ pub(crate) async fn save_library_metrics(
         if !path.is_dir() || model.trim().is_empty() {
             return Err("Choose a Library and aircraft".into());
         }
-        if !matches!(metrics.len(), 0 | 3 | 4)
-            || metrics.iter().any(|name| name.trim().is_empty())
-            || metrics.iter().collect::<BTreeSet<_>>().len() != metrics.len()
-        {
-            return Err("Choose three or four distinct metrics".into());
-        }
-        let encoded = serde_json::to_string(&metrics).map_err(|error| error.to_string())?;
+        let encoded = encode_metrics(metrics.as_deref())?;
         Store::open(&path, &database)?
             .set_metrics(&model, &encoded)
             .map_err(database_error)

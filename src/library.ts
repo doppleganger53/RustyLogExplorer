@@ -47,7 +47,7 @@ export function mountLibrary(
   const navigation = find<HTMLElement>("[data-library-navigation]");
   const sortField = find<HTMLSelectElement>("[data-library-sort]");
   const direction = find<HTMLButtonElement>("[data-library-direction]");
-  const selectionMode = find<HTMLButtonElement>("[data-library-selection]");
+  const clearSelection = find<HTMLButtonElement>("[data-clear-selection]");
   const header = find<HTMLTableRowElement>("thead tr");
   const table = find<HTMLElement>(".library-table");
   const body = find<HTMLTableSectionElement>("tbody");
@@ -76,7 +76,6 @@ export function mountLibrary(
 
   const expanded = { active: new Set<string>(), archive: new Set<string>() };
   const expansion = { active: new Map<string, boolean>(), archive: new Map<string, boolean>() };
-  let selecting = false;
   const metadata = new Map<string, LibraryRecordingMetadata>();
   const selected = new Set<string>();
   let root: string | null = null;
@@ -105,9 +104,7 @@ export function mountLibrary(
   function updateControls(): void {
     pick.disabled = browsing || managing !== null;
     refresh.disabled = root === null || browsing || managing !== null;
-    batch.disabled = scanning || managing !== null;
-    selectionMode.setAttribute("aria-pressed", String(selecting));
-    required(selectionMode, "span").textContent = selecting ? "Done" : "Select";
+    batch.disabled = scanning || managing !== null || !!batch.hidden;
     sortField.value = sort;
     direction.title = descending ? "Sort ascending" : "Sort descending";
     direction.setAttribute("aria-label", direction.title);
@@ -134,13 +131,17 @@ export function mountLibrary(
   function refreshSelection(highlight: boolean): void {
     if (highlight) highlightLibraryRows(body, selected, preferredPath);
     const count = visibleSelection().length;
+    table.classList.toggle("has-selection", selected.size > 0);
     batch.hidden = count === 0;
-    batch.disabled = scanning || managing !== null;
-    batch.textContent = `${count} selected · Actions`;
+    clearSelection.hidden = selected.size === 0;
+    clearSelection.textContent = count === selected.size ? "Clear" : `Clear all (${selected.size})`;
+    batch.disabled = scanning || managing !== null || !!batch.hidden;
+    batch.textContent = `${count} selected · Actions ▾`;
+    batch.title = view === "archive" ? "Restore or classify checked logs" : "Archive or classify checked logs";
     const next = preferredPath ? matchingFiles.get(preferredPath) ?? null : null;
     if (next === previewSelection || (next && previewSelection && next.path === previewSelection.path
       && next.root === previewSelection.root && next.metadata === previewSelection.metadata
-      && next.previewMetrics === previewSelection.previewMetrics && next.modifiedMs === previewSelection.modifiedMs
+      && next.settings === previewSelection.settings && next.modifiedMs === previewSelection.modifiedMs
       && next.sizeBytes === previewSelection.sizeBytes && next.classificationOverride === previewSelection.classificationOverride
       && next.archived === previewSelection.archived)) return;
     previewSelection = next;
@@ -168,7 +169,6 @@ export function mountLibrary(
   }
 
   function resetSelection(): void {
-    selecting = false;
     selected.clear();
     preferredPath = null;
     selectionAnchor = null;
@@ -199,7 +199,7 @@ export function mountLibrary(
           if (!!file.archived !== archive) continue;
           modelTotal++;
           const entry: LibraryPreviewSelection = {
-            ...file, root, model: group.model, metadata: metadata.get(file.path) ?? null, previewMetrics: group.previewMetrics,
+            ...file, root, model: group.model, metadata: metadata.get(file.path) ?? null, settings: group,
           };
           if (dateError.hidden && matchesRecording(entry, terms, filters, options.matchSite)) {
             files.push(entry);
@@ -220,7 +220,7 @@ export function mountLibrary(
     const scrollTop = table.scrollTop;
     displayedPaths = renderLibraryRows(body, visible, {
       layout, sort, descending, archive, revealing, expanded: expanded[view],
-      expansion: expansion[view], selected, selecting, preferredPath,
+      expansion: expansion[view], selected, preferredPath,
     });
     table.scrollTop = scrollTop;
     empty.hidden = !!visible.length && !(layout === "list" && !displayedPaths.length);
@@ -492,11 +492,10 @@ export function mountLibrary(
     const column = (event.target as HTMLElement).closest<HTMLElement>("[data-sort]")?.dataset.sort as SortColumn | undefined;
     if (column) changeSort(column);
   });
-  selectionMode.addEventListener("click", () => {
-    selecting = !selecting;
+  clearSelection.addEventListener("click", () => {
     selected.clear();
     selectionAnchor = null;
-    renderRows();
+    refreshSelection(true);
   });
 
   body.addEventListener("click", event => {
@@ -512,11 +511,11 @@ export function mountLibrary(
     if (path) {
       const file = matchingFiles.get(path);
       if (!file) return;
-      if (selecting && (target.matches("[data-library-select]") || event.shiftKey || event.ctrlKey || event.metaKey)) {
-        selectPath(path, event.shiftKey ? "range" : "toggle");
-      } else if (target.closest("[data-library-open]")) void openRecording(file, "primary");
+      if (target.closest("[data-library-open]")) void openRecording(file, "primary");
       else if (target.closest("[data-library-compare]")) void openRecording(file, "compare");
-      else selectPath(path, "single");
+      else if (target.matches("[data-library-select]") || event.shiftKey || event.ctrlKey || event.metaKey) {
+        selectPath(path, event.shiftKey ? "range" : "toggle");
+      } else selectPath(path, "single");
       return;
     }
     if (isFiltering()) return;

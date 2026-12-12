@@ -49,7 +49,6 @@ interface RowsState {
   revealing: boolean;
   expanded: Set<string>;
   expansion: Map<string, boolean>;
-  selecting: boolean;
   selected: Set<string>;
   preferredPath: string | null;
 }
@@ -194,8 +193,7 @@ function makeFileRow(file: LibraryPreviewSelection, duplicate: boolean, state: R
   select.dataset.librarySelect = "";
   select.checked = selected;
   select.setAttribute("aria-label", `Select ${file.name}`);
-  select.title = "Select for batch actions";
-  select.hidden = !state.selecting;
+  select.title = state.archive ? "Check to restore or classify logs" : "Check to archive or classify logs";
   select.dataset.libraryFocus = `select:${file.path}`;
   const preview = previewButton(file, grouped);
   preview.setAttribute("aria-current", String(state.preferredPath === file.path));
@@ -212,8 +210,11 @@ function makeFileRow(file: LibraryPreviewSelection, duplicate: boolean, state: R
   compare.dataset.libraryFocus = `compare:${file.path}`;
   compare.setAttribute("aria-label", `Compare ${file.name}`);
   const more = moreButton(file.name, `file-menu:${file.path}`);
-  if (grouped && !state.selecting) main.innerHTML = icon("file");
-  main.append(select, preview, open, compare, more);
+  const mark = document.createElement("span");
+  mark.className = "library-file-mark";
+  mark.innerHTML = icon("file");
+  mark.append(select);
+  main.append(mark, preview, open, compare, more);
   first.append(main);
   const notes = [];
   if (duplicate) {

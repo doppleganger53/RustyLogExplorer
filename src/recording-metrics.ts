@@ -74,8 +74,8 @@ export function commonMetrics(metrics: ChannelExtrema[]): MetricChoice[] {
     .flatMap(question => sources(metrics, question));
 }
 
-export function previewMetrics(metrics: ChannelExtrema[], saved: string[]): MetricChoice[] {
-  if (saved.length) {
+export function previewMetrics(metrics: ChannelExtrema[], saved: string[] | null): MetricChoice[] {
+  if (saved !== null) {
     return saved.map(key => {
       const label = key.slice(4);
       return {

@@ -21,7 +21,7 @@ pub(crate) struct LibraryGroup {
     latest_ms: Option<f64>,
     total_bytes: u64,
     aircraft_archived: bool,
-    preview_metrics: Vec<String>,
+    preview_metrics: Option<Vec<String>>,
 }
 
 #[derive(Serialize)]
@@ -139,7 +139,7 @@ impl LibraryGroup {
             latest_ms: None,
             total_bytes: 0,
             aircraft_archived: false,
-            preview_metrics: Vec::new(),
+            preview_metrics: None,
         }
     }
 

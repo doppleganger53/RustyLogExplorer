@@ -41,10 +41,12 @@ export function mountPreview(host: HTMLElement, onOpen: (request: PreviewRequest
       <p data-preview-status role="status"></p>
       <div data-preview-details hidden>
         <form data-preview-settings hidden>
-          <p>Choose three or four readings for this aircraft.</p>
+          <p>Choose up to four readings for this aircraft. Save with all slots empty to hide the readings and chart.</p>
           <div data-metric-choices></div>
+          <p data-metric-error role="alert" hidden>Each reading can only be selected once.</p>
           <div class="preview-actions">
             <button class="group-action primary" data-save-metrics>Save</button>
+            <button type="button" class="group-action" data-clear-metrics>Clear all</button>
             <button type="button" class="group-action" data-reset-metrics>Use defaults</button>
             <button type="button" class="group-action" data-cancel-metrics>Cancel</button>
           </div>
@@ -109,7 +111,7 @@ export function mountPreview(host: HTMLElement, onOpen: (request: PreviewRequest
     selection = file;
     if (file && previous && file.root === previous.root && file.path === previous.path &&
         file.modifiedMs === previous.modifiedMs && file.sizeBytes === previous.sizeBytes) {
-      if (preview && previous.previewMetrics !== file.previewMetrics) renderMetrics();
+      if (preview && previous.settings !== file.settings) renderMetrics();
       return;
     }
     const request = ++revision;
@@ -213,14 +215,15 @@ export function mountPreview(host: HTMLElement, onOpen: (request: PreviewRequest
   function renderMetrics() {
     if (!selection || !preview?.recording) return;
     const interval = selectedFlight() ?? preview.recording;
-    const readings = previewMetrics(interval.metrics, selection.previewMetrics);
+    const readings = previewMetrics(interval.metrics, selection.settings.previewMetrics);
     const { logId, clockMinutes } = preview;
     metrics.replaceChildren(...readings.map((choice, i) => {
       const minute = choice.channel && clockMinutes[choice.channel[choice.bound].sourceRow];
       return metricCard(choice, i, minute == null ? null : clockLabel(minute), inspect);
     }));
-    if (!readings.length) metrics.textContent = "No default measurements available for this interval.";
-    edit.disabled = preview.recording.metrics.length === 0 && !selection.previewMetrics.length;
+    metrics.hidden = selection.settings.previewMetrics?.length === 0;
+    if (!metrics.hidden && !readings.length) metrics.textContent = "No default measurements available for this interval.";
+    edit.disabled = preview.recording.metrics.length === 0 && selection.settings.previewMetrics === null;
     const request = ++chartRevision;
     const channels = [...new Set(readings.flatMap(({ channel }) => channel ? [channel.channelId] : []))];
     chart.clear();
@@ -241,12 +244,12 @@ export function mountPreview(host: HTMLElement, onOpen: (request: PreviewRequest
     form.hidden = !active;
     if (!active || !selection || !preview?.recording) return;
     const all = preview.recording.metrics;
-    const saved = previewMetrics(all, selection.previewMetrics).map(metricKey);
+    const saved = previewMetrics(all, selection.settings.previewMetrics).map(metricKey);
     choices.replaceChildren();
     for (let i = 0; i < 4; i++) {
       const control = document.createElement("select");
       control.setAttribute("aria-label", "Measurement " + (i + 1));
-      control.add(new Option("Choose a reading", ""));
+      control.add(new Option("None", ""));
       for (const channel of all) {
         control.add(new Option("Min · " + channel.label, "min:" + channel.label));
         control.add(new Option("Max · " + channel.label, "max:" + channel.label));
@@ -264,26 +267,27 @@ export function mountPreview(host: HTMLElement, onOpen: (request: PreviewRequest
 
   function validate() {
     const keys = [...choices.querySelectorAll("select")].map(input => input.value).filter(Boolean);
-    save.disabled = keys.length < 3 || new Set(keys).size !== keys.length;
+    save.disabled = new Set(keys).size !== keys.length;
+    required<HTMLElement>(form, "[data-metric-error]").hidden = !save.disabled;
     return keys;
   }
 
-  async function persist(keys: string[]) {
+  async function persist(keys: string[] | null) {
     if (!selection) return;
     const file = selection;
     save.disabled = reset.disabled = true;
     form.inert = true;
     try {
       await invoke("save_library_metrics", { path: file.root, model: file.model, metrics: keys });
-      file.previewMetrics.splice(0, file.previewMetrics.length, ...keys);
-      if (file.previewMetrics === selection?.previewMetrics) {
+      file.settings.previewMetrics = keys;
+      if (file.settings === selection?.settings) {
         message("");
         setEditing(false);
         renderMetrics();
         edit.focus();
       }
     } catch (error) {
-      if (file.previewMetrics === selection?.previewMetrics) message("Could not save measurements. " + describeError(error));
+      if (file.settings === selection?.settings) message("Could not save measurements. " + describeError(error));
     } finally {
       reset.disabled = form.inert = false;
       validate();
@@ -311,7 +315,7 @@ export function mountPreview(host: HTMLElement, onOpen: (request: PreviewRequest
       if (selection?.path === file.path) message("Could not open " + file.name + ". " + describeError(error));
     } finally {
       opening = details.inert = false;
-      edit.disabled = !preview?.recording?.metrics.length && !selection?.previewMetrics.length;
+      edit.disabled = !preview?.recording?.metrics.length && selection?.settings.previewMetrics === null;
     }
   }
 
@@ -328,7 +332,11 @@ export function mountPreview(host: HTMLElement, onOpen: (request: PreviewRequest
     const keys = validate();
     if (!save.disabled) void persist(keys);
   };
-  reset.onclick = () => void persist([]);
+  required<HTMLButtonElement>(form, "[data-clear-metrics]").onclick = () => {
+    for (const control of choices.querySelectorAll("select")) control.value = "";
+    validate();
+  };
+  reset.onclick = () => void persist(null);
   required<HTMLButtonElement>(form, "[data-cancel-metrics]").onclick = () => {
     setEditing(false);
     edit.focus();

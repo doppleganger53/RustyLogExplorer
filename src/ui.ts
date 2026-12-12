@@ -9,7 +9,6 @@ const paths = {
   time: '<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',
   stopwatch: '<circle cx="12" cy="14" r="8"/><path d="M10 2h4m-2 0v4m6 2 2-2m-8 8 3-4"/>',
   adjust: '<path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.4"/><circle cx="15" cy="17" r="2.4"/>',
-  select: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="m7 12 3 3 7-7"/>',
   filter: '<path d="M3 5h18l-7 8v5l-4 2v-7z"/>',
   battery: '<rect x="2" y="7" width="18" height="11" rx="2"/><path d="M22 11v3M5 10v5m4-5v5m4-5v5"/>',
   signal: '<path stroke-width="2.5" d="M4 17v2m5-7v7m5-11v11m5-15v15"/>',

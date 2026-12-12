@@ -86,6 +86,43 @@ fn recordings(flight: bool) -> String {
 }
 
 #[test]
+fn aircraft_metric_choices_distinguish_zero_from_legacy_defaults_across_reopen() {
+    let fixture = Fixture::new();
+    fixture.write("Falcon/log.csv", b"log");
+    fixture.write("Eagle/log.csv", b"log");
+    let store = || Store::open(&fixture.root, &fixture.database).unwrap();
+    let keys: Vec<String> = ["min:A", "max:B", "min:C", "max:D", "min:E"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    for count in 0..=4 {
+        let saved = &keys[..count];
+        let encoded = encode_metrics(Some(saved)).unwrap();
+        store().set_metrics("Falcon", &encoded).unwrap();
+        let groups = scan(&fixture.root, &fixture.database).unwrap();
+        let read = |model| {
+            groups
+                .iter()
+                .find(|g| g.model == model)
+                .unwrap()
+                .preview_metrics
+                .as_deref()
+        };
+        assert_eq!(read("Falcon"), Some(saved));
+        assert_eq!(read("Eagle"), None);
+    }
+    assert!(encode_metrics(Some(&keys)).is_err());
+    assert!(encode_metrics(Some(&["min:A".into(), "min:A".into()])).is_err());
+    assert!(encode_metrics(Some(&["none".into()])).is_err());
+    assert_eq!(encode_metrics(None).unwrap(), "[]");
+    store().set_metrics("Falcon", "[]").unwrap();
+    assert!(scan(&fixture.root, &fixture.database)
+        .unwrap()
+        .iter()
+        .all(|group| group.preview_metrics.is_none()));
+}
+
+#[test]
 fn aircraft_archive_preserves_individual_membership_and_metrics_across_reopen() {
     let fixture = Fixture::new();
     let first = fixture.write("Falcon/first.csv", b"first");

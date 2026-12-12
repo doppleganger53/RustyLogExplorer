@@ -36,14 +36,14 @@ export interface LibraryGroup {
   model: string;
   files: LibraryFile[];
   aircraftArchived: boolean;
-  previewMetrics: string[];
+  previewMetrics: string[] | null;
 }
 
 export interface LibraryPreviewSelection extends LibraryFile {
   root: string;
   model: string;
   metadata: LibraryRecordingMetadata | null;
-  previewMetrics: string[];
+  settings: Pick<LibraryGroup, "previewMetrics">;
 }
 
 export interface LibraryFlyingSite {

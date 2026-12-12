@@ -16,16 +16,20 @@ function reading(value: number, unit: string | null): string {
 }
 
 export function metricCard(choice: MetricChoice, index: number, time: string | null,
-  inspect: (target: SampleTarget) => void): HTMLButtonElement {
+  inspect: (target: SampleTarget) => void): HTMLElement {
   const { channel, bound, title, label } = choice;
+  const card = document.createElement("div");
+  card.className = "preview-metric";
+  card.style.setProperty("--tone", colors[index]);
   const button = document.createElement("button");
   button.type = "button";
-  button.className = "preview-metric";
-  button.style.setProperty("--tone", colors[index]);
+  button.className = "preview-mark";
+  button.disabled = true; // The summary can be marked once its series has arrived.
+  card.append(button);
   const glyph = title === "Altitude" ? "mountain" : title === "VFR" ? "signal" :
     title === "Transmitter voltage" ? "radio" : title === "Receiver voltage" ? "battery" : "activity";
   button.innerHTML = `
-    <span class="preview-metric-title">${icon(glyph)}<b></b>${icon("chevronRight")}</span>
+    <span class="preview-metric-title">${icon(glyph)}<b></b></span>
     <strong data-value></strong>
     <span class="preview-metric-time">${icon("time")}<span></span></span>
     <span class="preview-metric-source"><span data-source></span><span data-average></span></span>`;
@@ -35,7 +39,7 @@ export function metricCard(choice: MetricChoice, index: number, time: string | n
     button.disabled = true;
     required(button, "[data-value]").textContent = "Unavailable";
     required<HTMLElement>(button, ".preview-metric-time").hidden = true;
-    return button;
+    return card;
   }
   const { value, sourceRow } = channel[bound];
   button.dataset.metric = bound + ":" + label;
@@ -51,9 +55,19 @@ export function metricCard(choice: MetricChoice, index: number, time: string | n
     required(button, "[data-average]").textContent = "Avg " + reading(Number(channel.average.toFixed(2)), channel.unit);
   }
   required(button, ".preview-metric-time span").textContent = time ?? "Row " + sourceRow;
-  button.title = `Inspect ${label} at source row ${sourceRow}`;
-  button.onclick = () => inspect({ sourceRow, channelId: channel.channelId });
-  return button;
+  const extreme = bound === "min" ? "minimum" : "maximum";
+  button.dataset.hint = `Show ${extreme} on chart`;
+  button.setAttribute("aria-description", button.dataset.hint);
+  const open = document.createElement("button");
+  open.type = "button";
+  open.className = "preview-jump";
+  open.dataset.openExtreme = button.dataset.metric;
+  open.dataset.hint = "Open in Telemetry";
+  open.setAttribute("aria-label", `Open ${label} ${extreme} in Telemetry at row ${sourceRow}`);
+  open.innerHTML = icon("chevronRight");
+  open.onclick = () => inspect({ sourceRow, channelId: channel.channelId });
+  card.append(open);
+  return card;
 }
 
 interface Track {
@@ -62,6 +76,7 @@ interface Track {
   color: string;
   name: string;
   values: (number | null)[];
+  card: HTMLButtonElement;
   toggle: HTMLInputElement;
   marker: HTMLButtonElement;
   dot: HTMLElement;
@@ -125,16 +140,17 @@ export function mountPreviewPlot(host: HTMLElement, cards: HTMLElement, inspect:
       marker.style.setProperty("--tone", color);
       dot.style.background = color;
       const extreme = channel[bound];
-      marker.title = `Inspect ${name} ${bound} at row ${extreme.sourceRow}`;
+      marker.title = `Mark ${name} ${bound} on chart at row ${extreme.sourceRow}`;
       marker.setAttribute("aria-label", marker.title);
       marker.dataset.extreme = bound + ":" + channel.label;
       marker.dataset.sourceRow = String(extreme.sourceRow);
-      marker.onclick = () => inspect({ channelId: channel.channelId, sourceRow: extreme.sourceRow });
+      const card = buttons[tracks.length];
+      card.disabled = false;
       const badge = document.createElement("span");
       badge.textContent = reading(extreme.value, channel.unit);
       marker.append(badge);
       markers.append(marker, dot);
-      tracks.push({ channel, bound, color, name, values, toggle, marker, dot });
+      tracks.push({ channel, bound, color, name, values, card, toggle, marker, dot });
     }
     let visible = tracks;
     let active = visible[0];
@@ -169,9 +185,12 @@ export function mountPreviewPlot(host: HTMLElement, cards: HTMLElement, inspect:
         track.dot.hidden = n === null;
         track.dot.style.left = pixel + "px";
         if (n !== null) track.dot.style.top = height(track, i, n) + "px";
-        track.marker.classList.toggle("is-active", active === track && selected === track.channel[track.bound].sourceRow);
       });
-      buttons.forEach(button => button.classList.toggle("is-inspecting", button.dataset.metric === active.marker.dataset.extreme));
+      for (const track of tracks) {
+        const atExtreme = active === track && selected === track.channel[track.bound].sourceRow;
+        track.marker.classList.toggle("is-active", atExtreme);
+        track.card.setAttribute("aria-pressed", String(atExtreme));
+      }
       const n = active.values[selected];
       const bound = active.channel[active.bound].sourceRow === selected ? " " + active.bound : "";
       value.style.color = active.color;
@@ -282,7 +301,17 @@ export function mountPreviewPlot(host: HTMLElement, cards: HTMLElement, inspect:
       }
       redraw?.();
     };
-    for (const track of tracks) track.toggle.onchange = change;
+    for (const track of tracks) {
+      track.toggle.onchange = change;
+      track.card.onclick = track.marker.onclick = () => {
+        active = track;
+        selected = track.channel[track.bound].sourceRow;
+        if (!track.toggle.checked) {
+          track.toggle.checked = true;
+          change();
+        } else updateCursor();
+      };
+    }
     host.hidden = false;
     change();
   }

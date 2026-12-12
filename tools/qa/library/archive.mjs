@@ -116,9 +116,6 @@ function libraryUi({ button, click, dom }) {
   }
 
   async function select(...files) {
-    if (await dom(() => document.querySelector('[data-library-selection]').getAttribute('aria-pressed') === 'false')) {
-      await click('[data-library-selection]');
-    }
     for (const file of files) {
       await waitFor(() => dom((selector) => {
         const element = document.querySelector(selector);
@@ -134,7 +131,7 @@ function libraryUi({ button, click, dom }) {
     await waitFor(() => dom((expected) => {
       const batch = document.querySelector('[data-library-batch]');
       return !batch.hidden && batch.textContent.trim() === expected;
-    }, `${count} selected · Actions`), `${count} selected recordings`);
+    }, `${count} selected · Actions ▾`), `${count} selected recordings`);
   }
 
   async function plan(...expected) {

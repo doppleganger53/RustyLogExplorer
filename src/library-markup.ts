@@ -76,7 +76,7 @@ export const libraryMarkup = `
             </select>
           </div>
           <button type="button" class="group-action" data-library-batch aria-haspopup="menu" aria-expanded="false" hidden></button>
-          <button type="button" data-library-selection aria-pressed="false">${icon("select")} <span>Select</span></button>
+          <button type="button" data-clear-selection hidden title="Clear all checked logs">Clear</button>
         </div>
         <div class="library-table">
           <table aria-label="Library recordings"><thead><tr></tr></thead><tbody></tbody></table>

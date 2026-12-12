@@ -221,7 +221,8 @@
 }
 .library-sort svg { color: var(--accent); }
 .library-sort .ascending svg { transform: scaleY(-1); }
-.library-toolbar button:hover, .library-toolbar [aria-pressed="true"] { color: var(--accent); }
+.library-toolbar button:hover { color: var(--accent); }
+.library-toolbar [data-library-batch] { background: #193732; color: var(--accent); border-color: #467a70; }
 .library-workspace[data-layout="list"] .library-sort { display: none; }
 .library-workspace[data-layout="list"] .library-toolbar { justify-content: flex-end; }
 .library-table {
@@ -293,7 +294,14 @@
 .library-table th[aria-sort] button { color: var(--accent); }
 .library-table button:focus-visible, .library-table input:focus-visible { outline-offset: 0; }
 .library-row-main { display: flex; align-items: center; gap: 4px; }
-.library-row-main [data-library-select] { flex: none; width: 13px; height: 13px; margin: 0 2px 0 0; }
+.library-file-mark { display: grid; place-items: center; width: 20px; flex: none; color: var(--muted); }
+.library-file-mark > * { grid-area: 1 / 1; }
+.library-file-mark input { margin: 0; cursor: pointer; width: 15px; height: 15px; }
+.library-file-mark svg { visibility: hidden; width: 16px; }
+@media (hover: hover) {
+  .library-table:not(.has-selection) .library-file-row:not(:hover, :focus-within) .library-file-mark input { opacity: 0; }
+  .library-table:not(.has-selection) .library-file-row:not(:hover, :focus-within) .library-file-mark svg { visibility: visible; }
+}
 .library-row-main .library-more {
   flex: none;
   margin-left: auto;
@@ -315,7 +323,6 @@
 .library-file-row.is-selected { background: #192f38; }
 .library-file-row.is-previewing { background: #173633; }
 .library-file-row.is-previewing td:first-child { box-shadow: inset 3px 0 var(--accent); }
-.library-row-main > svg { color: var(--muted); width: 16px; }
 .library-row-main :is(.library-compare, .library-open-file) {
   flex: none;
   color: var(--muted);
@@ -374,7 +381,7 @@
 }
 .library-file-summary + span { font-size: 12px; color: #a2bac9; }
 .library-duration { font-size: 13px; color: #bdced8; }
-.is-previewing :is(.library-duration, .library-row-main > svg) { color: var(--accent); }
+.is-previewing :is(.library-duration, .library-file-mark) { color: var(--accent); }
 .library-flight-count { color: #aad9ff; background: #182f3e; border: 1px solid #305368; border-radius: 4px; padding: 1px 6px; font-size: 12px; }
 @container (max-width: 410px) {
   .library-file-summary { font-size: 13px; }

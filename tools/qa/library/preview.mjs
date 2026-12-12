@@ -65,7 +65,7 @@ async function choose(session, name) {
 
 const custom = ['min:VFAS(V)', 'min:Rx VFR(%)', 'min:TxBatt(V)'];
 const displayed = session => session.dom(() =>
-  [...document.querySelectorAll('[data-preview-metrics] button')].map(button => button.dataset.metric));
+  [...document.querySelectorAll('[data-preview-metrics] [data-metric]')].map(button => button.dataset.metric));
 
 // Test the normal case independently of the multi-flight recording and List fixture.
 async function groupedChecks(session, inputs, evidence) {
@@ -125,12 +125,17 @@ async function groupedChecks(session, inputs, evidence) {
   await click('[data-preview-scope]');
   assert.equal(await dom(() => document.querySelector('[data-preview-metrics] [data-metric="min:Rx VFR(%)"] [data-value]').textContent), '4 %');
   await click('[data-preview-scope]');
-  await click('[data-library-selection]');
+  assert.equal(await dom(() => document.querySelector('[data-library-batch]').hidden), true);
+  await dom(() => document.querySelector('[data-library-select]').focus());
+  assert.equal(await dom(() => getComputedStyle(document.querySelector('[data-library-select]')).opacity), '1');
   await click('[data-library-select]');
+  assert.equal(await dom(() => document.querySelector('[data-library-batch]').textContent), '1 selected · Actions ▾');
   await choose(session, second);
   assert.deepEqual(await dom(() => [...document.querySelectorAll('[data-library-select]')].map(el => el.checked)), [true,false],
     'browsing a different log leaves the batch unchanged');
-  await click('[data-library-selection]');
+  await click('[data-clear-selection]');
+  assert.equal(await dom(() => document.querySelectorAll('[data-library-select]:checked').length), 0);
+  assert.equal(await dom(() => document.querySelector('.is-previewing [data-library-filename]').textContent), second);
   await button('2026-11-21', '[data-library-day]');
   await button('2026-10-01', '[data-library-day]');
   await choose(session, tentative);
@@ -272,7 +277,10 @@ export async function previewChecks(session, inputs, evidence) {
   const toggle = '[data-plot-toggles] label:last-child input';
   await click(toggle);
   assert.equal(await dom(() => document.querySelectorAll('[data-plot-markers] button:not([hidden])').length), 3);
-  await click(toggle);
+  await click('[data-metric="max:GPS Alt(m)"]');
+  assert.equal(await dom(() => document.querySelector('[data-plot-toggles] label:last-child input').checked), true,
+    'marking a hidden metric restores its trace');
+  await click('[data-preview-metrics] [data-metric="min:RxBatt(V)"]');
   await dom(() => {
     const canvas = document.querySelector('.preview-plot-area canvas');
     canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
@@ -314,6 +322,13 @@ export async function previewChecks(session, inputs, evidence) {
   result.pinnedRows = [464, 332];
   await button('Back to Library');
   await click('[data-preview-metrics] [data-metric="min:Rx VFR(%)"]');
+  assert.deepEqual(await dom(() => [
+    location.hash, document.querySelector('[data-plot-row]').textContent,
+    document.querySelector('[data-plot-markers] button.is-active')?.dataset.extreme,
+    document.querySelector('.preview-mark[aria-pressed="true"]')?.dataset.hint,
+    document.querySelector('[data-open-extreme="min:Rx VFR(%)"]').dataset.hint,
+  ]), ['#library', 'Row 464', 'min:Rx VFR(%)', 'Show minimum on chart', 'Open in Telemetry']);
+  await click('[data-open-extreme="min:Rx VFR(%)"]');
   await pinned(464);
   await button('Back to Library');
   await click('[data-preview-map]');
@@ -332,6 +347,21 @@ export async function previewChecks(session, inputs, evidence) {
   await button('List');
   await choose(session, second);
   assert.deepEqual(await displayed(session), ['min:RxBatt(V)', 'min:VFR(%)']);
+  const saveChoices = async keys => {
+    await click('[data-edit-metrics]');
+    await click('[data-clear-metrics]');
+    for (const [index, key] of keys.entries()) {
+      await select('[data-metric-choices] select:nth-child(' + (index + 1) + ')', key);
+    }
+    await click('[data-save-metrics]');
+    await waitFor(() => dom(() => document.querySelector('[data-preview-settings]').hidden), 'save ' + keys.length + ' readings');
+    assert.deepEqual(await displayed(session), keys);
+  };
+  await saveChoices(['min:VFR(%)']);
+  await saveChoices(['min:VFR(%)', 'max:VFR(%)']);
+  await saveChoices(['min:VFR(%)', 'max:VFR(%)', 'min:RxBatt(V)', 'max:RxBatt(V)']);
+  await saveChoices([]);
+  assert.equal(await dom(() => document.querySelector('[data-preview-plot]').hidden), true);
   await button('Compare ' + second);
   await waitFor(() => dom(name => document.querySelector('[data-compare-file]').textContent === name &&
     document.querySelector('[data-compare-toggle]').checked, second), 'Library Compare action');
@@ -339,6 +369,12 @@ export async function previewChecks(session, inputs, evidence) {
 
 export async function previewRestartChecks(session, inputs, evidence) {
   await openPreviewLibrary(session, inputs);
+  await choose(session, second);
+  assert.deepEqual(await displayed(session), [], 'zero readings survive restart independently of defaults');
+  await session.click('[data-edit-metrics]');
+  await session.click('[data-reset-metrics]');
+  await waitFor(() => session.dom(() => !document.querySelector('[data-preview-plot]').hidden), 'reset hidden readings');
+  assert.deepEqual(await displayed(session), ['min:RxBatt(V)', 'min:VFR(%)']);
   await choose(session, trainer);
   const keys = await displayed(session);
   assert.deepEqual(keys, custom);
@@ -386,7 +422,7 @@ export async function measurementChecks(session, inputs, evidence) {
   const preview = '[data-preview-metrics]';
   const summary = '[data-summary-readings]';
   const openSummary = () => click('[data-recording-summary]');
-  const inspectMetric = (section, name) => click(`${section} [data-metric="min:${name}"]`);
+  const inspectMetric = (section, name) => click(`${section} [${section === preview ? 'data-open-extreme' : 'data-metric'}="min:${name}"]`);
   const readings = section => dom(section => Object.fromEntries(
     [...document.querySelectorAll(`${section} [data-metric]`)].map(button => [button.dataset.metric, {
       source: button.querySelector('[data-source], span:first-child > small')?.textContent,
