@@ -29,6 +29,7 @@ const scratch = await mkdtemp(join(tmpdir(), 'heatmap-benchmark-'));
 const input = join(scratch, 'fixture');
 const pin = 'ba1659f4bf4568e3ec1cee118451005618ed55dc';
 const mapViewport = [1100, 700];
+const summaryMinHeight = 72;
 const initialMetrics = { width: mapViewport[0], height: mapViewport[1], deviceScaleFactor: 1, mobile: false };
 const scope = { from: '2025-05-12', to: '2026-10-01', channel: 'VFR 2.4G(%)', edge: 5, height: 'gps' };
 // Same opaque synthetic tile as the packaged site-map check.
@@ -51,6 +52,7 @@ const evidence = {
   revision, referenceRevision: pin,
   host: { windows: release(), cpu: cpus()[0]?.model, logicalCores: cpus().length, node: process.version },
   settings: { ...scope, mapViewport, devicePixelRatio: 1, gpsScale: 1, opacity: 0.72, basemap: 'OpenStreetMap',
+    distance: 'm', altitude: 'm', rustySummaryMinHeightCssPx: summaryMinHeight,
     tileMode: 'identical synthetic replay, no upstream basemap traffic', gpuFlags,
     index: 'warm, 0 read/scanned and 135 cached per leg', groundStart: 'no generated result in either app',
     volumeStart: 'painted and settled 2D heatmap',
@@ -68,6 +70,7 @@ const evidence = {
       rusty: 'WebView2 DOM observer sees the query result staged by the site view' },
   },
   limitations: [
+    'Before timing, Rusty reserves room for the two-line coverage summary so status changes do not resize the map.',
     'Visible pinned Qt source and NSIS release use different distributions and embedded browsers.',
     'Overlay draw and hover prove in-app rendering and interaction. Browser frames do not establish Windows presentation times.',
     'Both WebGL canvases and drawing buffers are 1100×700 at DPR 1. Browser document and outer-window sizes are recorded separately.',
@@ -137,6 +140,21 @@ async function rustLeg(trial, fixture, screenshots) {
     const index = await invoke('site_index', { path: fixture.library });
     const site = index.sites.find(site => site.name === fixture.manifest.site.name);
     assert(site, 'Expected named benchmark site in the index');
+    // Match Sloppy's metre-based tooltips. Earlier builds displayed metres
+    // unconditionally. Keep the same strict hover checks for both versions.
+    if (await browser.dom(() => Boolean(document.querySelector('[data-nav="settings"]')))) {
+      await browser.click('[data-nav="settings"]');
+      await waitFor(() => browser.dom(() => document.querySelector('[data-unit-controls]:enabled')?.getClientRects().length),
+        'Rusty display units ready');
+      await browser.select('[data-unit="distance"]', 'auto-m');
+      await browser.select('[data-unit="altitude"]', 'm');
+      leg.displayUnits = await waitFor(() => browser.dom(() => {
+        if (document.querySelector('[data-unit-status]').textContent !== 'Saved') return null;
+        return { distance: document.querySelector('[data-unit="distance"]').value,
+          altitude: document.querySelector('[data-unit="altitude"]').value };
+      }), 'metric distance and altitude saved before timing');
+      assert.deepEqual(leg.displayUnits, { distance: 'auto-m', altitude: 'm' });
+    }
     await browser.button('Library');
     await browser.pick('Open library', fixture.library);
     await browser.button('Site maps');
@@ -168,6 +186,11 @@ async function rustLeg(trial, fixture, screenshots) {
     const settle = (delay) => browser.dom((ms) => new Promise((done) => {
       setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(() => done(true))), ms);
     }), delay);
+    // Allow for the later coverage summary before fitting the outer document.
+    // Keep all controls and text visible without resizing during either timed leg.
+    await browser.dom(height => {
+      document.querySelector('[data-sites] .sites-summary').style.minHeight = height + 'px';
+    }, summaryMinHeight);
     // Adjust the outer web document to compensate for Rusty's actual toolbars and sidebar.
     const metrics = { ...initialMetrics };
     await waitFor(() => browser.dom(() => Boolean(document.querySelector('[data-sites] .maplibregl-canvas'))),
