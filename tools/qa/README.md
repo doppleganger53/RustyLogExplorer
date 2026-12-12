@@ -14,6 +14,8 @@ Use the [Windows workflow](../../.github/workflows/windows.yml) to exercise the 
 
 ## Run and inspect a check
 
+For local development, the [optional Windows Sandbox launcher](local-sandbox/README.md) runs a short smoke test or the Library suite in a disposable guest. It uses the same native picker and WebView2 automation as the packaged checks. Local results supplement the required Windows checks.
+
 Open a PR to run the [checks selected for its changed files](../../README.md#ci-check-selection). The workflow contains the exact commands and arguments for each check. Run the native picker, map gesture and write checks on a disposable Windows desktop. Use the [release candidate workflow](../../README.md#release-a-windows-build) to verify a distributable installer.
 
 In the Actions run, open the job for the workflow you changed. Download its artifact to inspect the observations, screenshots and failure diagnostics. Record the tested revision, fixture, actions and result in the PR. A frontend unit test, a packaged interaction and a benchmark measure different things.

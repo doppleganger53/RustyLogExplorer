@@ -89,6 +89,8 @@ The NSIS installer is under `src-tauri/target/release/bundle/nsis/`. The same re
 
 Use the [packaged QA guide](tools/qa/README.md) to pick checks for the affected workflow. See the [Windows workflow](.github/workflows/windows.yml) for the CI jobs and the evidence they upload.
 
+For a local smoke test or the full Library check, you can [run the packaged app in Windows Sandbox](tools/qa/local-sandbox/README.md). This optional workflow uses synthetic data and keeps its working files outside the checkout.
+
 ### CI check selection
 
 The [selection policy](tools/ci/policy.json) classifies paths on pull requests and across the entire push to `main`. Git ignore rules and GitHub issue templates run check selection and verification. Standalone Markdown also gets local link and anchor checks. A mixed change combines the checks for all of its paths.

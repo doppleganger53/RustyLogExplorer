@@ -61,12 +61,12 @@ async function textVisible(text) {
 
 async function ensurePrimary() {
   await button('Telemetry');
-  const ready = await dom(() => document.querySelector('[data-file-title]')?.textContent === 'primary.csv' &&
+  // The previous comparison file, event-primary.csv, also contains "primary.csv".
+  const ready = () => dom(() => document.querySelector('[data-file-title]')?.textContent === 'primary.csv' &&
     document.querySelector('[data-next]')?.disabled === false);
-  if (ready) return;
+  if (await ready()) return;
   await pick('Open log', join(fixtures, 'primary.csv'));
-  await textVisible('primary.csv');
-  await waitFor(() => dom(() => document.querySelector('[data-next]')?.disabled === false), 'primary chart');
+  await waitFor(ready, 'primary chart');
 }
 
 async function libraryLayout() {
@@ -378,6 +378,7 @@ async function mapCamera(mode) {
   const expected = reference.map.runtime.cameras[mode];
   return waitFor(() => dom((selector, expected) => {
     const map = document.querySelector(selector);
+    if (!map) return null;
     const pitch = Number(map.dataset.pitch);
     const bearing = Number(map.dataset.bearing);
     return Math.abs(pitch - expected.pitch) < 0.06 && Math.abs(bearing - expected.bearing) < 0.15 ? { pitch, bearing } : null;
@@ -568,10 +569,14 @@ async function flightMapChecks() {
     measurementReference: reference.map.runtime.measurement.meters, afterBasemap, settledPresentation };
 
   await button('Telemetry');
+  await waitFor(() => dom(() => document.querySelector('[data-tracks] .u-over')?.getClientRects().length),
+    'visible telemetry plot after leaving the map');
+  await settleFrames();
   const chart = await waitFor(() => dom(() => {
     const element = document.querySelector('[data-tracks] .u-over');
     if (!element?.getClientRects().length) return null;
     const { x, y, width, height } = element.getBoundingClientRect();
+    if (document.elementFromPoint(x + width / 4, y + height / 2) !== element) return null;
     return { x, y, width, height };
   }), 'visible telemetry plot for the matched chart zoom');
   const y = chart.y + chart.height / 2;
@@ -580,6 +585,8 @@ async function flightMapChecks() {
   await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: start, y, button: 'left', buttons: 1, clickCount: 1 });
   await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: end, y, button: 'left', buttons: 1 });
   await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: end, y, button: 'left', buttons: 0, clickCount: 1 });
+  await waitFor(() => dom(() => document.querySelector('[data-range]')?.classList.contains('is-zoomed')),
+    'chart zoom before opening Flight Map');
   await button('Flight Map');
   const oldScope = reference.map.runtime.chart_scope;
   const afterZoom = await waitFor(() => dom((range, expected) => {
