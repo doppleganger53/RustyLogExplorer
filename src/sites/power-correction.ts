@@ -1,4 +1,4 @@
-function channelUnit(channel: string): string {
+export function channelUnit(channel: string): string {
   const label = channel.trimEnd().replace(/\.[1-9][0-9]*$/, "").trimEnd();
   const parts = label.match(/^(.*?)(?:\(([^()]*)\)|\[([^\[\]]*)\])$/);
   return parts?.[1].trim() ? (parts[2] ?? parts[3]).trim() : "";
