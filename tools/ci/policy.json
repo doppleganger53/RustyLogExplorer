@@ -18,7 +18,8 @@
       "src-tauri/src/flight_detection/",
       "src-tauri/src/logbook/"
     ],
-    "packaged-voice-pack": ["src-tauri/src/voice_synthesis/", "tools/qa/voice-pack/"]
+    "packaged-voice-pack": ["src-tauri/src/voice_synthesis/", "tools/qa/voice-pack/"],
+    "packaged-models": ["src/models/", "src-tauri/src/models/", "fixtures/models/", "tools/qa/models/"]
   },
   "release_only": ["tools/release/"]
 }

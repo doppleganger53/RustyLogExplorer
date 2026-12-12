@@ -13,6 +13,7 @@ tauri-build = { version = "2", features = [] }
 caseless = "0.2.2"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 csv = "1"
+ethos-model = { git = "https://github.com/doppleganger53/sloppy-ethos.git", rev = "8272e8129a6848305845c37584cde3f63ed8ac7e" }
 rawzip = "0.5.3"
 rc-zip-sync = { version = "4.4.2", features = ["bzip2", "lzma"] }
 regex = "1"

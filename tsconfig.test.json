@@ -5,5 +5,5 @@
     "rootDir": "src",
     "outDir": "test-results/js"
   },
-  "include": ["src/channel-grouping.ts", "src/channel-selection.ts", "src/box-zoom.ts", "src/chart-extrema.ts", "src/log-comparison.ts", "src/flight-map-track.ts"]
+  "include": ["src/channel-grouping.ts", "src/channel-selection.ts", "src/box-zoom.ts", "src/chart-extrema.ts", "src/log-comparison.ts", "src/flight-map-track.ts", "src/models/rows.ts"]
 }

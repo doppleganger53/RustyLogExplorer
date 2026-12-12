@@ -7,6 +7,7 @@ mod gps;
 mod legacy;
 mod library;
 mod logbook;
+mod models;
 mod site_aggregate;
 mod site_data;
 mod site_index;
@@ -152,6 +153,8 @@ fn main() {
         })
         .plugin(tauri_plugin_dialog::init())
         .manage(Session::default())
+        .manage(Arc::new(models::ModelSession::default()))
+        .manage(models::discovery::HistorySession::default())
         .manage(Arc::new(flight_logs::FlightLogSession::default()))
         .manage(Arc::new(sites::SiteSession::default()))
         .manage(Arc::new(voice_pack::VoiceSession::default()))
@@ -160,6 +163,18 @@ fn main() {
             map_diagnostics_enabled,
             plot_channels,
             inspect_sample,
+            models::models_members,
+            models::models_resume,
+            models::models_open,
+            models::models_compare,
+            models::models_bytes,
+            models::models_graph,
+            models::sensors::models_stage,
+            models::sensors::models_delete_preview,
+            models::sensors::models_save_copy,
+            models::discovery::models_find,
+            models::discovery::models_history,
+            models::discovery::models_trace,
             gps::flight_map_track,
             library::scan_library,
             legacy::import_legacy,
