@@ -9,6 +9,8 @@ import { tileGray } from '../shared/map-pixels.mjs';
 import { appearanceChecks } from './appearance.mjs';
 import { measurementChecks, previewChecks, previewRestartChecks } from './preview.mjs';
 import { archiveChecks, archiveRestartChecks } from './archive.mjs';
+import { checkedComparisonChecks } from './checked-compare.mjs';
+import { catalogChecks, catalogRestartChecks } from './catalog.mjs';
 import { createPackagedSession, waitFor } from '../shared/packaged-session.mjs';
 
 const [executableArg, inputsArg, outputArg, revision] = process.argv.slice(2);
@@ -49,7 +51,7 @@ async function readGroups(groups) {
       const aircraft = cells[0]?.querySelector('button');
       const name = aircraft?.getAttribute('aria-label') ?? aircraft?.textContent.trim();
       if (!names.includes(name)) return [];
-      return [{ aircraft: name, count: Number(cells[1].textContent.trim()), expanded: aircraft.getAttribute('aria-expanded') === 'true' }];
+      return [{ aircraft: name, count: parseInt(cells[1].textContent, 10), expanded: aircraft.getAttribute('aria-expanded') === 'true' }];
     });
     return result.length === names.length ? result : null;
   }, groups.map(({ aircraft }) => aircraft)), 'all three aircraft groups');
@@ -112,32 +114,41 @@ async function libraryChecks() {
   });
   const start = performance.now();
   await pick('Open library', library);
+  await waitFor(() => dom(() => document.querySelector('[data-library-analysis]').hidden &&
+    document.querySelectorAll('.library-model-row').length === 3), 'recording analysis');
+  await waitFor(() => dom(() => document.querySelector('.library-model-row')?.dataset.libraryModel === 'Aether Glider'),
+    'recorded order');
   const initial = await readGroups(reference.library.initial);
   // This duration includes automation of the native picker. It is evidence of
   // workflow completion only; it does not measure comparative scan performance.
   const workflowMs = Math.round(performance.now() - start);
   const withoutFiles = (groups) => groups.map(({ first_files, ...group }) => group);
-  assert.deepEqual(initial, withoutFiles(reference.library.initial));
+  // Recorded now leads the tree. Check the legacy Modified order separately.
+  assert.deepEqual(initial, withoutFiles(reference.library.model_sort));
   assert.equal(initial.reduce((count, group) => count + group.count, 0), reference.library.total);
   const collapsed = await libraryLayout();
   assert(collapsed.namesToLogsGap >= 12, 'Aircraft actions and counts remain separated');
-  assert.deepEqual(await dom(() => [...document.querySelectorAll('.library-table th button')]
-    .map(button => button.getAttribute('aria-label'))), ['Model / Log', 'Logs', 'Recorded', 'Modified', 'Size']);
+  assert.deepEqual(await dom(() => [...document.querySelectorAll('[data-library-sort] option')]
+    .map(option => option.textContent)), ['Recorded', 'Modified', 'Model / Log', 'Logs', 'Size']);
+  assert.equal(await dom(() => document.querySelector('[data-library-sort]').value), 'recorded');
+  await select('[data-library-sort]', 'modified');
+  assert.deepEqual(await readGroups(reference.library.initial), withoutFiles(reference.library.initial));
   await screenshot('library-collapsed');
-  await button('Model / Log');
+  await select('[data-library-sort]', 'name');
   const modelSorted = await readGroups(reference.library.model_sort);
   assert.deepEqual(modelSorted, withoutFiles(reference.library.model_sort));
   await button('Aether Glider');
+  await button('Unknown date', '[data-library-day]');
   const filenames = await waitFor(() => dom(() => {
     if (document.querySelector('.library-table').innerText.includes('Checking…')) return null;
-    const names = [...document.querySelectorAll('[data-library-open]')].map((item) => item.textContent.trim());
+    const names = [...document.querySelectorAll('[data-library-filename]')].map((item) => item.textContent.trim());
     const files = names.filter((name) => ['primary.csv', 'comparison.log', 'no-gps.csv'].includes(name));
     return files.length === 3 ? files : null;
   }), 'three expanded recordings');
-  assert.deepEqual(filenames, reference.library.model_sort[0].first_files);
+  assert.deepEqual(filenames, ['comparison.log', 'primary.csv', 'no-gps.csv'], 'Unknown date comes last');
   const expanded = await libraryLayout();
   await screenshot('library');
-  await button('primary.csv');
+  await button('Open recording primary.csv');
   await textVisible('primary.csv');
   await waitFor(() => dom(() => document.querySelector('[data-next]')?.disabled === false), 'primary chart');
   const progress = await dom(() => window.readLibraryProgress());
@@ -880,6 +891,8 @@ try {
     appearance: () => appearanceChecks({ cdp, dom, button, waitFor, screenshot, evidence }),
     preview: () => previewChecks(session, inputs, evidence),
     measurements: () => measurementChecks(session, inputs, evidence),
+    checkedComparison: () => checkedComparisonChecks(session, inputs, evidence),
+    catalog: () => catalogChecks(session, inputs, evidence),
     archive: () => archiveChecks(session, inputs, evidence) };
   for (const [name, check] of Object.entries(cases)) {
     try {
@@ -933,6 +946,7 @@ if (!evidence.error && !evidence.errors.archive && !evidence.policyCleanupError)
     await next.start();
     await archiveRestartChecks(next, inputs, evidence);
     if (!evidence.errors.preview) await previewRestartChecks(next, inputs, evidence);
+    if (!evidence.errors.catalog) await catalogRestartChecks(next, inputs, evidence);
     console.log('Verified Library state after restarting the packaged app');
   } catch (error) {
     evidence.errors.restart = error.stack;

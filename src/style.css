@@ -512,9 +512,6 @@ kbd {
   #app .app-nav { justify-content: safe center; gap: 2px; }
   #app .app-nav a { padding: 0 8px; }
 }
-.library-page { width: 100%; overflow: auto; padding: 26px var(--app-gutter); }
-.legacy-import { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin: 22px 0; }
-.legacy-import output { color: var(--muted); font-size: 13px; }
 
 @media (min-width: 681px) and (max-width: 1020px) {
   .app-nav a svg { display: none; }

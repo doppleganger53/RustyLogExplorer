@@ -349,9 +349,13 @@ export function mountFlightLogs(
     for (const plan of current.plans) {
       const detail = element("details");
       detail.open = expanded;
+      const protectedCount = plan.protectedHistory ? ` · ${plan.protectedHistory} protected` : "";
       detail.append(element("summary",
-        `${plan.aircraft} · ${plan.added} added · ${plan.retained} retained · ${plan.duplicates} duplicates · ${plan.late.length} deferred`,
+        `${plan.aircraft} · ${plan.added} added · ${plan.retained} retained${protectedCount} · ${plan.duplicates} duplicates · ${plan.late.length} deferred`,
       ));
+      if (plan.protectedHistory) {
+        detail.append(element("p", "This aircraft has archived logs. Unmatched historical flights keep their pilot notes and recorded metrics."));
+      }
       const { added, removed } = plan.schemaChanges;
       if (added.length) detail.append(element("p", `Columns added: ${added.join(", ")}`));
       if (removed.length) detail.append(element("p", `Columns removed: ${removed.join(", ")}`));

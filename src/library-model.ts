@@ -1,10 +1,17 @@
 export type RecordingClassification = "flight" | "tentative" | "nonFlight" | "generic" | "unreadable" | "unknown";
 export type LibraryBranch = "flights" | "nonFlights" | "other";
 
+export interface LibraryInterval {
+  startTimestamp: string | null;
+  endTimestamp: string | null;
+  durationSeconds: number | null;
+}
+
 export interface LibraryRecordingMetadata {
   path: string;
   classification: RecordingClassification;
   detail: string | null;
+  displayInterval: LibraryInterval | null;
   recordedStart: string | null;
   recordedDate: string | null;
   recordedSortMs: number | null;
@@ -16,6 +23,7 @@ export interface LibraryRecordingMetadata {
 export interface LibraryFile {
   path: string;
   name: string;
+  metadata: LibraryRecordingMetadata | null;
   modifiedMs: number | null;
   sizeBytes: number;
   originalRelativePath: string;
@@ -29,14 +37,13 @@ export interface LibraryGroup {
   model: string;
   files: LibraryFile[];
   aircraftArchived: boolean;
-  previewMetrics: string[];
+  previewMetrics: string[] | null;
 }
 
 export interface LibraryPreviewSelection extends LibraryFile {
   root: string;
   model: string;
-  metadata: LibraryRecordingMetadata | null;
-  previewMetrics: string[];
+  settings: LibraryGroup;
 }
 
 export interface LibraryFlyingSite {
@@ -57,11 +64,37 @@ export const noFilters: LibraryFilters = { gps: false, site: "", from: "", to: "
 export type SortColumn = "name" | "count" | "recorded" | "modified" | "size";
 export const filenames = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
+export type LibraryOpenRequest =
+  | { role: "primary" | "compare" | "solo"; path: string }
+  | { role: "set"; paths: string[] };
+
+// With no checks, Compare adds a single log to the current Telemetry chart.
+// With checks, the clicked row leads the set, even if it wasn't checked.
+export function libraryComparison(path: string, checked: readonly string[]): LibraryOpenRequest | null {
+  if (!checked.length) return { role: "compare", path };
+  const others = checked.filter(other => other !== path);
+  return others.length ? { role: "set", paths: [path, ...others] } : null;
+}
+
 export const branches: { id: LibraryBranch; name: string }[] = [
   { id: "flights", name: "Flights" },
   { id: "nonFlights", name: "Non-flights" },
   { id: "other", name: "Other recordings" },
 ];
+
+export function libraryScanPlan(groups: readonly LibraryGroup[]) {
+  const pending = new Map<string, LibraryFile>();
+  let cached = 0;
+  let archived = 0;
+  for (const group of groups) {
+    for (const file of group.files) {
+      if (file.archived) archived++;
+      if (file.metadata) cached++;
+      else if (!file.archived) pending.set(file.path, file);
+    }
+  }
+  return { cached, archived, pending };
+}
 
 export function recordingBranch(file: LibraryPreviewSelection): LibraryBranch {
   const classification = file.classificationOverride ?? file.metadata?.classification;
@@ -81,7 +114,7 @@ export function classificationLabel(file: LibraryPreviewSelection): string {
     case "generic": return "Generic numeric";
     case "unreadable": return "Unreadable / unsupported";
     case "unknown": return "Unknown type";
-    default: return "Checking…";
+    default: return file.archived ? "Not indexed" : "Checking…";
   }
 }
 
@@ -117,6 +150,26 @@ export function matchesRecording(
   const text = [file.model, file.name, metadata?.recordedDate, metadata?.recordedStart]
     .join(" ").toLocaleLowerCase();
   return terms.every((term) => text.includes(term));
+}
+
+// Input is already ordered by the selected file sort. Always use the source
+// calendar date for grouping, even if the flight started after midnight.
+export function recordingDays(files: LibraryPreviewSelection[], sort: SortColumn, descending: boolean) {
+  const days = new Map<string, LibraryPreviewSelection[]>();
+  for (const file of files) {
+    const day = file.metadata?.recordedDate ?? "";
+    const entries = days.get(day);
+    if (entries) entries.push(file);
+    else days.set(day, [file]);
+  }
+  const dates = [...days.keys()].filter(Boolean);
+  const newest = dates.reduce((a, b) => a > b ? a : b, "");
+  if (sort === "recorded") {
+    dates.sort();
+    if (descending) dates.reverse();
+  }
+  if (days.has("")) dates.push("");
+  return dates.map(date => ({ date, files: days.get(date)!, latest: date === newest }));
 }
 
 export interface VisibleGroup {

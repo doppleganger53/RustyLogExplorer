@@ -35,27 +35,5 @@ export function metricReading(choice: MetricChoice, inspect: (target: SampleTarg
   button.dataset.metric = bound + ":" + label;
   button.addEventListener("click", () => inspect({ channelId: channel.channelId, sourceRow }));
 
-  const { sparkline, min, max } = channel;
-  if (sparkline && sparkline.length > 1) {
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("viewBox", "0 0 70 26");
-    svg.setAttribute("aria-hidden", "true");
-    const line = document.createElementNS(svg.namespaceURI, "path");
-    let path = "";
-    let connected = false;
-    sparkline.forEach((mean, i) => {
-      if (mean === null) {
-        connected = false;
-        return;
-      }
-      const x = 1 + i * 68 / (sparkline.length - 1);
-      const y = max.value === min.value ? 13 : 24 - 22 * (mean - min.value) / (max.value - min.value);
-      path += (connected ? "L" : "M") + x.toFixed(1) + "," + y.toFixed(1);
-      connected = true;
-    });
-    line.setAttribute("d", path);
-    svg.append(line);
-    button.insertBefore(svg, value);
-  }
   return button;
 }

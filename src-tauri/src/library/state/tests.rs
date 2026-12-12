@@ -86,6 +86,320 @@ fn recordings(flight: bool) -> String {
 }
 
 #[test]
+fn active_catalog_persists_boundaries_and_rejects_stale_or_corrupt_rows() {
+    let f = Fixture::new();
+    let source = f.write("Trainer/one.csv", recordings(true));
+    let other = f.write("Trainer/two.csv", recordings(false));
+    let paths = vec![source.clone(), other.clone()];
+    assert!(f.files().values().all(|file| file.metadata.is_none()));
+    let parsed = recording_summaries(&f.root, &f.database, paths.clone()).unwrap();
+    let flight = serde_json::to_value(&parsed[0]).unwrap();
+    assert_eq!(flight["flights"][0]["startSourceRow"], 30);
+    assert_eq!(flight["flights"][0]["endSourceRow"], 170);
+    assert_eq!(flight["flights"][0]["durationSeconds"], 140.0);
+    assert!(flight["flights"][0].get("metrics").is_none());
+    let warm = f.files();
+    assert_eq!(
+        serde_json::to_value(&warm["one.csv"].metadata).unwrap(),
+        flight
+    );
+    assert!(warm["two.csv"].metadata.is_some());
+    let db = Connection::open(&f.database).unwrap();
+    let source_rows = cached_flights(&f.root, &db, &source, "Trainer")
+        .unwrap()
+        .unwrap();
+    assert_eq!(source_rows[0].start_source_row, 30);
+    assert_eq!(source_rows[0].end_source_row, 170);
+
+    // Same size, different timestamp. No unrelated entry should be evicted.
+    let time = fs::metadata(&source).unwrap().modified().unwrap();
+    OpenOptions::new()
+        .write(true)
+        .open(&source)
+        .unwrap()
+        .set_modified(time + std::time::Duration::from_secs(3))
+        .unwrap();
+    assert!(cached_flights(&f.root, &db, &source, "Trainer")
+        .unwrap()
+        .is_none());
+    let changed = f.files();
+    assert!(changed["one.csv"].metadata.is_none());
+    assert!(changed["two.csv"].metadata.is_some());
+    recording_summaries(&f.root, &f.database, paths.clone()).unwrap();
+    db.execute("UPDATE library_catalog SET summary='invalid'", [])
+        .unwrap();
+    assert!(f.files().values().all(|file| file.metadata.is_none()));
+    recording_summaries(&f.root, &f.database, paths).unwrap();
+    assert!(f.files().values().all(|file| file.metadata.is_some()));
+    db.execute("UPDATE library_catalog SET version=-1", [])
+        .unwrap();
+    assert!(f.files().values().all(|file| file.metadata.is_none()));
+    fs::remove_file(other).unwrap();
+    assert_eq!(f.files().len(), 1);
+    assert_eq!(
+        db.query_row("SELECT COUNT(*) FROM library_catalog", [], |row| row
+            .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+}
+
+#[test]
+fn unavailable_archive_sources_prevent_individual_and_partial_aircraft_restore() {
+    let f = Fixture::new();
+    let individual = f.write("Sky/individual.csv", recordings(true));
+    let missing = f.write("Sky/missing.csv", recordings(true));
+    let present = f.write("Sky/present.csv", recordings(false));
+    let checked = std::slice::from_ref(&individual);
+    f.files();
+    recording_summaries(
+        &f.root,
+        &f.database,
+        vec![individual.clone(), missing.clone(), present.clone()],
+    )
+    .unwrap();
+    f.action(LibraryAction::Archive, checked, None, vec![]);
+    f.action(LibraryAction::ArchiveAircraft, &[], Some("Sky"), vec![]);
+    fs::remove_file(&individual).unwrap();
+    fs::remove_file(&missing).unwrap();
+    let failed = f.action(LibraryAction::Restore, checked, None, vec![]);
+    assert_eq!(failed.results[0].status, "failed");
+    assert!(failed.results[0]
+        .message
+        .as_ref()
+        .unwrap()
+        .contains("unavailable"));
+    let error = report(
+        &f.root,
+        &f.database,
+        LibraryAction::RestoreAircraft,
+        vec![],
+        Some("Sky".into()),
+        vec![],
+        &[],
+    )
+    .err()
+    .unwrap();
+    assert!(error.contains("missing.csv"));
+    let frozen = f.files();
+    assert_eq!(frozen.len(), 3);
+    assert!(frozen
+        .values()
+        .all(|file| file.archived && file.metadata.is_some()));
+    f.write("Sky/missing.csv", recordings(true));
+    f.action(LibraryAction::RestoreAircraft, &[], Some("Sky"), vec![]);
+    let restored = f.files();
+    assert!(!restored["present.csv"].archived);
+    assert!(!restored["missing.csv"].archived);
+    assert!(restored["individual.csv"].individually_archived);
+    f.write("Sky/individual.csv", recordings(true));
+    f.action(LibraryAction::Restore, checked, None, vec![]);
+    assert!(!f.files()["individual.csv"].archived);
+}
+
+#[test]
+fn recasing_an_archived_model_does_not_reactivate_its_recordings() {
+    let f = Fixture::new();
+    let path = f.write("TRAINER/parked.csv", recordings(true));
+    let mut store = Store::open(&f.root, &f.database).unwrap();
+    store.set_aircraft("Trainer", true).unwrap();
+    drop(store);
+    let groups = scan(&f.root, &f.database).unwrap();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].model, "Trainer");
+    assert!(groups[0].aircraft_archived && groups[0].files[0].archived);
+    assert!(recording_summaries(&f.root, &f.database, vec![path])
+        .unwrap()
+        .is_empty());
+    assert!(f.files()["parked.csv"].archived);
+}
+
+#[test]
+fn archived_inventory_is_frozen_until_restore_and_never_queued_for_automatic_reads() {
+    let f = Fixture::new();
+    let first = f.write("Trainer/old.csv", recordings(true));
+    let second = f.write("Trainer/Nested/second.csv", recordings(false));
+    let loose = f.write("Swift-2026-08-01.csv", recordings(false));
+    let paths = vec![first.clone(), second.clone(), loose.clone()];
+    f.files();
+    recording_summaries(&f.root, &f.database, paths.clone()).unwrap();
+    f.action(LibraryAction::ArchiveAircraft, &[], Some("Trainer"), vec![]);
+    f.action(
+        LibraryAction::Archive,
+        std::slice::from_ref(&loose),
+        None,
+        vec![],
+    );
+
+    fs::write(&first, "changed during archive").unwrap();
+    fs::write(&loose, "changed during archive").unwrap();
+    f.write("Trainer/new.csv", recordings(true));
+    let files = f.files();
+    assert_eq!(files.len(), 3);
+    assert!(files
+        .values()
+        .all(|file| file.archived && file.metadata.is_some()));
+    assert!(recording_summaries(&f.root, &f.database, paths)
+        .unwrap()
+        .is_empty());
+    let policy = archive_policy(&f.root, &f.database).unwrap();
+    assert!(policy.skip_directory(Path::new("Trainer")));
+    assert!(policy.archived_model("trainer"));
+    let db = Connection::open(&f.database).unwrap();
+    let sources = archived_sources(&f.root, &db).unwrap();
+    let archived = sources.iter().find(|s| s.original == first).unwrap();
+    let interval = &archived.flights.as_ref().unwrap()[0];
+    assert_eq!(interval.path, first);
+    assert_eq!(interval.display_start, "2026-08-01 13:00:30");
+    assert_eq!(interval.duration, "00:02:20");
+    assert_eq!(
+        (interval.start_source_row, interval.end_source_row),
+        (30, 170)
+    );
+
+    f.action(
+        LibraryAction::Restore,
+        std::slice::from_ref(&second),
+        None,
+        vec![],
+    );
+    let policy = archive_policy_for_db(&f.root, &db).unwrap();
+    let active = crate::library::active_recording_paths(&f.root, &policy, || Ok(())).unwrap();
+    assert_eq!(active, [second]);
+    let files = f.files();
+    assert!(!files["second.csv"].archived && files["second.csv"].metadata.is_some());
+    assert!(!files.contains_key("new.csv"));
+    f.action(LibraryAction::RestoreAircraft, &[], Some("Trainer"), vec![]);
+    f.action(LibraryAction::Restore, &[loose], None, vec![]);
+    let files = f.files();
+    assert_eq!(files.len(), 4);
+    assert!(files["old.csv"].metadata.is_none());
+    assert!(files["new.csv"].metadata.is_none());
+    assert!(files["Swift-2026-08-01.csv"].metadata.is_none());
+    assert!(files["second.csv"].metadata.is_some());
+}
+
+#[test]
+fn pre_catalog_archives_discover_names_only_and_accept_explicit_preview() {
+    let f = Fixture::new();
+    let path = f.write("Falcon/old.csv", recordings(true));
+    let mut store = Store::open(&f.root, &f.database).unwrap();
+    store.set_aircraft("Falcon", true).unwrap();
+    store.db.execute("DROP TABLE library_catalog", []).unwrap();
+    drop(store);
+    let files = f.files();
+    assert!(files["old.csv"].archived && files["old.csv"].metadata.is_none());
+    assert!(
+        recording_summaries(&f.root, &f.database, vec![path.clone()])
+            .unwrap()
+            .is_empty()
+    );
+    let db = Connection::open(&f.database).unwrap();
+    assert!(archived_sources(&f.root, &db).unwrap()[0].flights.is_none());
+    let before = fs::metadata(&path).unwrap();
+    let summary = crate::library::analysis::InspectedRecording::from_bytes(
+        &f.root,
+        &path,
+        &fs::read(&path).unwrap(),
+    )
+    .unwrap()
+    .summary(path.clone());
+    cache_preview(&f.root, &f.database, &summary, &before).unwrap();
+    assert!(f.files()["old.csv"].metadata.is_some());
+    let archived = cached_flights(&f.root, &db, &path, "Falcon")
+        .unwrap()
+        .unwrap();
+    assert_eq!(archived.len(), 1);
+    assert_eq!(archived[0].display_start, "2026-08-01 13:00:30");
+    let modified = recordings(false);
+    fs::write(&path, &modified).unwrap();
+    let current = crate::library::analysis::InspectedRecording::from_bytes(
+        &f.root,
+        &path,
+        modified.as_bytes(),
+    )
+    .unwrap()
+    .summary(path.clone());
+    cache_preview(
+        &f.root,
+        &f.database,
+        &current,
+        &fs::metadata(&path).unwrap(),
+    )
+    .unwrap();
+    let history = archived_sources(&f.root, &db).unwrap();
+    assert_eq!(history[0].flights.as_ref().unwrap().len(), 1);
+    assert!(cached_flights(&f.root, &db, &path, "Falcon")
+        .unwrap()
+        .is_none());
+    f.action(LibraryAction::RestoreAircraft, &[], Some("Falcon"), vec![]);
+    assert!(f.files()["old.csv"].metadata.is_none());
+}
+
+#[test]
+fn moved_catalog_retains_metadata_and_restore_rechecks_the_source() {
+    let f = Fixture::new();
+    let original = f.write("Falcon/ground.csv", recordings(false));
+    f.files();
+    recording_summaries(&f.root, &f.database, vec![original.clone()]).unwrap();
+    let paths = std::slice::from_ref(&original);
+    f.action(LibraryAction::Archive, paths, None, vec![]);
+    let plan = f.action(LibraryAction::PlanMove, paths, None, vec![]);
+    let moved = f.action(LibraryAction::Move, paths, None, plan.moves);
+    let archive = moved.results[0].destination.clone().unwrap();
+    let files = f.files();
+    let file = &files["ground.csv"];
+    assert!(file.moved && file.archived);
+    assert_eq!(file.metadata.as_ref().unwrap().path, archive);
+    let db = Connection::open(&f.database).unwrap();
+    let sources = archived_sources(&f.root, &db).unwrap();
+    assert_eq!(sources[0].original, original);
+    assert_eq!(sources[0].path, archive);
+    assert!(sources[0].flights.as_ref().unwrap().is_empty());
+    fs::write(&archive, b"wrong content").unwrap();
+    let restored = f.action(LibraryAction::Restore, &[archive], None, vec![]);
+    assert_eq!(restored.results[0].status, "failed");
+    assert!(!original.exists());
+}
+
+#[test]
+fn aircraft_metric_choices_distinguish_zero_from_legacy_defaults_across_reopen() {
+    let fixture = Fixture::new();
+    fixture.write("Falcon/log.csv", b"log");
+    fixture.write("Eagle/log.csv", b"log");
+    let store = || Store::open(&fixture.root, &fixture.database).unwrap();
+    let keys: Vec<String> = ["min:A", "max:B", "min:C", "max:D", "min:E"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    for count in 0..=4 {
+        let saved = &keys[..count];
+        let encoded = encode_metrics(Some(saved)).unwrap();
+        store().set_metrics("Falcon", &encoded).unwrap();
+        let groups = scan(&fixture.root, &fixture.database).unwrap();
+        let read = |model| {
+            groups
+                .iter()
+                .find(|g| g.model == model)
+                .unwrap()
+                .preview_metrics
+                .as_deref()
+        };
+        assert_eq!(read("Falcon"), Some(saved));
+        assert_eq!(read("Eagle"), None);
+    }
+    assert!(encode_metrics(Some(&keys)).is_err());
+    assert!(encode_metrics(Some(&["min:A".into(), "min:A".into()])).is_err());
+    assert!(encode_metrics(Some(&["none".into()])).is_err());
+    assert_eq!(encode_metrics(None).unwrap(), "[]");
+    store().set_metrics("Falcon", "[]").unwrap();
+    assert!(scan(&fixture.root, &fixture.database)
+        .unwrap()
+        .iter()
+        .all(|group| group.preview_metrics.is_none()));
+}
+
+#[test]
 fn aircraft_archive_preserves_individual_membership_and_metrics_across_reopen() {
     let fixture = Fixture::new();
     let first = fixture.write("Falcon/first.csv", b"first");
@@ -409,7 +723,7 @@ fn library_intent_is_locked_across_processes() {
     }
     let fixture = Fixture::new();
     let store = Store::open(&fixture.root, &fixture.database).unwrap();
-    let child = std::process::Command::new(std::env::current_exe().unwrap())
+    let child = crate::hidden_test_command(std::env::current_exe().unwrap())
         .args([
             "--exact",
             "library::state::tests::library_intent_is_locked_across_processes",
@@ -505,4 +819,63 @@ fn recovery_does_not_adopt_a_copy_without_recorded_publication() {
     assert!(!files["bench.csv"].moved);
     assert_eq!(fs::read(occupied).unwrap(), b"file bytes");
     assert_eq!(fs::read(source).unwrap(), b"file bytes");
+}
+
+#[test]
+fn site_index_hides_archives_and_preserves_the_site_for_individual_restore() {
+    let fixture = Fixture::new();
+    let log = |vfr| {
+        format!(
+        "Date,Time,GPS Lat,GPS Lon,VFR(%)\n2026-04-01,12:00:01,39,-75,{vfr}\n2026-04-01,12:00:02,39,-75,80\n"
+    )
+    };
+    let first = fixture.write("Falcon/Nested/one.csv", log(90));
+    let second = fixture.write("Falcon/two.csv", log(91));
+    let third = fixture.write("Swift-2026-04-01.csv", log(92));
+    let index =
+        || crate::site_index::scan(&fixture.root, &fixture.database, true, &|| false).unwrap();
+    let initial = index();
+    assert_eq!(initial.scanned, 3);
+    let site = &initial.sites[0];
+    crate::site_index::save(&fixture.database, &fixture.root, site.id, "Field", "Notes").unwrap();
+    fixture.action(LibraryAction::ArchiveAircraft, &[], Some("Falcon"), vec![]);
+    fixture.action(
+        LibraryAction::Archive,
+        std::slice::from_ref(&third),
+        None,
+        vec![],
+    );
+    fs::write(&second, log(100)).unwrap();
+    fixture.write("Falcon/new.csv", log(93));
+    let hidden = index();
+    assert_eq!((hidden.scanned, hidden.cached, hidden.removed), (0, 0, 0));
+    assert!(hidden.sites.is_empty());
+    fixture.action(
+        LibraryAction::Restore,
+        std::slice::from_ref(&first),
+        None,
+        vec![],
+    );
+    let one = index();
+    assert_eq!((one.scanned, one.cached), (0, 1));
+    assert_eq!(one.sites[0].id, site.id);
+    assert_eq!(one.sites[0].name, "Field");
+    assert_eq!(one.sites[0].notes, "Notes");
+    assert_eq!(one.sites[0].origin, site.origin);
+    assert_eq!(one.sites[0].records.len(), 1);
+    assert_eq!(one.sites[0].records[0].source_name, "one.csv");
+    fs::remove_file(first).unwrap();
+    assert_eq!(
+        index().removed,
+        1,
+        "the deleted active exception is no longer cached"
+    );
+    fixture.action(LibraryAction::RestoreAircraft, &[], Some("Falcon"), vec![]);
+    let restored = index();
+    assert_eq!(
+        restored.scanned, 2,
+        "changed and new aircraft logs are checked"
+    );
+    assert_eq!(restored.sites[0].records.len(), 2);
+    assert_eq!(restored.sites[0].name, "Field");
 }

@@ -267,8 +267,8 @@ fn link_directory(target: &Path, link: &Path) {
 fn link_directory(target: &Path, link: &Path) {
     let target = target.to_str().unwrap().trim_start_matches(r"\\?\");
     let link = link.to_str().unwrap().trim_start_matches(r"\\?\");
-    let result = std::process::Command::new("cmd")
-        .args(["/C", "mklink", "/J", link, target])
+    let result = crate::hidden_test_command("cmd.exe")
+        .args(["/D", "/C", "mklink", "/J", link, target])
         .output()
         .unwrap();
     assert!(result.status.success(), "{result:?}");

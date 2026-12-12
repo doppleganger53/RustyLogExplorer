@@ -16,21 +16,23 @@ mod telemetry;
 mod voice_pack;
 mod voice_synthesis;
 
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
 use tauri::State;
 use telemetry::{LogInfo, PlotData, Recording, SampleData};
 
 #[derive(Default)]
 struct Slot {
     generation: u64,
-    open: Option<(String, Arc<Recording>)>,
+    open: HashMap<String, Arc<Recording>>,
 }
 
 #[derive(Default)]
 struct Session {
     primary: Mutex<Slot>,
     compare: Mutex<Slot>,
+    preview: Mutex<Slot>,
 }
 
 #[derive(Clone, Copy, Default, serde::Deserialize)]
@@ -50,20 +52,104 @@ impl Session {
     }
 
     fn recording(&self, id: &str) -> Result<Arc<Recording>, String> {
-        let role = if id.starts_with("compare-") {
-            Role::Compare
+        let slot = if id.starts_with("preview-") {
+            &self.preview
+        } else if id.starts_with("compare-") {
+            &self.compare
         } else {
-            Role::Primary
+            &self.primary
         };
-        self.slot(role)
-            .lock()
+        slot.lock()
             .map_err(|_| "Cannot access the open recording")?
             .open
-            .as_ref()
-            .filter(|(current, _)| current == id)
-            .map(|(_, recording)| Arc::clone(recording))
+            .get(id)
+            .cloned()
             .ok_or_else(|| "This recording is no longer open".into())
     }
+
+    // Reserve and publish a Library comparison with both locks in the same order.
+    // Parsing runs without either lock, so the current chart stays usable on failure.
+    fn chart_slots(&self) -> Result<(MutexGuard<'_, Slot>, MutexGuard<'_, Slot>), String> {
+        let primary = self
+            .primary
+            .lock()
+            .map_err(|_| "Cannot access the open recording")?;
+        let compare = self
+            .compare
+            .lock()
+            .map_err(|_| "Cannot access the comparison")?;
+        Ok((primary, compare))
+    }
+
+    fn begin_comparison(&self) -> Result<(u64, u64), String> {
+        let (mut primary, mut compare) = self.chart_slots()?;
+        Ok((primary.reserve(), compare.reserve()))
+    }
+
+    fn publish_comparison(
+        &self,
+        request: (u64, u64),
+        logs: Vec<(Recording, LogInfo)>,
+    ) -> Result<Vec<LogInfo>, String> {
+        let (mut primary, mut compare) = self.chart_slots()?;
+        if request != (primary.generation, compare.generation) {
+            return Err("A newer open request replaced this comparison".into());
+        }
+        primary.open.clear();
+        compare.open.clear();
+        let mut result = Vec::with_capacity(logs.len());
+        for (index, (recording, info)) in logs.into_iter().enumerate() {
+            let slot = if index == 0 {
+                &mut primary
+            } else {
+                &mut compare
+            };
+            slot.open.insert(info.log_id.clone(), Arc::new(recording));
+            result.push(info);
+        }
+        Ok(result)
+    }
+}
+
+impl Slot {
+    fn reserve(&mut self) -> u64 {
+        self.generation += 1;
+        self.generation
+    }
+
+    fn begin(slot: &Mutex<Self>) -> Result<u64, String> {
+        let mut current = slot
+            .lock()
+            .map_err(|_| "Cannot access the open recording")?;
+        Ok(current.reserve())
+    }
+
+    fn store(
+        slot: &Mutex<Self>,
+        request: u64,
+        id: &str,
+        recording: Recording,
+    ) -> Result<(), String> {
+        let mut current = slot
+            .lock()
+            .map_err(|_| "Cannot replace the open recording")?;
+        if request != current.generation {
+            return Err("A newer open request replaced this one".into());
+        }
+        current.open.clear();
+        current.open.insert(id.to_owned(), Arc::new(recording));
+        Ok(())
+    }
+}
+
+fn read_log(path: &Path, id: &str) -> Result<(Recording, LogInfo), String> {
+    let name = path
+        .file_name()
+        .ok_or("Choose a telemetry file")?
+        .to_string_lossy();
+    let recording = Recording::open(path)?;
+    let info = recording.info(id, &name);
+    Ok((recording, info))
 }
 
 #[tauri::command]
@@ -74,37 +160,50 @@ async fn open_log(
 ) -> Result<LogInfo, String> {
     let role = role.unwrap_or_default();
     let slot = state.slot(role);
-    let request = {
-        let mut current = slot
-            .lock()
-            .map_err(|_| "Cannot access the open recording")?;
-        current.generation += 1;
-        current.generation
-    };
-    let file_name = path
-        .file_name()
-        .ok_or("Choose a telemetry file")?
-        .to_string_lossy()
-        .into_owned();
+    let request = Slot::begin(slot)?;
     let id = match role {
         Role::Primary => format!("primary-{request}"),
         Role::Compare => format!("compare-{request}"),
     };
-    let (recording, info) = tauri::async_runtime::spawn_blocking(move || {
-        let recording = Recording::open(&path)?;
-        let info = recording.info(&id, &file_name);
-        Ok::<_, String>((recording, info))
-    })
-    .await
-    .map_err(|error| format!("Log reader stopped: {error}"))??;
-    let mut current = slot
-        .lock()
-        .map_err(|_| "Cannot replace the open recording")?;
-    if request != current.generation {
-        return Err("A newer open request replaced this one".into());
-    }
-    current.open = Some((info.log_id.clone(), Arc::new(recording)));
+    let (recording, info) = tauri::async_runtime::spawn_blocking(move || read_log(&path, &id))
+        .await
+        .map_err(|error| format!("Log reader stopped: {error}"))??;
+    Slot::store(slot, request, &info.log_id, recording)?;
     Ok(info)
+}
+
+fn read_comparison(
+    paths: &[PathBuf],
+    (primary, compare): (u64, u64),
+) -> Result<Vec<(Recording, LogInfo)>, String> {
+    if paths.is_empty() || paths.iter().collect::<HashSet<_>>().len() != paths.len() {
+        return Err("Choose one or more distinct recordings.".into());
+    }
+    // Parse sequentially to limit transient memory while opening many recordings.
+    paths
+        .iter()
+        .enumerate()
+        .map(|(index, path)| {
+            let id = if index == 0 {
+                format!("primary-{primary}")
+            } else {
+                format!("compare-{compare}-{index}")
+            };
+            read_log(path, &id).map_err(|err| format!("Could not open {}. {err}", path.display()))
+        })
+        .collect()
+}
+
+#[tauri::command]
+async fn open_log_set(
+    paths: Vec<PathBuf>,
+    state: State<'_, Session>,
+) -> Result<Vec<LogInfo>, String> {
+    let request = state.begin_comparison()?;
+    let logs = tauri::async_runtime::spawn_blocking(move || read_comparison(&paths, request))
+        .await
+        .map_err(|error| format!("Comparison reader stopped: {error}"))??;
+    state.publish_comparison(request, logs)
 }
 
 #[tauri::command]
@@ -132,6 +231,103 @@ fn inspect_sample(
 #[tauri::command]
 fn map_diagnostics_enabled() -> bool {
     std::env::args_os().any(|arg| arg == "--map-diagnostics")
+}
+
+// The release test harness runs without a console. Capturing output alone
+// can still open a terminal window for each Windows console child.
+#[cfg(all(test, windows))]
+fn hidden_test_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    use std::os::windows::process::CommandExt;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut command = std::process::Command::new(program);
+    command.creation_flags(CREATE_NO_WINDOW);
+    command
+}
+
+#[cfg(test)]
+#[test]
+fn a_late_preview_cannot_replace_the_selected_file_or_the_open_logs() {
+    let session = Session::default();
+    let log = || Recording::parse("Time,Voltage(V)\n0,5\n1,4").unwrap();
+    for (slot, id) in [
+        (&session.primary, "primary-1"),
+        (&session.compare, "compare-1"),
+    ] {
+        Slot::store(slot, Slot::begin(slot).unwrap(), id, log()).unwrap();
+    }
+    let first = Slot::begin(&session.preview).unwrap();
+    let second = Slot::begin(&session.preview).unwrap();
+    Slot::store(&session.preview, second, "preview-2", log()).unwrap();
+    assert!(Slot::store(&session.preview, first, "preview-1", log()).is_err());
+    assert!(session.recording("preview-1").is_err());
+    for id in ["preview-2", "primary-1", "compare-1"] {
+        assert!(session.recording(id).is_ok());
+    }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn comparison_sets_publish_together_and_keep_independent_sources() {
+    let directory = tempfile::tempdir().unwrap();
+    let paths: Vec<_> = (0..5)
+        .map(|index| {
+            let folder = directory.path().join(index.to_string());
+            std::fs::create_dir(&folder).unwrap();
+            let path = folder.join("flight.csv");
+            std::fs::write(&path, format!("Time,Voltage(V)\n0,{index}\n")).unwrap();
+            path
+        })
+        .collect();
+    let session = Session::default();
+    let request = session.begin_comparison().unwrap();
+    assert!(read_comparison(&[], request).is_err());
+    assert!(read_comparison(&[paths[0].clone(), paths[0].clone()], request).is_err());
+    let logs = read_comparison(&paths, request).unwrap();
+    let infos = session.publish_comparison(request, logs).unwrap();
+    assert_eq!(infos.len(), paths.len());
+    for (index, info) in infos.iter().enumerate() {
+        let recording = session.recording(&info.log_id).unwrap();
+        assert_eq!(
+            recording.sample(0, &[1]).unwrap().values,
+            [Some(index as f64)]
+        );
+    }
+
+    let bad = directory.path().join("broken.csv");
+    std::fs::write(&bad, "Time,Value\n0,unknown\n").unwrap();
+    let mut broken = paths.clone();
+    broken.push(bad);
+    let request = session.begin_comparison().unwrap();
+    assert!(read_comparison(&broken, request)
+        .err()
+        .unwrap()
+        .contains("broken.csv"));
+    for info in &infos {
+        assert!(session.recording(&info.log_id).is_ok());
+    }
+
+    let stale = read_comparison(&paths, request).unwrap();
+    let replacement = Slot::begin(&session.compare).unwrap();
+    let (log, _) = read_log(&paths[1], "compare-new").unwrap();
+    Slot::store(&session.compare, replacement, "compare-new", log).unwrap();
+    assert!(session.publish_comparison(request, stale).is_err());
+    assert!(session.recording(&infos[0].log_id).is_ok());
+    assert!(session.recording("compare-new").is_ok());
+    for info in &infos[1..] {
+        assert!(session.recording(&info.log_id).is_err());
+    }
+    // A solo Library open should clear comparisons only after the file loaded.
+    let request = session.begin_comparison().unwrap();
+    assert!(read_comparison(&broken[paths.len()..], request).is_err());
+    assert!(session.recording("compare-new").is_ok());
+    assert!(session.recording(&infos[0].log_id).is_ok());
+    let request = session.begin_comparison().unwrap();
+    let solo = read_comparison(&paths[1..2], request).unwrap();
+    let next = session.publish_comparison(request, solo).unwrap();
+    assert_eq!(next.len(), 1);
+    assert!(session.recording("compare-new").is_err());
+    assert!(session.recording(&next[0].log_id).is_ok());
 }
 
 fn main() {
@@ -163,6 +359,7 @@ fn main() {
         .manage(Arc::new(voice_pack::VoiceSession::default()))
         .invoke_handler(tauri::generate_handler![
             open_log,
+            open_log_set,
             map_diagnostics_enabled,
             plot_channels,
             inspect_sample,

@@ -43,9 +43,9 @@ pub(crate) struct LogInfo {
     pub(crate) recording: RecordingInterval,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, serde::Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct RecordingInterval {
+pub(crate) struct IntervalTiming {
     pub(crate) start_source_row: usize,
     pub(crate) end_source_row: usize,
     pub(crate) start_seconds: Option<f64>,
@@ -53,6 +53,14 @@ pub(crate) struct RecordingInterval {
     pub(crate) start_timestamp: Option<String>,
     pub(crate) end_timestamp: Option<String>,
     pub(crate) duration_seconds: Option<f64>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RecordingInterval {
+    #[serde(flatten)]
+    pub(crate) timing: IntervalTiming,
+    pub(crate) has_gps: bool,
     pub(crate) excluded_rows: usize,
     pub(crate) metrics: Vec<ChannelExtrema>,
 }
@@ -65,8 +73,7 @@ pub(crate) struct ChannelExtrema {
     pub(crate) unit: Option<String>,
     pub(crate) min: Extremum,
     pub(crate) max: Extremum,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) sparkline: Option<Vec<Option<f64>>>,
+    pub(crate) average: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -311,19 +318,33 @@ impl Recording {
         self.calendar_timestamp(sample).map(|(_, display)| display)
     }
 
+    // The shared plot axis can be UTC, elapsed time or sample index. Preserve the
+    // recorded local clock for the Library, including changes of UTC offset.
+    pub(crate) fn clock_minutes(&self) -> Vec<Option<u16>> {
+        let Some(kind @ (TimelineKind::Clock | TimelineKind::Dated)) = self.timeline_kind else {
+            return Vec::new();
+        };
+        self.timestamps
+            .iter()
+            .map(|stamp| {
+                let raw = stamp.as_deref()?;
+                let time = match kind {
+                    TimelineKind::Clock => parse_clock(raw)?,
+                    _ => parse_timestamp(raw)?.local.time(),
+                };
+                Some((time.hour() * 60 + time.minute()) as u16)
+            })
+            .collect()
+    }
+
     pub(crate) fn whole_interval(&self) -> RecordingInterval {
         // The channel ranges cover every sampled row. When a boundary row
         // lacks time, the displayed period uses the first/last available times.
-        self.interval(0, self.x.len() - 1, false)
+        self.interval(0, self.x.len() - 1)
             .expect("a parsed recording has at least one sample")
     }
 
-    pub(crate) fn interval(
-        &self,
-        start: usize,
-        end: usize,
-        include_sparklines: bool,
-    ) -> Option<RecordingInterval> {
+    pub(crate) fn timing(&self, start: usize, end: usize) -> Option<IntervalTiming> {
         if start > end {
             return None;
         }
@@ -339,13 +360,9 @@ impl Recording {
         };
         let start_seconds = first.and_then(seconds);
         let end_seconds = last.and_then(seconds);
-        Some(RecordingInterval {
+        Some(IntervalTiming {
             start_source_row: start,
             end_source_row: end,
-            excluded_rows: self.rows_with_exclusions.partition_point(|&row| row <= end)
-                - self
-                    .rows_with_exclusions
-                    .partition_point(|&row| row < start),
             start_seconds,
             end_seconds,
             start_timestamp: first.and_then(|row| self.interval_timestamp(row)),
@@ -353,11 +370,25 @@ impl Recording {
             duration_seconds: start_seconds.zip(end_seconds).and_then(|(from, to)| {
                 (to >= from && (first != last || start == end)).then_some(to - from)
             }),
+        })
+    }
+
+    pub(crate) fn interval(&self, start: usize, end: usize) -> Option<RecordingInterval> {
+        Some(RecordingInterval {
+            timing: self.timing(start, end)?,
+            has_gps: self
+                .gps_fixes
+                .get(start..=end)
+                .is_some_and(|fixes| fixes.iter().any(Option::is_some)),
+            excluded_rows: self.rows_with_exclusions.partition_point(|&row| row <= end)
+                - self
+                    .rows_with_exclusions
+                    .partition_point(|&row| row < start),
             metrics: self
                 .channels
                 .iter()
                 .flatten()
-                .filter_map(|channel| channel.extrema(start, end, include_sparklines))
+                .filter_map(|channel| channel.extrema(start, end))
                 .collect(),
         })
     }
@@ -417,7 +448,7 @@ impl Recording {
 }
 
 impl Channel {
-    fn extrema(&self, start: usize, end: usize, include_sparkline: bool) -> Option<ChannelExtrema> {
+    fn extrema(&self, start: usize, end: usize) -> Option<ChannelExtrema> {
         let values = &self.values[start..=end];
         let mut samples = values.iter().copied().enumerate().filter_map(|(i, value)| {
             finite(value).map(|value| Extremum {
@@ -427,7 +458,11 @@ impl Channel {
         });
         let mut min = samples.next()?;
         let mut max = min;
+        let mut count = 1.0;
+        let mut mean = min.value;
         for sample in samples {
+            count += 1.0;
+            mean = mean * ((count - 1.0) / count) + sample.value / count;
             if sample.value < min.value {
                 min = sample;
             }
@@ -441,20 +476,7 @@ impl Channel {
             unit: self.info.unit.clone(),
             min,
             max,
-            sparkline: include_sparkline.then(|| {
-                values
-                    .chunks(values.len().div_ceil(48))
-                    .map(|chunk| {
-                        let mut count = 0.0;
-                        let mut mean = 0.0;
-                        for value in chunk.iter().copied().filter(|value| value.is_finite()) {
-                            count += 1.0;
-                            mean = mean * ((count - 1.0) / count) + value / count;
-                        }
-                        (count > 0.0).then(|| finite(mean)).flatten()
-                    })
-                    .collect()
-            }),
+            average: finite(mean),
         })
     }
 }
@@ -822,6 +844,31 @@ mod tests {
     use chrono::NaiveDate;
 
     #[test]
+    fn preview_clocks_keep_source_offsets_and_scope_gps_to_the_interval() {
+        let log = Recording::parse(concat!(
+            "Date,Time,RxBatt(V),GPS Lat,GPS Lon\n",
+            "2026-11-01,01:59:59.999-04:00,5,0.125,-140.25\n",
+            "2026-11-01,01:00:00-05:00,4,,\n",
+            "2026-11-01,01:00:00.200-05:00,6,,\n",
+            "2026-11-01,01:00:00.300-05:00,5,0.126,-140.24\n",
+        ))
+        .unwrap();
+        assert_eq!(
+            log.clock_minutes(),
+            [Some(119), Some(60), Some(60), Some(60)]
+        );
+        assert!(log.whole_interval().has_gps);
+        let interval = log.interval(1, 2).unwrap();
+        assert!(!interval.has_gps);
+        assert!((interval.timing.duration_seconds.unwrap() - 0.2).abs() < 1e-9);
+        assert_eq!(interval.metrics[0].min.source_row, 1);
+        assert_eq!(interval.metrics[0].average, Some(5.0));
+        let missing = Recording::parse("Time,Voltage(V)\n0,5\n1,4").unwrap();
+        assert!(!missing.whole_interval().has_gps);
+        assert!(missing.clock_minutes().is_empty());
+    }
+
+    #[test]
     fn irregular_radio_rows_preserve_time_and_tx_without_borrowing_shifted_values() {
         let log = Recording::parse(concat!(
             "Date,Time,TxBat(V),RxBatt(V),VFR(%),Altitude(m),Throttle\n",
@@ -854,13 +901,10 @@ mod tests {
         assert_eq!(whole.metrics[1].min.source_row, 3);
         assert_eq!(whole.metrics[2].min.value, 80.0);
         assert_eq!(whole.metrics[3].max.value, -12.0);
-        let interval = log.interval(1, 3, true).unwrap();
+        let interval = log.interval(1, 3).unwrap();
         assert_eq!(interval.excluded_rows, 2);
-        assert_eq!(
-            interval.metrics[1].sparkline.as_deref(),
-            Some([None, None, Some(5.1)].as_slice())
-        );
-        assert_eq!(log.interval(3, 3, false).unwrap().excluded_rows, 0);
+        assert_eq!(interval.metrics[1].average, Some(5.1));
+        assert_eq!(log.interval(3, 3).unwrap().excluded_rows, 0);
     }
 
     #[test]
@@ -911,7 +955,7 @@ mod tests {
             [Some(7.3), None, None, Some(-1024.0), Some(125.0)]
         );
         assert!(log
-            .interval(1, 2, false)
+            .interval(1, 2)
             .unwrap()
             .metrics
             .iter()

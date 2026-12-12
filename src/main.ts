@@ -1,5 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { openLogPath, pickLog, type FlightInterval, type FlightLog } from "./flight-api";
+import { openLogPath, openLogSet, pickLog, sameLogPath, type FlightInterval, type FlightLog } from "./flight-api";
 import { mountFlightLogs, type OpenedFlight } from "./flight-logs";
 import { mountLibrary } from "./library";
 import { mountPreview, type PreviewRequest } from "./library-preview";
@@ -44,7 +44,7 @@ app.innerHTML = `
     </div>
   </section>
   <main class="app-main">
-    <section class="library-page" aria-label="Library" data-library hidden><div data-library-content></div><div data-import></div></section>
+    <section class="library-page" aria-label="Library" data-library hidden><div data-library-content></div></section>
     <section class="telemetry-page" data-telemetry></section>
     <section class="map-page" aria-label="Recorded flight" data-flight-page hidden></section>
     <section class="logbook-page" aria-label="Flight Logs" data-flight-logs hidden></section>
@@ -103,21 +103,33 @@ let siteView: ReturnType<typeof mountSites> | null = null;
 let mountedFlight: { log: FlightLog; host: HTMLElement; dispose?: () => void; pause?: () => void } | null = null;
 
 const viewer = new Viewer(telemetryPage, () => void browse(), showError);
-const library = mountLibrary(required(libraryPage, "[data-library-content]"), async (path, role) => {
+const library = mountLibrary(required(libraryPage, "[data-library-content]"), async request => {
   clearError();
-  if (role === "compare" && !currentLog) throw new Error("Open the primary recording first.");
-  const log = await openLogPath(path, role);
-  if (role === "compare") {
-    viewer.setComparison(log);
+  if (request.role === "set" || request.role === "solo") {
+    const [primary, ...comparisons] = await openLogSet(request.role === "set" ? request.paths : [request.path]);
+    showRecording(primary, null, { comparisons });
+  } else if (request.role === "compare") {
+    if (!currentLog) throw new Error("Open the primary recording first or check the logs to compare in Library.");
+    if (sameLogPath(request.path, currentLog.sourcePath)) throw new Error("Choose a different recording from the primary.");
+    viewer.setComparison(await openLogPath(request.path, "compare"));
     location.hash = "telemetry";
   } else {
-    showRecording(log);
+    showRecording(await openLogPath(request.path));
   }
 }, showError, (path, retryErrors) => {
   logbookView?.setLibrary(path, retryErrors);
   void refreshSites(path, retryErrors);
 }, {
-  mountPreview: host => mountPreview(host, openPreview),
+  mountPreview: (host, onSummary) => mountPreview(host, openPreview, onSummary),
+  invalidateMembership() {
+    // Retire pending UI callbacks as well as the native readers. A failed
+    // refresh must not leave an old site's archived recordings queryable.
+    ++siteRequest;
+    logbookView?.invalidateReview();
+    siteSnapshot = null;
+    sitesByRecording.clear();
+    siteView?.setIndex({ revision: "", sites: [], scanned: 0, cached: 0, removed: 0, statusCounts: {} });
+  },
   getFlyingSites: () => siteSnapshot?.sites ?? [],
   matchSite: (_, file) => file.moved ? null :
     sitesByRecording.get(file.originalRelativePath.replaceAll("\\", "/").toLowerCase()) ?? null,
@@ -226,11 +238,11 @@ async function openPreview({ path, destination, flight, target }: PreviewRequest
   const log = await openLogPath(path);
   showRecording(log, flight ? {
     source: { ...flight, path }, sourceLabel: log.fileName, label: flight.label, fromLibrary: true,
-  } : null, destination, target);
+  } : null, { destination, target });
 }
 
 function showRecording(log: FlightLog, origin: OpenedFlight | LibraryFlight | null = null,
-  destination?: PreviewRequest["destination"], target?: SampleTarget): void {
+  { destination, target, comparisons }: { destination?: PreviewRequest["destination"]; target?: SampleTarget; comparisons?: FlightLog[] } = {}): void {
   mountedFlight?.dispose?.();
   mountedFlight = null;
   flightPage.replaceChildren();
@@ -239,7 +251,7 @@ function showRecording(log: FlightLog, origin: OpenedFlight | LibraryFlight | nu
   focusFlightOrigin = origin !== null;
   returnTarget = null;
   siteView?.setRecording(log.sourcePath);
-  viewer.setLog(log, origin ? { ...origin.source, label: origin.label } : null, target);
+  viewer.setLog(log, origin ? { ...origin.source, label: origin.label } : null, target, comparisons);
   if (destination && location.hash !== "#" + destination) location.hash = destination;
   else if (location.hash === "#flight-map" || location.hash === "#telemetry") void setRoute();
   else location.hash = "telemetry";

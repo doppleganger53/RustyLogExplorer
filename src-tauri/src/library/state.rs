@@ -2,17 +2,24 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
-use super::{epoch_ms, model_from_path, scan_with_check, LibraryFile, LibraryGroup};
+use super::{epoch_ms, model_from_path, modified_ns, LibraryFile, LibraryGroup};
 use crate::flight_archive::{self, ARCHIVE_DIRECTORY};
 use crate::flight_detection;
 use crate::logbook;
 use crate::site_data::{path_key, root_key};
+
+mod catalog;
+pub(crate) use catalog::{
+    archive_policy, archive_policy_for_db, archived_sources, cached_flights, ArchivePolicy,
+};
+pub(super) use catalog::{cache_preview, recording_summaries};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -114,7 +121,7 @@ fn library_lock_path(database: &Path) -> PathBuf {
     database.with_extension("library.lock")
 }
 
-fn lock_library(database: &Path) -> Result<File, String> {
+pub(crate) fn lock_library(database: &Path) -> Result<File, String> {
     let lock = OpenOptions::new()
         .read(true)
         .write(true)
@@ -146,6 +153,12 @@ impl Store {
             CREATE TABLE IF NOT EXISTS library_moves (
                 library TEXT NOT NULL, relative TEXT NOT NULL, original_path TEXT NOT NULL,
                 phase TEXT NOT NULL, digest TEXT NOT NULL, classification TEXT,
+                PRIMARY KEY (library, relative)
+            );
+            CREATE TABLE IF NOT EXISTS library_catalog (
+                library TEXT NOT NULL, relative TEXT NOT NULL, original_path TEXT NOT NULL,
+                model TEXT NOT NULL, size INTEGER NOT NULL, modified_ns INTEGER,
+                version INTEGER NOT NULL, summary TEXT,
                 PRIMARY KEY (library, relative)
             );",
         )
@@ -327,17 +340,24 @@ impl Store {
             "UPDATE library_moves SET phase='moved' WHERE library=?1 AND relative=?2",
             params![self.scope, key],
         )?;
+        tx.execute(
+            "UPDATE OR REPLACE library_catalog SET relative=?3 WHERE library=?1 AND relative=?2",
+            params![self.scope, key, path_key(&archived_path(relative))],
+        )?;
         tx.commit()
     }
 
     fn complete_restore(&mut self, root: &Path, relative: &Path) -> rusqlite::Result<()> {
         let model = model_from_path(&root.join(relative), root);
         let key = path_key(relative);
-        let membership = if self.aircraft(&model)?.0 {
+        let archived = catalog::archived_models(&self.db, &self.scope)?
+            .remove(&caseless::default_case_fold_str(&model));
+        let membership = if archived.is_some() {
             Preferences::ACTIVE
         } else {
             Preferences::INHERIT
         };
+        let model = archived.unwrap_or(model);
         let tx = self.db.transaction()?;
         tx.execute(
             "INSERT INTO library_recordings
@@ -350,6 +370,10 @@ impl Store {
         tx.execute(
             "DELETE FROM library_moves WHERE library=?1 AND relative=?2",
             params![self.scope, key],
+        )?;
+        tx.execute(
+            "UPDATE OR REPLACE library_catalog SET relative=?3 WHERE library=?1 AND relative=?2",
+            params![self.scope, path_key(&archived_path(relative)), key],
         )?;
         tx.commit()
     }
@@ -404,12 +428,10 @@ pub(super) fn scan(root: &Path, database: &Path) -> Result<Vec<LibraryGroup>, St
 }
 
 fn scan_managed(root: &Path, store: &Store) -> Result<Vec<LibraryGroup>, String> {
-    let mut groups: BTreeMap<_, _> = scan_with_check(root, || Ok(()))
-        .map_err(|error| format!("Could not read the library folder: {error}"))?
-        .into_iter()
-        .map(|group| (group.model.clone(), group))
-        .collect();
     let preferences = store.recordings().map_err(database_error)?;
+    let catalog = catalog::Catalog::load(store)?;
+    let policy = archive_policy_for_db(root, &store.db)?;
+    let mut groups = catalog.inventory(root, &policy)?;
     for (movement, path) in store.archived_files(root)? {
         let Some(path_text) = path.to_str() else {
             continue;
@@ -417,7 +439,7 @@ fn scan_managed(root: &Path, store: &Store) -> Result<Vec<LibraryGroup>, String>
         let Ok(metadata) = fs::metadata(&path) else {
             continue;
         };
-        let model = model_from_path(&root.join(&movement.relative), root);
+        let model = policy.model_name(model_from_path(&root.join(&movement.relative), root));
         groups
             .entry(model.clone())
             .or_insert_with(|| LibraryGroup::new(model))
@@ -429,7 +451,9 @@ fn scan_managed(root: &Path, store: &Store) -> Result<Vec<LibraryGroup>, String>
                     .to_string_lossy()
                     .into_owned(),
                 modified_ms: metadata.modified().ok().map(epoch_ms),
+                modified_ns: modified_ns(&metadata),
                 size_bytes: metadata.len(),
+                metadata: None,
                 original_relative_path: movement.relative,
                 archived: true,
                 individually_archived: true,
@@ -442,8 +466,13 @@ fn scan_managed(root: &Path, store: &Store) -> Result<Vec<LibraryGroup>, String>
     for group in groups.values_mut() {
         let (archived, metrics) = store.aircraft(&group.model).map_err(database_error)?;
         group.aircraft_archived = archived;
-        group.preview_metrics =
+        let keys: Vec<String> =
             serde_json::from_str(&metrics).map_err(|error| error.to_string())?;
+        group.preview_metrics = match keys.as_slice() {
+            [] => None,
+            [key] if key == NO_METRICS => Some(Vec::new()),
+            _ => Some(keys),
+        };
         for file in group.files.iter_mut().filter(|file| !file.moved) {
             let preference = preferences
                 .get(&path_key(&file.original_relative_path))
@@ -454,6 +483,7 @@ fn scan_managed(root: &Path, store: &Store) -> Result<Vec<LibraryGroup>, String>
             file.classification_override = preference.classification;
         }
     }
+    catalog.reconcile(root, store, &mut groups)?;
     Ok(groups.into_values().collect())
 }
 
@@ -592,6 +622,19 @@ fn restore_file(
     result
 }
 
+// Archived rows can outlive an offline, removed or replaced source. Check
+// availability on explicit restore only, before dropping its history protection.
+fn check_restore_source(file: &LibraryFile) -> Result<(), String> {
+    let unavailable = || {
+        format!("Cannot restore {}. The source is unavailable. Reconnect or recover the file and try again.", file.name)
+    };
+    let handle = File::open(&file.path).map_err(|_| unavailable())?;
+    if !handle.metadata().is_ok_and(|metadata| metadata.is_file()) {
+        return Err(unavailable());
+    }
+    Ok(())
+}
+
 fn report(
     root: &Path,
     database: &Path,
@@ -610,11 +653,27 @@ fn report(
         action,
         LibraryAction::ArchiveAircraft | LibraryAction::RestoreAircraft
     ) {
-        let model = model
-            .filter(|name| groups.iter().any(|group| group.model == *name))
+        let group = groups
+            .iter()
+            .find(|group| model.as_ref() == Some(&group.model))
             .ok_or("Choose an aircraft in this Library")?;
+        if matches!(action, LibraryAction::RestoreAircraft) {
+            if group.files.is_empty() {
+                return Err("No known recordings are available for this aircraft. Reconnect the source and refresh the Library.".into());
+            }
+            for file in group
+                .files
+                .iter()
+                .filter(|file| file.archived && !file.individually_archived)
+            {
+                check_restore_source(file)?;
+            }
+        }
         store
-            .set_aircraft(&model, matches!(action, LibraryAction::ArchiveAircraft))
+            .set_aircraft(
+                &group.model,
+                matches!(action, LibraryAction::ArchiveAircraft),
+            )
             .map_err(database_error)?;
         return Ok(report);
     }
@@ -706,9 +765,14 @@ fn report(
                     result.status = "skipped";
                     return Err("Recording is already active".into());
                 }
-                _ => store
-                    .update_recording(relative, model, &action, file.moved)
-                    .map_err(database_error)?,
+                _ => {
+                    if matches!(action, LibraryAction::Restore) {
+                        check_restore_source(file)?;
+                    }
+                    store
+                        .update_recording(relative, model, &action, file.moved)
+                        .map_err(database_error)?
+                }
             }
             Ok(())
         })();
@@ -732,8 +796,12 @@ pub(crate) async fn library_action(
     moves: Option<Vec<LibraryMove>>,
     flight_log_output: Option<PathBuf>,
     app: AppHandle,
+    sites: tauri::State<'_, Arc<crate::sites::SiteSession>>,
+    reviews: tauri::State<'_, Arc<crate::flight_logs::FlightLogSession>>,
 ) -> Result<LibraryActionReport, String> {
     let data = data_dir(&app)?;
+    let sites = Arc::clone(&sites);
+    let reviews = Arc::clone(&reviews);
     tauri::async_runtime::spawn_blocking(move || {
         let mut seen = BTreeSet::new();
         let outputs: Vec<_> = [
@@ -745,6 +813,22 @@ pub(crate) async fn library_action(
         .flatten()
         .filter(|path| seen.insert(root_key(path)))
         .collect();
+        // Cancel scans before taking the move or SQLite locks. Hold the site
+        // gate so a new scan cannot start with a half-updated membership.
+        let _site_gate = if matches!(
+            action,
+            LibraryAction::Archive
+                | LibraryAction::ArchiveAircraft
+                | LibraryAction::Restore
+                | LibraryAction::RestoreAircraft
+                | LibraryAction::Move
+        ) {
+            let gate = sites.invalidate_library()?;
+            reviews.invalidate_library()?;
+            Some(gate)
+        } else {
+            None
+        };
         report(
             &path,
             &data.join("rusty-state.sqlite3"),
@@ -759,11 +843,32 @@ pub(crate) async fn library_action(
     .map_err(|error| error.to_string())?
 }
 
+// Keep the existing JSON array format. [] already means "use defaults" in
+// saved libraries. A reserved non-channel key distinguishes hiding all cards
+// without breaking readers that deserialize the column as Vec<String>.
+const NO_METRICS: &str = "none";
+
+fn encode_metrics(metrics: Option<&[String]>) -> Result<String, String> {
+    let Some(keys) = metrics else {
+        return Ok("[]".into());
+    };
+    if keys.is_empty() {
+        return serde_json::to_string(&[NO_METRICS]).map_err(|error| error.to_string());
+    }
+    if keys.len() > 4
+        || keys.iter().any(|key| !matches!(key.split_once(':'), Some(("min" | "max", label)) if !label.trim().is_empty()))
+        || keys.iter().collect::<BTreeSet<_>>().len() != keys.len()
+    {
+        return Err("Choose up to four distinct readings".into());
+    }
+    serde_json::to_string(keys).map_err(|error| error.to_string())
+}
+
 #[tauri::command]
 pub(crate) async fn save_library_metrics(
     path: PathBuf,
     model: String,
-    metrics: Vec<String>,
+    metrics: Option<Vec<String>>,
     app: AppHandle,
 ) -> Result<(), String> {
     let database = data_dir(&app)?.join("rusty-state.sqlite3");
@@ -771,13 +876,7 @@ pub(crate) async fn save_library_metrics(
         if !path.is_dir() || model.trim().is_empty() {
             return Err("Choose a Library and aircraft".into());
         }
-        if !matches!(metrics.len(), 0 | 3 | 4)
-            || metrics.iter().any(|name| name.trim().is_empty())
-            || metrics.iter().collect::<BTreeSet<_>>().len() != metrics.len()
-        {
-            return Err("Choose three or four distinct metrics".into());
-        }
-        let encoded = serde_json::to_string(&metrics).map_err(|error| error.to_string())?;
+        let encoded = encode_metrics(metrics.as_deref())?;
         Store::open(&path, &database)?
             .set_metrics(&model, &encoded)
             .map_err(database_error)

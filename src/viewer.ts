@@ -1,10 +1,13 @@
 import { isTauri } from "@tauri-apps/api/core";
-import { inspectSample, pickLog, plotChannels } from "./flight-api";
+import { inspectSample, pickLog, plotChannels, sameLogPath } from "./flight-api";
 import type { Channel, FlightInterval, FlightLog, PlotData, Sample } from "./flight-api";
 import { createGroupingOverrides, groupChannels, resetGrouping, resolveChannelGroups, ungroupChannels } from "./channel-grouping";
 import { ChannelSelection } from "./channel-selection";
-import { comparisonNotice, comparisonSample, createComparison, matchChannels, readingDelta, rebasePrimaryWindow } from "./log-comparison";
-import type { Alignment, Comparison } from "./log-comparison";
+import {
+  comparisonChannels, comparisonDash, comparisonNotice, comparisonSample, createComparisonSet,
+  matchChannels, readingDelta, rebasePrimaryWindow,
+} from "./log-comparison";
+import type { Alignment, Comparison, ComparisonInput, ComparisonSet } from "./log-comparison";
 import { exactNumber, formatAxisPosition, formatCount, formatElapsed, TelemetryChart } from "./telemetry-chart";
 import { metricReading } from "./metric-reading";
 import { commonMetrics, exclusionNotice, type SampleTarget } from "./recording-metrics";
@@ -13,6 +16,21 @@ import { describeError, icon, required } from "./ui";
 import "./log-comparison.css";
 
 const channelColors = ["#65dfca", "#f4bc72", "#91b8ff", "#f595a9", "#b3dc7c", "#c6a4f3", "#7dd5ef", "#ffa982"];
+
+// When one channel is shown, color can distinguish files as well as dashes.
+// Leave out swatches too close to the primary (which may also be an HSL color).
+function comparisonPalette(primary: string): string[] {
+  const style = document.createElement("span").style;
+  const rgb = (color: string) => {
+    style.color = color;
+    return style.color.match(/\d+/g)!.map(Number);
+  };
+  const [r, g, b] = rgb(primary);
+  return channelColors.slice(0, 6).filter(color => {
+    const [red, green, blue] = rgb(color);
+    return Math.hypot(red - r, green - g, blue - b) > 85;
+  });
+}
 
 const deltaFormat = new Intl.NumberFormat("en-US", {
   minimumFractionDigits: 3,
@@ -36,10 +54,13 @@ interface ChannelRow {
 }
 
 interface ReadingCell {
-  channelId: number;
   element: HTMLElement;
-  comparison: HTMLElement | null;
-  delta: HTMLElement | null;
+  comparisons: {
+    file: Comparison;
+    reading: HTMLElement;
+    delta: HTMLElement;
+    values: PlotData["series"][number]["values"];
+  }[];
   unit: string | null;
   values: PlotData["series"][number]["values"];
 }
@@ -98,12 +119,12 @@ export class Viewer {
   private readonly nextSample: HTMLButtonElement;
 
   private log: FlightLog | null = null;
-  private compareLog: FlightLog | null = null;
-  private comparison: Comparison | null = null;
-  private loadedCompare: { primary: PlotData; data: PlotData; matches: Map<number, number> } | null = null;
+  private compareLogs: FlightLog[] = [];
+  private compareEntries: HTMLElement[] = [];
+  private comparison: ComparisonSet | null = null;
+  private loadedCompare: { primary: PlotData; files: (ComparisonInput | null)[]; failed: Set<number> } | null = null;
   private compareRevision = 0;
   private compareLoading = false;
-  private compareUnavailable = false;
   private pickingCompare = false;
   private browsing = false;
   private chart: TelemetryChart | null = null;
@@ -333,19 +354,25 @@ export class Viewer {
     if (button) button.disabled = busy;
   }
 
-  setLog(log: FlightLog, interval: FlightInterval | null = null, target?: SampleTarget): void {
+  setLog(log: FlightLog, interval: FlightInterval | null = null, target?: SampleTarget, comparisons?: FlightLog[]): void {
     this.disposeChart();
     this.pendingTarget = target ?? null;
     this.flightInterval = interval;
     this.showFlightOnPlot = interval !== null;
-    if (interval) {
-      this.compareToggle.checked = false;
-      this.syncCompareControls();
-    }
     this.log = log;
+    if (comparisons) {
+      this.compareLogs = comparisons;
+      this.compareAlignment.value = "relative";
+      this.compareToggle.checked = comparisons.length > 0;
+    } else {
+      this.compareLogs = this.compareLogs.filter(file => !sameLogPath(file.sourcePath, log.sourcePath));
+    }
+    if (interval || !this.compareLogs.length) this.compareToggle.checked = false;
+    this.syncCompareControls();
+    this.renderCompareFiles();
     this.compareBar.hidden = false;
     this.fileTitle.textContent = log.fileName;
-    this.fileTitle.title = log.fileName;
+    this.fileTitle.title = log.sourcePath;
     this.sourceState.textContent = log.recording.excludedRows ? "Log loaded · Some readings excluded" : "Log loaded";
     this.sourceState.title = exclusionNotice(log.recording);
     this.sourceState.classList.toggle("has-exclusions", log.recording.excludedRows > 0);
@@ -361,6 +388,7 @@ export class Viewer {
     this.setEditingGroups(false);
     this.renderedSelection = [];
     this.selected = this.channelSelection.initialChannels(log.channels);
+    if (comparisons) this.selected = comparisonChannels(this.selected, log.channels, comparisons.map(file => file.channels));
     if (target) this.selected.add(target.channelId);
     this.buildChannelList(log.channels);
     this.selectionChanged(true);
@@ -391,12 +419,51 @@ export class Viewer {
   }
 
   setComparison(log: FlightLog): void {
-    this.compareLog = log;
+    this.compareLogs = [log];
     this.loadedCompare = null;
     this.compareToggle.checked = true;
-    this.compareFile.textContent = log.fileName;
-    this.compareFile.title = log.fileName;
+    this.renderCompareFiles();
+    if (this.comparison) this.applyCompare();
     void this.refreshCompare();
+  }
+
+  private renderCompareFiles(): void {
+    const files = this.compareLogs;
+    const multiple = files.length > 1;
+    this.compareFile.classList.toggle("multiple", multiple);
+    this.compareFile.textContent = files.length ? "" : "No compare log";
+    if (multiple) {
+      const primary = document.createElement("span");
+      primary.className = "compare-primary";
+      primary.textContent = "Solid · Primary";
+      primary.title = this.log!.sourcePath;
+      this.compareFile.append(primary);
+    }
+    const names = [this.log!, ...files].map(file => file.fileName.toLowerCase());
+    this.compareEntries = files.map((file, index) => {
+      const entry = document.createElement("span");
+      entry.className = "compare-entry";
+      entry.dataset.compareIndex = String(index);
+      entry.title = file.sourcePath;
+      const glyph = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      glyph.setAttribute("viewBox", "0 0 38 10");
+      glyph.setAttribute("aria-hidden", "true");
+      const line = document.createElementNS(glyph.namespaceURI, "path");
+      line.setAttribute("d", "M0 5H38");
+      line.setAttribute("stroke", "currentColor");
+      line.setAttribute("stroke-width", "2");
+      line.setAttribute("stroke-dasharray", comparisonDash(index).join(" "));
+      glyph.append(line);
+      const name = document.createElement("span");
+      name.dataset.compareName = "";
+      name.textContent = file.fileName;
+      if (names.filter(other => other === file.fileName.toLowerCase()).length > 1) {
+        name.dataset.folder = file.sourcePath.slice(0, -file.fileName.length);
+      }
+      entry.append(glyph, name);
+      this.compareFile.append(entry);
+      return entry;
+    });
   }
 
   restoreFlightInterval(): void {
@@ -466,7 +533,7 @@ export class Viewer {
 
   private syncCompareControls(): void {
     this.loadCompare.disabled = this.browsing || this.pickingCompare;
-    this.compareToggle.disabled = this.compareLog === null;
+    this.compareToggle.disabled = this.compareLogs.length === 0;
     this.compareAlignment.disabled = !this.compareToggle.checked;
   }
 
@@ -479,7 +546,7 @@ export class Viewer {
     this.pickingCompare = true;
     this.syncCompareControls();
     try {
-      const log = await pickLog("compare");
+      const log = await pickLog("compare", this.log?.sourcePath);
       if (log) this.setComparison(log);
     } catch (error) {
       this.onError("Could not open comparison log. " + describeError(error));
@@ -491,34 +558,35 @@ export class Viewer {
 
   private async refreshCompare(): Promise<void> {
     const revision = ++this.compareRevision;
-    const { log, compareLog, pendingPlot } = this;
+    const { log, compareLogs, pendingPlot } = this;
     const data = pendingPlot?.data ?? this.data;
     this.syncCompareControls();
     this.compareLoading = false;
-    this.compareUnavailable = false;
-    if (!log || !compareLog || !data || !this.compareToggle.checked || this.loadedCompare?.primary === data) {
+    if (!log || !compareLogs.length || !data || !this.compareToggle.checked || this.loadedCompare?.primary === data) {
       this.applyCompare();
       return;
     }
 
-    const matches = matchChannels(log.channels, compareLog.channels);
     const selected = new Set(pendingPlot?.selected ?? this.renderedSelection);
-    for (const channelId of matches.keys()) {
-      if (!selected.has(channelId)) matches.delete(channelId);
-    }
-    if (matches.size) {
-      this.compareLoading = true;
-      this.updateCompareStatus();
-      try {
-        const compareData = await plotChannels(compareLog.logId, [...matches.values()]);
-        if (revision !== this.compareRevision) return;
-        this.loadedCompare = { primary: data, data: compareData, matches };
-      } catch (error) {
-        if (revision !== this.compareRevision) return;
-        this.compareUnavailable = true;
-        this.onError("Could not plot comparison. " + describeError(error));
+    const failed = new Set<number>();
+    this.compareLoading = true;
+    this.updateCompareStatus();
+    const files = await Promise.all(compareLogs.map(async (file, index) => {
+      const matches = matchChannels(log.channels, file.channels);
+      for (const channelId of matches.keys()) {
+        if (!selected.has(channelId)) matches.delete(channelId);
       }
-    }
+      if (!matches.size) return null;
+      try {
+        return { data: await plotChannels(file.logId, [...matches.values()]), matches };
+      } catch (error) {
+        failed.add(index);
+        if (revision === this.compareRevision) this.onError(`Could not plot ${file.fileName}. ${describeError(error)}`);
+        return null;
+      }
+    }));
+    if (revision !== this.compareRevision) return;
+    this.loadedCompare = { primary: data, files, failed };
     this.compareLoading = false;
     this.applyCompare();
   }
@@ -527,7 +595,7 @@ export class Viewer {
     const { pendingPlot, loadedCompare } = this;
     const data = pendingPlot?.data ?? this.data;
     const next = data && this.compareToggle.checked && loadedCompare?.primary === data
-      ? createComparison(data, loadedCompare.data, loadedCompare.matches, this.compareAlignment.value as Alignment)
+      ? createComparisonSet(data, loadedCompare.files, this.compareAlignment.value as Alignment)
       : null;
 
     const redraw = pendingPlot || next || this.comparison;
@@ -547,12 +615,31 @@ export class Viewer {
 
   private updateCompareStatus(visible = this.chart?.visibleBounds): void {
     let message = "";
-    if (this.compareToggle.checked && this.compareLog) {
+    const active = this.compareToggle.checked;
+    const count = this.compareLogs.length;
+    const matches = this.comparison?.files ?? [];
+    if (active && count) {
       if (this.compareLoading) message = "Loading comparison…";
-      else if (this.compareUnavailable) message = "Comparison unavailable";
-      else if (this.comparison) message = comparisonNotice(this.comparison, visible);
+      else if (count === 1 && matches.length) message = comparisonNotice(matches[0], visible);
+      else if (matches.length) {
+        const shown = matches.length === count ? count : `${matches.length} of ${count}`;
+        const notice = matches.map(file => comparisonNotice(file, visible));
+        message = `${shown} comparisons · ${notice.find(label => label.startsWith("Dashed")) ?? notice[0]}`;
+      } else if (this.loadedCompare?.failed.size) message = "Comparison unavailable";
       else if (this.data) message = "No matching selected channels";
     }
+    this.compareEntries.forEach((entry, i) => {
+      let status = "";
+      if (active && count > 1 && !this.compareLoading && this.loadedCompare) {
+        const file = matches.find(match => match.fileIndex === i);
+        if (!file) status = this.loadedCompare.failed.has(i) ? "Unavailable" : "No matching selected channels";
+        else {
+          const notice = comparisonNotice(file, visible);
+          if (!notice.startsWith("Dashed")) status = notice;
+        }
+      }
+      if (entry.dataset.notice !== status) entry.dataset.notice = status;
+    });
     if (this.compareStatus.textContent !== message) this.compareStatus.textContent = message;
   }
 
@@ -783,7 +870,14 @@ export class Viewer {
       this.data = data;
       this.renderedSelection = selected;
     }
-    this.buildInspector(data, selected);
+    const primary = this.comparison && this.compareLogs.length > 1 && selected.length === 1
+      ? this.channelStyles.get(selected[0])?.color : undefined;
+    const colors = primary ? comparisonPalette(primary) : [];
+    this.compareFile.style.setProperty("--primary-color", primary ?? "");
+    this.compareEntries.forEach((entry, i) => {
+      entry.style.setProperty("--file-color", colors.length ? colors[i % colors.length] : "");
+    });
+    this.buildInspector(data, selected, colors);
     this.prompt.hidden = true;
     this.chartArea.hidden = false;
     this.chartArea.scrollLeft = 0;
@@ -797,6 +891,7 @@ export class Viewer {
       this.comparison,
       this.extremaScope.value as ExtremaScope,
       this.flightInterval,
+      colors,
     );
     required(this.fileInfo, "[data-file-axis]").textContent =
       axis === "clockSeconds" ? "Clock time" : axis === "elapsedSeconds" ? "Elapsed time" : "Sample index";
@@ -817,7 +912,6 @@ export class Viewer {
     this.loadedCompare = null;
     ++this.compareRevision;
     this.compareLoading = false;
-    this.compareUnavailable = false;
     this.compareStatus.textContent = "";
     if (this.log) {
       required(this.fileInfo, "[data-file-axis]").textContent =
@@ -950,8 +1044,19 @@ export class Viewer {
     }, pinned ? 0 : 60);
   }
 
-  private buildInspector(data: PlotData, channelIds: number[]): void {
+  private buildInspector(data: PlotData, channelIds: number[], colors: string[]): void {
     const series = new Map(data.series.map(({ channelId, values }) => [channelId, values]));
+    const files = this.comparison?.files ?? [];
+    const multiple = this.compareLogs.length > 1;
+    this.inspectorValues.classList.toggle("multiple", multiple && files.length > 0);
+    this.inspectorComparison.classList.toggle("multiple", multiple);
+    this.inspectorComparison.replaceChildren(...files.map(file => {
+      const label = document.createElement("span");
+      label.dataset.compareIndex = String(file.fileIndex);
+      label.title = this.compareLogs[file.fileIndex].sourcePath;
+      if (colors.length) label.style.setProperty("--file-color", colors[file.fileIndex % colors.length]);
+      return label;
+    }));
     const slots = channelIds.map((channelId) => {
       const style = this.channelStyles.get(channelId)!;
       const item = document.createElement("div");
@@ -962,25 +1067,30 @@ export class Viewer {
       label.title = style.label;
       const value = document.createElement("dd");
       item.append(label, value);
-      const matched = this.comparison?.values.has(channelId);
-      const comparison = matched ? document.createElement("span") : null;
-      const delta = matched ? document.createElement("span") : null;
-      if (comparison && delta) {
-        comparison.dataset.compareReading = "";
+      const comparisons = files.flatMap(file => {
+        const values = file.values.get(channelId);
+        if (!values) return [];
+        const reading = document.createElement("span");
+        const delta = document.createElement("span");
+        reading.dataset.compareReading = "";
         delta.dataset.compareDelta = "";
         const details = document.createElement("dd");
         details.className = "compare-readings";
+        details.dataset.compareIndex = String(file.fileIndex);
+        details.title = this.compareLogs[file.fileIndex].sourcePath;
+        if (colors.length) details.style.setProperty("--file-color", colors[file.fileIndex % colors.length]);
         const compareLabel = document.createElement("span");
-        compareLabel.textContent = "Compare";
+        compareLabel.textContent = multiple ? `#${file.fileIndex + 1}` : "Compare";
         const deltaLabel = document.createElement("span");
         deltaLabel.textContent = "Δ";
         deltaLabel.title = "Primary minus comparison";
-        details.append(compareLabel, comparison, deltaLabel, delta);
+        details.append(compareLabel, reading, deltaLabel, delta);
         item.append(details);
-      }
+        return [{ file, reading, delta, values }];
+      });
       return {
         item,
-        cell: { channelId, element: value, comparison, delta, unit: style.unit, values: series.get(channelId) ?? [] },
+        cell: { element: value, comparisons, unit: style.unit, values: series.get(channelId) ?? [] },
       };
     });
     this.readingCells = slots.map(({ cell }) => cell);
@@ -993,21 +1103,21 @@ export class Viewer {
     const position = axisKind === "elapsedSeconds" ? `${x} s elapsed` : `Index ${x}`;
     this.inspectorTime.textContent = sample?.timestamp ? `${sample.timestamp} · ${position}` : position;
     if (sample?.hasExclusions) this.inspectorTime.textContent += " · Some readings excluded";
-    const compareRow = this.comparison?.compareRows[index];
     this.renderComparisonSample(index);
-    this.readingCells.forEach(({ channelId, element, comparison, delta, unit, values }, order) => {
+    this.readingCells.forEach(({ element, comparisons, unit, values }, order) => {
       const reading = sample ? sample.values[order] : values[index];
       element.classList.toggle("missing", reading == null);
       const text = reading == null ? "Missing" : `${exactNumber(reading)}${unit ? ` ${unit}` : ""}`;
       if (element.textContent !== text) element.textContent = text;
-      if (comparison && delta) {
-        const paired = compareRow == null ? null : this.comparison?.values.get(channelId)?.[compareRow];
+      for (const pair of comparisons) {
+        const compareRow = pair.file.compareRows[index];
+        const paired = compareRow == null ? null : pair.values[compareRow];
         const difference = readingDelta(reading, paired);
         const suffix = unit ? " " + unit : "";
-        comparison.textContent = paired == null ? "—" : exactNumber(paired) + suffix;
-        delta.textContent = difference == null ? "—" : deltaFormat.format(difference) + suffix;
-        comparison.classList.toggle("missing", paired == null);
-        delta.classList.toggle("missing", difference == null);
+        pair.reading.textContent = paired == null ? "—" : exactNumber(paired) + suffix;
+        pair.delta.textContent = difference == null ? "—" : deltaFormat.format(difference) + suffix;
+        pair.reading.classList.toggle("missing", paired == null);
+        pair.delta.classList.toggle("missing", difference == null);
       }
     });
     this.inspectorValues.hidden = false;
@@ -1019,21 +1129,25 @@ export class Viewer {
     detail.hidden = comparison === null;
     if (!comparison) return;
 
-    const paired = comparisonSample(comparison, index);
-    detail.classList.toggle("is-distant", paired?.distant ?? false);
-    if (!paired) {
-      detail.textContent = "No comparison sample at this position";
-      detail.removeAttribute("title");
-      return;
-    }
-
     const { axis } = comparison;
-    const value = formatAxisPosition(paired.position, axis);
-    const time = axis === "sampleIndex" ? `Index ${value}` : axis === "elapsedSeconds" ? `${value} elapsed` : value;
     const unit = axis === "sampleIndex" ? "samples" : "s";
-    const estimated = paired.estimatedTime ? " · Estimated time" : "";
-    const distance = paired.distant ? " · Distant match" : "";
-    detail.textContent = `Compare sample · Source row ${formatCount(paired.sourceRow)} · ${time} · Offset ${offsetFormat.format(paired.offset)} ${unit}${estimated}${distance}`;
+    const multiple = this.compareLogs.length > 1;
+    comparison.files.forEach((file, i) => {
+      const span = detail.children[i];
+      const name = multiple ? `#${file.fileIndex + 1} ${this.compareLogs[file.fileIndex].fileName}` : "Compare sample";
+      const paired = comparisonSample(file, index);
+      detail.classList.toggle("is-distant", !multiple && !!paired?.distant);
+      span.classList.toggle("is-distant", !!paired?.distant);
+      if (!paired) {
+        span.textContent = (multiple ? name + " · " : "") + "No comparison sample at this position";
+        return;
+      }
+      const value = formatAxisPosition(paired.position, axis);
+      const time = axis === "sampleIndex" ? `Index ${value}` : axis === "elapsedSeconds" ? `${value} elapsed` : value;
+      const estimated = paired.estimatedTime ? " · Estimated time" : "";
+      const distance = paired.distant ? " · Distant match" : "";
+      span.textContent = `${name} · Source row ${formatCount(paired.sourceRow)} · ${time} · Offset ${offsetFormat.format(paired.offset)} ${unit}${estimated}${distance}`;
+    });
     detail.title = "Offset is comparison position minus primary position. A gap over 1 second or 1 sample is marked as distant.";
   }
 }

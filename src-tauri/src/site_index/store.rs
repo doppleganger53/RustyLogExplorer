@@ -85,7 +85,8 @@ pub(super) fn publish(
     root: &str,
     sources: &[(&Source, Summary)],
     clusters: Vec<Cluster>,
-    before_commit: impl FnOnce() -> Result<(), String>,
+    retained: &HashSet<&str>,
+    before_commit: impl FnOnce(&Connection) -> Result<(), String>,
 ) -> Result<(Vec<Site>, usize), String> {
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -109,6 +110,7 @@ pub(super) fn publish(
     let present: HashSet<&str> = sources
         .iter()
         .map(|(source, _)| source.key.as_str())
+        .chain(retained.iter().copied())
         .collect();
     let removed = remove_missing(&tx, root, &memberships, &present).map_err(database_error)?;
 
@@ -195,7 +197,7 @@ pub(super) fn publish(
     }
     sites.sort_by_cached_key(|site| (site.name.to_ascii_lowercase(), site.id));
     persist(&tx, root, sources, &site_ids)?;
-    before_commit()?;
+    before_commit(&tx)?;
     tx.commit().map_err(database_error)?;
     Ok((sites, removed))
 }

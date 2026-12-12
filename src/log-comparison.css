@@ -13,6 +13,28 @@
 .compare-toggle, .compare-alignment, .extrema-scope { display: inline-flex; align-items: center; gap: 5px; }
 .compare-toggle input { margin: 0; accent-color: var(--accent); }
 .compare-file { min-width: 0; max-width: 34%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.compare-entry { display: flex; gap: 5px; align-items: center; min-width: 0; }
+.compare-entry svg { width: 38px; height: 10px; color: var(--file-color, #cadddf); }
+[data-compare-name] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-compare-name][data-folder]::before { content: attr(data-folder); }
+.compare-file.multiple {
+  order: 1;
+  display: flex;
+  flex-wrap: wrap;
+  counter-reset: file;
+  gap: 5px 16px;
+  flex: 1 0 100%;
+  max-width: 100%;
+  max-height: 46px;
+  overflow: auto;
+  scrollbar-color: #3a525c transparent;
+  color: var(--ink);
+  font-size: 12px;
+}
+.compare-primary { color: var(--primary-color, var(--accent)); }
+.compare-file.multiple .compare-entry { counter-increment: file; color: var(--file-color, var(--ink)); }
+.compare-file.multiple .compare-entry::before { content: "#" counter(file); color: var(--file-color, var(--muted)); }
+.compare-entry[data-notice]:not([data-notice=""])::after { content: attr(data-notice); color: #f4bc72; }
 .compare-status { margin-inline-start: auto; color: var(--ink); white-space: nowrap; }
 .compare-status:empty { display: none; }
 
@@ -21,7 +43,22 @@
   color: var(--ink);
   font: 11px/1.4 var(--mono);
 }
-.compare-sample.is-distant { color: #f4bc72; }
+.compare-sample .is-distant { color: #f4bc72; }
+.compare-sample.multiple {
+  max-height: 47px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  scrollbar-color: #3a525c transparent;
+}
+.compare-sample.multiple > span { display: block; }
+.compare-sample.multiple > span:not(.is-distant) { color: var(--file-color, var(--ink)); }
+.inspector-values.multiple {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+}
+.inspector-values.multiple .compare-readings {
+  grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1.1fr);
+  column-gap: 6px;
+}
 
 .sample-value:has(.compare-readings) { padding-block-end: 7px; }
 .sample-value .compare-readings {
@@ -36,4 +73,40 @@
 }
 .compare-readings > :nth-child(odd) { color: var(--muted); font-weight: 400; }
 .compare-readings .missing { color: var(--muted); font-weight: 400; }
+
+/* Place one channel's readings side-by-side so a pinned cursor leaves the
+   bottom of the traces and their time scale in view on short displays. */
+.inspector-values.multiple .sample-value:only-child {
+  display: grid;
+  grid-template-columns: minmax(104px, 1fr);
+  grid-auto-columns: minmax(130px, 1fr);
+  grid-auto-flow: column;
+  grid-template-rows: auto auto;
+  align-items: center;
+  column-gap: 10px;
+  overflow: auto;
+}
+.inspector-values.multiple .sample-value:only-child > .compare-readings {
+  grid-row: 1 / 3;
+  grid-template-columns: auto minmax(0, 1fr);
+  border-top: 0;
+  border-left: 1px solid var(--border);
+  margin: 0;
+  padding: 0 0 0 10px;
+  font-size: 12px;
+}
+.inspector-values.multiple .compare-readings > :first-child,
+.inspector-values.multiple [data-compare-reading]:not(.missing) { color: var(--file-color, var(--ink)); }
+
+@media (max-height: 810px) {
+  .telemetry-page:has(.compare-file.multiple) { padding-block: 12px 10px; gap: 10px; }
+  .telemetry-page:has(.compare-file.multiple) .viewer-heading h1 { font-size: 22px; }
+  .workbench:has(.compare-file.multiple) { gap: 8px; }
+  .workbench:has(.compare-file.multiple) .panel-heading { min-height: 36px; }
+  .workbench:has(.compare-file.multiple) .timeline-help { min-height: 26px; padding-block: 3px; }
+  .workbench:has(.compare-file.multiple) .overlay-legend { padding-block: 4px; }
+  .workbench:has(.compare-file.multiple) .inspector-body { padding-block: 6px; }
+  .compare-file.multiple { gap: 2px 12px; }
+  .inspector-values.multiple { max-height: 98px; margin-top: 5px; }
+}
 

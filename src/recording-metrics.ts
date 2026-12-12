@@ -11,7 +11,7 @@ export interface ChannelExtrema {
   unit: string | null;
   min: Extreme;
   max: Extreme;
-  sparkline?: (number | null)[];
+  average: number | null;
 }
 
 export interface RecordingInterval extends SourceInterval {
@@ -20,6 +20,7 @@ export interface RecordingInterval extends SourceInterval {
   durationSeconds: number | null;
   startTimestamp: string | null;
   endTimestamp: string | null;
+  hasGps: boolean;
   excludedRows: number;
   metrics: ChannelExtrema[];
 }
@@ -73,8 +74,8 @@ export function commonMetrics(metrics: ChannelExtrema[]): MetricChoice[] {
     .flatMap(question => sources(metrics, question));
 }
 
-export function previewMetrics(metrics: ChannelExtrema[], saved: string[]): MetricChoice[] {
-  if (saved.length) {
+export function previewMetrics(metrics: ChannelExtrema[], saved: string[] | null): MetricChoice[] {
+  if (saved !== null) {
     return saved.map(key => {
       const label = key.slice(4);
       return {

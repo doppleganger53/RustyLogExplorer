@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
 use serde_json::Value;
 use tauri::{Manager, State};
@@ -24,6 +24,7 @@ struct QuerySlot {
 pub(crate) struct SiteSession {
     generation: AtomicU64,
     scan_gate: Mutex<()>,
+    query_gate: RwLock<()>,
     current: Mutex<Option<OpenIndex>>,
     combined: QuerySlot,
     history: QuerySlot,
@@ -151,6 +152,26 @@ pub(crate) enum QueryKind {
 }
 
 impl SiteSession {
+    // A membership change must retire outstanding work before it can make
+    // files inactive. Hold the scan gate until the new membership commits.
+    pub(crate) fn invalidate_library(&self) -> Result<MutexGuard<'_, ()>, String> {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        let gate = lock(&self.scan_gate)?;
+        *lock(&self.current)? = None;
+        for slot in [&self.combined, &self.history, &self.volume] {
+            slot.generation.fetch_add(1, Ordering::SeqCst);
+        }
+        // Drain any query already reading a record from the old snapshot.
+        let _drained = self
+            .query_gate
+            .write()
+            .map_err(|_| "Cannot retire site queries.")?;
+        for slot in [&self.combined, &self.history, &self.volume] {
+            *lock(&slot.last)? = None;
+        }
+        Ok(gate)
+    }
+
     fn slot(&self, kind: QueryKind) -> &QuerySlot {
         match kind {
             QueryKind::Combined => &self.combined,
@@ -176,6 +197,10 @@ async fn run_query(
     let index_epoch = session.generation.load(Ordering::SeqCst);
     let ticket = session.slot(kind).generation.fetch_add(1, Ordering::SeqCst) + 1;
     tauri::async_runtime::spawn_blocking(move || {
+        let _reading = session
+            .query_gate
+            .read()
+            .map_err(|_| "Cannot access site records.")?;
         let snapshot = {
             let current = lock(&session.current)?;
             let current = current
@@ -184,6 +209,7 @@ async fn run_query(
                 .ok_or("The site index changed. Select the site again.")?;
             Arc::clone(&current.data)
         };
+        snapshot.check_membership()?;
         let site = snapshot
             .sites
             .iter()
@@ -206,6 +232,7 @@ async fn run_query(
             }
         }
         let mut payload = make(site, &cancelled)?;
+        snapshot.check_membership()?;
         let mut cache = lock(&slot.last)?;
         if cancelled() {
             return Err("Site query was cancelled.".into());
@@ -276,4 +303,69 @@ pub(crate) async fn site_volume(
         },
     )
     .await
+}
+
+#[cfg(test)]
+#[test]
+fn another_process_archiving_a_log_retires_cached_and_uncached_site_queries() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().join("library");
+    let db = folder.path().join("state.sqlite3");
+    for (model, latitude) in [("One", 39), ("Two", 41)] {
+        let dir = root.join(model);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("same.csv"), format!(
+            "Date,Time,GPS Lat,GPS Lon,VFR(%)\n2026-04-01,12:00:01,{latitude},-75,90\n2026-04-01,12:00:02,{latitude},-75,80\n"
+        )).unwrap();
+    }
+    let data = Arc::new(site_index::scan(&root, &db, false, &|| false).unwrap());
+    let path = root.join("One/same.csv");
+    let site_id = site_index::recording_site(&data, &root, &path).unwrap();
+    let session = Arc::new(SiteSession::default());
+    *session.current.lock().unwrap() = Some(OpenIndex {
+        revision: "1".into(),
+        root: root.clone(),
+        data: data.clone(),
+    });
+    let query = |parameter, must_skip: bool| {
+        tauri::async_runtime::block_on(run_query(
+            session.clone(),
+            "1".into(),
+            site_id,
+            QueryKind::History,
+            parameter,
+            move |_, _| {
+                assert!(
+                    !must_skip,
+                    "stale queries must fail before reading any recording"
+                );
+                Ok(serde_json::json!({}))
+            },
+        ))
+    };
+    assert!(query(Value::Null, false).is_ok());
+    let other = rusqlite::Connection::open(&db).unwrap();
+    other
+        .execute_batch(
+            "CREATE TABLE library_aircraft(library TEXT,model TEXT,archived INTEGER);
+         CREATE TABLE library_recordings(library TEXT,relative TEXT,membership INTEGER);",
+        )
+        .unwrap();
+    other
+        .execute(
+            "INSERT INTO library_recordings VALUES (?1,?2,1)",
+            rusqlite::params![
+                crate::site_data::root_key(&root),
+                crate::site_data::path_key(std::path::Path::new("One/same.csv"))
+            ],
+        )
+        .unwrap();
+    for key in [Value::Null, Value::Bool(true)] {
+        let error = query(key, true).unwrap_err();
+        assert!(error.contains("archive membership changed"), "{error}");
+    }
+    assert_eq!(site_index::recording_site(&data, &root, &path), None);
+    let fresh = site_index::scan(&root, &db, false, &|| false).unwrap();
+    assert_eq!(site_index::recording_site(&fresh, &root, &path), None);
+    assert!(site_index::recording_site(&fresh, &root, &root.join("Two/same.csv")).is_some());
 }

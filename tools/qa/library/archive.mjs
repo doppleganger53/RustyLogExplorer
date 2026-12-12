@@ -60,7 +60,7 @@ function libraryUi({ button, click, dom }) {
   async function expectRows(...expected) {
     const names = expected.map(name).sort();
     return waitFor(() => dom((names) => {
-      const rows = [...document.querySelectorAll('[data-library-open]')]
+      const rows = [...document.querySelectorAll('[data-library-filename]')]
         .map((element) => element.textContent.trim()).sort();
       return rows.length === names.length && rows.every((entry, index) => entry === names[index]) && rows;
     }, names), `library rows ${names.join(', ') || '(empty)'}`);
@@ -76,7 +76,7 @@ function libraryUi({ button, click, dom }) {
   async function expectBranch(file, label) {
     await waitFor(() => dom((selector, label) => {
       let previous = document.querySelector(selector)?.previousElementSibling;
-      while (previous?.matches('[data-library-file]')) previous = previous.previousElementSibling;
+      while (previous?.matches('[data-library-file], .library-day-row')) previous = previous.previousElementSibling;
       return previous?.querySelector('[data-library-branch]')?.textContent.trim() === label;
     }, row(file), label), `${name(file)} under ${label}`);
   }
@@ -131,7 +131,7 @@ function libraryUi({ button, click, dom }) {
     await waitFor(() => dom((expected) => {
       const batch = document.querySelector('[data-library-batch]');
       return !batch.hidden && batch.textContent.trim() === expected;
-    }, `${count} selected · Actions`), `${count} selected recordings`);
+    }, `${count} selected · Actions ▾`), `${count} selected recordings`);
   }
 
   async function plan(...expected) {
@@ -163,7 +163,7 @@ function libraryUi({ button, click, dom }) {
   async function expectMovedRow(file) {
     return waitFor(() => dom((selector, suffix) => {
       const row = document.querySelector(selector);
-      const path = row?.querySelector('[data-library-open]').title.replaceAll('\\', '/');
+      const path = row?.querySelector('[data-library-preview-file]').title.replaceAll('\\', '/');
       return path?.endsWith(suffix) && row.querySelector('.library-file-note')?.textContent.includes('Moved');
     }, row(file), `/${archiveDirectory}/${file[0]}`), `${name(file)} shown at its archived path`);
   }
@@ -184,13 +184,21 @@ export async function archiveChecks(session, inputs, evidence) {
   const checks = evidence.checks.archive = {};
   await button('Library');
   await pick('Open library', library);
+  await waitFor(() => dom(() => document.querySelector('[data-library-analysis]').hidden), 'archive metadata');
   await click(`${ui.group('Falcon')} [data-library-model-toggle]`);
+  await button('Non-flights', '[data-library-branch]');
   await ui.expectBranch(pinned, 'Non-flights');
   await ui.expectBranch(flight, 'Flights');
 
   await ui.context(ui.row(pinned));
   await ui.action('Mark as flight');
+  await waitFor(() => dom(() => [...document.querySelectorAll('[data-library-day]')].some(button =>
+    button.textContent.trim() === '2026-08-01' && button.getAttribute('aria-expanded') === 'false')), 'older flight day');
+  await button('2026-08-01', '[data-library-day]');
   await ui.expectBranch(pinned, 'Flights');
+  await click(`${ui.row(pinned)} [data-library-filename]`);
+  await waitFor(() => dom(() => document.querySelector('[data-preview-none]').getClientRects().length &&
+    document.querySelector('[data-preview-heading]').textContent === 'Recording preview'), 'manual grouping cannot invent a flight');
   await ui.context(ui.row(pinned));
   await ui.action('Archive recording');
   await ui.expectRows(flight);
@@ -277,7 +285,7 @@ export async function archiveChecks(session, inputs, evidence) {
   for (const file of [solo, first, second]) await ui.expectMovedRow(file);
   await ui.expectType(pinned, 'Flight (manual)');
   await ui.expectType(first, 'Non-flight (manual)');
-  await button(name(solo), '[data-library-open]');
+  await button('Open recording ' + name(solo), '[data-library-open]');
   await waitFor(() => dom((expected) => document.querySelector('[data-file-title]')?.innerText === expected &&
     document.querySelector('[data-file-title]').getClientRects().length > 0, name(solo)), 'moved recording open in Telemetry');
   await button('Library');
@@ -340,7 +348,7 @@ export async function archiveRestartChecks(session, inputs, evidence) {
   checks.remainingPreview = await waitFor(() => dom(expected => {
     const preview = document.querySelector('[data-preview-name]');
     return preview.getClientRects().length && preview.textContent === expected &&
-      document.querySelector('.is-previewing [data-library-open]')?.textContent === expected && expected;
+      document.querySelector('.is-previewing [data-library-filename]')?.textContent === expected && expected;
   }, name(solo)), 'preview of the remaining selection');
   assert.equal(await readFile(disk.source(solo), 'utf8'), occupant);
   assert.equal(await readFile(disk.destination(solo), 'utf8'), recording(solo));

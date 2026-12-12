@@ -680,7 +680,11 @@ export async function readVisibleSiteMaps({ browser, input, reference, siteId, e
   const historyOpacity = await dom((selector) => document.querySelector(selector).valueAsNumber, controls.opacity);
   const meanPixel = async (name) => {
     const { samples } = await groundFill([0, 0], name, () => true);
-    return [0, 1, 2].map(channel => samples.reduce((sum, pixel) => sum + pixel[channel], 0) / samples.length);
+    // The 5×5 clip starts two pixels above and left of the rounded projection.
+    // The 2×2 straddling that point stays inside the pin's antialiased outline.
+    assert.equal(samples.length, 25, name + ' 5×5 ground sample');
+    const interior = [1, 2].flatMap(y => [1, 2].map(x => samples[y * 5 + x]));
+    return [0, 1, 2].map(channel => interior.reduce((sum, pixel) => sum + pixel[channel], 0) / interior.length);
   };
   const shortFreshPixel = await meanPixel('January 31 with a 30-day half-life');
   await setValue(controls.opacity, 0);

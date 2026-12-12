@@ -104,6 +104,74 @@ fn append_keeps_prose_crlf_alias_escapes_and_numbering() {
 }
 
 #[test]
+fn mixed_history_survives_rebuild_in_order_with_old_columns_and_escaped_notes() {
+    let workspace = Workspace::new();
+    fs::write(workspace.book(), initial()).unwrap();
+    let mut first = candidate(1, "earlier");
+    first.metrics.remove("Maximum Temp2(°C)");
+    first.temperature_headers.clear();
+    let mut last = candidate(4, "later");
+    last.metrics.remove("Maximum Temp2(°C)");
+    last.temperature_headers.clear();
+    last.metrics.insert("Maximum Current(A)".into(), Some(24.0));
+    last.maximum_headers.push("Maximum Current(A)".into());
+    let history = ArchivedFlights::new();
+    let proposal = plan_with_history(
+        &workspace.0,
+        "Falcon",
+        &[&last, &first],
+        true,
+        Some(&history),
+    )
+    .unwrap();
+    assert_eq!(proposal.summary.protected_history, 1);
+    assert_eq!(proposal.summary.retained, 1);
+    assert_eq!(proposal.summary.added, 2);
+    assert!(proposal.summary.removed.is_empty());
+    assert!(proposal.summary.unmatched_notes.is_empty());
+    assert!(apply(&proposal, false).is_err());
+    assert_eq!(fs::read_to_string(workspace.book()).unwrap(), initial());
+    assert!(apply(&proposal, true).unwrap());
+    let book = read(&workspace.0, "Falcon").unwrap();
+    let column = |name| book.headers.iter().position(|s| s == name).unwrap();
+    let start = column("Date/time");
+    assert_eq!(book.rows[0][start], first.display_start);
+    assert_eq!(book.rows[1][start], "2026-07-03 09:01:00");
+    assert_eq!(book.rows[2][start], last.display_start);
+    assert_eq!(book.rows[1][column("Maximum Temp2(°C)")], "59");
+    assert_eq!(book.rows[1][column("Minimum Rx VFR")], "80");
+    assert_eq!(book.rows[1][column("Maximum Current(A)")], "");
+    assert_eq!(book.rows[1][column("Notes")], "Original pilot | note");
+    assert_eq!(book.rows[2][column("Maximum Current(A)")], "24");
+    let saved = fs::read_to_string(workspace.book()).unwrap();
+    assert!(saved.contains("Original pilot \\| note"));
+    assert!(saved.starts_with(PREFIX) && saved.ends_with(SUFFIX_PROSE));
+    let repeated = plan_with_history(
+        &workspace.0,
+        "Falcon",
+        &[&first, &last],
+        true,
+        Some(&history),
+    )
+    .unwrap();
+    assert!(!repeated.has_changes());
+}
+
+#[test]
+fn archived_row_wins_over_an_active_duplicate_with_the_same_start_and_duration() {
+    let workspace = Workspace::new();
+    fs::write(workspace.book(), initial()).unwrap();
+    let duplicate = candidate(3, "another file");
+    let keys =
+        ArchivedFlights::from([(duplicate.display_start.clone(), duplicate.duration.clone())]);
+    let proposal =
+        plan_with_history(&workspace.0, "Falcon", &[&duplicate], true, Some(&keys)).unwrap();
+    assert_eq!(proposal.summary.protected_history, 1);
+    assert_eq!(proposal.summary.rows.len(), 1);
+    assert!(proposal.summary.rows[0].iter().any(|value| value == "80"));
+}
+
+#[test]
 fn verified_note_edit_replaces_only_one_cell_and_exports_exact_csv() {
     let workspace = Workspace::new();
     let book = workspace.book();

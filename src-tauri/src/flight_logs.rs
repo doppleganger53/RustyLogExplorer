@@ -14,6 +14,10 @@ use tauri::{ipc::Channel, AppHandle, Manager, State};
 
 use crate::flight_archive::{self, ArchiveExclusion, ArchiveItem, ArchiveResult};
 use crate::flight_detection::{self, Analysis, Candidate};
+use crate::library::{
+    self,
+    state::{self, ArchivePolicy},
+};
 use crate::logbook::{self, Document, LogInfo, Overrides, Plan, Settings, Summary};
 
 #[derive(Default)]
@@ -39,6 +43,16 @@ impl ReviewJob {
 }
 
 impl FlightLogSession {
+    pub(crate) fn invalidate_library(&self) -> Result<(), String> {
+        let mut review = self.review.lock().map_err(|error| error.to_string())?;
+        let mut current = self.review_job.lock().map_err(|error| error.to_string())?;
+        if let Some(job) = current.take() {
+            job.cancelled.store(true, Ordering::Relaxed);
+        }
+        *review = (review.0 + 1, None);
+        Ok(())
+    }
+
     fn begin_review(&self, request: u64) -> Result<Arc<ReviewJob>, String> {
         let mut current = self.review_job.lock().map_err(|error| error.to_string())?;
         let job = Arc::new(ReviewJob {
@@ -180,6 +194,9 @@ type Snapshot = (PathBuf, Option<String>);
 
 struct Review {
     root: PathBuf,
+    database: PathBuf,
+    policy: ArchivePolicy,
+    archived: BTreeMap<String, logbook::ArchivedFlights>,
     output: PathBuf,
     rebuild: bool,
     settings: Option<String>,
@@ -236,6 +253,7 @@ fn verify_review_content(
 fn sources(
     root: &Path,
     logs: &[LogInfo],
+    policy: &ArchivePolicy,
     check: impl Fn() -> io::Result<()>,
 ) -> Result<Sources, String> {
     let mut groups = Sources::new();
@@ -243,7 +261,9 @@ fn sources(
         .iter()
         .map(|log| (default_case_fold_str(&log.aircraft), log.aircraft.clone()))
         .collect::<BTreeMap<_, _>>();
-    for path in crate::library::recording_paths(root, &check).map_err(|error| error.to_string())? {
+    for path in
+        library::active_recording_paths(root, policy, &check).map_err(|error| error.to_string())?
+    {
         check().map_err(|error| error.to_string())?;
         let aircraft = flight_detection::infer_aircraft(&path, root);
         let name = names
@@ -342,13 +362,40 @@ impl Review {
     ) -> Result<Self, String> {
         let check = || job.check().map_err(|error| error.to_string());
         check()?;
-        let groups = sources(&root, &logbook::list(&output)?, || job.check())?;
+        let database = PathBuf::from(db.path().ok_or("Missing Library database path")?);
+        let (policy, archived) = {
+            let _lease = state::lock_library(&database)?;
+            let policy = state::archive_policy_for_db(&root, db)?;
+            let mut history = BTreeMap::<_, logbook::ArchivedFlights>::new();
+            if rebuild {
+                // A previously archived aircraft may have an active exception
+                // but no cached children yet. Its history still needs protection.
+                for name in &aircraft {
+                    if policy.archived_model(name) {
+                        history.entry(default_case_fold_str(name)).or_default();
+                    }
+                }
+                for source in state::archived_sources(&root, db)? {
+                    check()?;
+                    let name = flight_detection::infer_aircraft(&source.original, &root);
+                    let keys = history.entry(default_case_fold_str(&name)).or_default();
+                    for flight in source.flights.into_iter().flatten() {
+                        keys.insert((flight.display_start, flight.duration));
+                    }
+                }
+            }
+            (policy, history)
+        };
+        let groups = sources(&root, &logbook::list(&output)?, &policy, || job.check())?;
         check()?;
         let decisions = stored_decisions(db, &output).map_err(|error| error.to_string())?;
         let settings = fingerprint(&output.join(".flight-log-settings.json"))
             .map_err(|error| error.to_string())?;
         let mut review = Self {
             root,
+            database,
+            policy,
+            archived,
             output,
             rebuild,
             settings,
@@ -394,6 +441,11 @@ impl Review {
                     });
                     last_update = Instant::now();
                 }
+                // Archive and restore share this per-file lease. A new review
+                // must not read a source archived after the inventory pass.
+                let _lease = state::lock_library(&review.database)?;
+                check()?;
+                review.verify_policy(Some(db))?;
                 let analysis =
                     flight_detection::analyze_with_check(path, &name, &settings.policy, &check);
                 check()?;
@@ -411,9 +463,21 @@ impl Review {
         }
         report(ReviewProgress::Preparing);
         review.replan(&check)?;
-        review.prepare_archive(&check)?;
+        review.prepare_archive(db, &check)?;
         check()?;
+        review.verify_policy(Some(db))?;
         Ok(review)
+    }
+
+    fn verify_policy(&self, db: Option<&Connection>) -> Result<(), String> {
+        let current = match db {
+            Some(db) => state::archive_policy_for_db(&self.root, db)?,
+            None => state::archive_policy(&self.root, &self.database)?,
+        };
+        if self.policy != current {
+            return Err("Library archive membership changed. Review flights again.".into());
+        }
+        Ok(())
     }
 
     fn candidates(&self) -> impl Iterator<Item = &Candidate> {
@@ -460,7 +524,9 @@ impl Review {
             if accepted.is_empty() {
                 continue;
             }
-            match logbook::plan(&self.output, name, &accepted, self.rebuild) {
+            let protected = self.archived.get(&default_case_fold_str(name));
+            match logbook::plan_with_history(&self.output, name, &accepted, self.rebuild, protected)
+            {
                 Ok(plan) if plan.path == *path && plan.digest == *digest => plans.push(plan),
                 Ok(_) => blockers.push(format!(
                     "{name}: The logbook changed. Review flights again."
@@ -481,7 +547,11 @@ impl Review {
         Ok(())
     }
 
-    fn prepare_archive(&mut self, check: impl Fn() -> Result<(), String>) -> Result<(), String> {
+    fn prepare_archive(
+        &mut self,
+        db: &Connection,
+        check: impl Fn() -> Result<(), String>,
+    ) -> Result<(), String> {
         for (name, snapshot) in &self.snapshots {
             check()?;
             let Ok((logbook_path, digest)) = snapshot else {
@@ -509,6 +579,9 @@ impl Review {
                 {
                     continue;
                 }
+                let _lease = state::lock_library(&self.database)?;
+                check()?;
+                self.verify_policy(Some(db))?;
                 match flight_archive::assess(
                     &self.root,
                     path,
@@ -599,6 +672,9 @@ impl Review {
                 message: "A rebuild must be separately reviewed and approved.".into(),
             });
         }
+        let _lease = state::lock_library(&self.database)?;
+        self.verify_policy(None)
+            .map_err(|message| SaveError::StaleReview { message })?;
         verify_review_content(
             &self.output.join(".flight-log-settings.json"),
             self.settings.as_deref(),
@@ -657,6 +733,7 @@ pub(crate) async fn flight_log_catalog(
     output: Option<PathBuf>,
     app: AppHandle,
 ) -> Result<Catalog, String> {
+    let database = data_dir(&app)?.join("rusty-state.sqlite3");
     let output_dir = match output {
         Some(output) => output,
         None => data_dir(&app)?.join("flight-logs"),
@@ -665,7 +742,14 @@ pub(crate) async fn flight_log_catalog(
         let logs = logbook::list(&output_dir)?;
         let aircraft = root
             .as_deref()
-            .map(|path| sources(path, &logs, || Ok(())))
+            .map(|path| {
+                sources(
+                    path,
+                    &logs,
+                    &state::archive_policy(path, &database)?,
+                    || Ok(()),
+                )
+            })
             .transpose()?
             .unwrap_or_default()
             .into_keys()
@@ -782,7 +866,11 @@ pub(crate) async fn flight_log_archive(
     blocking(move || {
         let mut current = session.review.lock().map_err(|error| error.to_string())?;
         let review = active(&mut current, revision)?;
-        let result = flight_archive::apply(&review.root, &review.archive, &selection)?;
+        let operations = flight_archive::lock_moves()?;
+        let _lease = state::lock_library(&review.database)?;
+        review.verify_policy(None)?;
+        let result =
+            flight_archive::apply_locked(&operations, &review.root, &review.archive, &selection)?;
         *current = (revision + 1, None);
         Ok(result)
     })
@@ -856,42 +944,188 @@ pub(crate) async fn flight_log_sources(
     duration: String,
     app: AppHandle,
 ) -> Result<Vec<Candidate>, String> {
-    let database = app
-        .path()
-        .app_data_dir()
-        .map_err(|error| error.to_string())?
-        .join("rusty-state.sqlite3");
-    blocking(move || {
-        let groups = sources(&root, &[], || Ok(()))?;
-        let key = default_case_fold_str(&aircraft);
-        let mut paths = groups
-            .into_iter()
-            .find_map(|(name, paths)| (default_case_fold_str(&name) == key).then_some(paths))
-            .unwrap_or_default();
-        if database.exists() {
-            for (original, archived) in crate::library::state::moved_sources(&root, &database)? {
-                let inferred = flight_detection::infer_aircraft(&original, &root);
-                if default_case_fold_str(&inferred) == key {
-                    paths.push(archived);
-                }
-            }
+    let database = data_dir(&app)?.join("rusty-state.sqlite3");
+    blocking(move || find_sources(&root, &database, &aircraft, &start, &duration)).await
+}
+
+fn find_sources(
+    root: &Path,
+    database: &Path,
+    aircraft: &str,
+    start: &str,
+    duration: &str,
+) -> Result<Vec<Candidate>, String> {
+    // Recover interrupted moves and prune only confirmed missing moved paths
+    // before looking up historical links. Never re-analyze an entire archive.
+    if database.exists() {
+        state::moved_sources(root, database)?;
+    }
+    let db = decision_db(database)?;
+    let policy = state::archive_policy_for_db(root, &db)?;
+    let key = default_case_fold_str(aircraft);
+    let paths = sources(root, &[], &policy, || Ok(()))?
+        .into_iter()
+        .find_map(|(name, paths)| (default_case_fold_str(&name) == key).then_some(paths))
+        .unwrap_or_default();
+    let requested =
+        |candidate: &Candidate| candidate.display_start == start && candidate.duration == duration;
+    let mut matches = Vec::new();
+    for path in paths {
+        let _lease = state::lock_library(database)?;
+        if state::archive_policy_for_db(root, &db)? != policy {
+            return Err("Library archive membership changed. Open the source again.".into());
         }
-        let mut matches = Vec::new();
-        for path in paths {
-            if let Ok(analysis) = flight_detection::analyze(&path, &aircraft, &Default::default()) {
-                matches.extend(analysis.candidates.into_iter().filter(|candidate| {
-                    candidate.display_start == start && candidate.duration == duration
-                }));
-            }
+        let flights = match state::cached_flights(root, &db, &path, aircraft)? {
+            Some(flights) => flights,
+            None => match flight_detection::analyze(&path, aircraft, &Default::default()) {
+                Ok(analysis) => analysis.candidates,
+                Err(_) => continue,
+            },
+        };
+        matches.extend(flights.into_iter().filter(requested));
+    }
+    let mut stale = false;
+    let mut unknown = false;
+    for source in state::archived_sources(root, &db)? {
+        if default_case_fold_str(&flight_detection::infer_aircraft(&source.original, root)) != key {
+            continue;
         }
-        Ok(matches)
-    })
-    .await
+        let Some(flights) = source.flights else {
+            unknown = true;
+            continue;
+        };
+        if !flights.iter().any(requested) {
+            continue;
+        }
+        if let Some(flights) = state::cached_flights(root, &db, &source.path, aircraft)? {
+            matches.extend(flights.into_iter().filter(requested));
+        } else {
+            stale = true;
+        }
+    }
+    if matches.is_empty() && stale {
+        return Err(
+            "The archived recording changed or is unavailable. Restore it and refresh the Library before trying again."
+                .into(),
+        );
+    }
+    if matches.is_empty() && unknown {
+        return Err("No matching source found. Some archived recordings have no saved flight intervals. Preview the relevant log in Archive or restore it to refresh its details.".into());
+    }
+    Ok(matches)
 }
 
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn archive_policy_excludes_sources_and_retires_stale_saves_before_hashing() {
+        let files = tempfile::tempdir().unwrap();
+        let root = files.path().join("library");
+        let output = files.path().join("books");
+        let database = files.path().join("state.sqlite3");
+        fs::create_dir_all(root.join("Imported")).unwrap();
+        fs::create_dir_all(root.join("Retired")).unwrap();
+        fs::create_dir_all(&output).unwrap();
+        let active = root.join("Imported/Falcon-2026-08-01.csv");
+        let parked = root.join("Imported/Falcon-2026-08-02.csv");
+        let mut text =
+            "Timestamp;Rudder;Elevator;Aileron;Throttle;Rx VFR(%);GPS speed(mph)\n".to_string();
+        for i in 0..240 {
+            let flying = (30..=170).contains(&i);
+            let axis = if flying { (i % 20) * 50 - 500 } else { 0 };
+            text += &format!(
+                "2026-08-01T09:{:02}:{:02};{axis};{axis};{axis};{};{};{}\n",
+                i / 60,
+                i % 60,
+                if flying { 200 } else { -1024 },
+                80 + i % 20,
+                if flying { 35 } else { 0 }
+            );
+        }
+        fs::write(&active, &text).unwrap();
+        fs::write(&parked, text.replace("2026-08-01", "2026-08-02")).unwrap();
+        fs::write(root.join("Retired/bad.csv"), "unreadable").unwrap();
+        let scope = crate::site_data::root_key(&root);
+        let archived_key = crate::site_data::path_key(parked.strip_prefix(&root).unwrap());
+        state::moved_sources(&root, &database).unwrap();
+        let db = decision_db(&database).unwrap();
+        db.execute(
+            "INSERT INTO library_aircraft(library,model,archived) VALUES (?1,'Retired',1)",
+            [&scope],
+        )
+        .unwrap();
+        db.execute("INSERT INTO library_recordings(library,relative,model,membership) VALUES (?1,?2,'Imported',1)", [&scope, &archived_key]).unwrap();
+        let book = output.join("Falcon-flight-log.md");
+        let old = concat!(
+            "# Falcon Flight Log\n",
+            "| Flight number | Date/time | Flight duration | Notes |\n",
+            "|---:|---|---:|---|\n",
+            "| 1 | 2026-08-02 09:00:30 | 00:02:20 | Retain unknown source |\n"
+        );
+        fs::write(&book, old).unwrap();
+        let stage = |rebuild| {
+            Review::build(
+                root.clone(),
+                output.clone(),
+                vec!["Falcon".into(), "Retired".into()],
+                rebuild,
+                &db,
+                &FlightLogSession::default().begin_review(1).unwrap(),
+                |_| {},
+            )
+            .unwrap()
+        };
+        let append = stage(false);
+        assert_eq!(append.scanned.keys().collect::<Vec<_>>(), [&active]);
+        let review = stage(true);
+        assert_eq!(review.scanned.keys().collect::<Vec<_>>(), [&active]);
+        assert_eq!(review.snapshots.len(), 1);
+        assert_eq!(review.plans[0].summary.protected_history, 1);
+        assert_eq!(review.plans[0].summary.rows.len(), 2);
+        assert!(find_sources(
+            &root,
+            &database,
+            "Falcon",
+            "2026-08-02 09:00:30",
+            "00:02:20"
+        )
+        .unwrap_err()
+        .contains("no saved flight intervals"));
+        assert_eq!(
+            find_sources(
+                &root,
+                &database,
+                "Falcon",
+                "2026-08-01 09:00:30",
+                "00:02:20"
+            )
+            .unwrap()
+            .len(),
+            1
+        );
+        db.execute(
+            "UPDATE library_recordings SET membership=0 WHERE library=?1",
+            [&scope],
+        )
+        .unwrap();
+        fs::remove_file(&active).unwrap();
+        assert!(
+            matches!(review.save(true), Err(SaveError::StaleReview {message}) if message.contains("archive membership"))
+        );
+        assert_eq!(fs::read_to_string(&book).unwrap(), old);
+    }
+
+    #[test]
+    fn archive_invalidation_cancels_pending_and_clears_completed_reviews() {
+        let session = FlightLogSession::default();
+        let job = session.begin_review(1).unwrap();
+        session.invalidate_library().unwrap();
+        assert_eq!(job.check().unwrap_err().kind(), io::ErrorKind::Interrupted);
+        assert!(session.review_job.lock().unwrap().is_none());
+        assert_eq!(session.review.lock().unwrap().0, 1);
+    }
 
     #[test]
     fn stale_append_retires_the_review_and_a_fresh_review_appends_once() {

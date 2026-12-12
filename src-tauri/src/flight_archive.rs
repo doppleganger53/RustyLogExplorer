@@ -102,12 +102,22 @@ pub(crate) fn assess(
     }))
 }
 
-pub(crate) fn apply(
+#[cfg(test)]
+fn apply(
     root: &Path,
     items: &[ArchiveItem],
     selection: &[PathBuf],
 ) -> Result<ArchiveResult, String> {
-    let _operations = lock_moves()?;
+    let operations = lock_moves()?;
+    apply_locked(&operations, root, items, selection)
+}
+
+pub(crate) fn apply_locked(
+    _operations: &MutexGuard<'_, ()>,
+    root: &Path,
+    items: &[ArchiveItem],
+    selection: &[PathBuf],
+) -> Result<ArchiveResult, String> {
     let mut seen = BTreeSet::new();
     let selected = selection
         .iter()

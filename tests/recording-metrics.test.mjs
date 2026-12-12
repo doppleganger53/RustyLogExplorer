@@ -11,9 +11,9 @@ function channels(...labels) {
 
 test("defaults identify source channels independently of column order, without inventing altitude", () => {
   const metrics = channels("Current(A)", "TxBat(V)", "Rx VFR(%)", "VFAS(V)", "RxBatt(V)");
-  assert.deepEqual(previewMetrics(metrics, []).map(metricKey), ["min:RxBatt(V)", "min:Rx VFR(%)", "min:TxBat(V)"]);
+  assert.deepEqual(previewMetrics(metrics, null).map(metricKey), ["min:RxBatt(V)", "min:Rx VFR(%)", "min:TxBat(V)"]);
   const other = channels("Receiver Voltage(V)", "VFR 2.4G(%)", "Transmitter voltage(V)", "GPS Alt(ft)");
-  assert.deepEqual(previewMetrics(other, []).map(metricKey),
+  assert.deepEqual(previewMetrics(other, null).map(metricKey),
     ["min:Receiver Voltage(V)", "min:VFR 2.4G(%)", "min:Transmitter voltage(V)", "max:GPS Alt(ft)"]);
 });
 
@@ -22,21 +22,21 @@ test("paired receiver batteries fit alongside VFR and transmitter voltage in the
     "RxBatt Right(V).1", "RxBatt Left(V)", "TxBat(V)");
   metrics[1].min = { value: 7.84, sourceRow: 19 };
   metrics[5].min = { value: 7.61, sourceRow: 12 };
-  const choices = previewMetrics(metrics, []);
+  const choices = previewMetrics(metrics, null);
   assert.deepEqual(choices.map(metricKey),
     ["min:RxBatt Left(V)", "min:RxBatt Right(V)", "min:Rx VFR(%)", "min:TxBat(V)"]);
   assert.deepEqual(choices.slice(0, 2).map(({ channel, bound }) => [channel.channelId, channel.unit, channel[bound]]),
     [[5, "V", { value: 7.61, sourceRow: 12 }], [1, "V", { value: 7.84, sourceRow: 19 }]]);
-  assert.deepEqual(previewMetrics(metrics.filter(channel => channel.label !== "TxBat(V)"), []).map(metricKey),
+  assert.deepEqual(previewMetrics(metrics.filter(channel => channel.label !== "TxBat(V)"), null).map(metricKey),
     ["min:RxBatt Left(V)", "min:RxBatt Right(V)", "min:Rx VFR(%)", "max:GPS Alt(ft)"]);
 });
 
 test("a lone receiver side or numbered receivers keep a single default slot", () => {
   const named = channels("RxBatt Right(V)", "RxBatt Right(V).1", "RxBatt Left(A)", "GPS Alt(ft)", "Rx VFR(%)", "TxBat(V)");
-  assert.deepEqual(previewMetrics(named, []).map(metricKey),
+  assert.deepEqual(previewMetrics(named, null).map(metricKey),
     ["min:RxBatt Right(V)", "min:Rx VFR(%)", "min:TxBat(V)", "max:GPS Alt(ft)"]);
   const numbered = channels("RxBatt2(V)", "RxBatt1(V)", "GPS Alt(ft)", "Rx VFR(%)", "TxBat(V)");
-  assert.deepEqual(previewMetrics(numbered, []).map(metricKey),
+  assert.deepEqual(previewMetrics(numbered, null).map(metricKey),
     ["min:RxBatt2(V)", "min:Rx VFR(%)", "min:TxBat(V)", "max:GPS Alt(ft)"]);
 });
 
@@ -58,4 +58,15 @@ test("custom metrics use exact source labels even with duplicate columns and mis
   const readings = previewMetrics(channels("Temp:Main(°C)", "RxBatt(V)", "RxBatt Left(V).1", "RxBatt Left(V)", "RxBatt Right(V)"), saved);
   assert.deepEqual(readings.map(metricKey), saved);
   assert.deepEqual(readings.map(m => m.channel?.channelId), [2, undefined, 0, 1]);
+});
+
+test("explicit zero through four readings are distinct from aircraft defaults", () => {
+  const metrics = channels("RxBatt(V)", "VFR(%)", "TxBat(V)", "Altitude(m)");
+  const choices = ["max:TxBat(V)", "min:Altitude(m)", "max:VFR(%)", "min:RxBatt(V)"];
+  for (let count = 0; count <= 4; ++count) {
+    const selected = choices.slice(0, count);
+    assert.deepEqual(previewMetrics(metrics, selected).map(metricKey), selected);
+  }
+  assert.deepEqual(previewMetrics(metrics, null).map(metricKey),
+    ["min:RxBatt(V)", "min:VFR(%)", "min:TxBat(V)", "max:Altitude(m)"]);
 });

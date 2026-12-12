@@ -29,9 +29,9 @@ try {
   await button('List');
   await waitFor(() => dom(name => {
     const row = [...document.querySelectorAll('[data-library-file]')].find(row =>
-      row.querySelector('[data-library-open]')?.textContent === name);
+      row.querySelector('[data-library-filename]')?.textContent === name);
     if (!row) return false;
-    row.cells[1].click();
+    row.querySelector('[data-library-filename]').click();
     return true;
   }, name), 'synthetic file');
   evidence.preview = await waitFor(() => dom(name => {
@@ -44,7 +44,7 @@ try {
   assert.match(evidence.preview.readings, /83\s*%/);
   assert.equal(evidence.preview.mapDisabled, true);
   await screenshot('preview');
-  await session.click('[data-preview-metrics] [data-metric="min:RxBatt(V)"]');
+  await session.click('[data-preview-metrics] [data-open-extreme="min:RxBatt(V)"]');
   await waitFor(() => dom(() => document.querySelector('[data-inspector-row]')?.textContent === 'Source row 1'
     && !document.querySelector('[data-telemetry]').hidden), 'exact receiver minimum');
   evidence.sourceRow = 1;

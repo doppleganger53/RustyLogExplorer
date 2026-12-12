@@ -11,20 +11,33 @@ interface AxisWindow {
   max: number;
 }
 
-export interface Comparison {
+export interface ComparisonInput {
+  data: PlotData;
+  matches: ReadonlyMap<number, number>;
+}
+
+interface ComparisonAxis {
   axis: HorizontalAxis;
   primaryX: number[];
   primaryOrder: number[];
+  primaryTimes: PlotData["clockSeconds"];
+  plotX: number[];
+  primarySlots: number[];
+}
+
+export interface ComparisonSet extends ComparisonAxis {
+  files: Comparison[];
+}
+
+export interface Comparison extends ComparisonAxis {
+  fileIndex: number;
   compareRows: (number | null)[];
   compareX: number[];
   compareSourceRows: number[];
-  primaryTimes: PlotData["clockSeconds"];
   compareTimes: PlotData["clockSeconds"];
   overlap: AxisWindow | null;
   pairedX: number[];
   values: ReadonlyMap<number, Values>;
-  plotX: number[];
-  primarySlots: number[];
   comparisonSlots: number[];
 }
 
@@ -45,6 +58,36 @@ export function matchChannels(primary: readonly Channel[], compare: readonly Cha
     if (compareId !== undefined) matches.set(id, compareId);
   }
   return matches;
+}
+
+// A remembered primary-only channel should not make a new Library comparison
+// look empty. Only augment this view; leave the pilot's saved selection alone.
+export function comparisonChannels(
+  selected: ReadonlySet<number>, primary: readonly Channel[], others: readonly (readonly Channel[])[],
+): Set<number> {
+  const result = new Set(selected);
+  const matches = others.map(channels => matchChannels(primary, channels)).filter(map => map.size);
+  if (!matches.length) return result;
+  const common = [...matches[0].keys()].filter(id => matches.every(map => map.has(id)));
+  if (common.length) {
+    if (!common.some(id => result.has(id))) result.add(common[0]);
+  } else {
+    for (const match of matches) {
+      const ids = [...match.keys()];
+      if (!ids.some(id => result.has(id))) result.add(ids[0]);
+    }
+  }
+  return result;
+}
+
+// Reuse each channel's color across recordings. The legend and plot share
+// the same dash pattern, indexed by file even when a channel is unmatched.
+export function comparisonDash(index: number): number[] {
+  const patterns = [[6, 4], [2, 3], [9, 3, 2, 3], [12, 5], [4, 3, 1, 3], [7, 2, 2, 2, 2, 2]];
+  if (index < patterns.length) return patterns[index];
+  // Additional files use a long lead dash followed by short/long pairs.
+  const digits = (index - patterns.length).toString(2);
+  return [10, 3, ...[...digits].flatMap(digit => [digit === "0" ? 1 : 4, 2])];
 }
 
 export function fillTimeline(values: readonly (number | null)[] | undefined): number[] | null {
@@ -83,21 +126,26 @@ function nearestRow(x: number[], rows: number[], target: number): number | null 
   return before < after ? earlier : later;
 }
 
-function mergeAxes(primaryX: number[], primaryOrder: number[], compareX: number[], compareOrder: number[]) {
+// Consume at most one row per file at each coordinate. A duplicate timestamp
+// within one log must get another plot slot, in its original source order.
+function mergeAxes(axes: { x: number[]; order: number[] }[]) {
   const plotX: number[] = [];
-  const primarySlots: number[] = [];
-  const comparisonSlots: number[] = [];
-  let i = 0;
-  let j = 0;
-  while (i < primaryOrder.length || j < compareOrder.length) {
-    const primary = primaryX[primaryOrder[i]] ?? Infinity;
-    const compare = compareX[compareOrder[j]] ?? Infinity;
-    const slot = plotX.length;
-    plotX.push(Math.min(primary, compare));
-    if (primary <= compare) primarySlots[primaryOrder[i++]] = slot;
-    if (compare <= primary) comparisonSlots[compareOrder[j++]] = slot;
+  const slots = axes.map(({ x }) => new Array<number>(x.length));
+  const next = axes.map(() => 0);
+  while (true) {
+    let time = Infinity;
+    for (let i = 0; i < axes.length; ++i) {
+      const { x, order } = axes[i];
+      if (next[i] < order.length) time = Math.min(time, x[order[next[i]]]);
+    }
+    if (time === Infinity) break;
+    for (let i = 0; i < axes.length; ++i) {
+      const { x, order } = axes[i];
+      if (x[order[next[i]]] === time) slots[i][order[next[i]++]] = plotX.length;
+    }
+    plotX.push(time);
   }
-  return { plotX, primarySlots, comparisonSlots };
+  return { plotX, slots };
 }
 
 export function alignValues(values: Values, slots: number[], length: number): (number | null | undefined)[] {
@@ -113,23 +161,54 @@ export function createComparison(
   channelMatches: ReadonlyMap<number, number>,
   alignment: Alignment,
 ): Comparison | null {
-  const compareSeries = new Map(compare.series.map(({ channelId, values }) => [channelId, values]));
-  const values = new Map<number, Values>();
-  for (const [primaryId, compareId] of channelMatches) {
-    const series = compareSeries.get(compareId);
-    if (series?.some((value) => value !== null)) values.set(primaryId, series);
-  }
-  if (!values.size || !primary.sourceRows.length || !compare.sourceRows.length) return null;
+  return createComparisonSet(primary, [{ data: compare, matches: channelMatches }], alignment)?.files[0] ?? null;
+}
 
+export function createComparisonSet(
+  primary: PlotData, inputs: readonly (ComparisonInput | null)[], alignment: Alignment,
+): ComparisonSet | null {
+  if (!primary.sourceRows.length) return null;
   const timeKey = alignment === "absolute" ? "clockSeconds" : "elapsedSeconds";
+  const usable = inputs.flatMap((input, fileIndex) => {
+    if (!input || !input.data.sourceRows.length) return [];
+    const { data, matches } = input;
+    const byId = new Map(data.series.map(({ channelId, values }) => [channelId, values]));
+    const values = new Map<number, Values>();
+    for (const [primaryId, compareId] of matches) {
+      const series = byId.get(compareId);
+      if (series?.some(value => value !== null)) values.set(primaryId, series);
+    }
+    return values.size ? [{ fileIndex, data, values, times: fillTimeline(data[timeKey]) }] : [];
+  });
+  if (!usable.length) return null;
+
+  // All visible series must use the same units. An unmatched log cannot
+  // force a sample-index fallback or extend the plot's time range.
   const primaryTime = fillTimeline(primary[timeKey]);
-  const compareTime = fillTimeline(compare[timeKey]);
-  const timed = primaryTime !== null && compareTime !== null;
-  const axis = timed ? timeKey : "sampleIndex";
+  const timed = primaryTime !== null && usable.every(file => file.times !== null);
+  const axis: HorizontalAxis = timed ? timeKey : "sampleIndex";
   const primaryX = timed ? primaryTime : primary.sourceRows.map((_, index) => index);
-  const compareX = timed ? compareTime : compare.sourceRows.map((_, index) => index);
   const primaryOrder = sortedRows(primaryX);
-  const compareOrder = sortedRows(compareX);
+  const axes = usable.map(({ times, data }) => {
+    const x = timed ? times! : data.sourceRows.map((_, index) => index);
+    return { x, order: sortedRows(x) };
+  });
+  const { plotX, slots } = mergeAxes([{ x: primaryX, order: primaryOrder }, ...axes]);
+  const shared: ComparisonAxis = {
+    axis, primaryX, primaryOrder, primaryTimes: timed ? primary[timeKey] : undefined, plotX, primarySlots: slots[0],
+  };
+  const files = usable.map(({ fileIndex, data, values }, i) => ({
+    ...shared, fileIndex, values, comparisonSlots: slots[i + 1],
+    compareSourceRows: data.sourceRows, compareTimes: timed ? data[timeKey] : undefined,
+    ...pairSamples(shared, axes[i].x, axes[i].order, alignment),
+  }));
+  return { ...shared, files };
+}
+
+function pairSamples(
+  { primaryX, primaryOrder, axis }: ComparisonAxis, compareX: number[], compareOrder: number[], alignment: Alignment,
+) {
+  const timed = axis !== "sampleIndex";
   const cursorX = alignment === "relative" && timed ? compareX.map((value) => Math.max(0, value)) : compareX;
   let cursorOrder = compareOrder;
   if (compareOrder.some((row, i) => row !== i)) {
@@ -148,14 +227,7 @@ export function createComparison(
   for (const row of primaryOrder) if (compareRows[row] !== null) pairedX.push(primaryX[row]);
   const min = Math.max(primaryX[primaryOrder[0]], compareX[compareOrder[0]]);
   const max = Math.min(primaryX[primaryOrder.at(-1)!], compareX[compareOrder.at(-1)!]);
-  const merged = mergeAxes(primaryX, primaryOrder, compareX, compareOrder);
-  return {
-    axis, primaryX, primaryOrder, compareRows, compareX, compareSourceRows: compare.sourceRows,
-    primaryTimes: timed ? primary[timeKey] : undefined, compareTimes: timed ? compare[timeKey] : undefined,
-    overlap: min <= max ? { min, max } : null,
-    pairedX,
-    values, ...merged,
-  };
+  return { compareRows, compareX, overlap: min <= max ? { min, max } : null, pairedX };
 }
 
 export function comparisonSample(comparison: Comparison, index: number) {

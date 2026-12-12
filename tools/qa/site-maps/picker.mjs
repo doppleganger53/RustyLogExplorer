@@ -32,7 +32,9 @@ export async function readVisibleSitePicker({ browser, input, evidence }) {
   async function openLibrary(root) {
     await browser.button('Library');
     await browser.pick('Open library', root);
-    await waitFor(() => browser.dom(path => document.querySelector('[data-library-path]').textContent === path
+    // Reopening the same folder leaves its previous path and count visible during the scan.
+    await waitFor(() => browser.dom(path => !document.querySelector('[data-library-pick]').disabled
+      && document.querySelector('[data-library-path]').textContent === path
       && /\d+ logs? ·/.test(document.querySelector('[data-library-status]').textContent), root),
     'selected library ready');
   }
@@ -56,7 +58,7 @@ export async function readVisibleSitePicker({ browser, input, evidence }) {
   await browser.select(sitePicker, unnamed.value);
   await browser.button('Library');
   await browser.button(mainModel);
-  await browser.button(mainFile);
+  await browser.button('Open recording ' + mainFile, '[data-library-open]');
   await waitForRecording(mainFile);
   await browser.button('Site maps');
   const fromLibrary = await waitForPicker('jump available after opening an indexed library recording',
