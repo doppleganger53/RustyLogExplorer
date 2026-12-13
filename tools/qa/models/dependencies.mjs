@@ -170,6 +170,7 @@ export async function checkDependencies(session, { click, fill, visible, choose 
   await resize(1280, 640);
   await click(start);
   await visible('[data-dep-info] .dep-caption', 'Start condition');
+  await visible('[data-dep-to] .dep-label strong', 'Pack  Rx');
   await click('.dep-technical summary');
   assert(await dom(() => {
     const info = document.querySelector('[data-dep-info]');
