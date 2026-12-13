@@ -49,6 +49,40 @@ test("output labels use radio numbers even for named and disconnected outputs", 
   assert.equal(fieldCaption({ from: "logic_switches[1]", field: "logic_switches[1].values[0]" }), "Input 1");
 });
 
+test("trainer channels keep their own slots and referring settings separate from radio outputs", () => {
+  const trainer = "trainer.channels[0]";
+  const field = trainer + ".active_condition";
+  const index = model({ "trainer.mode": "Master", [trainer + ".mode"]: "Replace", [field]: "Logic switch slot 1" }, [
+    { from: trainer, to: "logic_switches[1]", field, status: "resolved" },
+  ], ["trainer", "channels[0]"]);
+  const row = index.objects.get(trainer);
+  assert.equal(row.name, "Trainer channel · Slot 0");
+  assert.equal(row.group, "Trainer channels");
+  assert.equal(row.outgoing[0].caption, "Active condition");
+  assert.ok(row.settingPaths.includes(field));
+  assert.ok(!index.objects.get("trainer").settingPaths.includes(field));
+  assert.equal(index.objects.get("channels[0]").name, "CH1");
+});
+
+test("unrecognized layouts fall back to the screen slot and keep the exact setting", () => {
+  const index = dependencyIndex({
+    settings: [
+      { path: "screens[0].layout", access: "Read only", value: "2x2" },
+      { path: "screens[1].layout", access: "Unresolved enum", value: "42" },
+    ],
+    graph: { nodes: [{ path: "screens[0]" }, { path: "screens[1]" }], edges: [], coverage: [] },
+  });
+  assert.deepEqual(index.groups.get("Screens").map(n => [n.name, n.context, n.setting]), [
+    ["Screen 1", "2x2", "screens[0].layout"], ["Screen 2", "Slot 1", "screens[1].layout"],
+  ]);
+});
+
+test("blank names use a readable fallback while other saved names retain spaces", () => {
+  const index = model({ "channels[0].name": "  ", "channels[1].name": "  Left " }, [], ["channels[0]", "channels[1]"]);
+  assert.equal(index.objects.get("channels[0]").name, "CH1");
+  assert.equal(index.objects.get("channels[1]").name, "  Left ");
+});
+
 test("parallel references retain both settings, cycles remain one hop, unknown targets are distinct from missing ones", () => {
   const from = "timers[0]";
   const to = "telemetry.sensors[1]";

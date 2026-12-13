@@ -66,6 +66,7 @@ export function mountDependencies(host: HTMLElement, inspect: (path: string) => 
   function renderObjects() {
     if (!view.browser) return;
     const query = view.query.trim().toLowerCase();
+    const exact = model.objects.get(query);
     const groups = document.createDocumentFragment();
     let matches = 0;
     for (const [name, nodes] of model.groups) {
@@ -83,9 +84,12 @@ export function mountDependencies(host: HTMLElement, inspect: (path: string) => 
         const item = objectButton(node, select);
         item.dataset.depObject = node.path;
         if (node.path === view.path) item.setAttribute("aria-current", "true");
-        group.append(item);
+        // Enter and ArrowDown use the first result. A screen's path also matches its widgets.
+        if (node === exact) heading.after(item);
+        else group.append(item);
       }
-      groups.append(group);
+      if (name === exact?.group) groups.prepend(group);
+      else groups.append(group);
     }
     required(browser, "h3").textContent = query ? "Matching objects" : "All objects";
     required(browser, "[role=status]").textContent = String(matches);
@@ -96,6 +100,7 @@ export function mountDependencies(host: HTMLElement, inspect: (path: string) => 
   }
 
   function showDetails(node: ModelObject) {
+    info.scrollTop = 0;
     info.replaceChildren();
     const link = view.link;
     const heading = required(details, "h3");
@@ -210,10 +215,7 @@ export function mountDependencies(host: HTMLElement, inspect: (path: string) => 
     unresolved.textContent = `${model.unresolved.length} unresolved in model`;
     unresolved.disabled = !model.unresolved.length;
     renderObjects();
-    if (!details.hidden && node) {
-      showDetails(node);
-      details.scrollTop = 0;
-    }
+    if (!details.hidden && node) showDetails(node);
     renderContent();
   }
 
@@ -254,7 +256,6 @@ export function mountDependencies(host: HTMLElement, inspect: (path: string) => 
     }
     if (panel) {
       showDetails(model.objects.get(view.path)!);
-      details.scrollTop = 0;
       required<HTMLElement>(details, "h3").focus();
     }
     connections?.draw();

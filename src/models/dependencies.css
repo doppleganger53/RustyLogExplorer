@@ -61,7 +61,7 @@
 .models-page .dep-tools input[type=search] { width: 100%; min-width: 0; padding: 0; background: transparent; border: none; }
 .dep-tools input::placeholder { color: var(--muted); }
 .dep-tools button { white-space: nowrap; }
-.dep-tools [data-dep-current] { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.dep-tools [data-dep-current] { flex: 1; min-width: 0; overflow: hidden; white-space: pre; text-overflow: ellipsis; }
 .dep-switch { padding: 1px; border: 1px solid var(--border); border-radius: 7px; gap: 0; background: var(--background); }
 .dep-switch button { min-width: 62px; justify-content: center; }
 .dep-tools button:is([aria-pressed=true], [aria-expanded=true]), .dep-object[aria-current=true][data-dep-object] {
@@ -100,6 +100,7 @@
 }
 .dep-label { display: grid; text-align: left; min-width: 0; gap: 3px; }
 .dep-label strong { font-size: 14px; font-weight: 625; }
+.dep-label strong, .dep-caption { white-space: pre-wrap; }
 .dep-label span, .dep-cycle { font-size: 12px; color: #aec3d1; }
 .dep-icon {
   display: grid;

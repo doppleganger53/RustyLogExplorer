@@ -12,6 +12,7 @@ if hashlib.sha256(data).hexdigest() != "8315add22ef33c3649c5035c323b252a86b47c0b
 # Source category, options, little-endian slot. Three widgets, two timers
 # and two sensor resets now use timer 0. The last reset forms a cycle.
 timer = bytes([21, 0, 0, 0])
+data[425:433] = b"Pack  Rx"  # Sensor 1 has two spaces in its saved name.
 data[514:518] = timer
 data[501:505] = timer
 for start in (444, 409, 374, 355):
