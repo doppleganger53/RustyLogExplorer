@@ -21,6 +21,7 @@ const types: Record<string, [string, string]> = {
   timers: ["Timer", "Timers"],
   logic_switches: ["Logic switch", "Logic switches"],
   channels: ["Output", "Outputs"],
+  "trainer.channels": ["Trainer channel", "Trainer channels"],
   mixes: ["Mix", "Mixes"],
   curves: ["Curve", "Curves"],
   functions: ["Special function", "Special functions"],
@@ -54,6 +55,10 @@ export function fieldCaption({ from, field }: Pick<Edge, "from" | "field">): str
   return leaf.split(".").map(words).join(" · ");
 }
 
+function decodedCaption(field: Setting | undefined): string {
+  return field && field.access !== "Opaque" && field.access !== "Unresolved enum" ? field.value.trim() : "";
+}
+
 // The object path is the identity in this revision. Never split the decoder's
 // display labels: a user's name may itself contain parentheses or a slot path.
 function describe(path: string, fields: Map<string, Setting>, status: Edge["status"]) {
@@ -61,7 +66,8 @@ function describe(path: string, fields: Map<string, Setting>, status: Edge["stat
   const widget = /^screens\[(\d+)\]\.widgets\[/.exec(path);
   const collection = widget ? "widgets" : slot?.[1] ?? path;
   const [type, group] = types[collection] ?? [words(collection), words(collection)];
-  const name = fields.get(path + ".name")?.value;
+  const savedName = fields.get(path + ".name")?.value;
+  const name = savedName?.trim() ? savedName : "";
   if (!slot) {
     const section = ({ header: "File", lua: "Lua", rf: "RF", model: "Model" } as Record<string, string>)[path] ?? group;
     return { name: name || section, context: name ? section : "Section", group: "Sections" };
@@ -78,11 +84,11 @@ function describe(path: string, fields: Map<string, Setting>, status: Edge["stat
     return { name: channel || type, context: `${words(status)} · ${position}`, group: words(status) };
   }
   const kind = fields.get(path + (collection === "rf.modules" ? ".type" : ".key"));
-  const caption = kind && kind.access !== "Opaque" && kind.access !== "Unresolved enum" ? kind.value.trim() : "";
+  const caption = decodedCaption(kind);
   if (name || caption) return { name: name || caption, context, group };
   if (channel) return { name: channel, context: `Output · ${position}`, group };
   if (widget) return { name: `Widget ${index + 1}`, context, group };
-  if (collection === "screens") return { name: `Screen ${index + 1}`, context: fields.get(path + ".layout")?.value || position, group };
+  if (collection === "screens") return { name: `Screen ${index + 1}`, context: decodedCaption(fields.get(path + ".layout")) || position, group };
   return { name: `${type} · ${position}`, context: `Unnamed ${type.toLowerCase()}`, group };
 }
 

@@ -5,6 +5,7 @@ const timer = 'timers[0]';
 const widget = 'screens[0].widgets[1]';
 const sensor = 'telemetry.sensors[1]';
 const start = '[data-dep-field="timers[0].start_condition"]';
+const reset = '[data-dep-field="timers[0].reset_condition"]';
 const expandTimer = '[data-dep-toggle="outgoing/timers[0]"]';
 
 export async function checkDependencies(session, { click, fill, visible, choose }, branches) {
@@ -53,10 +54,20 @@ export async function checkDependencies(session, { click, fill, visible, choose 
   assert.equal(await center(), 'telemetry.sensors[0]');
   assert.equal(await dom(() => document.querySelectorAll('.dep-empty').length), 2);
   await visible('.dep-empty', 'No decoded references');
-  await key('/', 'Slash', 191);
-  await fill('[data-dep-search]', widget);
-  await key('Enter', 'Enter', 13);
-  assert.equal(await center(), widget);
+  // An exact screen path must come before widgets that share its prefix.
+  for (const [query, expected] of [
+    ['screens[0]', 'screens[0]'],
+    ['timers[0].start_condition', timer],
+    ['Sensor · Slot 1', sensor],
+    [widget, widget],
+  ]) {
+    await key('/', 'Slash', 191);
+    await fill('[data-dep-search]', query);
+    const first = await dom(() => document.querySelector('[data-dep-object]')?.dataset.depObject);
+    assert.equal(first, expected, 'First match for ' + query);
+    await key('Enter', 'Enter', 13);
+    assert.equal(await center(), expected, 'Enter centers the first match for ' + query);
+  }
   assert(await dom(() => document.activeElement.matches('[data-dep-node]:focus-visible')));
   await click(expandTimer);
   await visible(start, 'Start condition');
@@ -138,7 +149,7 @@ export async function checkDependencies(session, { click, fill, visible, choose 
   await visible('[data-model-summary]', 'branches.bin');
   await click('[data-model-tab=dependencies]');
   await visible('[data-dep-current]', 'WideMotorWindow');
-  await visible('[data-dep-field="timers[0].reset_condition"]', 'Reset condition');
+  await visible(reset, 'Reset condition');
   await visible(start, 'Start condition');
   await visible('[data-dep-node="lua.sources[3]"]', 'Unresolved');
   await checkLayout('branches', 6, 1280, 720);
@@ -155,6 +166,22 @@ export async function checkDependencies(session, { click, fill, visible, choose 
   assert.equal(await dom(() => document.querySelector('[data-dep-cycle]').dataset.depNode), timer);
   await click('[data-dep-cycle]');
   assert.equal(await center(), timer);
+
+  await resize(1280, 640);
+  await click(start);
+  await visible('[data-dep-info] .dep-caption', 'Start condition');
+  await click('.dep-technical summary');
+  assert(await dom(() => {
+    const info = document.querySelector('[data-dep-info]');
+    info.scrollTop = info.scrollHeight;
+    return info.scrollTop > 0;
+  }), 'Technical details scroll in the short window');
+  await click(reset);
+  await visible('[data-dep-info] .dep-caption', 'Reset condition');
+  assert.equal(await dom(() => document.querySelector('[data-dep-info]').scrollTop), 0, 'New reference starts at the top');
+  await click('[data-dep-close-details]');
+  await resize(1280, 720);
+
   await click('[data-dep-unresolved]');
   assert.equal(await dom(() => document.querySelectorAll('.dep-table tbody tr').length), 1);
   await click('[data-dep-field="timers[0].counting_source"]');
