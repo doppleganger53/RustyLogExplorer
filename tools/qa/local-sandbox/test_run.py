@@ -6,10 +6,14 @@ from subprocess import CalledProcessError
 import tempfile
 import unittest
 from unittest.mock import patch
+import uuid
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
 import run
+
+
+PNG = b"\x89PNG\r\n\x1a\nIEND\xaeB\x60\x82"
 
 
 class SandboxTests(unittest.TestCase):
@@ -46,12 +50,17 @@ class SandboxTests(unittest.TestCase):
     def test_isolation_and_staging(self):
         for suite in ("library", "smoke"):
             folder, manifest = run.prepare(self.home, self.app, suite)
-            config = ET.fromstring(run.configuration(folder))
+            config = ET.fromstring(run.configuration(folder, manifest))
             self.assertEqual(config.findtext("Networking"), "Disable")
             self.assertEqual(config.findtext("ClipboardRedirection"), "Disable")
             self.assertEqual([(Path(f.findtext("HostFolder")), f.findtext("ReadOnly"))
                               for f in config.findall("MappedFolders/MappedFolder")],
                              [(folder / "input", "true"), (folder / "evidence", "false")])
+            command = config.findtext("LogonCommand/Command")
+            self.assertIn("-RunId " + manifest["id"], command)
+            self.assertIn("-PayloadSha256 " + manifest["payload"], command)
+            self.assertNotIn("-TrustedBuildSha256", command)
+            self.assertNotIn("trustedBuildSha256", manifest)
             with ZipFile(folder / "input/payload.zip") as archive:
                 self.assertEqual(archive.read("app/" + run.APP), self.app.read_bytes())
                 self.assertEqual("python.zip" in archive.namelist(), suite == "library")
@@ -63,6 +72,184 @@ class SandboxTests(unittest.TestCase):
                     self.assertIn(run.HOSTED, (run.ROOT / path).read_text(encoding="utf-8"))
         with self.assertRaisesRegex(ValueError, "guard changed"):
             run.guest_module("upstream change", "fake")
+
+    def test_models_stages_matching_nsis_notices_and_only_synthetic_inputs(self):
+        resources = {"NOTICE.md": run.ROOT / "NOTICE.md", "LICENSE.txt": run.ROOT / "LICENSE"}
+        resources.update((f"licenses/{path.name}", path) for path in (run.ROOT / "licenses").glob("*.txt"))
+        for name, source in resources.items():
+            target = self.app.parent / name
+            target.parent.mkdir(exist_ok=True)
+            target.write_bytes(source.read_bytes().replace(b"\r\n", b"\n"))
+        folder, manifest = run.prepare(self.home, self.app, "models")
+        self.assertEqual(manifest["expectedModelCopySha256"],
+                         run.digest(run.ROOT / "fixtures/models/throttle-before.bin"))
+        self.assertEqual(set(manifest["resources"]), set(resources))
+        with ZipFile(folder / "input/payload.zip") as archive:
+            self.assertEqual(set(archive.namelist()),
+                             {"app/" + run.APP, "node.exe", "python.zip", *run.SHARED, *run.MODELS,
+                              *resources, *("app/" + name for name in resources)})
+            self.assertEqual(archive.read("app/LICENSE.txt"), archive.read("LICENSE.txt"))
+            source = archive.read("tools/qa/models/check.mjs").decode()
+            self.assertIn(manifest["id"], source)
+            self.assertNotIn(run.HOSTED, source)
+        (self.app.parent / "LICENSE.txt").write_bytes(b"wrong license")
+        with self.assertRaisesRegex(ValueError, "differs from this checkout"):
+            run.prepare(self.home, self.app, "models")
+        (self.app.parent / "LICENSE.txt").unlink()
+        with self.assertRaisesRegex(ValueError, "Missing packaged resource"):
+            run.prepare(self.home, self.app, "models")
+
+    def test_trusted_opt_in_requires_full_digest_and_binds_independent_arguments(self):
+        sha = run.digest(self.app)
+        for invalid in ("", sha[:63], "z" * 64, sha + "\n"):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "64 hexadecimal"):
+                run.prepare(self.home, self.app, "smoke", invalid)
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            run.prepare(self.home, self.app, "smoke", "0" * 64)
+        self.assertFalse((self.home / "runs").exists())
+        folder, manifest = run.prepare(self.home, self.app, "smoke", sha.upper())
+        self.assertEqual(manifest["trustedBuildSha256"], sha)
+        with patch.object(run.socket, "gethostname", return_value="SandboxHost"):
+            command = ET.fromstring(run.configuration(folder, manifest, sha)).findtext("LogonCommand/Command")
+        self.assertIn(f"-RunId {manifest['id']} -PayloadSha256 {manifest['payload']}", command)
+        self.assertIn(f"-TrustedBuildSha256 {sha} -HostComputer SandboxHost", command)
+
+    @patch.object(run, "sandbox_cli")
+    def test_setup_rejects_trusted_mode_and_models_needs_explicit_exe(self, cli):
+        for args in (["setup", "--trusted-build-sha256", run.digest(self.app)], ["models"]):
+            with patch("sys.argv", ["run.py", *args]), self.assertRaises(SystemExit):
+                run.main()
+        cli.assert_not_called()
+
+    def test_trusted_launch_rejects_missing_opt_in_and_staging_changes(self):
+        sha = run.digest(self.app)
+        folder, manifest = run.prepare(self.home, self.app, "smoke", sha)
+        path = folder / "input/run.json"
+        payload = folder / "input/payload.zip"
+        with patch("subprocess.run") as command:
+            with self.assertRaisesRegex(ValueError, "authorization differs"):
+                run.launch("wsb", folder, manifest, 1)
+            path.write_text(json.dumps(manifest | {"id": str(uuid.uuid4())}))
+            with self.assertRaisesRegex(ValueError, "manifest changed"):
+                run.launch("wsb", folder, manifest, 1, sha)
+            path.write_text(json.dumps(manifest))
+            with ZipFile(payload, "w") as archive:
+                archive.writestr("app/" + run.APP, b"different executable")
+            with self.assertRaisesRegex(ValueError, "payload changed"):
+                run.launch("wsb", folder, manifest, 1, sha)
+            manifest["payload"] = run.digest(payload)
+            path.write_text(json.dumps(manifest))
+            with self.assertRaisesRegex(ValueError, "staged executable does not match"):
+                run.launch("wsb", folder, manifest, 1, sha)
+        command.assert_not_called()
+
+    def test_trusted_run_requires_policy_evidence(self):
+        sha = run.digest(self.app)
+        folder, manifest = run.prepare(self.home, self.app, "smoke", sha)
+        out = folder / "evidence"
+        result = dict(manifest, status="passed", exitCode=0, payloadSha256=manifest["payload"],
+                      guestName="SandboxGuest", inputsReadOnly=True, routes=0, initialPolicy=1,
+                      immediatePolicy=0, preLaunchPolicy=0, finalPolicy=0, policyRefreshExitCode=0,
+                      policyRefresh={"OperationResult": 0})
+        report = dict(revision="local-" + manifest["checkout"], sourceRow=1, preview={"mapDisabled": True})
+        (out / "smoke.json").write_text(json.dumps(report))
+        for name in ("startup.png", "preview.png", "sample.png"):
+            (out / name).write_bytes(PNG)
+        with patch.object(run.socket, "gethostname", return_value="SandboxHost"):
+            (out / "result.json").write_text(json.dumps(result))
+            run.verify(folder, manifest)
+            for field, value in (
+                ("trustedBuildSha256", None), ("payloadSha256", "changed"), ("guestName", "SandboxHost"),
+                ("inputsReadOnly", False), ("routes", 1), ("initialPolicy", 0),
+                ("immediatePolicy", 1), ("preLaunchPolicy", 1), ("finalPolicy", 1),
+                ("policyRefreshExitCode", 1), ("policyRefresh", {"OperationResult": 1}),
+            ):
+                with self.subTest(field=field), self.assertRaisesRegex(ValueError, "guest policy evidence"):
+                    (out / "result.json").write_text(json.dumps(result | {field: value}))
+                    run.verify(folder, manifest)
+
+    def test_default_run_rejects_any_trusted_policy_evidence(self):
+        folder, manifest = run.prepare(self.home, self.app, "smoke")
+        out = folder / "evidence"
+        report = dict(revision="local-" + manifest["checkout"], sourceRow=1, preview={"mapDisabled": True})
+        (out / "smoke.json").write_text(json.dumps(report))
+        for name in ("startup.png", "preview.png", "sample.png"):
+            (out / name).write_bytes(PNG)
+        result = dict(manifest, status="passed", exitCode=0, payloadSha256=manifest["payload"])
+        (out / "result.json").write_text(json.dumps(result))
+        run.verify(folder, manifest)
+        for field in ("trustedBuildSha256", "finalPolicy", "guestName"):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "default run"):
+                (out / "result.json").write_text(json.dumps(result | {field: None}))
+                run.verify(folder, manifest)
+
+    def test_models_rejects_incomplete_or_mismatched_evidence(self):
+        out = self.home / "evidence"
+        out.mkdir()
+        sha = run.digest(self.app)
+        notices = {name: sha for name in run.MODEL_NOTICE_CHECKS}
+        manifest = dict(id="run", suite="models", checkout="revision", sha256=sha, resources=notices,
+                        expectedModelCopySha256=sha)
+        result = dict(manifest, status="passed", exitCode=0)
+        (out / "result.json").write_text(json.dumps(result))
+        inputs = dict.fromkeys(("current", "latest", "zip", "layout", "branches", "broken"), sha)
+        fields = [f"Throttle sensor [slot {slot}].application_id" for slot in range(4)]
+        comparison = [["Telemetry", field, "6803", "6802", "changed"] for field in fields]
+        preview = [[field, "6802", "6803"] for field in fields]
+        references = {view: {"connectors": 2, "clipping": [], "controls": []}
+                      for view in run.MODEL_DEPENDENCY_VIEWS}
+        references["inspected"] = "timers[0].start_condition"
+        report = dict(revision="local-revision", executable=sha, webviewExceptions=[], before=inputs, after=inputs,
+                      comparison=comparison, preview=preview, notices=notices, refusal="already exists",
+                      saved="Saved and verified", export=sha, references=references,
+                      inspected="telemetry.sensors[1].name", pinned="23:59:59 · 0 s elapsed",
+                      next="00:00:00.500 · 1.5 s elapsed")
+        for name in ("model-differences", "model-preview", *(
+            f"model-dependencies-{view}" for view in run.MODEL_DEPENDENCY_VIEWS
+        )):
+            (out / (name + ".png")).write_bytes(PNG)
+        (out / "models.json").write_text(json.dumps(report))
+        run.verify(self.home, manifest)
+        cases = [
+            ({"after": inputs | {"current": "changed"}}, "input hashes"),
+            ({"before": None}, "input hashes"),
+            ({"export": "wrong"}, "copy hash"),
+            ({"notices": {}}, "notices"),
+            ({"comparison": [None] * 4}, "comparison"),
+            ({"preview": [None] * 4}, "preview"),
+            ({"references": None}, "reference navigation"),
+            ({"references": references | {"branches": None}}, "reference evidence at branches"),
+            ({"inspected": None}, "reference navigation"),
+            ({"pinned": None}, "pinned telemetry"),
+            ({"next": "00:00:00.000"}, "next telemetry"),
+        ]
+        for invalid_hash in (None, "wrong", "z" * 64):
+            malformed = inputs | {"zip": invalid_hash}
+            cases.append(({"before": malformed, "after": malformed}, "input hashes"))
+        for changes, message in cases:
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, message):
+                (out / "models.json").write_text(json.dumps(report | changes))
+                run.verify(self.home, manifest)
+
+    def test_library_requires_no_webview_exceptions_at_start_and_restart(self):
+        out = self.home / "evidence"
+        out.mkdir()
+        sha = run.digest(self.app)
+        manifest = dict(id="run", suite="library", checkout="revision", sha256=sha)
+        (out / "result.json").write_text(json.dumps(dict(manifest, status="passed", exitCode=0)))
+        (out / "library-flight-preview.png").write_bytes(PNG)
+        report = dict(revision="local-revision", installerExecutableSha256=sha,
+                      checks={"preview": {"persisted": ["log"]}, "archiveRestart": {"checked": True}},
+                      webviewExceptions=[], restart={"webviewExceptions": []})
+        (out / "library.json").write_text(json.dumps(report))
+        run.verify(self.home, manifest)
+        for changes in (
+            {"webviewExceptions": ["initial exception"]}, {"webviewExceptions": None},
+            {"restart": {"webviewExceptions": ["restart exception"]}}, {"restart": {}},
+        ):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "Library, restart or WebView"):
+                (out / "library.json").write_text(json.dumps(report | changes))
+                run.verify(self.home, manifest)
 
     def test_reject_incomplete_stale_and_failed_results(self):
         folder, manifest = run.prepare(self.home, self.app, "smoke")
@@ -85,13 +272,14 @@ class SandboxTests(unittest.TestCase):
     @patch("subprocess.run")
     def test_session_ownership(self, command, popen):
         popen.return_value.poll.return_value = None
+        ours = dict(id=str(uuid.uuid4()), payload="0" * 64)
         with self.assertRaises(TimeoutError):
-            run.launch("wsb", self.home, {"id": "ours"}, 0)
-        self.assertEqual(command.call_args.args[0], ["wsb", "stop", "--id", "ours"])
+            run.launch("wsb", self.home, ours, 0)
+        self.assertEqual(command.call_args.args[0], ["wsb", "stop", "--id", ours["id"]])
         command.reset_mock()
         command.side_effect = CalledProcessError(1, "wsb")
         with self.assertRaises(CalledProcessError):
-            run.launch("wsb", self.home, {"id": "unowned"}, 1)
+            run.launch("wsb", self.home, dict(id=str(uuid.uuid4()), payload="0" * 64), 1)
         command.assert_called_once()
 
 

@@ -8,12 +8,15 @@ The standalone GitHub repository is the source of truth. Check the Git root and 
 | --- | --- |
 | Build, test, or package the app | [Windows build prerequisites](README.md#build-from-source) and [test commands](README.md#test-and-package) |
 | Verify a changed desktop workflow or check Sloppy compatibility | [Packaged QA by workflow](tools/qa/README.md) |
+| Change or verify the local ETHOS decoder | [Model Explorer checks](tools/qa/README.md#model-explorer-verification) and [format evidence](docs/models/FORMAT.md) |
 | Set up or run optional local Windows Sandbox QA | [Local Sandbox guide](tools/qa/local-sandbox/README.md) |
 | Investigate a performance change | [Windows benchmark procedures](tools/qa/benchmarks/README.md) |
 | Publish an installer | [Release a Windows build](README.md#release-a-windows-build) |
 | Look up an existing compatibility decision or rewrite result | [Completed rewrite](ROADMAP.md) |
 
 ## Track and verify work
+
+Develop Model Explorer and ETHOS decoder fixes in RustyLogExplorer. Track them under the [Model Explorer roadmap](https://github.com/doppleganger53/RustyLogExplorer/issues/90). The [standalone Inspector retirement](https://github.com/doppleganger53/sloppy-ethos/issues/164) is tracked separately.
 
 Local Sandbox QA is optional. When requested, check availability, provision or refresh the external working files using the guide, and report the tested executable and results. If unavailable, continue with the usual verification routes. Never fall back to driving the host desktop. Local runs cannot replace required QA, review or CI.
 
