@@ -1,7 +1,7 @@
 import { icon, required } from "../ui";
 import type { Snapshot } from "./api";
 import {
-  physicalLabel, physicalUncertainty, roleLabel, signalCoverage, signalIndex, signalTrace,
+  physicalLabel, physicalUncertainty, roleLabel, signalCoverage, signalIndex, signalTrace, switchCaption,
   type SignalLink, type SignalNode,
 } from "./signal-model";
 import "./signal.css";
@@ -138,11 +138,7 @@ export function mountSignal(host: HTMLElement, inspect: (path: string, restore: 
     if (node.kind === "source") return "Saved source";
     const sources = (index.outgoing.get(node.id) ?? []).map(link => snapshot.physicalSources[link.field]);
     const kind = sources.find(source => source?.control)?.control?.kind;
-    if (kind === "switch") {
-      const positions = new Set(sources.map(source => source?.position));
-      const position = positions.size === 1 ? [...positions][0] : null;
-      return position ? "Switch · " + position : "Physical switch";
-    }
+    if (kind === "switch") return switchCaption(sources);
     return "Physical " + (kind ?? "control");
   }
 
@@ -229,14 +225,20 @@ export function mountSignal(host: HTMLElement, inspect: (path: string, restore: 
     const order = { value: 0, activation: 1, destination: 2 };
     for (const edge of [...edges].sort((a, b) => order[a.role] - order[b.role])) {
       const item = element("li");
-      const id = edge.from === anchor ? edge.to : edge.from;
+      const outgoing = edge.from === anchor;
+      const id = outgoing ? edge.to : edge.from;
       const physical = snapshot.physicalSources[edge.field];
-      const label = (physical && id === edge.from && physicalLabel(physical)) || labelOf(id);
+      const assignment = physical && physicalLabel(physical);
+      const switchAssignment = outgoing && physical?.control?.kind === "switch" ? assignment : undefined;
+      const label = outgoing ? labelOf(id) : assignment ?? labelOf(id);
       const role = roleLabel[edge.role];
       item.append(element("span", role, "signal-role"));
       const row = element("div", "", "signal-detail-row");
-      row.append(nodeAction(id, label));
-      setting(row, edge.field, role.toLowerCase() + " · " + label);
+      const target = nodeAction(id, label);
+      if (switchAssignment) target.append(element("small", switchAssignment));
+      row.append(target);
+      const settingLabel = switchAssignment ? switchAssignment + " → " + label : label;
+      setting(row, edge.field, role.toLowerCase() + " · " + settingLabel);
       item.append(row);
       if (edge.status !== "resolved") {
         const message = (physical && physicalUncertainty(physical)) ??

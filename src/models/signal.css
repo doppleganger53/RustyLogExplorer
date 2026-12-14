@@ -178,7 +178,7 @@
 
 
 @media (max-height: 760px) {
-  #app:has([data-model-signal]:not([hidden])) .app-bar { min-height: 50px; }
+  #app:has(.models-page:not([hidden]) [data-model-signal]:not([hidden])) .app-bar { min-height: 50px; }
   .models-page:has([data-model-signal]:not([hidden])) { padding-block: 9px; gap: 7px; }
   .signal-canvas { padding-block: 13px; }
   .signal-detail { padding: 12px; }

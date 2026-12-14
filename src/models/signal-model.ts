@@ -56,6 +56,16 @@ export function physicalLabel(source: PhysicalSource): string | undefined {
     (source.inverted ? " · inverted" : "");
 }
 
+export function switchCaption(sources: readonly (PhysicalSource | undefined)[]): string {
+  const first = sources[0];
+  if (!first || first.inverted === null || sources.some(source => source?.inverted !== first.inverted)) {
+    return "Physical switch";
+  }
+  const position = sources.every(source => source?.position === first.position) ? first.position : null;
+  const label = position ? "Switch · " + position : "Physical switch";
+  return first.inverted ? label + " · inverted" : label;
+}
+
 const hex = (value: number, length: number) => "0x" + value.toString(16).toUpperCase().padStart(length, "0");
 
 export function physicalUncertainty(source: PhysicalSource): string | undefined {

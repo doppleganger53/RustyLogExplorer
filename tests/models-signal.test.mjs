@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  physicalLabel, physicalUncertainty, signalCoverage, signalIndex, signalTrace,
+  physicalLabel, physicalUncertainty, signalCoverage, signalIndex, signalTrace, switchCaption,
 } from "../test-results/js/models/signal-model.js";
 
 const node = (id, kind, label = id) => ({ id, kind, label, setting: null });
@@ -87,4 +87,15 @@ test("saved physical positions and inversion are separate from uncertainty and r
   assert.equal(physicalUncertainty(source), "Requires the radio configuration · Unknown options 0x40 · Raw source 0x0A / 0x0001 / 0x41");
   assert.equal(physicalLabel({ ...source, control: null }), undefined);
   assert.equal(physicalUncertainty({ ...source, uncertainty: null, unknownOptions: 0 }), undefined);
+});
+
+test("switch captions identify consistent inversion and stay neutral for shared mixed polarity", () => {
+  const inverted = { control: { name: "SA" }, position: "middle", inverted: true };
+  const positive = { ...inverted, inverted: false };
+  assert.equal(switchCaption([inverted]), "Switch · middle · inverted");
+  assert.equal(switchCaption([positive]), "Switch · middle");
+  assert.equal(switchCaption([inverted, positive]), "Physical switch");
+  assert.equal(switchCaption([inverted, undefined]), "Physical switch");
+  assert.equal(switchCaption([inverted, { ...inverted, position: "up" }]), "Physical switch · inverted");
+  assert.deepEqual([inverted, positive].map(physicalLabel), ["SA middle · inverted", "SA middle"]);
 });
