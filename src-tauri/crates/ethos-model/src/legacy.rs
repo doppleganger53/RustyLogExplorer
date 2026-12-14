@@ -70,7 +70,8 @@ impl<'a> Cursor<'a> {
                 let n = i16::from_le_bytes(self.bytes(2)?.try_into().unwrap());
                 (Value::Integer(n.into()), n.to_string())
             }
-            0x83 => {
+            // ETHOS 1.6.8 writes wide signed literals as 1E. Keep legacy 83 support.
+            0x1e | 0x83 => {
                 let n = i32::from_le_bytes(self.bytes(4)?.try_into().unwrap());
                 (Value::Integer(n.into()), n.to_string())
             }

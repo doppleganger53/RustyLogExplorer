@@ -42,7 +42,8 @@ test('extended controls captures match their separate manifest', () => {
 });
 
 test('decoder captures match their inventories, board, length, CRC and SHA-256', () => {
-  for (const group of ['rf', 'sport', 'mix', 'mix-followup', 'sport-conditions', 'actions', 'boundary', 'throttle']) {
+  const groups = ['rf', 'sport', 'mix', 'mix-followup', 'sport-conditions', 'actions', 'boundary', 'throttle', 'threshold'];
+  for (const group of groups) {
     const directory = path.join(fixtures, 'decoder', group);
     const entries = JSON.parse(fs.readFileSync(path.join(directory, 'manifest.json'), 'utf8')).fixtures;
     assert.ok(entries.length > 0, group);

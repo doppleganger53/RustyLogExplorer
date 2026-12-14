@@ -1,0 +1,123 @@
+{
+  "board": "X20 Pro AW FCC (0x1381)",
+  "native": {
+    "release": "1.6.8",
+    "revision": "a6b30b5e",
+    "outputFormat": "0.1.37",
+    "archive": "efe70e0e2c529951772108d8fe4535059273464276e740640963ba8d6cd0ab12",
+    "js": "cbcc6a04ea0fbab56c7d19f8637d7f3fb95b0a99d25e9a2ffe5228ae9060e77d",
+    "wasm": "a81ceb4de5c282a60da708986d6dd4c2afcf4871d848e75ac4f3eaa2562826ea"
+  },
+  "conversion": {
+    "release": "26.2.0",
+    "revision": "0a6b337c",
+    "outputFormat": "0.2.29",
+    "archive": "5df9c74f9267bccb121a7c145109d59ed89ae977a2deca5645c3be0a5528cbf9",
+    "js": "ea834f4464f90a8bc9976342a8a03b91a85e0bc5d6d9c029de403af1fc88126b",
+    "wasm": "aa10be07396b66e52f4c06096cfaedbabac9edd38698dfb9dcb84e746127f37d"
+  },
+  "normalization": "Zero final runtime counter, refresh CRC-16/XMODEM.",
+  "seeds": [
+    {
+      "file": "decoder/sport-conditions/0e68-0-alone.bin",
+      "sha256": "b29950e26b284b807dd43e8eea317a19a5d5c2374c7863062f29eba0e6e24db8"
+    },
+    {
+      "file": "logic-and.bin",
+      "sha256": "eadd0ec23f371425b950ea02dc01be235ad8e08c9e6782c5c798aaf16493e1c8"
+    },
+    {
+      "file": "free-mix.bin",
+      "sha256": "da8c252e15abf04d09efd11515aa25677408e384c3b7c7dc8bdcdceadf76f839"
+    },
+    {
+      "file": "logic-eq.bin",
+      "sha256": "6a472a7dc9b81fc3f061f44425234ee8df78b69a6d50cc2a6bf973e997dba03f"
+    },
+    {
+      "file": "logic-timer.bin",
+      "sha256": "8621815ea4d681a1010caa3953a5d8881a4a941cd081a5a3ea4749fc0ef73a32"
+    },
+    {
+      "file": "variable.bin",
+      "sha256": "a532e7b79e8880a6dce042e2560cad0f35c092789ea9c800af4f4d2dd8bb7c7c"
+    }
+  ],
+  "fixtures": [
+    {
+      "file": "pressure-one.bin",
+      "sha256": "571b9e93c794a8469e59d86cedfccbb95f4db0e0b5a1b679045d8bb8a5ad693d",
+      "bytes": 511,
+      "source": "1.6.8 native A < X, Telemetry, +1",
+      "numbers": [
+        1
+      ],
+      "encodings": [
+        "8101"
+      ],
+      "followingOffset": 315
+    },
+    {
+      "file": "pressure-max.bin",
+      "sha256": "bd0b5bfc3c5807967fdfadcf6c8cc3b438d067a5584e8e82088e4c7b1cc24779",
+      "bytes": 514,
+      "source": "1.6.8 native edit Value, Max",
+      "numbers": [
+        1000000000
+      ],
+      "encodings": [
+        "1e00ca9a3b"
+      ],
+      "followingOffset": 318
+    },
+    {
+      "file": "signed-boundaries.bin",
+      "sha256": "75af599454415b3ed796ab65897457af04bb8eebf22fc18b576629f8eeb72d1a",
+      "bytes": 969,
+      "source": "Synthetic long-form operand probes + trailing AND, re-encoded by 1.6.8",
+      "numbers": [
+        0,
+        1,
+        -1,
+        127,
+        128,
+        -128,
+        -129,
+        32767,
+        -32768,
+        32768,
+        -32769,
+        65536,
+        16909060,
+        -16909060,
+        2147483647,
+        -2147483648
+      ],
+      "encodings": [
+        "80",
+        "8101",
+        "81ff",
+        "817f",
+        "828000",
+        "8180",
+        "827fff",
+        "82ff7f",
+        "820080",
+        "1e00800000",
+        "1eff7fffff",
+        "1e00000100",
+        "1e04030201",
+        "1efcfcfdfe",
+        "1effffff7f",
+        "1e00000080"
+      ],
+      "followingOffset": 773
+    },
+    {
+      "file": "contexts.bin",
+      "sha256": "f3f07b36ecc24dd5746d6785d40d71a45d4c6408318520cb11b2bd8fa3be6bb9",
+      "bytes": 574,
+      "source": "Synthetic Free weight, equality, timer and variable literals. Verified by normalized 1.6.8 resave and 26.2.0 conversion. Values test storage only."
+    }
+  ]
+}
