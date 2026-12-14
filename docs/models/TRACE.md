@@ -12,7 +12,7 @@ Choose **Models → Open model**. The Summary separates the identity, editing st
 
 ## Focusing a trace
 
-The overview uses a single line per box. Hover or focus a box for its full label and role. Hover previews the paths through one object. Click or press Enter on an object to open the full trace. **Direct connections** limits it to one step. Expand individual neighbors there or return to **Full trace**. An output that also feeds another mix remains part of the graph.
+The overview uses a single line per box. A focused trace includes the switch position on that line when all visible uses agree. Hover or focus a box for its full label and role. Hover previews the paths through one object. Click or press Enter on an object to open the full trace. **Direct connections** limits it to one step. Expand individual neighbors there or return to **Full trace**. An output that also feeds another mix remains part of the graph.
 
 Choose **Trace to…** to search for the other endpoint. Alternatively select two objects with Ctrl or Shift and choose **Show connections**. Either order works. The result follows verified links between the two endpoints. Expand a side condition or modifier for its other inputs. A missing route can reflect incomplete decoding.
 

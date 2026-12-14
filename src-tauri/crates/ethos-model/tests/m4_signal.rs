@@ -494,3 +494,30 @@ fn extra_trim_members_start_after_the_boards_physical_trims() {
             .any(|l| l.field == "mixes[0].input" && l.status == SignalStatus::Missing));
     }
 }
+
+#[test]
+fn variable_function_switch_edge_keeps_one_control_and_two_qualifiers() {
+    let field = "variables[0].actions[0].condition";
+    for (options, inverted) in [(8, false), (9, true)] {
+        let m = patch(
+            &fixture("var-action-switch"),
+            &[(field, &[12, options, 2, 0])],
+        );
+        let sources = m.physical_sources();
+        let source = &sources[field];
+        assert_eq!(source.control.as_ref().unwrap().name, "FS3");
+        assert_eq!(source.options, options);
+        assert_eq!(source.unknown_options, 0);
+        assert_eq!(source.inverted, Some(inverted));
+        assert!(m.signal_graph().links.iter().any(|link| link.field == field
+            && link.from == "control:1381:function_switch:2"
+            && link.status == SignalStatus::Resolved));
+    }
+    // The same byte on an unverified value operand should still be flagged.
+    let unknown = patch(&trace_fixture(), &[("mixes[0].input", &[12, 8, 2, 0])]);
+    assert_eq!(
+        unknown.physical_sources()["mixes[0].input"].unknown_options,
+        8
+    );
+    assert_eq!(unknown.signal_graph().coverage.partial_mixes, ["mixes[0]"]);
+}

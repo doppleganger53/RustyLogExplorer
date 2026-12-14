@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { availability, isEdge } from "../test-results/js/models/availability-model.js";
+import { isEdge } from "../test-results/js/models/signal-model.js";
+import { availability } from "../test-results/js/models/availability-model.js";
 
 const sa = { id: "switch:0", kind: "switch", name: "SA", positions: ["up", "middle", "down"] };
 const sb = { ...sa, id: "switch:1", positions: ["up", "down"] }; // duplicate display name

@@ -82,6 +82,19 @@ export function renderSignal(host: HTMLElement, doc: Snapshot, nav: ExplorerNav,
     if (name && !node.label.includes(name)) index.labels.set(node.id, node.label + " · " + name);
   }
 
+  function cardLabel(node: SignalNode) {
+    const name = label(node.id);
+    if (!selected || node.kind !== "control") return name;
+    // One switch may be used in several positions. Show the position on the
+    // same line only when every visible assignment agrees.
+    const uses = (index.outgoing.get(node.id) ?? []).filter(edge => view.links.has(edge));
+    const assignments = uses.map(edge => doc.physicalSources[edge.field]);
+    const first = assignments[0];
+    if (!first?.position || assignments.some(source => !source ||
+      source.position !== first.position || source.options !== first.options)) return name;
+    return physicalLabel(first) ?? name;
+  }
+
   function caption(node: SignalNode) {
     const { id, kind } = node;
     const issue = kind === "mix" && mixIssue(graph, id);
@@ -274,7 +287,7 @@ export function renderSignal(host: HTMLElement, doc: Snapshot, nav: ExplorerNav,
     return;
   }
   renderDiagram(canvas, {
-    nodes: visible.map(node => label(node.id) === node.label ? node : { ...node, label: label(node.id) }),
+    nodes: visible.map(node => ({ ...node, label: cardLabel(node) })),
     links: [...view.links], selected, paired, overview: !selected,
     state: state.diagram, select, caption, describe: edge => description(edge) + " · " + edge.field,
     preview: id => signalTrace(index, id),

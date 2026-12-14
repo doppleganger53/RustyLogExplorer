@@ -266,3 +266,10 @@ test("a trace explains its own gaps without inheriting another object's warning"
   assert.match(full.label, /1 mix needs review/);
   assert.deepEqual(full.details, ["Coupling · mixes[1] · Implicit input unverified", "functions[0].active_condition · unresolved"]);
 });
+
+test("a verified function switch edge stays separate from inversion and unsupported options", () => {
+  const fs = { category: 12, control: { name: "FS3" }, options: 8, unknownOptions: 0, inverted: false };
+  assert.equal(physicalLabel(fs), "FS3 · Edge");
+  assert.equal(physicalLabel({ ...fs, options: 9, inverted: true }), "FS3 · inverted · Edge");
+  assert.equal(physicalLabel({ ...fs, unknownOptions: 8 }), "FS3");
+});

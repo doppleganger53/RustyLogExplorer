@@ -253,6 +253,14 @@ impl Model {
                 // the stored selector, not the number of incoming edges.
                 match (leaf, &field.typed) {
                     (".key", Value::Enum { raw: 17, .. }) => gap(&id, "Implicit input unverified"),
+                    // A newer radio supplies a default selector on conversion.
+                    // It does not prove which trim the original profile used.
+                    (".key", Value::Enum { raw: 16, .. }) if self.bytes[5..8] == [0, 0, 51] => {
+                        gap(&id, "Throttle input trim unverified in 0.0.51")
+                    }
+                    (".low_position_trim", _) if field.is_unresolved_enum() => {
+                        gap(&id, "Unknown low-position trim setting")
+                    }
                     (".operation", _) if field.is_unresolved_enum() => {
                         gap(&id, "Unknown mix operation")
                     }
@@ -582,7 +590,7 @@ fn signal_endpoint(
     role: SignalRole,
 ) -> Option<(SignalNode, SignalStatus)> {
     let board = model.board;
-    if let Some(source) = PhysicalSource::resolve(board, &field.typed) {
+    if let Some(source) = PhysicalSource::resolve(model, field) {
         let status = if source.uncertainty.is_some() || source.unknown_options != 0 {
             SignalStatus::Unresolved
         } else {

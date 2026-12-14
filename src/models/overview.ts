@@ -30,10 +30,12 @@ function page(host: HTMLElement) {
 function coverage(view: Overview) {
   const { doc } = view;
   const signal = signalCoverage(doc.signalGraph);
+  const unknown = doc.settings.find(f => f.access === "Unresolved enum");
   const note = doc.decodeStop ? doc.decodeStop.path + " · " + doc.decodeStop.reason
-    : doc.warnings[0] || (signal.incomplete && signal.label) || sensorCoverageNote(doc.telemetryCoverage, doc.settings);
+    : doc.warnings[0] || (signal.incomplete && signal.label) ||
+      (unknown && "Unrecognized setting · " + unknown.path) || sensorCoverageNote(doc.telemetryCoverage, doc.settings);
   if (note) return element("p", "Partial coverage · " + note, "overview-limit");
-  const opaque = doc.settings.some(f => f.access === "Opaque" || f.access === "Unresolved enum");
+  const opaque = doc.settings.some(f => f.access === "Opaque");
   return element("p", opaque ? "Some saved parameters are preserved as raw bytes." : "No decoder stops reported", "models-muted");
 }
 

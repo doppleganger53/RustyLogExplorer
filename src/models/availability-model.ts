@@ -1,6 +1,6 @@
 import type { Snapshot } from "./api";
 import {
-  inactiveInMode, mixIssue, physicalUncertainty, signalIndex, type PhysicalControl, type PhysicalSource, type SignalLink,
+  inactiveInMode, isEdge, mixIssue, physicalUncertainty, signalIndex, type PhysicalControl, type PhysicalSource, type SignalLink,
 } from "./signal-model.js";
 
 export const inputGroups = [
@@ -14,10 +14,6 @@ interface Assignment {
   link?: SignalLink;
   logging?: string;
   uncertainty?: string;
-}
-
-export function isEdge(source?: PhysicalSource) {
-  return !!source && (source.category === 10 || source.category === 15) && (source.options & 8) !== 0;
 }
 
 export interface InputRow {

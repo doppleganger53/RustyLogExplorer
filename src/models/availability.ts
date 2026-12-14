@@ -1,7 +1,7 @@
 import type { Snapshot } from "./api";
 import type { ExplorerNav } from "./explorer";
-import { availability, inputGroups, isEdge, type InputRow } from "./availability-model";
-import { roleLabel } from "./signal-model";
+import { availability, inputGroups, type InputRow } from "./availability-model";
+import { isEdge, roleLabel } from "./signal-model";
 import "./availability.css";
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = "", style = "") {

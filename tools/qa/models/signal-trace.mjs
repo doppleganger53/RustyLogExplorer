@@ -250,7 +250,7 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
     }
     evidence.reverseGraph = await hoverTrace(ch1);
     await expectGraph(reverseNodes, reverse);
-    await visible(enablingSwitch + ' strong', 'SA');
+    await visible(enablingSwitch + ' strong', 'SA middle');
     assert(await dom(selector => {
       const card = document.querySelector(selector);
       return /middle/i.test(card.title) && card.getAttribute('aria-label') === card.title;

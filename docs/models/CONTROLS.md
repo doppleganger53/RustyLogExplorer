@@ -46,7 +46,9 @@ node fixtures/models/verify-replay.cjs fixtures/models/controls "$replay"
 
 ## Saved source options
 
-Native 1.6.8 menus exposed **Invert** and **Edge** independently for switch positions, trim buttons and logical-switch conditions. In an AND operation, selecting Edge changed the first operand from `0A 00 00 00` to `0A 08 00 00` and left the other operand intact. Edge conditions are excluded from level-based position contradictions. These checks did not measure edge timing.
+Native 1.6.8 menus exposed **Invert** and **Edge** independently for switch positions, trim buttons and logical-switch conditions. In an AND operation, selecting Edge changed the first operand from `0A 00 00 00` to `0A 08 00 00` and left the other operand intact. Edge conditions are excluded from level-based position contradictions.
+
+On X20 Pro AW, X20RS and X20S, the ETHOS 1.6.8 variable action editor retained category 12 member 2 (FS3) when selecting Edge and Invert. The option byte changed from 0 to 8 for Edge and 9 for Edge with Invert. A fresh reopen on each board preserved the assignment. With option 9 the action also changed the stored variable value, moving the condition one byte later. Compare by field path. Both selections refer to the same switch. The reader interprets bit 3 on function switches only for variable action conditions on the measured 0.1.37 profiles. These checks did not measure edge timing.
 
 On the three 1.6.8 boards changing a logical switch activation from `0D 00 00 00` to `0D 01 00 00` reversed the receiving switch's state under both tested input states. With FM0 and FM1, category 24 returned +100 in the selected mode and −100 otherwise. Option 1 reversed both results. A negative mode value can still affect a comparison.
 

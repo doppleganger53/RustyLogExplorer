@@ -1,4 +1,4 @@
-use super::{Model, Value};
+use super::{Field, Model, Value};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -90,15 +90,16 @@ impl Model {
             .iter()
             .chain(&self.signal_sensor_fields)
             .filter_map(|field| {
-                PhysicalSource::resolve(self.board, &field.typed)
-                    .map(|source| (field.path.clone(), source))
+                PhysicalSource::resolve(self, field).map(|source| (field.path.clone(), source))
             })
             .collect()
     }
 }
 
 impl PhysicalSource {
-    pub(crate) fn resolve(board: u16, value: &Value) -> Option<Self> {
+    pub(crate) fn resolve(model: &Model, field: &Field) -> Option<Self> {
+        let board = model.board;
+        let value = &field.typed;
         let Value::Source {
             category,
             member,
@@ -130,7 +131,14 @@ impl PhysicalSource {
         }
         source.inverted = Some(options & INVERT != 0);
         source.unknown_options &= !INVERT;
-        if matches!(category, SWITCH_POSITION | 15) {
+        // Function switch Edge was measured on 1.6.8 variable action
+        // conditions. Keep the bit uninterpreted on other operands.
+        let variable_edge = category == 12
+            && model.bytes[5..8] == [0, 1, 37]
+            && field.path.starts_with("variables[")
+            && field.path.contains(".actions[")
+            && field.path.ends_with(".condition");
+        if matches!(category, SWITCH_POSITION | 15) || variable_edge {
             source.unknown_options &= !0x08; // Edge on a discrete position
         }
         let (family, index) = match category {

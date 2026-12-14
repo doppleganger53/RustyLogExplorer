@@ -62,11 +62,16 @@ const uncertaintyLabel: Record<NonNullable<PhysicalSource["uncertainty"]>, strin
   unknown_member: "Unknown physical control",
 };
 
+export function isEdge(source?: PhysicalSource) {
+  return !!source && [10, 12, 15].includes(source.category) &&
+    (source.options & 8) !== 0 && (source.unknownOptions & 8) === 0;
+}
+
 export function physicalLabel(source: PhysicalSource): string | undefined {
   if (!source.control) return;
   return [source.control.name, source.position].filter(Boolean).join(" ") +
     (source.inverted ? " · inverted" : "") +
-    ([10, 15].includes(source.category) && source.options & 8 ? " · Edge" : "");
+    (isEdge(source) ? " · Edge" : "");
 }
 
 export function switchCaption(sources: readonly (PhysicalSource | undefined)[]): string {

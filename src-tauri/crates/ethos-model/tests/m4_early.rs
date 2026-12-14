@@ -252,4 +252,19 @@ fn v51_fades_and_throttle_tail_have_independent_original_ranges() {
     assert!(m.field("mixes[0].input_trim").is_none());
     assert_eq!(m.field("mixes[1].key").unwrap().range.start, hold + 8);
     assert_eq!(m.to_bytes(), bytes);
+    let graph = m.signal_graph();
+    assert_eq!(
+        graph.coverage.partial_mix_reasons["mixes[0]"],
+        ["Throttle input trim unverified in 0.0.51"]
+    );
+    assert!(graph
+        .links
+        .iter()
+        .any(|link| link.field == "mixes[0].input"));
+    bytes[hold + 4] = 2;
+    seal(&mut bytes);
+    let unknown = Model::parse(&bytes).unwrap().signal_graph();
+    assert!(unknown.coverage.partial_mix_reasons["mixes[0]"]
+        .iter()
+        .any(|reason| reason == "Unknown low-position trim setting"));
 }
