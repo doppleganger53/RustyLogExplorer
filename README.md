@@ -116,7 +116,7 @@ Run Smoke, Library or Models in Windows Sandbox with synthetic data and working 
 
 ### CI check selection
 
-The [selection policy](tools/ci/policy.json) classifies paths on pull requests and across the entire push to `main`. Git ignore rules and GitHub issue templates run check selection and verification. Standalone Markdown also gets local link and anchor checks. A mixed change combines the checks for all of its paths.
+The [selection policy](tools/ci/policy.json) classifies paths on pull requests and across the entire push to `main`. Check selection runs local link and anchor checks on all tracked Markdown files, even when only source files change. Git ignore rules, GitHub issue templates and standalone documentation require only selection and verification. The installer bundles `NOTICE.md`, so changes to it trigger the full build checks. A mixed change combines the checks for all of its paths.
 
 On PRs, feature directories select their packaged checks and share one Windows build. Release tooling selects the build and release preview. Shared or unknown inputs select the full Windows suite and the release preview in PRs. Build-affecting pushes to `main` run the full Windows suite. An empty or unavailable diff also selects the full Windows suite.
 

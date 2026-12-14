@@ -1,7 +1,7 @@
 {
   "metadata_only_names": [".gitignore"],
   "metadata_only": [".github/ISSUE_TEMPLATE/"],
-  "docs": ["AGENTS.md", "README.md", "ROADMAP.md", "docs/", "tools/qa/"],
+  "docs": ["AGENTS.md", "README.md", "ROADMAP.md", "docs/", "tools/qa/", "fixtures/models/"],
   "packaged": {
     "packaged-chart": ["tools/qa/chart/"],
     "packaged-library": [

@@ -17,11 +17,13 @@ class RoutingTests(unittest.TestCase):
         return set(jobs)
 
     def test_docs_only(self):
-        self.assertEqual(self.route("README.md", "docs/future-runbook.md"), {"documentation"})
+        for path in ("README.md", "docs/future-runbook.md", "fixtures/models/decoder/mix-followup/README.md"):
+            with self.subTest(path=path):
+                self.assertEqual(self.route(path), set())
 
     def test_ignore_only_runs_no_optional_jobs(self):
         self.assertEqual(self.route(".gitignore", "src-tauri/.gitignore"), set())
-        self.assertEqual(self.route(".gitignore", "README.md"), {"documentation"})
+        self.assertEqual(self.route(".gitignore", "README.md"), set())
         self.assertEqual(self.route(".gitignore", "src-tauri/src/voice_synthesis/new_engine.rs"),
                          {"desktop", "packaged-voice-pack"})
 
@@ -31,7 +33,7 @@ class RoutingTests(unittest.TestCase):
                 metadata = [".github/ISSUE_TEMPLATE/new.yml", "src-tauri/.gitignore"]
                 self.assertEqual(choose_checks(self.policy, event, metadata)[0], [])
                 self.assertEqual(choose_checks(self.policy, event, metadata + ["README.md"])[0],
-                                 ["documentation"])
+                                 [])
 
     def test_new_file_in_owned_directory(self):
         self.assertEqual(self.route("src-tauri/src/voice_synthesis/new_engine.rs"),
@@ -42,12 +44,12 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(self.route("tools/qa/library/fixtures.py"),
                          {"desktop", "packaged-library", "packaged-openstreetmap"})
         self.assertEqual(self.route("tools/qa/shared/native-picker.ps1"), self.full | {"release-preview"})
-        self.assertEqual(self.route("tools/qa/README.md"), {"documentation"})
+        self.assertEqual(self.route("tools/qa/README.md"), set())
 
     def test_union_of_independent_and_shared_routes(self):
         self.assertEqual(self.route("AGENTS.md", "src-tauri/src/voice_synthesis/new_engine.rs",
                                     "src-tauri/src/flight_archive/new_writer.rs"),
-                         {"documentation", "desktop", "packaged-flight-logs", "packaged-library",
+                         {"desktop", "packaged-flight-logs", "packaged-library",
                           "packaged-voice-pack"})
 
     def test_model_explorer_selects_its_packaged_check(self):
@@ -72,7 +74,7 @@ class RoutingTests(unittest.TestCase):
             self.route("src-tauri/crates/ethos-model/src/lib.rs",
                        "src-tauri/src/voice_synthesis/new_engine.rs",
                        "docs/models/FORMAT.md"),
-            {"desktop", "packaged-models", "packaged-voice-pack", "documentation"},
+            {"desktop", "packaged-models", "packaged-voice-pack"},
         )
 
     def test_shared_workspace_inputs_and_unknown_crates_use_full_windows(self):
@@ -120,7 +122,7 @@ class RoutingTests(unittest.TestCase):
             with self.subTest(paths=paths):
                 self.assertEqual(set(choose_checks(self.policy, "push", paths)[0]), self.full)
         self.assertEqual(set(choose_checks(self.policy, "push", ["README.md", "src/main.ts"])[0]),
-                         self.full | {"documentation"})
+                         self.full)
 
     @patch("checks.git")
     def test_merge_diff_covers_old_and_new_path(self, git):
@@ -142,7 +144,7 @@ class RoutingTests(unittest.TestCase):
         before = "1" * 40
         git.side_effect = [b"head\n", before.encode(), b"README.md\0src/sites/new_layer.ts\0"]
         paths = changed_paths("push", "head", before)
-        self.assertEqual(set(choose_checks(self.policy, "push", paths)[0]), self.full | {"documentation"})
+        self.assertEqual(set(choose_checks(self.policy, "push", paths)[0]), self.full)
         git.assert_called_with("diff", "--name-only", "--no-renames", "-z", before, "head", "--")
 
     @patch("checks.git")
@@ -158,8 +160,8 @@ class VerificationTests(unittest.TestCase):
     def setUp(self):
         self.policy = json.loads(POLICY.read_text(encoding="utf-8"))
         self.results = {job: {"result": "skipped"} for job in CONTROL_JOBS | set(self.policy["packaged"])}
-        self.results["plan"] = {"result": "success", "outputs": {"selected": '["documentation"]'}}
-        self.results["documentation"]["result"] = "success"
+        self.results["plan"] = {"result": "success", "outputs": {"selected": '["desktop"]'}}
+        self.results["desktop"]["result"] = "success"
 
     def test_selected_success_and_intentionally_skipped_jobs_pass(self):
         verify(self.policy, self.results)
@@ -167,23 +169,23 @@ class VerificationTests(unittest.TestCase):
     def test_selected_failure_cancellation_or_skip_fails(self):
         for result in ("failure", "cancelled", "skipped"):
             with self.subTest(result=result), self.assertRaisesRegex(ValueError, f"got {result}"):
-                self.results["documentation"]["result"] = result
+                self.results["desktop"]["result"] = result
                 verify(self.policy, self.results)
 
     def test_missing_result_or_failed_selector_fails(self):
-        without_documentation = dict(self.results)
-        del without_documentation["documentation"]
+        without_desktop = dict(self.results)
+        del without_desktop["desktop"]
         with self.assertRaisesRegex(ValueError, "job roster"):
-            verify(self.policy, without_documentation)
+            verify(self.policy, without_desktop)
         self.results["plan"]["result"] = "failure"
         with self.assertRaisesRegex(ValueError, "selection did not pass"):
             verify(self.policy, self.results)
 
     def test_empty_selection_requires_every_optional_job_to_be_skipped(self):
         self.results["plan"]["outputs"]["selected"] = "[]"
-        with self.assertRaisesRegex(ValueError, "documentation: expected skipped"):
+        with self.assertRaisesRegex(ValueError, "desktop: expected skipped"):
             verify(self.policy, self.results)
-        self.results["documentation"]["result"] = "skipped"
+        self.results["desktop"]["result"] = "skipped"
         verify(self.policy, self.results)
 
     def test_invalid_selection_cannot_pass(self):
