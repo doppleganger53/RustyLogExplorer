@@ -32,6 +32,15 @@ fn envelope(mut bytes: Vec<u8>) -> Vec<u8> {
 }
 
 #[test]
+fn elevator_baseline_before_adding_the_flaps_mix() {
+    let model = open("k22-elevator");
+    assert_eq!(field(&model, "mixes.count").typed, Value::Integer(1));
+    assert_eq!(field(&model, "mixes[0].key").value, "Elevators");
+    assert_eq!(field(&model, "mixes[0].name").value, "Elevators");
+    assert_eq!(field(&model, "curves[0].name").value, "Bench curve");
+}
+
+#[test]
 fn output_count_controls_the_weight_list_and_the_following_curve_boundary() {
     for (name, slot, n, end) in [
         ("k20-min", 0, 1, 315),

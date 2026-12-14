@@ -25,10 +25,6 @@
     "RX Current(A)": "y4",
     "Motor Current(A)": "y5"
   },
-  "same_process_reopen": "retained",
-  "new_top_level_window": "defaults",
-  "midnight": "passed",
-  "dense": "passed",
   "initial_channels": [
     "Motor Temp(\u00b0C)",
     "ESC Temp(\u00b0C)",

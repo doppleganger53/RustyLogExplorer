@@ -18,8 +18,6 @@ use crate::flight_archive::ARCHIVE_DIRECTORY;
 pub(crate) struct LibraryGroup {
     model: String,
     files: Vec<LibraryFile>,
-    latest_ms: Option<f64>,
-    total_bytes: u64,
     aircraft_archived: bool,
     preview_metrics: Option<Vec<String>>,
 }
@@ -123,7 +121,7 @@ fn inventory(
             let group = groups
                 .entry(model.clone())
                 .or_insert_with(|| LibraryGroup::new(model));
-            group.add(LibraryFile {
+            group.files.push(LibraryFile {
                 path: file_path.to_owned(),
                 name: entry.file_name().to_string_lossy().into_owned(),
                 modified_ms: metadata.modified().ok().map(epoch_ms),
@@ -149,19 +147,9 @@ impl LibraryGroup {
         Self {
             model,
             files: Vec::new(),
-            latest_ms: None,
-            total_bytes: 0,
             aircraft_archived: false,
             preview_metrics: None,
         }
-    }
-
-    fn add(&mut self, file: LibraryFile) {
-        if file.modified_ms > self.latest_ms {
-            self.latest_ms = file.modified_ms;
-        }
-        self.total_bytes = self.total_bytes.saturating_add(file.size_bytes);
-        self.files.push(file);
     }
 }
 
@@ -356,8 +344,14 @@ mod tests {
         );
         let aether = &groups[0];
         assert_eq!(aether.files.len(), 2);
-        assert_eq!(aether.total_bytes, 24);
-        assert_eq!(aether.latest_ms, Some(2000.0));
+        assert_eq!(
+            aether.files.iter().map(|file| file.size_bytes).sum::<u64>(),
+            24
+        );
+        assert!(aether
+            .files
+            .iter()
+            .any(|file| file.modified_ms == Some(2000.0)));
         assert!(aether.files.iter().all(|file| file.name == "no-gps.csv"));
         assert_ne!(aether.files[0].path, aether.files[1].path);
 
