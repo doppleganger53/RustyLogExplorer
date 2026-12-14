@@ -148,6 +148,19 @@ impl PhysicalSource {
     }
 }
 
+/// These stock mixes fix the stick function in the mix type itself.
+pub(crate) fn mix_stick(board: u16, key: i64) -> Option<PhysicalControl> {
+    if board != X20_PRO_AW {
+        return None;
+    }
+    analog_control(match key {
+        4 => 3, // Ailerons
+        5 => 1, // Elevators
+        6 => 0, // Rudders
+        _ => return None,
+    })
+}
+
 fn analog_control(member: u16) -> Option<PhysicalControl> {
     use ControlKind::{Pot, Slider, Stick};
     let (kind, name) = match member {
