@@ -1,9 +1,25 @@
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { channelScale, defaults, displayScale, options, setDisplayUnits, validUnits } from '../test-results/js/display-units.js';
+import { channelScale, defaults, displayScale, headerUnit, options, setDisplayUnits, validUnits } from '../test-results/js/display-units.js';
 
 beforeEach(() => setDisplayUnits(defaults));
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, a + ' ≈ ' + b);
+
+test('height and reception headers retain duplicate suffixes and explicit units', () => {
+  assert.equal(headerUnit('RSSI[dB].1'), 'dB');
+  assert.equal(headerUnit('RSSI(dB).1'), 'dB');
+  assert.equal(headerUnit('Sensor ft'), '');
+  for (const label of ['GPS Z(m)', 'GPS Alt[m].1']) {
+    const scale = channelScale({ label, unit: headerUnit(label) });
+    assert.equal(scale.label(label), label.replace('m', 'ft'));
+    close(scale.convert(30.48), 100);
+  }
+  setDisplayUnits({ ...defaults, altitude: 'm' });
+  const label = 'GPS Alt ft.1';
+  const scale = channelScale({ label, unit: headerUnit(label) });
+  assert.equal(scale.label(label), 'GPS Alt m.1');
+  close(scale.convert(100), 30.48);
+});
 
 test('automatic distance uses unrounded magnitude and the selected scale applies to every point', () => {
   for (const [distance, unit, cases] of [

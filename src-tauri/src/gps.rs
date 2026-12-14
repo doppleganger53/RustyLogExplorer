@@ -466,8 +466,29 @@ pub(crate) enum AltitudeUnit {
     Meters,
 }
 
+// Keep GPS and barometric height sources separate for site maps.
+pub(crate) fn height_sensor(name: &str) -> Option<bool> {
+    let compact = name
+        .split_whitespace()
+        .collect::<String>()
+        .to_ascii_lowercase();
+    match compact.as_str() {
+        "gpsalt" | "gpsaltitude" | "gpsheight" | "gpsz" => Some(true),
+        "alt" | "altitude" | "baroalt" | "baroaltitude" | "baroheight" => Some(false),
+        _ => None,
+    }
+}
+
 impl AltitudeUnit {
-    fn meters(self) -> f64 {
+    pub(crate) fn parse(word: &str) -> Option<Self> {
+        match word.to_ascii_lowercase().as_str() {
+            "ft" | "feet" | "foot" => Some(Self::Feet),
+            "m" | "meter" | "meters" | "metre" | "metres" => Some(Self::Meters),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn meters(self) -> f64 {
         match self {
             Self::Feet => 0.3048,
             Self::Meters => 1.0,
@@ -477,11 +498,7 @@ impl AltitudeUnit {
 
 fn altitude_unit(text: &str) -> Option<AltitudeUnit> {
     text.split(|c: char| !c.is_ascii_alphabetic())
-        .find_map(|word| match word.to_ascii_lowercase().as_str() {
-            "ft" | "feet" | "foot" => Some(AltitudeUnit::Feet),
-            "m" | "meter" | "meters" | "metre" | "metres" => Some(AltitudeUnit::Meters),
-            _ => None,
-        })
+        .find_map(AltitudeUnit::parse)
 }
 
 pub(crate) fn parse_packed(text: &str, header_unit: Option<AltitudeUnit>) -> Option<Fix> {

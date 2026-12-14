@@ -1,5 +1,14 @@
 use super::*;
 
+#[test]
+fn reception_units_survive_brackets_and_duplicate_suffixes() {
+    assert_eq!(normalized_unit("RSSI[dB]", None, None), "dB");
+    assert_eq!(
+        normalized_unit("RSSI(dB).1", Some("RSSI[dB]"), Some(Normalization::Difference)),
+        "dB"
+    );
+}
+
 const ORIGIN: [f64; 2] = [41.0, -75.0];
 fn north(meters: f64) -> [f64; 2] {
     [

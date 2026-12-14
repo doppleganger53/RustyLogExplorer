@@ -60,18 +60,20 @@ const distanceFormats = [1, 2].map(digits => new Intl.NumberFormat("en-US", {
   useGrouping: false, minimumFractionDigits: digits, maximumFractionDigits: digits,
 }));
 
-const suffix = /(\(([^()]*)\)|\[([^\[\]]*)\])(\.\d+)?$/u;
+const suffix = /(\(([^()]*)\)|\[([^\[\]]*)\])(\s*\.\d+)?$/u;
+const bareHeight = /^((?:gps\s*z|(?:gps|baro)\s*height|(?:gps|baro)?\s*alt(?:itude)?)\s+)(ft|feet|foot|m|meters?|metres?)(\s*\.\d+)?$/iu;
 export function headerUnit(label: string): string {
   const match = label.trim().match(suffix);
-  return (match?.[2] ?? match?.[3] ?? "").trim();
+  return (match?.[2] ?? match?.[3] ?? label.trim().match(bareHeight)?.[2] ?? "").trim();
 }
 
 export function channelQuantity({ label }: Reading): Quantity | undefined {
+  if (bareHeight.test(label.trim())) return "altitude";
   const sensor = label.trim().replace(suffix, "").toLowerCase().replace(/[^a-z0-9]/gu, "");
   const name = sensor.replace(/\d+$/u, "");
   // A length alone cannot distinguish a height from a ground distance, nor
   // can m/s distinguish a climb rate from airspeed. Leave unknowns untouched.
-  if (/^(?:gps|baro|relative|absolute|g|rel|abs)?(?:alt|altitude|height|elevation|agl)$/u.test(name)) return "altitude";
+  if (name === "gpsz" || /^(?:gps|baro|relative|absolute|g|rel|abs)?(?:alt|altitude|height|elevation|agl)$/u.test(name)) return "altitude";
   if (/^(?:gps|baro)?(?:vspd|vspeed|vario|verticalspeed|verticalspd|climb|climbrate|rateofclimb|descentrate|sinkrate)$/u.test(name)) return "verticalSpeed";
   if (/^(?:gps|ground|air|g|a|trueair|indicatedair)?(?:speed|spd)$|^(?:tas|ias|sog)$/u.test(name)) return "speed";
   if (/^(?:gps|ground|home|total|flight|trip|horizontal|travel|3d|2d)?(?:dist|distance)(?:tohome|fromhome)?$|^(?:range|odometer)$/u.test(name)) return "distance";
@@ -123,9 +125,13 @@ export function displayScale(quantity: Quantity, unit: string, maxAbs = 0): Disp
   return {
     unit: target, changed: true, convert, invert, formatDisplay,
     format: (x, decimals) => formatDisplay(convert(x), decimals),
-    label: text => text.replace(suffix, (match, bracket, round, square, duplicate) =>
-      (round ?? square).trim() === unit.trim()
-        ? bracket[0] + target + bracket.at(-1) + (duplicate ?? "") : match),
+    label: text => {
+      const bare = text.match(bareHeight);
+      if (bare && bare[2] === unit) return bare[1] + target + (bare[3] ?? "");
+      return text.replace(suffix, (match, bracket, round, square, duplicate) =>
+        (round ?? square).trim() === unit.trim()
+          ? bracket[0] + target + bracket.at(-1) + (duplicate ?? "") : match);
+    },
   };
 }
 
