@@ -26,10 +26,10 @@ export interface CombinedGround {
   telemetry_unit: string;
   cell_size_m: Grid;
   auto_color_range?: Range;
-  value_min?: number;
-  value_max?: number;
-  reference_range_min?: number;
-  reference_range_max?: number;
+  value_min?: number | null;
+  value_max?: number | null;
+  reference_range_min?: number | null;
+  reference_range_max?: number | null;
   logs_used: number;
   logs_considered: number;
   missing_channel_count?: number;

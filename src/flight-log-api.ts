@@ -83,11 +83,11 @@ type ReviewProgress =
   | { phase: "preparing" };
 
 export interface MetricOverrides {
-  maxSensors?: string[];
-  excludeSensors?: string[];
-  autoVfr?: boolean;
-  autoTemperatures?: boolean;
-  autoServoCurrents?: boolean;
+  maxSensors?: string[] | null;
+  excludeSensors?: string[] | null;
+  autoVfr?: boolean | null;
+  autoTemperatures?: boolean | null;
+  autoServoCurrents?: boolean | null;
 }
 
 export interface Settings {

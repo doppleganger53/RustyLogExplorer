@@ -12,7 +12,33 @@ pub(crate) struct DisplayUnits {
     temperature: String,
 }
 
+impl DisplayUnits {
+    // Keep the IPC boundary aligned with the selectors in src/display-units.ts.
+    fn validate(&self) -> Result<(), String> {
+        if !matches!(
+            self.distance.as_str(),
+            "auto-ft" | "auto-m" | "yd" | "mi" | "km" | "recorded"
+        ) || !matches!(self.altitude.as_str(), "ft" | "m" | "recorded")
+            || !matches!(
+                self.speed.as_str(),
+                "mph" | "km/h" | "knots" | "m/s" | "recorded"
+            )
+            || !matches!(
+                self.pressure.as_str(),
+                "PSI" | "bar" | "kPa" | "hPa" | "inHg" | "recorded"
+            )
+            || !matches!(self.temperature.as_str(), "°F" | "°C" | "recorded")
+        {
+            return Err("Unrecognized unit preference.".into());
+        }
+        Ok(())
+    }
+}
+
 fn preferences(path: &Path, save: Option<DisplayUnits>) -> Result<Option<DisplayUnits>, String> {
+    if let Some(units) = &save {
+        units.validate()?;
+    }
     let connection = Connection::open(path).map_err(|e| e.to_string())?;
     connection
         .execute_batch(
@@ -85,6 +111,31 @@ pub(crate) async fn save_display_units(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_units_cannot_replace_saved_preferences() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rusty-state.sqlite3");
+        let defaults = serde_json::json!({
+            "distance": "auto-ft", "altitude": "ft", "speed": "mph",
+            "pressure": "PSI", "temperature": "°F"
+        });
+        let saved = preferences(
+            &path,
+            Some(serde_json::from_value(defaults.clone()).unwrap()),
+        )
+        .unwrap();
+        for key in ["distance", "altitude", "speed", "pressure", "temperature"] {
+            let mut invalid = defaults.clone();
+            invalid[key] = "invalid".into();
+            let units = serde_json::from_value(invalid).unwrap();
+            assert_eq!(
+                preferences(&path, Some(units)).unwrap_err(),
+                "Unrecognized unit preference."
+            );
+            assert_eq!(preferences(&path, None).unwrap(), saved);
+        }
+    }
 
     #[test]
     fn preferences_are_app_wide_and_survive_reopening() {

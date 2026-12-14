@@ -23,10 +23,6 @@ impl ModelSource {
         if let Some(member) = &self.member {
             return open_zip_model(&self.path, member).map_err(|e| e.to_string());
         }
-        let meta = self.path.metadata().map_err(|e| e.to_string())?;
-        if !meta.is_file() || meta.len() > 16 * 1024 * 1024 {
-            return Err("Choose a model file up to 16 MiB.".into());
-        }
         Model::open(&self.path).map_err(|e| e.to_string())
     }
 }

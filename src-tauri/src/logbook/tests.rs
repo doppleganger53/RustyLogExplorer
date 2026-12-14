@@ -377,6 +377,19 @@ fn reads_and_saves_default_telemetry_settings_without_an_aircraft() {
     let workspace = Workspace::new();
     let before = load_settings(&workspace.0, "").unwrap();
     assert!(before.policy.auto_vfr);
+    let payload = serde_json::to_value(&before).unwrap();
+    for key in [
+        "maxSensors",
+        "excludeSensors",
+        "autoVfr",
+        "autoTemperatures",
+        "autoServoCurrents",
+    ] {
+        assert_eq!(
+            payload["overrides"].get(key),
+            Some(&serde_json::Value::Null)
+        );
+    }
     let after = save_settings(
         &workspace.0,
         "",
