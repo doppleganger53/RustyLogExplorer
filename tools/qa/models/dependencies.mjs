@@ -21,7 +21,9 @@ export async function checkDependencies(session, { click, fill, visible, choose 
   async function checkLayout(name, minimumArrows, width, height, scale = 1) {
     const metrics = await waitFor(() => dom((width, height, scale, minimumArrows) => {
       const connectors = document.querySelectorAll('.dep-lines g').length;
-      if (innerWidth !== width || innerHeight !== height || devicePixelRatio !== scale || connectors < minimumArrows) return null;
+      // WebView2 can report 1.0000000149 for an emulated scale of 1.
+      if (innerWidth !== width || innerHeight !== height ||
+          Math.fround(devicePixelRatio) !== scale || connectors < minimumArrows) return null;
       const clipping = [...document.querySelectorAll('.dep-label, .dep-link, .dep-tools, .dep-foot, .dep-card, [data-dep-inspect]')]
         .filter(item => item.clientWidth && (item.scrollWidth > item.clientWidth + 1 || item.scrollHeight > item.clientHeight + 1))
         .map(item => item.textContent);
@@ -30,7 +32,7 @@ export async function checkDependencies(session, { click, fill, visible, choose 
           const r = item.getBoundingClientRect();
           return r.width && (r.left < 0 || r.top < 0 || r.bottom > height || r.right > width);
         }).map(item => item.textContent);
-      return { width, height, scale, connectors, clipping, controls };
+      return { width, height, scale, devicePixelRatio, connectors, clipping, controls };
     }, width, height, scale, minimumArrows), 'dependency layout at ' + name);
     results[name] = metrics;
     assert.deepEqual(metrics.clipping, [], name + ' labels fit');
