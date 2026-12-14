@@ -48,6 +48,8 @@ On all four additional categories the native Windows CLI repaired the selected `
 
 Format `0.1.37` X20RS models use board word `0x1581`. A stock ETHOS 1.6.8 X20RS FCC save verifies that internal RF module type 12 has three stored band records. The codec decodes verified fields and reports unsupported variants with their offsets, preserving the rest as opaque bytes. Older format versions are unsupported. Editing remains available for the previously verified X20 Pro AW models.
 
+The separate controls corpus documents verified X20 Pro AW analog and switch identities and option handling. [Physical source evidence and replay](CONTROLS.md)
+
 ## Fields and experiment coverage
 
 | File structure | Verified with | Observations |

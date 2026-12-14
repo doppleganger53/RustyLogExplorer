@@ -41,6 +41,20 @@ are active. Packed channel sources already use slot indices.
 Links describe stored settings, including disabled ones. They cannot tell
 whether a condition ever fires or an output is used in flight.
 
+## Static mix signal links
+
+The trace follows three directed relationships from saved mix settings.
+
+| Role | Direction | Referring setting |
+| --- | --- | --- |
+| Value | Source → mix | `mixes[i].input` |
+| Activation | Condition source → mix | `mixes[i].active_condition` |
+| Destination | Mix → output channel | `mixes[i].channels[j].index` |
+
+A single control can drive multiple mixes. A channel used as a source shares the same node as that channel when it is a destination. Traversal in either direction follows every reachable link, including cycle edges. Each link retains its exact referring path and stored value. Unknown controls and missing slots retain their links and their resolution status. Unassigned settings and always-enabled conditions add no controlling-source link. [Physical source identities](CONTROLS.md)
+
+The trace includes direct decoded fields on completed mix records. Non-Free mix records can have additional implicit inputs and unmodeled parameters. Mix actions, weights, curves and flight-mode masks are outside this initial view. The declared count, completed record count, partial mix paths and decoder stop are reported so unavailable records are visible. The stored references still drive Health and edit safeguards. [Switched mix fixture](../../fixtures/models/controls/controls-trace.bin)
+
 ## Interpreting findings
 
 - **Missing** means the slot exceeds a decoded collection's bounds. An absent

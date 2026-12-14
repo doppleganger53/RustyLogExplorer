@@ -1,5 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { describeError, icon, required } from "../ui";
+import { mountSignal } from "./signal";
 import { pickModel, sourceName, type ModelSource, type Snapshot } from "./api";
 import { mountDiscovery } from "./discovery";
 import { mountInspector, showHealth } from "./inspector";
@@ -10,7 +11,7 @@ import "./models.css";
 
 const tabs = {
   settings: "Model settings", differences: "Differences", sensors: "Sensors",
-  dependencies: "Dependencies", health: "Health check", find: "Find models",
+  dependencies: "Dependencies", signal: "Signal flow", health: "Health check", find: "Find models",
 };
 type Tab = keyof typeof tabs;
 
@@ -39,6 +40,7 @@ export function mountModels(host: HTMLElement): void {
       <section data-model-inspector hidden></section>
       <section data-model-health hidden></section>
       <section data-model-dependencies hidden></section>
+      <section data-model-signal aria-label="Signal flow" hidden></section>
       <section data-model-sensors hidden></section>
       <section data-model-find-panel hidden></section>
     </div>
@@ -86,15 +88,23 @@ export function mountModels(host: HTMLElement): void {
   const inspector = get("[data-model-inspector]");
   const health = get("[data-model-health]");
   const dependencies = get("[data-model-dependencies]");
+  const signalPanel = get("[data-model-signal]");
   const sensors = get("[data-model-sensors]");
   const find = get("[data-model-find-panel]");
   let doc: Snapshot | undefined;
   let active: Tab = "settings";
   let includeRuntime: boolean | undefined;
+  let returnToSignal: (() => void) | undefined;
   let busy = false;
 
   const inspect = (path: string) => show("settings", path);
   const display = mountInspector(inspector, inspect, slot => show("sensors", undefined, slot), path => show("dependencies", path));
+  const backSignal = button("[data-back-signal]");
+  const signal = mountSignal(signalPanel, (path, restore) => {
+    returnToSignal = restore;
+    show("settings", path);
+  });
+  backSignal.onclick = () => show("signal");
   const back = button("[data-back-dependencies]");
   const graph = mountDependencies(dependencies, inspect);
   back.onclick = () => {
@@ -122,6 +132,9 @@ export function mountModels(host: HTMLElement): void {
   }
 
   function show(tab: Tab, path?: string, slot?: number) {
+    const restore = tab === "signal" ? returnToSignal : undefined;
+    if (tab !== "settings" || active !== "signal" || !path) returnToSignal = undefined;
+    backSignal.hidden = !returnToSignal;
     back.hidden = active !== "dependencies" || tab !== "settings" || !path;
     active = tab;
     error.textContent = "";
@@ -131,15 +144,21 @@ export function mountModels(host: HTMLElement): void {
     sensors.hidden = tab !== "sensors";
     health.hidden = tab !== "health";
     dependencies.hidden = tab !== "dependencies";
+    signalPanel.hidden = tab !== "signal";
     find.hidden = tab !== "find";
     if (!doc) return;
     if (!inspector.hidden) display(doc, tab === "differences", includeRuntime, path);
     if (!sensors.hidden) editor.show(doc, slot);
     if (!health.hidden) showHealth(health, doc, inspect);
     if (!dependencies.hidden) graph(doc, path);
+    if (!signalPanel.hidden) {
+      signal(doc);
+      restore?.();
+    }
   }
 
   function update(next: Snapshot, tab: Tab, slot?: number) {
+    returnToSignal = undefined;
     doc = next;
     const value = (path: string) => next.settings.find(s => s.path === path)?.value;
     const current = document.createElement("strong");

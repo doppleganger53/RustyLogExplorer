@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { required } from "../ui";
 import type { SensorRow } from "./sensors";
+import type { PhysicalSource, SignalGraph } from "./signal-model";
 
 export interface ModelSource { path: string; member?: string | null }
 export interface Setting {
@@ -43,6 +44,8 @@ export interface Snapshot {
   warnings: string[];
   defects: { description: string; fields: string[] }[];
   unused: string[];
+  physicalSources: Record<string, PhysicalSource>;
+  signalGraph: SignalGraph;
   graph: {
     nodes: { path: string; label: string }[];
     edges: { from: string; to: string; field: string; status: "resolved" | "missing" | "unresolved" }[];

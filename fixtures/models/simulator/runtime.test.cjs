@@ -36,6 +36,11 @@ test('fixture provenance, header, exact lengths, CRC and digests', () => {
   ]);
 });
 
+test('extended controls captures match their separate manifest', () => {
+  const controls = path.join(fixtures, 'controls');
+  assert.deepEqual(verifyReplay(controls, controls), { files: 6, variations: [] });
+});
+
 test('missing and incompatible runtimes return diagnostics without executing selected JS', async t => {
   const directory = scratch(t);
   assert.equal((await validate([directory, input])).status, 'runtime-unavailable');

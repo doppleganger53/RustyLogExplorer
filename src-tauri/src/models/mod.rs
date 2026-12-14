@@ -2,8 +2,12 @@
 pub mod discovery;
 pub mod sensors;
 
-use ethos_model::{compare, open_zip_model, zip_model_members, Difference, GraphFormat, Model};
+use ethos_model::{
+    compare, open_zip_model, zip_model_members, Difference, GraphFormat, Model, PhysicalSource,
+    SignalGraph,
+};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use tauri::State;
@@ -137,6 +141,8 @@ pub(crate) struct Snapshot {
     defects: Vec<Finding>,
     unused: Vec<String>,
     graph: serde_json::Value,
+    physical_sources: BTreeMap<String, PhysicalSource>,
+    signal_graph: SignalGraph,
     sensors: Vec<sensors::SensorRow>,
     telemetry_coverage: ethos_model::TelemetryCoverage,
     earlier_telemetry_coverage: Option<ethos_model::TelemetryCoverage>,
@@ -217,6 +223,8 @@ impl Workspace {
                 .collect(),
             unused: health.unused,
             graph: serde_json::from_slice(&graph).expect("decoder emits JSON"),
+            physical_sources: current.physical_sources(),
+            signal_graph: current.signal_graph(),
             sensors: sensors::rows(current),
             telemetry_coverage: health.telemetry_coverage,
             earlier_telemetry_coverage: self
