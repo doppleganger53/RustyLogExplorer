@@ -46,6 +46,7 @@ MODELS += ["tools/qa/models/coverage-fixtures.py", "tools/qa/models/coverage.mjs
 SUITE_FILES = {"smoke": [], "library": LIBRARY, "models": MODELS}
 MODEL_NOTICE_CHECKS = ("NOTICE.md", "licenses/zip.txt", "licenses/typed-path.txt")
 MODEL_DEPENDENCY_VIEWS = ("720p", "short", "1080p", "4k-150", "branches")
+MODEL_COVERAGE_CASES = ("empty", "unread", "partial", "later-warning")
 TRUSTED_RECEIPT_FIELDS = {
     "trustedBuildSha256", "guestName", "routes", "inputsReadOnly", "initialPolicy",
     "immediatePolicy", "policyRefreshExitCode", "policyRefresh", "preLaunchPolicy", "finalPolicy",
@@ -213,6 +214,47 @@ def read_evidence(path):
     return content
 
 
+def verify_model_views(report):
+    trace = report.get("signalTrace")
+    coverage = report.get("coverage")
+    coverage_inputs = {name + ".bin" for name in MODEL_COVERAGE_CASES} | {"telemetry-coverage.zip"}
+    for name, section, inputs in (("signalTrace", trace, {"trace", "limited"}),
+                                  ("coverage", coverage, coverage_inputs)):
+        before = section.get("before") if isinstance(section, dict) else None
+        if (not isinstance(before, dict) or set(before) != inputs or before != section.get("after")
+                or not all(is_sha256(value) for value in before.values())):
+            raise ValueError(f"Missing or changed Models {name} input hashes.")
+
+    if not trace.get("limited") or not trace.get("limitedDetails"):
+        raise ValueError("Missing limited signal trace evidence.")
+    screenshots = ["model-signal-limited-coverage.png"]
+    for size, source in (("short", "loose"), ("wide", "zip")):
+        view = trace.get(size)
+        if not isinstance(view, dict) or view.get("field") != "mixes[0].active_condition":
+            raise ValueError(f"Invalid signal trace at {size}.")
+        for field, suffix in (("forward", "forward"), ("reverse", "reverse"), ("return", "returned")):
+            stem = f"model-signal-{size}-{suffix}"
+            if view.get(field + "Screenshot") != stem:
+                raise ValueError(f"Missing signal trace evidence for {stem}.")
+            screenshots.append(stem + ".png")
+
+        entries = coverage.get(source)
+        for case in MODEL_COVERAGE_CASES:
+            entry = entries.get(case) if isinstance(entries, dict) else None
+            stem = f"model-coverage-{case}-{size}"
+            editable = source == "loose" and case in ("empty", "later-warning")
+            if (not isinstance(entry, dict) or entry.get("screenshot") != stem
+                    or not entry.get("sensors") or entry.get("health") != entry["sensors"]
+                    or entry.get("editTools") is not editable):
+                raise ValueError(f"Invalid coverage evidence for {source} {case}.")
+            screenshots.append(stem + ".png")
+        health = f"model-coverage-health-{size}"
+        if entries["partial"].get("healthScreenshot") != health:
+            raise ValueError(f"Missing coverage health evidence for {source}.")
+        screenshots.append(health + ".png")
+    return screenshots
+
+
 def verify_models(report, manifest):
     expected_notices = {name: manifest["resources"][name] for name in MODEL_NOTICE_CHECKS}
     if (report.get("failure") or report.get("webviewExceptions") != []
@@ -253,6 +295,7 @@ def verify_models(report, manifest):
             raise ValueError(f"Missing Models {field} copy evidence.")
     if report.get("export") != manifest["expectedModelCopySha256"]:
         raise ValueError("Models copy hash did not match the fixture.")
+    return verify_model_views(report)
 
 
 def verify(folder, manifest):
@@ -296,8 +339,8 @@ def verify(folder, manifest):
             raise ValueError("Incomplete Library, restart or WebView evidence.")
         screenshots = ["library-flight-preview.png"]
     elif suite == "models":
-        verify_models(report, manifest)
-        screenshots = ["model-differences.png", "model-preview.png"] + [
+        screenshots = verify_models(report, manifest)
+        screenshots += ["model-differences.png", "model-preview.png"] + [
             f"model-dependencies-{name}.png" for name in MODEL_DEPENDENCY_VIEWS
         ]
     else:

@@ -199,18 +199,54 @@ class SandboxTests(unittest.TestCase):
         references = {view: {"connectors": 2, "clipping": [], "controls": []}
                       for view in run.MODEL_DEPENDENCY_VIEWS}
         references["inspected"] = "timers[0].start_condition"
+        trace_inputs = dict(trace=sha, limited=sha)
+        trace = dict(before=trace_inputs, after=trace_inputs, limited="Limited", limitedDetails="Decoded links only")
+        coverage_inputs = dict.fromkeys(["empty.bin", "unread.bin", "partial.bin", "later-warning.bin",
+                                         "telemetry-coverage.zip"], sha)
+        coverage = dict(before=coverage_inputs, after=coverage_inputs)
+        screenshots = ["model-signal-limited-coverage"]
+        for size, source in (("short", "loose"), ("wide", "zip")):
+            trace[size] = dict(field="mixes[0].active_condition",
+                               forwardScreenshot=f"model-signal-{size}-forward",
+                               reverseScreenshot=f"model-signal-{size}-reverse",
+                               returnScreenshot=f"model-signal-{size}-returned")
+            screenshots.extend(value for key, value in trace[size].items() if key.endswith("Screenshot"))
+            coverage[source] = {}
+            for case in ("empty", "unread", "partial", "later-warning"):
+                stem = f"model-coverage-{case}-{size}"
+                coverage[source][case] = dict(screenshot=stem, sensors=case, health=case,
+                                              editTools=source == "loose" and case in ("empty", "later-warning"))
+                screenshots.append(stem)
+            coverage[source]["partial"]["healthScreenshot"] = f"model-coverage-health-{size}"
+            screenshots.append(f"model-coverage-health-{size}")
         report = dict(revision="local-revision", executable=sha, webviewExceptions=[], before=inputs, after=inputs,
+                      signalTrace=trace, coverage=coverage,
                       comparison=comparison, preview=preview, notices=notices, refusal="already exists",
                       saved="Saved and verified", export=sha, references=references,
                       inspected="telemetry.sensors[1].name", pinned="23:59:59 · 0 s elapsed",
                       next="00:00:00.500 · 1.5 s elapsed")
-        for name in ("model-differences", "model-preview", *(
+        for name in ("model-differences", "model-preview", *screenshots, *(
             f"model-dependencies-{view}" for view in run.MODEL_DEPENDENCY_VIEWS
         )):
             (out / (name + ".png")).write_bytes(PNG)
         (out / "models.json").write_text(json.dumps(report))
         run.verify(self.home, manifest)
+        for name in screenshots:
+            image = out / (name + ".png")
+            with self.subTest(name=name), self.assertRaises(FileNotFoundError):
+                image.unlink()
+                run.verify(self.home, manifest)
+            image.write_bytes(PNG[:-1])
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Incomplete screenshot"):
+                run.verify(self.home, manifest)
+            image.write_bytes(PNG)
         cases = [
+            ({"signalTrace": None}, "signalTrace input hashes"),
+            ({"signalTrace": trace | {"wide": {}}}, "signal trace at wide"),
+            ({"signalTrace": trace | {"after": {}}}, "signalTrace input hashes"),
+            ({"coverage": {}}, "coverage input hashes"),
+            ({"coverage": coverage | {"after": {}}}, "coverage input hashes"),
+            ({"coverage": coverage | {"zip": {}}}, "coverage evidence for zip"),
             ({"after": inputs | {"current": "changed"}}, "input hashes"),
             ({"before": None}, "input hashes"),
             ({"export": "wrong"}, "copy hash"),
