@@ -83,6 +83,12 @@ export async function checkCoverage(session, { click, choose, visible, sha256 },
       if (fixture.state === 'partial') {
         entry.sensorExplanation = await visible('[data-sensor-coverage-note]',
           'The decoder could not verify the full list, so no sensor rows are shown.');
+      } else if (fixture.name === 'later-warning') {
+        entry.sensorExplanation = await visible('[data-sensor-coverage-note]',
+          'Sensor parameter coverage is partial. Undecoded bytes are preserved.');
+      } else {
+        assert.equal(await dom(() => document.querySelector('[data-sensor-coverage-note]').textContent), '',
+          context + ': no parameter note for unread or empty telemetry');
       }
       entry.slots = await dom(() => [...document.querySelectorAll('[data-sensor-slot]')].map(row => row.dataset.sensorSlot));
       assert.deepEqual(entry.slots, fixture.slots, context + ': sensor rows');

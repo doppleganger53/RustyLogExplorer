@@ -50,6 +50,25 @@ Format `0.1.37` X20RS models use board word `0x1581`. A stock ETHOS 1.6.8 X20RS 
 
 The separate controls corpus documents verified X20 Pro AW analog and switch identities and option handling. [Physical source evidence and replay](CONTROLS.md)
 
+## External Multimodule
+
+Separate X20 Pro AW and X20RS FCC 1.6.8 saves place type `15` in the external slot. Turning the module off changes its selector to `FF` and preserves its slot settings. The verified protocols are Spektrum (`6`) and FlySky AFHDS 2A (`28`). Each registers six subprotocols (`0..=5`). Other protocols, subprotocols outside this range and type 15 in the internal slot stop decoding. X20RS remains read-only.
+
+| Slot-relative bytes | Evidence on both boards |
+| --- | --- |
+| 0–20 | The usual module header through failsafe mode. Saves varied enable, protocol, channel start and count. |
+| 21–25 | A subprotocol byte and four little-endian option bytes take the place of the three receiver labels. Selecting DSMX changed the subprotocol to `03`. Toggling options produced `80 80 00 03`. |
+| 26–27 | One stored band with antenna and power. The converted view contains additional default bands. |
+| 28 onward | A packed racing-mode condition. When unset it takes one byte, followed immediately by two flight modes and a Free mix in the test models. |
+
+The [captures and hashes](../../fixtures/models/decoder/rf/manifest.json) came from native menus. For protocol 28 the replay narrows the chooser to two registrations while retaining their definitions. Separate byte probes changed the stored antenna and power and replaced the unset condition with a four-byte switch position. ETHOS 1.6.8 reopened and resaved the probes. The 26.2.0 conversion confirmed the fields and the following records at the shifted boundary.
+
+For the [RF replay](../../fixtures/models/decoder/rf/replay.cjs), supply the X20 Pro AW runtimes above and extracted X20RS FCC WebSimulators for [1.6.8](https://github.com/FrSkyRC/ETHOS-Feedback-Community/releases/download/1.6.8/X20RS-FCC-WebSimulator.zip) and [26.2.0](https://github.com/FrSkyRC/ETHOS-Feedback-Community/releases/download/26.2.0/X20RS-FCC-WebSimulator.zip). Set `$modules` to a directory containing FrSky's [1.6.8 multi/main.lua](https://github.com/FrSkyRC/ETHOS-Feedback-Community/blob/3566188cc979bb43db78ea64f42567e8c6f0cc47/lua/modules/multi/main.lua) with the original line endings. Keep these files outside the checkout. The script checks their hashes before staging the module in memory.
+
+```powershell
+node fixtures/models/decoder/rf/replay.cjs "$sim168" "$sim2620" "$rs168" "$rs2620" "$modules"
+```
+
 ## Fields and experiment coverage
 
 | File structure | Verified with | Observations |
@@ -83,18 +102,18 @@ A firmware experiment establishes the values it exercised. Sensor names, bitmap 
 | Structure | Fixture IDs | Decoded keys & enums | Optional/variable fields & cross-references | Remaining opaque bytes |
 | --- | --- | --- | --- | --- |
 | Model settings | `default`, `name-*`, `bitmap-*`, `category-*` | `model.type` (`0..=4`), `model.swash_type` (`4`), `model.name`, `model.bitmap`, `model.runtime` | Variable-length `model.name` (0–15 UTF-8 bytes); category-specific `model.airframe_options` width (4/6/8/9 bytes) | `model.airframe_options`, `model.additional_controls` (2 bytes) |
-| Timers | `timer`, `timer-audio-*`, `timer-limits`, `layout-references` | `mode` (`Up`/`Down`), `persistent` (`Off`/`On`/`Manual reset`), `custom_stop` (`Off`/`On`), `audio_actions` (`countdown_value`/`countdown_beep`/`play_file`) | Optional `stored_value` (`i32`) when `persistent != 0`; optional `stop_condition` when `custom_stop != 0`; source refs to telemetry/switches/timers | `name.preceding_bytes` (1 byte) |
+| Timers | `timer`, `timer-audio-*`, `timer-limits`, `layout-references`, `actions/aw-*` | `mode` (`Up`/`Down`), `persistent` (`Off`/`On`/`Manual reset`), `custom_stop` (`Off`/`On`), `audio_actions` (`countdown_value`/`countdown_beep`/`play_file`/`play_value`) | Optional `stored_value` (`i32`) when `persistent != 0`; optional `stop_condition` when `custom_stop != 0`; source refs to telemetry/switches/timers | `name.preceding_bytes` (1 byte) |
 | Channels | `channel`, `output-limits` | `default` (`Custom`/`Default`), `invert` (`Off`/`On`), `limit_min`, `limit_max`, `center`, `name` | Single-byte `Default` slot vs expanded custom channel record | `channels[i].parameters` (variable curve/slow/delay framing) |
 | Trims | `trim`, `trim-range-*`, `extra-trim-*` | `step` (`0..=6`: `Exponential`..`Custom`), `mode` (`0..=3`: `Shared`/`Per flight mode`/`Custom`/`Off`), `play_audio` (`Off`/`On`) | Per-mode `default`/`lines`; extra trims add `name`, `trigger_up`, `trigger_down` | None in verified trim framing |
-| RF system | `rf-*` | `rf.module_types` (`Off` or module name), `type`, `protocol`, `enabled` (`Off`/`On`), `failsafe_mode` (XJT D16 `0..=4`), `bands[*].enabled`, `channel_range` | Module-specific band list (`[0]`, `[0,2]`, `[0,1,2]`), receiver slots (`0..3`) | `rf.modules[i].flags` (4 bytes), `enabled.preceding_bytes` (1 byte); `failsafe_mode` unresolved outside XJT D16 |
+| RF system | `rf-*`, [Multimodule](#external-multimodule) | `rf.module_types` (`Off` or module name), `type`, `protocol`, `enabled` (`Off`/`On`), `failsafe_mode` (XJT D16 and FlySky AFHDS 2A `0..=4`), `bands[*].enabled`, `channel_range` | Module-specific band list (`[0]`, `[0,2]`, `[0,1,2]`), three receiver labels or Multimodule subprotocol and options | `rf.modules[i].flags` (4 bytes), `enabled.preceding_bytes` (1 byte), unresolved failsafe values |
 | Flight modes | `flight-mode` | `name`, `audio`, `active_condition`, `fade_in`, `fade_out` | Counted collection (`flight_modes.count`), cross-referenced by category `24` | `active_condition.preceding_bytes` (1 byte) |
-| Mixes | `free-mix`, `mix-action-*`, `category-*`, `mix-camber*`, `mix-rud-to-ail*` | `key` (`1`, `4..=17`, `20..=22`, `26`), `operation` (`Add`/`Multiply`/`Replace`), Free actions (`Curve`/`Weight`/`Differential`/`Offset`/`Slow`/`Trim`), `cut.sticky` | Counted Free actions and rates, curve selectors, trim refs, and the Camber and Rud => Ail fields below | `flight_mode_mask` (4 bytes), `parameters` on older non-free variants |
+| Mixes | `free-mix`, `mix-action-*`, `category-*`, `mix-camber*`, `mix-rud-to-ail*`, `k23-*`, `k27-*`, `boundary/*`, `mix-followup/*`, `k16-*` | `key` (`1`, `4..=18`, `20..=23`, `26`, `27`, `29`, `31`, `32`), `operation` (`Add`/`Multiply`/`Replace`), Free actions (`Curve`/`Weight`/`Differential`/`Offset`/`Slow`/`Trim`), `cut.sticky` | Counted Free actions and rates, curve selectors, trim refs and the mix fields below | `flight_mode_mask` (4 bytes), `parameters` on older non-free variants, upper seven bits of the Throttle Sticky byte |
 | Curves | `curve`, `curve-*` | `type` (`None`/`Expo`/`Function`/`Custom`), `function` (`0..=6`), `easy_mode` (`Off`/`On`), `smooth` (`Off`/`On`), `points` | Easy mode (Y only) vs explicit X/Y (`2..=21` points), curve slot references (`2..=51`) | `name.preceding_bytes` (1 byte) |
 | Logic switches | `logic-*` | `key` (`1..=15`: `Around`..`Edge`), `negative`/`confirm_on`/`confirm_off` (`Off`/`On`), `delay_on`/`delay_off`/`min_duration`/`max_duration`, `check_interval` | `values` (`2..=9` inputs), trailing `check_interval` (`u8` tenths) on `Delta` (`7`) and `\|Delta\|` (`8`) | None |
 | Variables | `variable`, `var-*` | `default`, `minimum`, `maximum`, `rates`, `actions` (`Assign`..`Repurpose`) | Counted `rates` (0–9) and `actions` (0–10); `Repurpose` adds `Trim` target + `step` | None |
-| Special functions | `special-function`, `sf-*`, `special-audio-wait*` | `key` (`0..=3`, `5..=11`), `enabled`/`confirmation`/`write_*`/`center_silent` (`Off`/`On`), `module` (`Internal`/`External`) | Per-function payload, including counted Play audio elements. Wait duration (`2`) adds one byte in tenths of a second. | `timing` (8 bytes on `Play audio`/`Play haptic`/`Play text`) |
+| Special functions | `special-function`, `sf-*`, `special-audio-wait*`, `actions/aw-*` | `key` (`0..=3`, `5..=11`), `enabled`/`confirmation`/`write_*`/`center_silent` (`Off`/`On`), `module` (`Internal`/`External`) | Play audio elements (up to 74 tested). Wait duration (`2`) adds one byte in tenths of a second. Wait condition (`3`) adds a packed source. | `timing` (8 bytes on `Play audio`/`Play haptic`/`Play text`) |
 | Trainer | `trainer`, `trainer-*` | `mode` (`Off`/`Master`/`Slave`), `link` (`0..=3`), Master `channels[0..16].mode` (`Off`/`Add`/`Replace`), `destination`, `active_condition`, Slave `channel_range` | Role-dependent body (0 bytes for `Off`, 16 channel rows for `Master`, start/count for `Slave`) | None |
-| Telemetry | `throttle-*`, `sensor-variants`, `servo-addresses`, `xact-*`, `diy`, `calculated-*`, `calc-*`, `telemetry-*`, `sport-adc3-tail`, `sport-suffix-matrix*` | `variant` (`S.Port`/`Calculated`/`DIY`), `formula` (`0..=6`), `display_unit` labels (`0..=45`), `operations[*].operator` (`Add`), `persistent`/`invert`/`competition` (`Off`/`On`), `bluetooth` (`None`/`Telemetry`) | S.Port catalog suffix widths, DIY `lost_delay`, Calculated optional `stored_value` (`Consumption`/`Trip`) and `sources` (`1..=4` on `Multi LiPo`) and `operations` (`Custom`) | `telemetry.additional_flags` (1 byte), S.Port `parameters`, Calculated `key_reserved` (6 bytes), DIY trailing `parameters` (10 bytes) |
+| Telemetry | `throttle-*`, `sensor-variants`, `servo-addresses`, `xact-*`, `diy`, `calculated-*`, `calc-*`, `telemetry-*`, `sport-adc3-tail`, `sport-suffix-matrix*`, `sport-conditions/*` | `variant` (`S.Port`/`Calculated`/`DIY`), `formula` (`0..=6`), `display_unit` labels (`0..=45`), `operations[*].operator` (`Add`), `persistent`/`invert`/`competition` (`Off`/`On`), `bluetooth` (`None`/`Telemetry`) | S.Port catalog suffix widths, DIY `lost_delay`, Calculated optional `stored_value` (`Consumption`/`Trip`) and `sources` (`1..=4` on `Multi LiPo`) and `operations` (`Custom`) | `telemetry.additional_flags` (1 byte), S.Port `parameters`, Calculated `key_reserved` (6 bytes), DIY trailing `parameters` (10 bytes) |
 | Checklist | `checklist`, `checklist-*` | `switches.sa` (`No check`/`Up`/`Middle`/`Down`), `failsafe` (`Off`/`On`), `throttle_value` | Counted `pot_values` | High switch bits in `checklist.switches`, `analog_checks`, `function_switches` remain raw integers |
 | Lua references | `lua-references`, `widget-reference` | `lua.sources`, `lua.tasks`, widget `FxView` 8-byte ASCII keys | Length-delimited `configuration` blobs | `configuration` payload bytes (owned by external Lua script) |
 | Screens & widgets | `screen`, `screen-*`, `*-widget`, `widget-*`, `chart-*` | `layout` (`0..=14`: `1+3 with trims`..`2x3 with trims`), widget `key` (`0..=9` + Lua key), `title`/`reversed_order`/`vertical`/`inverted`/`auto_range` (`Off`/`On`), Value `source` | Counted screens & widgets; `auto_range == 0` includes manual `maximum`/`minimum` (`i32`) | `screens.selection` (1 byte), Lua widget `configuration` |
@@ -120,11 +139,75 @@ node fixtures/models/verify-replay.cjs fixtures/models/complex "$replay" --parti
 
 `mix-camber-rud-to-ail-settings` saves both mixes before a named curve. `mix-camber-rud-to-ail-telemetry` adds both to the four-sensor S.Port seed and retains their order and IDs. The decoder reads the records sequentially and exposes their fields read-only.
 
+### Ele => Camber and Rud => Ele
+
+On X20 Pro AW FCC 1.6.8, adding **Ele => Camber** saves key `23`. The menu allowed one to eight destinations. The packed input after the destinations changed from Elevator (`08 00 01 00`) to Rudder (`08 00 00 00`) in a separate save. **Rud => Ele** saves key `27` with one to four destinations. The native list shows Rudder, but the record goes directly from destinations to weights. Signal flow keeps these mixes partial and leaves implicit inputs unlinked.
+
+Both use the header, curve and weight encodings above. Independent saves changed activation to FS1, selected a conditional curve and reassigned outputs. In `k23-k27-k26-curves` the three records occupy byte ranges [284, 326), [326, 357) and [357, 391). The named curve follows. The telemetry pair retains four S.Port sensors. The [menu replay](../../fixtures/models/decoder/mix/generate.cjs) checks native resaves and the 26.2.0 converted settings against the [recorded expectations](../../fixtures/models/decoder/mix/manifest.json).
+
+```powershell
+node fixtures/models/decoder/mix/generate.cjs "$sim168" "$replay" "$sim2612" "$sim2620"
+node fixtures/models/verify-replay.cjs fixtures/models/decoder/mix "$replay"
+```
+
+### Additional mix layouts
+
+The X20 Pro AW FCC 1.6.8 saves below use the common header through activation. Destination lists store a byte count and one channel byte per assignment. Non-Free signal paths remain partial. An implicit input supplies no stored source reference.
+
+| Key and native mix | Body after activation, in stored order |
+| --- | --- |
+| `18` Ail => Rud, `29` Thr => Ele | Curve, 1–4 destinations, one packed weight per destination. Both inputs are implicit. |
+| `20` Butterfly | Curve, 1–12 destinations, packed input, one packed weight per destination. |
+| `22` Flaps => Ele | Curve, 1–4 destinations, one packed weight per destination, then packed input. |
+| `31` Test mix | 1–64 destinations, then eight single bytes. Slow up/down and the final up/mid/down delays use tenths of a second. Between them are minimum, maximum and offset in whole percent. Minimum and offset have signed values. The native menu saved maximum values from 0 to +100. |
+| `32` Offset | 1–64 destinations, packed offset, then one reversal bit per assignment starting at bit 0, rounded up to whole bytes. Reversing assignments 8 and 9 saves `80 01`. A negative source and a reversed assignment are separate settings. |
+
+The [boundary captures](../../fixtures/models/decoder/boundary/manifest.json) explain two earlier errors. Reading a fixed seven operands for Butterfly or three for Flaps => Ele consumed part of the next record. The apparent source `61` and tag `66` came from the next mix name. The [follow-up captures and replay](../../fixtures/models/decoder/mix-followup/README.md) check subsequent mixes, curves and telemetry. For keys 31 and 32, only native 1.6.8 resaves verified the 64-assignment cases. The 26.2.0 conversion did not confirm either maximum.
+
+**Ailerons order (key 4).** In three Glider saves the 1.6.8 editor matched the stored assignment order. The 26.2.0 conversion reversed each pair in both the converted file and JSON. For example, changing only Output1 took the native list from `02 01 05` to `02 04 05` and the converted list from `02 05 01` to `02 05 04`. Use the native order for format `0.1.37`.
+
+**Throttle (key 16).** The [menu captures](../../fixtures/models/decoder/throttle/manifest.json) put the packed input before the curve, its conditional selectors and the destination list. Cut stores its condition, trigger and idle operands, then a flags byte. Only bit 0 describes Sticky. Hold stores its condition and value. The low-position trim byte precedes the input trim source. `0E 00 FF FF` (Default) and `0E 00 FE FF` (None) are selectors. The combined save retains a logical-switch curve condition and a following Free mix.
+
+Use fresh replay directories. The [Throttle verifier](../../fixtures/models/decoder/throttle/verify.cjs) checks each corpus and allows only the variable upper Sticky bits and corresponding CRC differences between fresh wizard saves. Unchanged model round trips preserve the entire byte.
+
+```powershell
+$cases = 'fixtures/models/decoder'
+node "$cases/boundary/generate.cjs" "$sim168" "${replay}-boundary" "$sim2612" "$sim2620"
+node fixtures/models/verify-replay.cjs "$cases/boundary" "${replay}-boundary"
+node "$cases/throttle/generate.cjs" "$sim168" "${replay}-throttle" "$sim2612" "$sim2620"
+node "$cases/throttle/verify.cjs" "${replay}-throttle"
+```
+
+### Signed packed constants
+
+The native X20 Pro AW FCC 1.6.8 Logic editor writes tag `1E` followed by a signed little-endian 32-bit integer for a large pressure threshold. A value of one billion uses `1E 00 CA 9A 3B`. The operand ends before the activation condition. Its bytes do not refer to a sensor or other object.
+
+The [controlled saves and constructed probes](../../fixtures/models/decoder/threshold/manifest.json) check positive and negative boundaries, a following logic switch and telemetry. Separate probes placed the same representation in a Free mix weight, an analog comparison, timer operands and variable bounds. Native resaves and 26.2.0 read-back confirmed those values. The older decoder also accepts `83` for compatibility. The experiments did not establish it as a native encoding.
+
+```powershell
+node fixtures/models/decoder/threshold/replay.cjs "$simRoot"
+```
+
 ## Play audio Wait duration
 
 The 1.6.8 native Play audio editor writes a Wait duration element as `02` followed by one unsigned byte in tenths of a second. The same saves converted by 26.2.0 report `duration` values `0`, `10`, `11` and `100` for 0, 1.0, 1.1 and 10.0 seconds. Separate synthetic byte probes at `101` and `255` survived matching 1.6.8 resaves and 26.2.0 read-back, so the decoder reads the full byte range. The native control offers 0–10 seconds.
 
-The `special-audio-wait-value` and `special-audio-wait-file` captures place a Play value or Play file immediately after Wait duration, followed by eight timing bytes and the rest of the model. Both models contain ADC3 and servo voltage. The explicit `special-audio-wait-condition` capture has element `03` and produces an unsupported-variant stop. [Generation cases](../../fixtures/models/complex/telemetry.cjs)
+The `special-audio-wait-value` and `special-audio-wait-file` captures place a Play value or Play file immediately after Wait duration, followed by eight timing bytes and the rest of the model. Both models contain ADC3 and servo voltage. The formerly unsupported `special-audio-wait-condition` capture now decodes as an unset condition. [Generation cases](../../fixtures/models/complex/telemetry.cjs)
+
+### Timer Play value and Play audio Wait condition
+
+On X20 Pro AW and X20RS FCC 1.6.8, tag `03` has two distinct layouts in the [action captures](../../fixtures/models/decoder/actions/manifest.json).
+
+- **Timer audio** uses `03` for Play value, followed by little-endian `u16` start and step and one haptic byte (0 or 1). There is no filename or source. A mixed sequence places it between Play file and Countdown beep. The timer action limit remains 10.
+- **Play audio** (special function key 3) uses `03` for Wait condition followed by a packed source. The editor saved `03 00` for unset and `03 0C 00 00 00` for FS1. The little-endian `u16` after mode counts elements within this function. Eight opaque timing bytes follow the sequence.
+
+Synthetic sequences of 64, 65 and 74 elements survived native resave on both boards. The 26.2.0 conversion confirmed the elements, following Screenshot function and ADC3 sensor. **74 is the tested decoder ceiling** for this sequence. The firmware maximum remains unknown. Larger counts and unknown tags stop decoding.
+
+For the [action replay](../../fixtures/models/decoder/actions/replay.cjs), set `$simRoot` to the parent of the X20 Pro AW `1.6.8` and `26.2.0` directories and use the [X20RS runtimes](#external-multimodule) above.
+
+```powershell
+node fixtures/models/decoder/actions/replay.cjs "$simRoot" "$rs168" "$rs2620"
+```
 
 ## Telemetry collection
 
@@ -143,6 +226,34 @@ The default file's 16-bit little-endian slot count begins at offset 353. A five-
 After the text, the first 11 bytes hold a display unit, decimal count, flags and two 32-bit limits. The reset source follows. A missing source is one zero byte. The observed telemetry and switch-position references store a one-byte category, one option byte and a two-byte little-endian member. A timer referencing telemetry slot 1 stored `16 00 01 00`. Variable and arithmetic operands need additional framing.
 
 The S.Port catalog (`crates/ethos-model/src/sport_catalog.rs`) defines the record suffix lengths after the reset source, including the two-byte lost-sensor delay. Equal lengths can encode different fields. In a controlled read-back, substituting `0100` for `F010` changed a 10,000 ms warning delay to 12,839 ms.
+
+### VFAS and LiPo
+
+X20 Pro AW FCC 1.6.8 saves ten bytes after the reset source for `0210/0` (VFAS) and `0300/255` (LiPo), including the lost-sensor delay. Each [isolated record](../../fixtures/models/decoder/sport/manifest.json) matches its copy between ADC3 and a servo voltage sensor. Both neighbors match the control. The following checklist retains its −100 throttle threshold.
+
+After reopening each save, a separate 1.6.8 Lua tool looked up sensors by slot. It read back `00` for VFAS and `FF` for LiPo. The 26.2.0 JSON omits the LiPo sub-ID. Only these exact pairs use the new layout entries. Their parameters stay opaque and the editable address range stays unchanged.
+
+Run the [S.Port replay](../../fixtures/models/decoder/sport/replay.cjs) with the parent of the extracted `1.6.8` and `26.2.0` directories.
+
+```powershell
+node fixtures/models/decoder/sport/replay.cjs "$simRoot"
+```
+
+### S.Port identities used by conditions
+
+The [X20 Pro AW FCC captures](../../fixtures/models/decoder/sport-conditions/manifest.json) cover each exact pair alone and between known records in both orders. Native 1.6.8 slot read-back and 26.2.0 conversion confirm order and identity. Widths include the lost-sensor delay. The following checklist retains its −100 throttle threshold.
+
+| Bytes after reset | Application ID / Sub-ID |
+| --- | --- |
+| 2 | `0110/0`, `0200/0`, `0700/0`, `0710/0`, `0720/0`, `0730/0`, `0730/1`, `0840/0`, `0D9E/1`, `0DBE/0`, `0DBE/1`, `0DC0/1`, `0DD0/0`, `0E68/0` |
+| 7 | `0510/0` |
+| 10 | `0DEE/0`, `0DEE/1` |
+
+The existing two-byte `0DD0/1` entry stays separate. A complete list verifies slot identities while parameter coverage remains partial. The decoder preserves the suffixes as opaque `parameters`. Unknown pairs leave the list incomplete. The existing X20 Pro AW Physical ID edit rules apply. These entries add no Application ID ranges or creation templates.
+
+```powershell
+node fixtures/models/decoder/sport-conditions/replay.cjs "$simRoot"
+```
 
 ### ADC3 and additional S.Port identities
 

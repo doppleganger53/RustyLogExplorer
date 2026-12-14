@@ -1,0 +1,51 @@
+{
+  "board": "X20 Pro AW FCC (0x1381)",
+  "seed": {
+    "name": "checklist-throttle-min.bin",
+    "sha256": "14ec748ce1b5d261b88a2a5cbf991a3f0eb427cc57b3e48e35e8ddf4c2ce6000"
+  },
+  "native": {
+    "release": "1.6.8",
+    "revision": "a6b30b5e",
+    "outputFormat": "0.1.37",
+    "archive": "efe70e0e2c529951772108d8fe4535059273464276e740640963ba8d6cd0ab12",
+    "js": "cbcc6a04ea0fbab56c7d19f8637d7f3fb95b0a99d25e9a2ffe5228ae9060e77d",
+    "wasm": "a81ceb4de5c282a60da708986d6dd4c2afcf4871d848e75ac4f3eaa2562826ea"
+  },
+  "conversion": {
+    "release": "26.2.0",
+    "revision": "0a6b337c",
+    "outputFormat": "0.2.29",
+    "archive": "5df9c74f9267bccb121a7c145109d59ed89ae977a2deca5645c3be0a5528cbf9",
+    "js": "ea834f4464f90a8bc9976342a8a03b91a85e0bc5d6d9c029de403af1fc88126b",
+    "wasm": "aa10be07396b66e52f4c06096cfaedbabac9edd38698dfb9dcb84e746127f37d"
+  },
+  "normalization": "Zero the last four runtime bytes and refresh the payload CRC-16/XMODEM.",
+  "fixtures": [
+    {
+      "file": "0210-0-alone.bin",
+      "sha256": "3ec2920d55d93d02c597fd60b26f3c7caa80d68f305b7d8797e3308c416d6561",
+      "bytes": 490
+    },
+    {
+      "file": "0210-0-bracketed.bin",
+      "sha256": "663d6f3bf44156743486b6e2186f524074151340ef10d3409fdd6f662e34148a",
+      "bytes": 565
+    },
+    {
+      "file": "0300-255-alone.bin",
+      "sha256": "96f3445122822887212436ce33d8fc561990791691083d251d94a579619bdfc3",
+      "bytes": 491
+    },
+    {
+      "file": "0300-255-bracketed.bin",
+      "sha256": "7114a34af338e712e558599ed0b8d505cb07c530a4ac10baaf90310446493950",
+      "bytes": 566
+    },
+    {
+      "file": "known-brackets.bin",
+      "sha256": "2bd6f750e262447f90738fe3b838a0697e0eb183c0b30bee6490cfb7398709d5",
+      "bytes": 525
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { decoderStopSummary, filterRows, objectFor, rowsFor, telemetrySummary } from "../test-results/js/models/rows.js";
+import { decoderStopSummary, filterRows, objectFor, rowsFor, sensorCoverageNote, telemetrySummary } from "../test-results/js/models/rows.js";
 
 const sensor = { section: "Telemetry", path: "telemetry.sensors[3].application_id", value: "6802", access: "Edit in Sensors" };
 const changed = { section: "Telemetry", path: "Throttle [slot 0].application_id",
@@ -37,6 +37,21 @@ test("dependency navigation uses the referring object and exact slot boundaries"
   assert.equal(objectFor({ graph }, "timers[1].source.member"), "timers[1]");
   assert.equal(objectFor({ graph }, "timers[1].source.other"), "timers[1].source");
   assert.equal(objectFor({ graph }, "timers[10].name"), undefined);
+});
+
+test("opaque sensor parameters are distinct from an incomplete sensor list", () => {
+  const complete = { state: "complete", records: 12 };
+  const params = { ...sensor, path: "telemetry.sensors[11].parameters", access: "Opaque" };
+  assert.equal(sensorCoverageNote(complete, [sensor, params]),
+    "Sensor parameter coverage is partial. Undecoded bytes are preserved.");
+  assert.equal(sensorCoverageNote(complete, [
+    { ...params, access: "Read only" }, { ...params, path: "mixes[0].parameters" },
+    { ...params, path: "telemetry.sensors[11].parameters.extra" },
+  ]), "");
+  assert.equal(sensorCoverageNote({ state: "unread" }, []), "");
+  assert.equal(sensorCoverageNote({ state: "complete", records: 0 }, []), "");
+  assert.equal(sensorCoverageNote({ state: "partial", decodedRecords: 1, declaredRecords: 4 }, [params]),
+    "The decoder could not verify the full list, so no sensor rows are shown.");
 });
 
 test("telemetry summaries distinguish verified zero, unread, partial, and a later stop", () => {

@@ -67,10 +67,11 @@ function format(bytes) {
   return bytes.length >= 8 ? [bytes[5], bytes[6], bytes[7]].join('.') : null;
 }
 
-function checkModel(bytes, expectedFormat) {
+function checkModel(bytes, expectedFormat, boardWord = 0x1381) {
   if (bytes.length < 16 || !bytes.subarray(0, 4).equals(Buffer.from('FRSK')) ||
-      bytes[4] !== 1 || bytes.readUInt16LE(12) !== 0x1381) {
-    throw failure('rejected', 'Expected an X20 Pro AW model with a complete FRSK header.');
+      bytes[4] !== 1 || bytes.readUInt16LE(12) !== boardWord) {
+    throw failure('rejected', boardWord === 0x1581 ? 'Expected an X20RS model with a complete FRSK header.' :
+      'Expected an X20 Pro AW model with a complete FRSK header.');
   }
   if (format(bytes) !== expectedFormat) {
     throw failure('rejected', `Expected model format ${expectedFormat}, received ${format(bytes)}.`);

@@ -125,10 +125,22 @@ fn play_audio_preserves_the_next_element_and_both_later_sensors() {
 }
 
 #[test]
-fn wait_condition_and_unknown_adc_sub_id_keep_unverified_coverage() {
-    let bytes = fixture("special-audio-wait-condition");
+fn unknown_element_and_unknown_adc_sub_id_keep_unverified_coverage() {
+    let wait = open("special-audio-wait-condition");
+    assert_eq!(field(&wait, WAIT_KEY).value, "Wait condition");
+    assert_eq!(
+        field(&wait, "functions[0].elements[0].condition").typed,
+        Value::Absent
+    );
+    assert_eq!(
+        wait.telemetry_coverage(),
+        TelemetryCoverage::Complete { records: 0 }
+    );
+    let mut bytes = wait.to_bytes();
+    bytes[field(&wait, WAIT_KEY).range.start] = 4;
+    let bytes = checked_envelope(bytes);
     let unknown = Model::parse(&bytes).unwrap();
-    assert!(unknown.warnings()[0].contains("function element 3"));
+    assert!(unknown.warnings()[0].contains("function element 4"));
     assert_eq!(unknown.telemetry_coverage(), TelemetryCoverage::Unread);
     assert!(!unknown.supports_sensor_edits());
     assert_eq!(unknown.to_bytes(), bytes);

@@ -10,6 +10,7 @@ interface View { selected?: string; branch?: string }
 
 const columns = ["Inputs", "Processing", "Destinations"] as const;
 const column = (node: SignalNode) => node.kind === "mix" ? 1 : node.kind === "output" ? 2 : 0;
+const implicitStick = (link: SignalLink) => link.role === "value" && link.field.endsWith(".key");
 const compare = new Intl.Collator(undefined, { numeric: true }).compare;
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = "", className = "") {
@@ -142,7 +143,9 @@ export function mountSignal(host: HTMLElement, inspect: (path: string, restore: 
     }
     if (node.kind === "output") return fields.get(node.id + ".name")?.value.trim() ?? "";
     if (node.kind === "source") return "Saved source";
-    const sources = (index.outgoing.get(node.id) ?? []).map(link => snapshot.physicalSources[link.field]);
+    const uses = index.outgoing.get(node.id) ?? [];
+    if (uses.some(implicitStick)) return "Physical stick";
+    const sources = uses.map(link => snapshot.physicalSources[link.field]);
     const kind = sources.find(source => source?.control)?.control?.kind;
     if (kind === "switch") return switchCaption(sources);
     return "Physical " + (kind ?? "control");
@@ -244,7 +247,7 @@ export function mountSignal(host: HTMLElement, inspect: (path: string, restore: 
       const assignment = physical && physicalLabel(physical);
       const switchAssignment = outgoing && physical?.control?.kind === "switch" ? assignment : undefined;
       const label = outgoing ? labelOf(id) : assignment ?? labelOf(id);
-      const role = roleLabel[edge.role];
+      const role = implicitStick(edge) ? "Value input · From mix type" : roleLabel[edge.role];
       item.append(element("span", role, "signal-role"));
       const row = element("div", "", "signal-detail-row");
       const target = nodeAction(id, label);

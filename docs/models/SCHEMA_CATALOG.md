@@ -1,6 +1,6 @@
 # ETHOS `0.1.37` Variant & Enum Catalog
 
-Decoder reference for **FrSky X20 Pro AW FCC, model format `0.1.37`** (ETHOS `1.6.8`). The catalog also identifies verified **X20RS** fields in the same format. X20RS support is read-only, and unverified variants are reported as opaque.
+Historical catalog for **FrSky X20 Pro AW FCC, model format `0.1.37`** (ETHOS `1.6.8`). The catalog also identifies verified **X20RS** fields in the same format. X20RS support is read-only. For subsequent decoder additions, including mix layouts, signed constants, RF modules, sensor suffixes and audio actions, see the [current format evidence](FORMAT.md).
 
 The tables preserve historical editability labels from the standalone catalog. Model Explorer limits saved changes to verified telemetry sensor edits. [Model Explorer](../../README.md#model-explorer) · [Historical field capability matrix](FIELD_CAPABILITY_MATRIX.md)
 

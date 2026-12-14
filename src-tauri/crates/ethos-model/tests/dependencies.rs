@@ -27,9 +27,8 @@ fn distinguishes_output_numbers_from_slots_and_ignores_widget_padding() {
         .iter()
         .any(|l| l.field == "mixes[0].channels[0].index" && l.target == "channels[5]"));
     // Native throttle mixes can encode 0xffff. Do not report a missing trim.
-    assert!(graph.links.iter().any(|l| l.field == "mixes[3].parameters"
-        && l.target == "trims[65535]"
-        && l.status == ReferenceStatus::Unknown));
+    assert_eq!(model.field("mixes[3].input_trim").unwrap().value, "Default");
+    assert!(!graph.links.iter().any(|l| l.target == "trims[65535]"));
     assert!(model.health().defects.is_empty());
 
     let widget = "screens[1].widgets[0]";

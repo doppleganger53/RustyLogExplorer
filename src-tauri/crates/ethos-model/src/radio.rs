@@ -13,6 +13,7 @@ pub(crate) fn module_name(kind: u8) -> Option<&'static str> {
         11 => "X20 Pro AW internal module",
         12 => "X20RS internal module",
         13 => "PPM",
+        15 => "Multimodule",
         18 => "SBUS",
         _ => return None,
     })
@@ -31,6 +32,8 @@ fn protocol_name(kind: u8, protocol: u8) -> Option<&'static str> {
         11 => ["ACCESS/ACCST D16", "TD Mode", "TW Mode"]
             .get(usize::from(protocol))
             .copied(),
+        15 if protocol == 6 => Some("Spektrum"),
+        15 if protocol == 28 => Some("FlySky AFHDS 2A"),
         _ => None,
     }
 }
@@ -70,15 +73,22 @@ pub(crate) fn decode(c: &mut Cursor<'_>, fields: &mut Vec<Field>) -> Result<()> 
         if module_name(kind).is_none() {
             return Err(c.unsupported(&format!("RF module type {kind}")));
         }
+        if kind == 15 && slot != 1 {
+            return Err(c.unsupported("internal RF module type 15"));
+        }
         let protocol_at = c.pos;
         let protocol = c.byte()?;
+        let protocol_label = protocol_name(kind, protocol);
         fields.push(enumeration(
             "RF",
             format!("{root}.protocol"),
             protocol_at..c.pos,
             protocol.into(),
-            protocol_name(kind, protocol),
+            protocol_label,
         ));
+        if kind == 15 && protocol_label.is_none() {
+            return Err(c.unsupported(&format!("Multimodule protocol {protocol}")));
+        }
         byte(c, fields, "RF", &format!("{root}.power"))?;
         fixed(c, fields, "RF", &format!("{root}.flags"), 4)?;
         let channels_at = c.pos;
@@ -88,7 +98,7 @@ pub(crate) fn decode(c: &mut Cursor<'_>, fields: &mut Vec<Field>) -> Result<()> 
         fixed_label(c, fields, &format!("{root}.registration_id"))?;
         let failsafe_at = c.pos;
         let failsafe = c.byte()?;
-        let failsafe_label = if kind == 2 && protocol == 0 {
+        let failsafe_label = if matches!((kind, protocol), (2, 0) | (15, 28)) {
             ["Not set", "Hold", "Custom", "No pulses", "Receiver"]
                 .get(usize::from(failsafe))
                 .copied()
@@ -102,8 +112,25 @@ pub(crate) fn decode(c: &mut Cursor<'_>, fields: &mut Vec<Field>) -> Result<()> 
             failsafe.into(),
             failsafe_label,
         ));
-        for receiver in 0..3 {
-            fixed_label(c, fields, &format!("{root}.receivers[{receiver}]"))?;
+        if kind == 15 {
+            // External Multimodule settings replace the three receiver names.
+            let sub = byte(c, fields, "RF", &format!("{root}.subprotocol"))?;
+            // Both verified protocols register six variants in the pinned 1.6.8 module.
+            if sub > 5 {
+                return Err(c.unsupported(&format!("Multimodule subprotocol {sub}")));
+            }
+            let start = c.pos;
+            let options = c.dword()?;
+            fields.push(Field::number(
+                "RF",
+                format!("{root}.options"),
+                start..c.pos,
+                options,
+            ));
+        } else {
+            for receiver in 0..3 {
+                fixed_label(c, fields, &format!("{root}.receivers[{receiver}]"))?;
+            }
         }
 
         // The JSON oracle materializes three radio bands for every module.

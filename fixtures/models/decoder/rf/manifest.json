@@ -1,0 +1,112 @@
+{
+  "format": "0.1.37",
+  "capture": "ETHOS FCC 1.6.8 a6b30b5e, native menu saves, runtime zeroed and CRC recomputed",
+  "readback": "1.6.8 reopen and 26.2.0 0a6b337c conversion to 0.2.29",
+  "awPins": "../../simulator/runtime.cjs",
+  "rsPins": {
+    "1.6.8": {
+      "revision": "a6b30b5e",
+      "outputFormat": "0.1.37",
+      "archive": "4e1966e71b2902f692aa706e6237a903c50c6780d1f75a797eb638f20e222ef3",
+      "js": "73a5e1b44f2f36628e5b813e664ddec1c79f9dc9fd45fed42fa6a3fba2d3965e",
+      "wasm": "9ce95c8ab18741b488f0cb057fdd4b3b3af72aa66a6f9a400cdcad489d7eabb5"
+    },
+    "26.2.0": {
+      "revision": "0a6b337c",
+      "outputFormat": "0.2.29",
+      "archive": "218aa65dee177bdac8a2f44c3a4e47d8cd44c110ea34389422c6d54b90e369bf",
+      "js": "2ae1314b394836b80a132b4fb49be5450381f3224bf6fd8c36e7cfd2892c7c8b",
+      "wasm": "e3826fd2864952e454fc0d1e873688e6231c44411df57c23da62a0ffe1783591"
+    }
+  },
+  "moduleSource": "https://github.com/FrSkyRC/ETHOS-Feedback-Community/tree/3566188cc979bb43db78ea64f42567e8c6f0cc47/lua/modules",
+  "modules": {
+    "multi": "79313ac5c07e4ccd14540b9d525a995c7fd76602ab7f4085fa30bf4a41fea3bd"
+  },
+  "fixtures": [
+    {
+      "file": "aw-multi.bin",
+      "board": "X20PROAW",
+      "bytes": 470,
+      "sha256": "52d19272e09a49de9d4dc0c543319adae8eaeb3a3f2585510fa956901356c40e"
+    },
+    {
+      "file": "aw-afhds.bin",
+      "board": "X20PROAW",
+      "bytes": 470,
+      "sha256": "8cb3877c91ea3d06c93e05bba0df0098d6cf61bb7192dca7687fd5823d845a39"
+    },
+    {
+      "file": "aw-dsmx.bin",
+      "board": "X20PROAW",
+      "bytes": 470,
+      "sha256": "3385ee0b86d30164d3c0aa332cc074bb58f544a461cd43d1e4763c11ae779479"
+    },
+    {
+      "file": "aw-flags.bin",
+      "board": "X20PROAW",
+      "bytes": 470,
+      "sha256": "5187f0cffef5df7b1a09f5e3df88361af638173860afd4fd5b4977d6c13a00af"
+    },
+    {
+      "file": "aw-off.bin",
+      "board": "X20PROAW",
+      "bytes": 470,
+      "sha256": "d16d73d451a610c59b70706b7ef6d5c6f543b3187552368a9fa93b9e1f849197"
+    },
+    {
+      "file": "aw-mincount.bin",
+      "board": "X20PROAW",
+      "bytes": 470,
+      "sha256": "59fd82cc3969537a2411a408d421fa265d283ce87215c3e0d87ac05a5fcd6a0b"
+    },
+    {
+      "file": "aw-maxstart.bin",
+      "board": "X20PROAW",
+      "bytes": 470,
+      "sha256": "7aebf117a5521f80604d15f44a594ab8a4ac2e42c974d3426b6d90baa6dc1912"
+    },
+    {
+      "file": "rs-multi.bin",
+      "board": "X20RS",
+      "bytes": 470,
+      "sha256": "4c0151dba224873325a8c6bac95bbadffe4d753151d998a8abdc033be4d8530e"
+    },
+    {
+      "file": "rs-afhds.bin",
+      "board": "X20RS",
+      "bytes": 470,
+      "sha256": "0e1498e1b16faa921d97e146b3b6b4f0b371b918c67d2f3ea20e2d83c6a924b1"
+    },
+    {
+      "file": "rs-dsmx.bin",
+      "board": "X20RS",
+      "bytes": 470,
+      "sha256": "f4d1e73c76b544f1761cf48056fb13a9991998a2f1d9f01c6115f26bea6f583c"
+    },
+    {
+      "file": "rs-flags.bin",
+      "board": "X20RS",
+      "bytes": 470,
+      "sha256": "15fcced101e6bf443f264b106b93cb80442706471be5aef6e2717c77b1313aaf"
+    },
+    {
+      "file": "rs-off.bin",
+      "board": "X20RS",
+      "bytes": 470,
+      "sha256": "5944c04872dc505c4ec9419ff6025e209a1603d1c9134281a53f02a592943244"
+    },
+    {
+      "file": "rs-mincount.bin",
+      "board": "X20RS",
+      "bytes": 470,
+      "sha256": "f27da4784e6c8248f220b34c74cc2821bb9dca788c15ecfb332aa4100fd24ddb"
+    },
+    {
+      "file": "rs-maxstart.bin",
+      "board": "X20RS",
+      "bytes": 470,
+      "sha256": "1e7dc69b6c99c46c47728d3eea1965aa07ffe052f9294826c61711233acd5536"
+    }
+  ]
+}

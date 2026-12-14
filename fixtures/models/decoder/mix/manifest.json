@@ -1,0 +1,992 @@
+{
+  "board": "X20 Pro AW FCC",
+  "release": "1.6.8",
+  "revision": "a6b30b5e",
+  "source": "https://github.com/FrSkyRC/ETHOS-Feedback-Community/releases/download/1.6.8/X20PROAW-FCC-WebSimulator.zip",
+  "archiveSha256": "efe70e0e2c529951772108d8fe4535059273464276e740640963ba8d6cd0ab12",
+  "jsSha256": "cbcc6a04ea0fbab56c7d19f8637d7f3fb95b0a99d25e9a2ffe5228ae9060e77d",
+  "wasmSha256": "a81ceb4de5c282a60da708986d6dd4c2afcf4871d848e75ac4f3eaa2562826ea",
+  "inputFormat": "0.1.37",
+  "outputFormat": "0.1.37",
+  "normalized": "Final four model runTime bytes zeroed and payload CRC recomputed after matching-firmware save.",
+  "fixtures": [
+    {
+      "file": "k23-default.bin",
+      "requested": "Add Ele => Camber.",
+      "accepted": [],
+      "bytes": 524,
+      "sha256": "73d2babd9acd07fa004049c3190602670f104163b26c6afbf29142cab71ffb9b",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 1,
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.key": "ele_to_camber",
+        "mixes.0.name": "Ele => Camber",
+        "mixes.0.input": {
+          "category": "analog",
+          "member": 1
+        },
+        "mixes.0.channels": [
+          null,
+          null
+        ],
+        "mixes.0.weights": [
+          10,
+          10
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "curve-custom.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          282,
+          284
+        ],
+        "afterPayloadSpan": [
+          282,
+          325
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k23-input.bin",
+      "requested": "Change the explicit input from analog 1 to analog 0.",
+      "accepted": [],
+      "bytes": 524,
+      "sha256": "045c98fad132ab6c280deb752d5319096901ecae9efbfd35fe463fa95615aa25",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 1,
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.key": "ele_to_camber",
+        "mixes.0.name": "Ele => Camber",
+        "mixes.0.input": {
+          "category": "analog",
+          "member": 0
+        },
+        "mixes.0.channels": [
+          null,
+          null
+        ],
+        "mixes.0.weights": [
+          10,
+          10
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k23-default.bin",
+      "changes": {
+        "ranges": [
+          {
+            "start": 14,
+            "end": 16
+          },
+          {
+            "start": 319,
+            "end": 320
+          }
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k23-activation.bin",
+      "requested": "Activate Ele => Camber with FS1.",
+      "accepted": [],
+      "bytes": 524,
+      "sha256": "42f5b6947841b2372b98bf6fb3c2e8b1c3b25405f96d1f29fb7165df62860fb9",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 1,
+        "mixes.0.activeCondition": {
+          "category": "function_switch",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.key": "ele_to_camber",
+        "mixes.0.name": "Ele => Camber",
+        "mixes.0.input": {
+          "category": "analog",
+          "member": 1
+        },
+        "mixes.0.channels": [
+          null,
+          null
+        ],
+        "mixes.0.weights": [
+          10,
+          10
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k23-default.bin",
+      "changes": {
+        "ranges": [
+          {
+            "start": 14,
+            "end": 16
+          },
+          {
+            "start": 307,
+            "end": 308
+          }
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k23-output-order.bin",
+      "requested": "Assign CH4 then CH2.",
+      "accepted": [],
+      "bytes": 524,
+      "sha256": "8d7f0c5a719a3271a313d0dfdb4b0b257b7d18942fbe7cfe36143ca4303751ed",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 1,
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.key": "ele_to_camber",
+        "mixes.0.name": "Ele => Camber",
+        "mixes.0.input": {
+          "category": "analog",
+          "member": 1
+        },
+        "mixes.0.channels": [
+          4,
+          2
+        ],
+        "mixes.0.weights": [
+          10,
+          10
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k23-default.bin",
+      "changes": {
+        "ranges": [
+          {
+            "start": 14,
+            "end": 16
+          },
+          {
+            "start": 315,
+            "end": 317
+          }
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k23-curves.bin",
+      "requested": "Select Bench curve by default and on FS1.",
+      "accepted": [],
+      "bytes": 529,
+      "sha256": "d2f57d337d5456310f75317bff0b687f8a706f13dedb87e6b5bbe687c63fecf3",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 1,
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": {
+            "index": 0,
+            "type": "curve"
+          },
+          "multiCurves": [
+            {
+              "activeCondition": {
+                "category": "function_switch",
+                "member": 0
+              },
+              "curve": {
+                "index": 0,
+                "type": "curve"
+              }
+            }
+          ]
+        },
+        "mixes.0.key": "ele_to_camber",
+        "mixes.0.name": "Ele => Camber",
+        "mixes.0.input": {
+          "category": "analog",
+          "member": 1
+        },
+        "mixes.0.channels": [
+          null,
+          null
+        ],
+        "mixes.0.weights": [
+          10,
+          10
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k23-default.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 10
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          311,
+          311
+        ],
+        "afterPayloadSpan": [
+          311,
+          316
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k23-min.bin",
+      "requested": "Reduce Ele => Camber to one output.",
+      "accepted": [],
+      "bytes": 521,
+      "sha256": "778c2b8f6cfdaf699603466a32bec50331a94d1a6773dab3c135df6bd187cdd3",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 1,
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.key": "ele_to_camber",
+        "mixes.0.name": "Ele => Camber",
+        "mixes.0.input": {
+          "category": "analog",
+          "member": 1
+        },
+        "mixes.0.channels": [
+          null
+        ],
+        "mixes.0.weights": [
+          10
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k23-default.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          314,
+          323
+        ],
+        "afterPayloadSpan": [
+          314,
+          320
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k23-max.bin",
+      "requested": "Increase Ele => Camber to eight outputs.",
+      "accepted": [],
+      "bytes": 542,
+      "sha256": "587493b92b8f22168dbeeec2df2d67bfff8cb1bcfe783e0a09c3f5b0d4496997",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 1,
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.key": "ele_to_camber",
+        "mixes.0.name": "Ele => Camber",
+        "mixes.0.input": {
+          "category": "analog",
+          "member": 1
+        },
+        "mixes.0.channels": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "mixes.0.weights": [
+          10,
+          10,
+          10,
+          10,
+          10,
+          10,
+          10,
+          10
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k23-default.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 10
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          314,
+          321
+        ],
+        "afterPayloadSpan": [
+          314,
+          339
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k27-default.bin",
+      "requested": "Add Rud => Ele.",
+      "accepted": [],
+      "bytes": 514,
+      "sha256": "4692fe2c219663ba38d12e57dec7f33b7a393f8c9b193e4bd2470cb978de7deb",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 1,
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.key": "rud_to_ele",
+        "mixes.0.name": "Rud => Ele",
+        "mixes.0.channels": [
+          null
+        ],
+        "mixes.0.weights": [
+          10
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "curve-custom.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          282,
+          284
+        ],
+        "afterPayloadSpan": [
+          282,
+          315
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k27-activation.bin",
+      "requested": "Activate Rud => Ele with FS1.",
+      "accepted": [],
+      "bytes": 514,
+      "sha256": "92cb434449dfee125a11623faf6e4efc067a5379c8b3d5dee87bba4f72654c50",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 1,
+        "mixes.0.activeCondition": {
+          "category": "function_switch",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.key": "rud_to_ele",
+        "mixes.0.name": "Rud => Ele",
+        "mixes.0.channels": [
+          null
+        ],
+        "mixes.0.weights": [
+          10
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k27-default.bin",
+      "changes": {
+        "ranges": [
+          {
+            "start": 14,
+            "end": 16
+          },
+          {
+            "start": 304,
+            "end": 305
+          }
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k27-output.bin",
+      "requested": "Assign CH3.",
+      "accepted": [],
+      "bytes": 514,
+      "sha256": "09f1971bce98d77cf130e55e0d70b6103fce5fd14c4514ab587658dcdec2c28e",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 1,
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.key": "rud_to_ele",
+        "mixes.0.name": "Rud => Ele",
+        "mixes.0.channels": [
+          3
+        ],
+        "mixes.0.weights": [
+          10
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k27-default.bin",
+      "changes": {
+        "ranges": [
+          {
+            "start": 14,
+            "end": 16
+          },
+          {
+            "start": 312,
+            "end": 313
+          }
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k27-weight.bin",
+      "requested": "Set the Rud => Ele weight to +200.",
+      "accepted": [],
+      "bytes": 515,
+      "sha256": "34d43583caee4fdbd2e42847d73cfab2a017fbef6037aab79b1076e659fda4d7",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 1,
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.key": "rud_to_ele",
+        "mixes.0.name": "Rud => Ele",
+        "mixes.0.channels": [
+          null
+        ],
+        "mixes.0.weights": [
+          200
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k27-default.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          313,
+          315
+        ],
+        "afterPayloadSpan": [
+          313,
+          316
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k27-curves.bin",
+      "requested": "Select Bench curve by default and on FS1.",
+      "accepted": [],
+      "bytes": 519,
+      "sha256": "b3b6d908a147725de48fe4c82e730274d47a3763459a0ac0c023be37acefa769",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 1,
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": {
+            "index": 0,
+            "type": "curve"
+          },
+          "multiCurves": [
+            {
+              "activeCondition": {
+                "category": "function_switch",
+                "member": 0
+              },
+              "curve": {
+                "index": 0,
+                "type": "curve"
+              }
+            }
+          ]
+        },
+        "mixes.0.key": "rud_to_ele",
+        "mixes.0.name": "Rud => Ele",
+        "mixes.0.channels": [
+          null
+        ],
+        "mixes.0.weights": [
+          10
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k27-default.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          308,
+          308
+        ],
+        "afterPayloadSpan": [
+          308,
+          313
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k27-max.bin",
+      "requested": "Increase Rud => Ele to four outputs.",
+      "accepted": [],
+      "bytes": 523,
+      "sha256": "2bb150705887284ed3e38b2e0928318966f2bc53b17e0391313eb0e7ac76c53e",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 1,
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.key": "rud_to_ele",
+        "mixes.0.name": "Rud => Ele",
+        "mixes.0.channels": [
+          null,
+          null,
+          null,
+          null
+        ],
+        "mixes.0.weights": [
+          10,
+          10,
+          10,
+          10
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k27-default.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          311,
+          313
+        ],
+        "afterPayloadSpan": [
+          311,
+          322
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k23-k27-k26-curves.bin",
+      "requested": "Assign FS1 and outputs, change Ele input and weight, then append Rud => Ail.",
+      "accepted": [],
+      "bytes": 590,
+      "sha256": "c44437786b3578cbf78ba179602e16419eb6030986ce64510d3ce21e70ef9077",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 3,
+        "mixes.0.activeCondition": {
+          "category": "function_switch",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.key": "ele_to_camber",
+        "mixes.0.name": "Ele => Camber",
+        "mixes.0.input": {
+          "category": "analog",
+          "member": 0
+        },
+        "mixes.0.channels": [
+          4,
+          null
+        ],
+        "mixes.0.weights": [
+          -200,
+          10
+        ],
+        "mixes.1.activeCondition": {
+          "category": "function_switch",
+          "member": 0
+        },
+        "mixes.1.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.1.key": "rud_to_ele",
+        "mixes.1.name": "Rud => Ele",
+        "mixes.1.channels": [
+          3
+        ],
+        "mixes.1.weights": [
+          10
+        ],
+        "mixes.2.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.2.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.2.key": "rud_to_ail",
+        "mixes.2.name": "Rud => Ail",
+        "mixes.2.channels": [
+          null,
+          null
+        ],
+        "mixes.2.weights": [
+          50,
+          50
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "curve-custom.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 10
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          282,
+          284
+        ],
+        "afterPayloadSpan": [
+          282,
+          391
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k23-k27-telemetry.bin",
+      "requested": "Add both stock mixes before four S.Port sensors.",
+      "accepted": [],
+      "bytes": 683,
+      "sha256": "cd02c232488cf78c1ee6179b8abb11cbb7eaba54c35ed7a9535480e0e433e928",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 2,
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.key": "ele_to_camber",
+        "mixes.0.name": "Ele => Camber",
+        "mixes.0.input": {
+          "category": "analog",
+          "member": 1
+        },
+        "mixes.0.channels": [
+          null,
+          null
+        ],
+        "mixes.0.weights": [
+          10,
+          10
+        ],
+        "mixes.1.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.1.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.1.key": "rud_to_ele",
+        "mixes.1.name": "Rud => Ele",
+        "mixes.1.channels": [
+          null
+        ],
+        "mixes.1.weights": [
+          10
+        ],
+        "telemetry.sensors.length": 4
+      },
+      "compareWith": "throttle-before.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          287,
+          289
+        ],
+        "afterPayloadSpan": [
+          287,
+          361
+        ]
+      },
+      "seed": "throttle-before.bin",
+      "seedSha256": "566ff2b7cfc0face36a8bd0216e76d297c7355b2b16be7a416b7a914339824d2"
+    }
+  ]
+}

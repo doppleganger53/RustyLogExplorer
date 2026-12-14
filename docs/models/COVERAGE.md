@@ -1,5 +1,46 @@
 # Model coverage inventory
 
+## First decoder rescan
+
+The [first #118 comparison](https://github.com/doppleganger53/RustyLogExplorer/issues/118) paired M2 (`3fa0615`) with the five priority fixes (`c1f2f5e`). **95 of 389 accepted files decoded without warnings**, up from 78. Of the 210 targeted stops, 17 finished and 193 reached a later blocker. The remaining 101 original stops stayed unchanged. None of the 78 previously clean files regressed.
+
+All 187 source hashes matched before and after reading. All 5,036 occurrences matched in order, including 802 distinct payloads. Discovery found one additional source outside the baseline. It was excluded unread. The same 4,647 headers were rejected. All 389 accepted occurrences round-tripped byte for byte. The identity rule below applies throughout.
+
+| M2 first stop | Identities | Files | Payloads | Finished | Later stops by file count |
+| --- | ---: | ---: | ---: | ---: | --- |
+| #109 Multimodule | 8 | 85 | 18 | 16 | Timer audio 20, mix 29 17, sensor variant 6 in 18 and variant 7 in 14 |
+| #110 S.Port `0210/0` | 8 | 56 | 21 | 0 | `0840/0` in 37 and `0200/0` in 19 |
+| #111 Ele => Camber | 4 | 31 | 13 | 1 | `0DC0/1` in 30 |
+| #112 Rud => Ele | 3 | 20 | 5 | 0 | Mix 31 in 18 and `0700/0` in 2 |
+| #113 S.Port `0300/255` | 2 | 18 | 7 | 0 | `0700/0` in 18 |
+
+The 17 new clean results represent three identities and seven payloads. The 193 later stops represent 21 identities and 57 payloads. A later offset establishes progress through the file. Firmware checks establish which settings the decoder can report.
+
+### Remaining first stops after the five fixes
+
+Each count is **identities / files / distinct payloads**. All accepted files use format `0.1.37`. X20 Pro AW (`1381`) had 11 / 65 / 24 warning-free results and X20RS (`1581`) had 3 / 30 / 5. There were 36 / 294 / 89 remaining stops across both boards. An identity can appear in more than one row.
+
+| Section and reason | X20 Pro AW | X20RS |
+| --- | ---: | ---: |
+| S.Port `0840/0` | 2 / 7 / 2 | 2 / 30 / 7 |
+| Timers, audio action | 2 / 20 / 6 | 2 / 14 / 4 |
+| S.Port `0700/0` | 3 / 13 / 5 | 1 / 17 / 6 |
+| S.Port `0200/0` | 3 / 12 / 8 | 1 / 7 / 4 |
+| Mix key 29 | 1 / 11 / 5 | 2 / 20 / 3 |
+| S.Port `0DC0/1` | 2 / 22 / 8 | 1 / 8 / 4 |
+| Mix key 31 | 2 / 17 / 5 | 1 / 12 / 2 |
+| Functions, Play audio count 74 | 1 / 7 / 2 | 1 / 10 / 3 |
+| Telemetry, variant 7 | 2 / 14 / 2 | — |
+| S.Port `0510/0` | 2 / 4 / 4 | — |
+| Telemetry, variant 6 | — | 1 / 18 / 2 |
+| Mix key 32 | 1 / 9 / 3 | — |
+| S.Port `0720/0` | 1 / 9 / 1 | — |
+| Mixes, tag `66` | 1 / 9 / 1 | — |
+| S.Port `0DD0/0` | 1 / 3 / 1 | — |
+| Mixes, source `61` | 1 / 1 / 1 | — |
+
+## Historical M1 and M2 comparison
+
 The same 5,036 model files were read at the M1 baseline (`982c81e`), after the two mix changes, after adding the audio wait and ADC3, and after verifying the remaining sensor identities needed by the regression case. The 187 input files retained their SHA-256 hashes, as did every model payload. Each pass used the same ordered list of members. All 389 files accepted by the header checks round-tripped byte for byte.
 
 | Result | M1 models | M1 files | M2 models | M2 files |

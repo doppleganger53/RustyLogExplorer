@@ -20,9 +20,13 @@ async function until(check, message) {
 
 async function act(firmware, action) {
   const [kind, x, y] = action;
-  if (kind === 'tap') {
+  if (kind === 'tap' || kind === 'longPress') {
     firmware._onMouseDown(x, y);
     await delay(100);
+    if (kind === 'longPress') {
+      firmware._onMouseLongPress();
+      await delay(100);
+    }
     firmware._onMouseUp(x, y);
   } else if (kind === 'nextPage' || kind === 'scroll') {
     const horizontal = kind === 'nextPage';
@@ -70,6 +74,11 @@ async function execute({ runtime, input, fixture, collectJson }) {
     firmware.FS.writeFile(scripts + '/main.lua', fixture.lua);
   }
 
+  for (const script of fixture?.modules || []) {
+    const directory = root + '/scripts/' + script.name;
+    firmware.FS.mkdirTree(directory);
+    firmware.FS.writeFile(directory + '/main.lua', script.source);
+  }
   logs.length = 0;
   if (fixture?.actions?.length) firmware._setAnalogPosition(2, -1024);
   firmware._start();
@@ -78,7 +87,7 @@ async function execute({ runtime, input, fixture, collectJson }) {
   await until(() => readFailure() || logs.some(line => line.includes('Home::doPreflightChecks()')),
     'The firmware did not confirm opening the input model.');
   if (readFailure()) throw failure('rejected', readFailure());
-  if (!logs.some(line => line.includes(`X20PROAW Ethos ${runtime.release} @ ${runtime.revision} started!`)) ||
+  if (!logs.some(line => line.includes(`${runtime.boardWord === 0x1581 ? 'X20RS' : 'X20PROAW'} Ethos ${runtime.release} @ ${runtime.revision} started!`)) ||
       !logs.some(line => line.includes("ModelData::read('USER:/models/model00.bin')"))) {
     throw failure('error', 'ETHOS did not confirm the selected board, firmware revision and model path.');
   }
@@ -114,7 +123,7 @@ async function execute({ runtime, input, fixture, collectJson }) {
     throw failure('error', 'No fresh firmware write of the selected model was observed.');
   }
   const saved = Buffer.from(firmware.FS.readFile(outputPath));
-  checkModel(saved, runtime.outputFormat);
+  checkModel(saved, runtime.outputFormat, runtime.boardWord);
   const diagnostics = logs.filter(line => /ModelData::(?:read|write)|will be converted|Ethos .* (started|stopped)!/.test(line))
     .map(line => line.replace(/^\d+ /, ''));
   const warnings = [...new Set(logs.filter(line => /warning|not found|unavailable|missing/i.test(line) &&

@@ -11,6 +11,15 @@ export function telemetrySummary(coverage: TelemetryCoverage, stop: DecodeStop |
   }
 }
 
+export function sensorCoverageNote(coverage: TelemetryCoverage, settings: Setting[]): string {
+  if (coverage.state === "partial") return "The decoder could not verify the full list, so no sensor rows are shown.";
+  if (coverage.state === "complete" && settings.some(field =>
+    field.access === "Opaque" && /^telemetry\.sensors\[\d+\]\.parameters$/.test(field.path))) {
+    return "Sensor parameter coverage is partial. Undecoded bytes are preserved.";
+  }
+  return "";
+}
+
 export function decoderStopSummary(stop: DecodeStop): string {
   return ["Decoder stopped", stop.recordName, stop.recordType, stop.reason].filter(Boolean).join(" · ");
 }

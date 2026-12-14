@@ -115,7 +115,7 @@ impl SignalGraph {
 }
 
 impl Model {
-    /// Static, directly decoded mix relations.
+    /// Static mix relations established by a saved operand or the mix type.
     pub fn signal_graph(&self) -> SignalGraph {
         let dependencies = self.dependencies();
         let stored_links: BTreeMap<_, _> = dependencies
@@ -163,7 +163,11 @@ impl Model {
                 partial_mixes.push(mix.to_owned());
             }
             let role = match leaf {
-                ".input" => SignalRole::Value,
+                // Retain the real mix key as the setting for an implicit stick.
+                ".key" | ".input" => SignalRole::Value,
+                // Offset mixes store their value operand here. Test mix uses
+                // the same leaf for a numeric percentage, never a source.
+                ".offset" if matches!(field.typed, Value::Source { .. }) => SignalRole::Value,
                 ".active_condition" => SignalRole::Activation,
                 _ if leaf.starts_with(".channels[") && leaf.ends_with("].index") => {
                     SignalRole::Destination
@@ -236,6 +240,14 @@ fn signal_endpoint(
         ));
     }
 
+    if field.path.ends_with(".key") {
+        let Value::Enum { raw, .. } = field.typed else {
+            return None;
+        };
+        let stick = super::controls::mix_stick(board, raw)?;
+        return Some((control_node(stick), SignalStatus::Resolved));
+    }
+
     if let Some(source) = PhysicalSource::resolve(board, &field.typed) {
         let status = if source.uncertainty.is_some() || source.unknown_options != 0 {
             SignalStatus::Unresolved
@@ -243,12 +255,7 @@ fn signal_endpoint(
             SignalStatus::Resolved
         };
         let node = if let Some(control) = source.control {
-            SignalNode {
-                id: control.id,
-                kind: SignalNodeKind::Control,
-                label: control.name.into(),
-                setting: None,
-            }
+            control_node(control)
         } else {
             source_node(source.id, field.value.clone())
         };
@@ -302,6 +309,15 @@ fn link_status(status: ReferenceStatus) -> SignalStatus {
         ReferenceStatus::Resolved => SignalStatus::Resolved,
         ReferenceStatus::Missing => SignalStatus::Missing,
         ReferenceStatus::Unknown => SignalStatus::Unresolved,
+    }
+}
+
+fn control_node(control: super::PhysicalControl) -> SignalNode {
+    SignalNode {
+        id: control.id,
+        kind: SignalNodeKind::Control,
+        label: control.name.into(),
+        setting: None,
     }
 }
 

@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
 import { describeError, required } from "../ui";
 import type { Snapshot } from "./api";
-import { telemetrySummary } from "./rows";
+import { sensorCoverageNote, telemetrySummary } from "./rows";
 import "./sensors.css";
 
 export interface SensorRow {
@@ -213,8 +213,7 @@ export function mountSensors(host: HTMLElement, update: (snapshot: Snapshot) => 
     const coverage = el("[data-sensor-coverage]");
     coverage.dataset.sensorCoverage = model.telemetryCoverage.state;
     coverage.textContent = telemetrySummary(model.telemetryCoverage, model.decodeStop);
-    el("[data-sensor-coverage-note]").textContent = model.telemetryCoverage.state === "partial"
-      ? "The decoder could not verify the full list, so no sensor rows are shown." : "";
+    el("[data-sensor-coverage-note]").textContent = sensorCoverageNote(model.telemetryCoverage, model.settings);
     button("[data-sensor-preview]").disabled = button("[data-sensor-discard]").disabled = !model.staged.length;
     if (slot !== undefined && model.sensors.some(s => s.slot === slot)) selected.add(slot);
     message(model.duplicateWarnings.join(" "), !!model.duplicateWarnings.length);

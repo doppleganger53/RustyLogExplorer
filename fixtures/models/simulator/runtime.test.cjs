@@ -41,6 +41,31 @@ test('extended controls captures match their separate manifest', () => {
   assert.deepEqual(verifyReplay(controls, controls), { files: 6, variations: [] });
 });
 
+test('decoder captures match their inventories, board, length, CRC and SHA-256', () => {
+  const groups = ['rf', 'sport', 'mix', 'mix-followup', 'sport-conditions', 'actions', 'boundary', 'throttle', 'threshold'];
+  for (const group of groups) {
+    const directory = path.join(fixtures, 'decoder', group);
+    const entries = JSON.parse(fs.readFileSync(path.join(directory, 'manifest.json'), 'utf8')).fixtures;
+    assert.ok(entries.length > 0, group);
+    assert.deepEqual(fs.readdirSync(directory).filter(name => name.endsWith('.bin')).sort(),
+      entries.map(item => item.file).sort(), group);
+    for (const item of entries) {
+      const bytes = fs.readFileSync(path.join(directory, item.file));
+      assert.equal(bytes.length, item.bytes, item.file);
+      assert.equal(digest(bytes), item.sha256, item.file);
+      if (group === 'rf' || group === 'actions') {
+        assert.equal(item.board, item.file.startsWith('rs-') ? 'X20RS' : 'X20PROAW');
+      }
+      if (item.board === 'X20RS') {
+        assert.throws(() => checkModel(bytes, '0.1.37'), { status: 'rejected' });
+        checkModel(bytes, '0.1.37', 0x1581);
+      } else {
+        checkModel(bytes, '0.1.37');
+      }
+    }
+  }
+});
+
 test('missing and incompatible runtimes return diagnostics without executing selected JS', async t => {
   const directory = scratch(t);
   assert.equal((await validate([directory, input])).status, 'runtime-unavailable');
