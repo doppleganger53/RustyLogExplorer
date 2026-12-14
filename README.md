@@ -10,7 +10,7 @@ Download the Windows x64 installer from the [latest GitHub Release](https://gith
 
 ### Build from source
 
-Install Node.js 22.12 or newer with npm, stable Rust for `x86_64-pc-windows-msvc`, Microsoft C++ Build Tools with the Desktop development with C++ workload, and the Evergreen WebView2 runtime. Most current Windows installations already have WebView2. [Tauri Windows prerequisites](https://v2.tauri.app/start/prerequisites/#windows)
+Install Node.js 22.x (at least 22.13) or 23.4 and newer with npm, stable Rust for `x86_64-pc-windows-msvc`, Microsoft C++ Build Tools with the Desktop development with C++ workload, and the Evergreen WebView2 runtime. Most current Windows installations already have WebView2. [Tauri Windows prerequisites](https://v2.tauri.app/start/prerequisites/#windows)
 
 From the repository root:
 
