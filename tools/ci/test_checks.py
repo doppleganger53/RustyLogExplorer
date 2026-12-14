@@ -47,7 +47,8 @@ class RoutingTests(unittest.TestCase):
     def test_union_of_independent_and_shared_routes(self):
         self.assertEqual(self.route("AGENTS.md", "src-tauri/src/voice_synthesis/new_engine.rs",
                                     "src-tauri/src/flight_archive/new_writer.rs"),
-                         {"documentation", "desktop", "packaged-flight-logs", "packaged-voice-pack"})
+                         {"documentation", "desktop", "packaged-flight-logs", "packaged-library",
+                          "packaged-voice-pack"})
 
     def test_model_explorer_selects_its_packaged_check(self):
         for path in (
@@ -88,8 +89,14 @@ class RoutingTests(unittest.TestCase):
                 self.assertEqual(self.route(path),
                                  {"desktop", "packaged-library", "packaged-site-maps",
                                   "packaged-openstreetmap"})
+
+    def test_library_shares_rust_directories_with_flight_logs_and_site_maps(self):
+        for directory in ("flight_archive", "flight_detection", "logbook"):
+            with self.subTest(directory=directory):
+                self.assertEqual(self.route(f"src-tauri/src/{directory}/new_file.rs"),
+                                 {"desktop", "packaged-library", "packaged-flight-logs"})
         self.assertEqual(self.route("src-tauri/src/site_index/new_source.rs"),
-                         {"desktop", "packaged-site-maps"})
+                         {"desktop", "packaged-library", "packaged-site-maps"})
 
     def test_unknown_shared_and_empty_use_full_windows(self):
         for path in (".gitattributes", "src/new_feature.ts", "src/main.ts",
@@ -122,7 +129,7 @@ class RoutingTests(unittest.TestCase):
             b"src-tauri/src/voice_synthesis/old.rs\0src-tauri/src/flight_archive/new_writer.rs\0",
         ]
         self.assertEqual(self.route(*changed_paths("pull_request", "merge", "")),
-                         {"desktop", "packaged-flight-logs", "packaged-voice-pack"})
+                         {"desktop", "packaged-flight-logs", "packaged-library", "packaged-voice-pack"})
         git.assert_called_with("diff", "--name-only", "--no-renames", "-z", "base", "merge", "--")
 
     @patch("checks.git", return_value=b"head base\n")
