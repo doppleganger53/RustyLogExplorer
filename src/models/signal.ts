@@ -6,7 +6,7 @@ import {
 } from "./signal-model";
 import "./signal.css";
 
-interface View { selected?: string; branch?: string; focus?: string }
+interface View { selected?: string; branch?: string }
 
 const columns = ["Inputs", "Processing", "Destinations"] as const;
 const column = (node: SignalNode) => node.kind === "mix" ? 1 : node.kind === "output" ? 2 : 0;
@@ -33,10 +33,6 @@ function button(label: string, onClick: (control: HTMLButtonElement) => void, cl
 export function mountSignal(host: HTMLElement, inspect: (path: string, restore: () => void) => void) {
   host.innerHTML = `
     <div class="signal-toolbar">
-      <div class="signal-history" aria-label="Trace navigation">
-        <button type="button" data-signal-back aria-label="Back in trace" title="Back in trace">←</button>
-        <button type="button" data-signal-forward aria-label="Forward in trace" title="Forward in trace">→</button>
-      </div>
       <button type="button" data-signal-overview>Whole model</button>
       <p data-signal-status role="status"></p>
       <button type="button" data-signal-exit hidden>Exit branch focus</button>
@@ -63,45 +59,55 @@ export function mountSignal(host: HTMLElement, inspect: (path: string, restore: 
   const detail = required<HTMLElement>(host, ".signal-detail");
   const coverage = required<HTMLElement>(host, "[data-signal-coverage]");
   const status = required<HTMLElement>(host, "[data-signal-status]");
-  const back = required<HTMLButtonElement>(host, "[data-signal-back]");
-  const forward = required<HTMLButtonElement>(host, "[data-signal-forward]");
   const overview = required<HTMLButtonElement>(host, "[data-signal-overview]");
   const exit = required<HTMLButtonElement>(host, "[data-signal-exit]");
   let snapshot: Snapshot;
   let index: ReturnType<typeof signalIndex>;
   let fields: Map<string, Snapshot["settings"][number]>;
-  let history: View[] = [{}];
-  let cursor = 0;
+  let view: View = {};
+  let origin: { id: string; left: number; top: number } | undefined;
   const nodes = new Map<string, HTMLButtonElement>();
   const connectors = new Map<SignalLink, { group: SVGGElement; path: SVGPathElement; terminal: SVGPathElement }>();
 
-  function focus(key?: string) {
-    if (!key) return;
-    host.querySelector<HTMLElement>('[data-signal-focus="' + CSS.escape(key) + '"]')?.focus();
+  function navigate(next: View, focus: string) {
+    view = next;
+    render();
+    host.querySelector<HTMLElement>('[data-signal-focus="' + CSS.escape(focus) + '"]')?.focus();
   }
 
-  function navigate(view: View) {
-    history.splice(cursor + 1);
-    history.push(view);
-    cursor++;
-    render();
-    focus(view.focus);
+  // One same-page entry lets native Back leave the entire trace, regardless of depth.
+  // The app keeps the diagram mounted across both page and model-tab changes.
+  function ensureTraceEntry() {
+    if (traceActive() && !history.state?.signalTrace) history.pushState({ signalTrace: true }, "");
   }
 
   function select(id: string) {
-    if (history[cursor].selected === id && !history[cursor].branch) return focus(id);
-    navigate({ selected: id, focus: id });
-  }
-
-  function step(delta: number) {
-    cursor += delta;
-    render();
-    focus(history[cursor].focus ?? nodes.keys().next().value);
+    if (!view.selected) origin = { id, left: scroll.scrollLeft, top: scroll.scrollTop };
+    navigate({ selected: id }, id);
+    ensureTraceEntry();
   }
 
   function leaveBranch() {
-    const { selected, branch } = history[cursor];
-    if (branch) navigate({ selected, focus: "branch:" + branch });
+    if (view.branch) navigate({ selected: view.selected }, "branch:" + view.branch);
+  }
+
+  function restoreOverview() {
+    view = {};
+    render();
+    if (origin) {
+      scroll.scrollTo(origin.left, origin.top);
+      nodes.get(origin.id)?.focus({ preventScroll: true });
+      origin = undefined;
+    }
+  }
+
+  function traceActive() {
+    return location.hash === "#models" && view.selected && !host.closest("[hidden], [inert]") && !document.querySelector(":modal");
+  }
+
+  function wholeModel() {
+    if (history.state?.signalTrace) history.back();
+    else restoreOverview();
   }
 
   function draw() {
@@ -134,7 +140,7 @@ export function mountSignal(host: HTMLElement, inspect: (path: string, restore: 
       return [fields.get(node.id + ".key")?.value ?? "Mix", fields.get(node.id + ".operation")?.value]
         .filter(Boolean).join(" · ");
     }
-    if (node.kind === "output") return "Output channel";
+    if (node.kind === "output") return fields.get(node.id + ".name")?.value.trim() ?? "";
     if (node.kind === "source") return "Saved source";
     const sources = (index.outgoing.get(node.id) ?? []).map(link => snapshot.physicalSources[link.field]);
     const kind = sources.find(source => source?.control)?.control?.kind;
@@ -142,13 +148,15 @@ export function mountSignal(host: HTMLElement, inspect: (path: string, restore: 
     return "Physical " + (kind ?? "control");
   }
 
-  function build() {
+  function build(trace?: ReturnType<typeof signalTrace>) {
     nodes.clear();
     connectors.clear();
     layer.replaceChildren();
     canvas.replaceChildren(layer);
     const lanes: SignalNode[][] = columns.map(() => []);
-    for (const node of index.nodes.values()) lanes[column(node)].push(node);
+    for (const node of index.nodes.values()) {
+      if (!trace || trace.nodes.has(node.id)) lanes[column(node)].push(node);
+    }
     for (const lane of lanes) lane.sort((a, b) => compare(a.id, b.id));
     const mixOrder = new Map(lanes[1].map((node, i) => [node.id, i]));
     const firstUse = (node: SignalNode) => Math.min(...(index.outgoing.get(node.id) ?? [])
@@ -166,13 +174,17 @@ export function mountSignal(host: HTMLElement, inspect: (path: string, restore: 
         const control = button("", () => select(node.id), "signal-node");
         control.dataset.signalNode = node.id;
         control.dataset.signalFocus = node.id;
+        control.dataset.tone = trace ? "path" : "overview";
+        control.setAttribute("aria-pressed", String(node.id === view.selected));
         control.style.gridColumn = String(laneIndex + 1);
         control.style.gridRow = String(rowIndex + 2);
         control.title = labelOf(node.id);
         const mark = element("span", "", "signal-icon");
         mark.innerHTML = icon(glyphs[node.kind]);
         const label = element("span", "", "signal-node-text");
-        label.append(element("strong", labelOf(node.id)), element("small", caption(node)));
+        label.append(element("strong", labelOf(node.id)));
+        const subtitle = caption(node);
+        if (subtitle) label.append(element("small", subtitle));
         const count = (index.incoming.get(node.id)?.length ?? 0) + (index.outgoing.get(node.id)?.length ?? 0);
         control.setAttribute("aria-description", count + (count === 1 ? " saved link. " : " saved links. ") +
           "Select to review relationships.");
@@ -181,9 +193,10 @@ export function mountSignal(host: HTMLElement, inspect: (path: string, restore: 
         nodes.set(node.id, control);
       }
     }
-    for (const link of snapshot.signalGraph.links) {
+    for (const link of trace?.links ?? snapshot.signalGraph.links) {
       const group = shape("g");
       group.dataset.signalLink = link.field;
+      group.dataset.tone = trace ? "path" : "overview";
       group.dataset.role = link.role;
       group.dataset.status = link.status;
       const path = shape("path");
@@ -262,7 +275,9 @@ export function mountSignal(host: HTMLElement, inspect: (path: string, restore: 
       return;
     }
     const node = index.nodes.get(view.branch ?? view.selected)!;
-    detail.append(element("h2", labelOf(node.id)), element("p", caption(node)));
+    detail.append(element("h2", labelOf(node.id)));
+    const subtitle = caption(node);
+    if (subtitle) detail.append(element("p", subtitle));
     if (node.kind === "output") {
       const writers = [...links].filter(edge => edge.to === node.id && edge.role === "destination");
       if (!writers.length) detail.append(element("p", "No decoded mixes write to this channel."));
@@ -271,7 +286,7 @@ export function mountSignal(host: HTMLElement, inspect: (path: string, restore: 
         heading.append(nodeAction(writer.from));
         detail.append(heading);
         linksList([writer], writer.from);
-        linksList(index.incoming.get(writer.from) ?? [], writer.from);
+        linksList((index.incoming.get(writer.from) ?? []).filter(link => links.has(link)), writer.from);
       }
       return;
     }
@@ -299,7 +314,7 @@ export function mountSignal(host: HTMLElement, inspect: (path: string, restore: 
           const route = nodeAction(id);
           route.append(element("small", [...writers].join(", ")));
           const branch = button("Focus branch", () =>
-            navigate({ selected: view.selected, branch: id, focus: "exit" }));
+            navigate({ selected: view.selected, branch: id }, "exit"));
           branch.dataset.signalBranch = id;
           branch.dataset.signalFocus = "branch:" + id;
           branch.setAttribute("aria-label", "Focus branch to " + labelOf(id));
@@ -323,21 +338,12 @@ export function mountSignal(host: HTMLElement, inspect: (path: string, restore: 
   }
 
   function render() {
-    const view = history[cursor];
     const traced = view.selected ? signalTrace(index, view.selected, view.branch) : undefined;
     const links = traced?.links ?? new Set<SignalLink>();
-    for (const [id, control] of nodes) {
-      control.setAttribute("aria-pressed", String(id === view.selected));
-      control.dataset.tone = !traced ? "overview" : traced.nodes.has(id) ? "path" : "context";
-    }
-    for (const [link, { group }] of connectors) {
-      group.dataset.tone = !traced ? "overview" : links.has(link) ? "path" : "context";
-    }
+    build(traced);
     host.dataset.view = view.branch ? "branch" : view.selected ? "trace" : "overview";
     overview.disabled = !view.selected;
     exit.hidden = !view.branch;
-    back.disabled = cursor === 0;
-    forward.disabled = cursor === history.length - 1;
     if (view.selected && view.branch) status.textContent = "Focused branch · " + labelOf(view.selected) + " → " + labelOf(view.branch);
     else if (view.selected && index.nodes.get(view.selected)?.kind === "output") status.textContent = "Contributors to " + labelOf(view.selected);
     else if (view.selected && index.nodes.get(view.selected)?.kind !== "mix") {
@@ -345,17 +351,30 @@ export function mountSignal(host: HTMLElement, inspect: (path: string, restore: 
       status.textContent = "From " + labelOf(view.selected) + " · " + count + (count === 1 ? " destination" : " destinations");
     } else status.textContent = view.selected ? "Trace · " + labelOf(view.selected) : "Decoded model";
     renderDetails(view, links);
+    draw();
   }
 
   exit.dataset.signalFocus = "exit";
   exit.onclick = leaveBranch;
-  overview.onclick = () => navigate({ focus: nodes.keys().next().value });
-  back.onclick = () => step(-1);
-  forward.onclick = () => step(1);
-  host.addEventListener("keydown", event => {
-    if (event.key !== "Escape" || !history[cursor].branch) return;
+  overview.onclick = wholeModel;
+  window.addEventListener("hashchange", ensureTraceEntry);
+  window.addEventListener("popstate", () => {
+    if (!history.state?.signalTrace && traceActive()) restoreOverview();
+  });
+  document.addEventListener("keydown", event => {
+    if (event.defaultPrevented || !traceActive()) return;
+    if (event.key === "BrowserBack" || (event.altKey && event.key === "ArrowLeft")) {
+      event.preventDefault();
+      if (!event.repeat) wholeModel();
+    } else if (event.key === "Escape" && view.branch) {
+      event.preventDefault();
+      leaveBranch();
+    }
+  });
+  document.addEventListener("mouseup", event => {
+    if (event.button !== 3 || event.defaultPrevented || !traceActive()) return;
     event.preventDefault();
-    leaveBranch();
+    wholeModel();
   });
   new ResizeObserver(draw).observe(canvas);
 
@@ -364,9 +383,8 @@ export function mountSignal(host: HTMLElement, inspect: (path: string, restore: 
       snapshot = doc;
       index = signalIndex(doc.signalGraph);
       fields = new Map(doc.settings.map(field => [field.path, field]));
-      history = [{}];
-      cursor = 0;
-      build();
+      view = {};
+      origin = undefined;
       render();
       const info = signalCoverage(doc.signalGraph);
       coverage.classList.toggle("signal-limit", info.incomplete);
@@ -376,7 +394,9 @@ export function mountSignal(host: HTMLElement, inspect: (path: string, restore: 
         details.append(element("summary", info.label), element("p", info.details.join(" ")));
         coverage.append(details);
       } else coverage.textContent = info.label;
+    } else {
+      draw();
+      ensureTraceEntry();
     }
-    draw();
   };
 }

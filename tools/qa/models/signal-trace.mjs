@@ -5,15 +5,23 @@ import { waitFor } from '../shared/packaged-session.mjs';
 
 const trace = '[data-model-signal]';
 const status = `${trace} [data-signal-status]`;
+const overview = `${trace} [data-signal-overview]`;
 const node = id => `${trace} [data-signal-node="${id}"]`;
-const aileron = node('control:1381:analog:3');
-const enablingSwitch = node('control:1381:switch:0');
-const mix = node('mixes[0]');
-const ch1 = node('channels[0]');
-const ch2 = node('channels[1]');
+const aileronId = 'control:1381:analog:3';
+const switchId = 'control:1381:switch:0';
+const mixId = 'mixes[0]';
+const ch1Id = 'channels[0]';
+const ch2Id = 'channels[1]';
+const aileron = node(aileronId);
+const enablingSwitch = node(switchId);
+const mix = node(mixId);
+const ch1 = node(ch1Id);
+const ch2 = node(ch2Id);
 const branch = `${trace} [data-signal-branch="channels[0]"]`;
 const condition = 'mixes[0].active_condition';
 const setting = `${trace} [data-signal-setting="${condition}"]`;
+const reverseNodes = [aileronId, switchId, mixId, ch1Id];
+const wholeNodes = [...reverseNodes, 'mixes[1]', ch2Id];
 const forward = {
   'mixes[0].input': 'value',
   [condition]: 'activation',
@@ -55,19 +63,69 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
     await cdp('Input.dispatchKeyEvent', { ...enter, type: 'keyUp' });
   }
 
+  async function keyBack(key, virtualKey, modifiers = 0) {
+    const event = { key, code: key, windowsVirtualKeyCode: virtualKey, modifiers };
+    await cdp('Input.dispatchKeyEvent', { ...event, type: 'keyDown' });
+    await cdp('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+  }
+
+  async function mouseBack() {
+    const point = await dom(status => {
+      const { x, y, width, height } = document.querySelector(status).getBoundingClientRect();
+      return { x: Math.round(x + width / 2), y: Math.round(y + height / 2) };
+    }, status);
+    const event = { ...point, button: 'back', clickCount: 1 };
+    await cdp('Input.dispatchMouseEvent', { ...event, type: 'mousePressed', buttons: 8 });
+    await cdp('Input.dispatchMouseEvent', { ...event, type: 'mouseReleased', buttons: 0 });
+  }
+
+  async function view(expectedView) {
+    await waitFor(() => dom((trace, expectedView) => {
+      const panel = document.querySelector(trace);
+      return panel?.getClientRects().length && panel.dataset.view === expectedView;
+    }, trace, expectedView), `visible Signal flow ${expectedView}`);
+  }
+
   async function openModel(path, name) {
     await choose('[data-model-open]', path);
     await visible('[data-model-summary]', name);
     await click('[data-model-tab=signal]');
-    await waitFor(() => dom(trace => document.querySelector(trace).dataset.view === 'overview', trace), 'signal overview');
+    await view('overview');
   }
 
-  async function highlighted(expected) {
-    const links = await dom(trace => Object.fromEntries(
-      [...document.querySelectorAll(`${trace} [data-signal-link][data-tone=path]`)]
-        .map(link => [link.dataset.signalLink, link.dataset.role])), trace);
-    for (const [field, role] of Object.entries(expected)) assert.equal(links[field], role, field);
-    return links;
+  async function graph(label, expectedView, expectedNodes, expectedLinks, selected = null) {
+    await view(expectedView);
+    const rendered = await dom(trace => {
+      const panel = document.querySelector(trace);
+      const nodes = [...panel.querySelectorAll('[data-signal-node]')];
+      const links = [...panel.querySelectorAll('[data-signal-link]')];
+      return {
+        nodes: nodes.map(control => control.dataset.signalNode).sort(),
+        links: links.map(link => [link.dataset.signalLink, link.dataset.role]).sort(),
+        selected: nodes.filter(control => control.getAttribute('aria-pressed') === 'true')
+          .map(control => control.dataset.signalNode),
+        tones: [...new Set([...nodes, ...links].map(element => element.dataset.tone))],
+        visibleNodes: nodes.every(control => control.getClientRects().length > 0),
+      };
+    }, trace);
+    assert.deepEqual(rendered, {
+      nodes: [...expectedNodes].sort(), links: Object.entries(expectedLinks).sort(),
+      selected: selected ? [selected] : [], tones: [expectedView === 'overview' ? 'overview' : 'path'],
+      visibleNodes: true,
+    }, label);
+    return { nodes: rendered.nodes, links: Object.fromEntries(rendered.links) };
+  }
+
+  async function outputCaption(label, control, channel, name) {
+    const caption = await dom(control => {
+      const button = document.querySelector(control);
+      return {
+        channel: button?.querySelector('strong')?.textContent,
+        name: button?.querySelector('small')?.textContent.trim() ?? '',
+      };
+    }, control);
+    assert.deepEqual(caption, { channel, name }, label);
+    return caption;
   }
 
   async function capture(name) {
@@ -85,8 +143,16 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
     evidence.static = await visible(`${trace} [data-signal-static]`, 'Saved configuration · Static view');
     evidence.coverage = await visible(`${trace} [data-signal-coverage]`, '2 mix records decoded');
     await visible(aileron, 'Aileron');
-    await visible(ch1, 'CH1');
-    await visible(ch2, 'CH2');
+    const wholeGraph = label => graph(size + ': ' + label, 'overview', wholeNodes, forward);
+    evidence.overviewGraph = await wholeGraph('full graph before selection');
+    evidence.unnamedOutputs = [
+      await outputCaption(size + ': unnamed CH1', ch1, 'CH1', ''),
+      await outputCaption(size + ': unnamed CH2', ch2, 'CH2', ''),
+    ];
+    assert.equal(await dom(trace => document.querySelector(trace).querySelectorAll(
+      '[data-signal-back], [data-signal-forward], [aria-label="Back in trace"], [aria-label="Forward in trace"]',
+    ).length, trace), 0, size + ': no trace-stepping controls');
+    await visible(overview, 'Whole model');
     evidence.columns = await dom(selectors => selectors.map(selector => document.querySelector(selector).getBoundingClientRect().left),
       [aileron, mix, ch1]);
     assert(evidence.columns[0] < evidence.columns[1] && evidence.columns[1] < evidence.columns[2],
@@ -95,16 +161,21 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
     await activate(aileron);
     await visible(`${aileron}[aria-pressed=true]`, 'Aileron');
     evidence.forward = await visible(status, 'From Aileron · 2 destinations');
-    evidence.forwardLinks = await highlighted(forward);
+    const forwardGraph = label => graph(size + ': ' + label, 'trace', wholeNodes, forward, aileronId);
+    evidence.forwardGraph = await forwardGraph('Aileron reaches both destinations');
     evidence.forwardScreenshot = await capture(`model-signal-${size}-forward`);
 
     await activate(branch);
-    await waitFor(() => dom(trace => document.querySelector(trace).dataset.view === 'branch', trace), 'focused CH1 branch');
-    await visible(`${ch1}[data-tone=path]`, 'CH1');
-    await visible(`${ch2}[data-tone=context]`, 'CH2');
+    evidence.branchGraph = await graph(size + ': focused branch contains only CH1 contributors',
+      'branch', reverseNodes, reverse, aileronId);
     await activate(`${trace} [data-signal-exit]`);
     await waitFor(() => dom(branch => document.activeElement.matches(branch), branch), 'focus on the original branch button');
     await visible(status, 'From Aileron · 2 destinations');
+    await forwardGraph('branch exit restores the Aileron trace');
+
+    await activate(mix);
+    evidence.mixGraph = await graph(size + ': selected mix contains only its inputs and output',
+      'trace', reverseNodes, reverse, mixId);
 
     await activate(ch1);
     await visible(`${ch1}[aria-pressed=true]`, 'CH1');
@@ -112,8 +183,10 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
     await visible(`${aileron}[data-tone=path]`, 'Aileron');
     await visible(`${enablingSwitch}[data-tone=path]`, 'middle');
     await visible(trace, 'SA middle');
-    evidence.reverseLinks = await highlighted(reverse);
-    assert.deepEqual(evidence.reverseLinks, reverse, size + ': reverse trace excludes the CH2 branch');
+    const reverseGraph = label => graph(size + ': ' + label, 'trace', reverseNodes, reverse, ch1Id);
+    evidence.reverseGraph = await reverseGraph('CH1 shows only its contributors');
+    assert(!await dom(trace => document.querySelector(trace).innerText.includes('Output channel'), trace),
+      size + ': unnamed output has no generic caption');
     evidence.connectors = await waitFor(() => dom((trace, fields) => {
       const connectors = fields.map(field => {
         const link = document.querySelector(`${trace} [data-signal-link="${field}"]`);
@@ -141,9 +214,45 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
     evidence.returnFocus = await waitFor(() => dom(setting => document.activeElement.matches(setting + ':focus-visible') &&
       document.activeElement.dataset.signalSetting, setting),
       'visible keyboard focus on the original condition setting');
-    evidence.returnedLinks = await highlighted(reverse);
-    assert.deepEqual(evidence.returnedLinks, evidence.reverseLinks, size + ': return restores the original trace');
+    evidence.returnedGraph = await reverseGraph('return from settings restores the CH1 trace');
     evidence.returnScreenshot = await capture(`model-signal-${size}-returned`);
+
+    await activate(overview);
+    await wholeGraph('Whole model returns directly to the full diagram');
+
+    await activate(enablingSwitch);
+    evidence.switchGraph = await graph(size + ': selected switch shows only its activation path',
+      'trace', [switchId, mixId, ch1Id], {
+        [condition]: 'activation', 'mixes[0].channels[0].index': 'destination',
+      }, switchId);
+    await activate(overview);
+    await wholeGraph('Whole model restores the full diagram from the switch');
+
+    // Select successive nodes so one Back must leave the trace, even when its anchor has changed.
+    const modelUrl = await dom(() => location.href);
+    const reset = async (label, back) => {
+      await activate(aileron);
+      await activate(mix);
+      await activate(ch1);
+      await reverseGraph('CH1 before ' + label);
+      await back();
+      await wholeGraph(label + ' returns directly to the full diagram');
+      assert.equal(await dom(() => location.href), modelUrl, label + ' stays on Model Explorer');
+      return label;
+    };
+    evidence.backReturns = [
+      await reset('Browser Back key', () => keyBack('BrowserBack', 0xa6)),
+      await reset('Alt+Left', () => keyBack('ArrowLeft', 37, 1)),
+      await reset('Mouse Back button', mouseBack),
+      await reset('Browser history Back', () => dom(() => history.back())),
+      await reset('Back after returning to Models', async () => {
+        await click('[data-nav=telemetry]');
+        await visible('[data-file-title]', 'midnight.csv');
+        await click('[data-nav=models]');
+        await view('trace');
+        await dom(() => history.back());
+      }),
+    ];
   }
 
   await openModel(limited, 'category-multi.bin');
@@ -152,6 +261,15 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
   results.limitedDetails = await visible(`${trace} [data-signal-coverage] p`, 'Only directly decoded links are shown for');
   await visible(`${trace} [data-signal-static]`, 'Saved configuration · Static view');
   await screenshot('model-signal-limited-coverage');
+  results.namedOutputs = [
+    await outputCaption('Multi wizard CH1 name', ch1, 'CH1', 'Roll'),
+    await outputCaption('Multi wizard CH2 name', ch2, 'CH2', 'Pitch'),
+  ];
+  await activate(ch1);
+  await view('trace');
+  await outputCaption('Selected Multi wizard CH1 name', ch1, 'CH1', 'Roll');
+  await activate(overview);
+  await view('overview');
   results.after = await inputHashes();
   assert.deepEqual(results.after, results.before, 'Both signal trace inputs remain unchanged');
   await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false });

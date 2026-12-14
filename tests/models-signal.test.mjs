@@ -40,12 +40,18 @@ test("a focused branch follows the chosen input and retains the condition and ex
   ]);
 });
 
-test("an output trace includes every writer and leaves other destinations in context", () => {
+test("an output trace includes every writer and excludes unrelated destinations", () => {
   const trace = signalTrace(signalIndex(graph), "ch1");
   assert.deepEqual(new Set(trace.nodes), new Set(["ch1", "mixed", "additional", "aileron", "sa", "pot"]));
   assert.deepEqual([...trace.links].filter(edge => edge.role === "destination").map(edge => edge.from), ["mixed", "additional"]);
   assert.equal([...trace.links].find(edge => edge.role === "activation").field, "mixes[0].active_condition");
   assert(!paths(trace).includes("mixes[1].channels[0].index"));
+});
+
+test("a processing selection follows the mix's inputs and outputs without including siblings", () => {
+  const trace = signalTrace(signalIndex(graph), "mixed");
+  assert.deepEqual(trace.nodes, new Set(["aileron", "sa", "mixed", "ch1"]));
+  assert.deepEqual(paths(trace), graph.links.slice(0, 3).map(edge => edge.field).sort());
 });
 
 test("repeated mix names retain distinct visible identities", () => {
