@@ -154,3 +154,18 @@ test("direct mode condition cannot establish reuse with an unread mix mask", () 
   doc.signalGraph.links.push({ field, role: "activation", status: "resolved", from: "flight_modes[0]", to: "mixes[0]" });
   assert.deepEqual(availability(doc, landing).inMode, []);
 });
+
+test("logging an input class in one mode preserves global use and allows other-mode inspection", () => {
+  const doc = model();
+  doc.signalGraph.nodes.push(node("functions[0]", "function"));
+  for (const [key, raw] of [["key", 6],["enabled",1],["write_switches",1],["write_sticks_and_pots",0]]) {
+    doc.settings.push({path:"functions[0]." + key,typed:{type:"enum",stored:{raw}}});
+  }
+  const field = "functions[0].active_condition";
+  doc.settings.push({path:field,typed:{type:"source",stored:{category:24,member:0,options:0}}});
+  doc.signalGraph.links.push({from:"flight_modes[0]",to:"functions[0]",field,status:"resolved",role:"activation"});
+  const result = availability(doc,landing);
+  assert.deepEqual(result.global,[pot,stick]);
+  assert.deepEqual(result.inMode.map(row => row.control),[sa,sb]);
+  assert.deepEqual(result.inMode[0].otherModes,["FM0 · Cruise"]);
+});

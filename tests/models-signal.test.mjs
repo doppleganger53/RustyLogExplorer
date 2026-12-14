@@ -184,7 +184,8 @@ test("nested gates remove individual routes, preserve unverified ones and retain
   const filtered = modeGraph(doc,other);
   assert.deepEqual(filtered.links,links.slice(4));
   assert.equal(between(signalIndex(filtered),"var","ch1").links.size,0);
-  assert.equal(modeGraph(doc,fm).links.length,6);
+  assert.equal(modeGraph(doc,fm).links.length,5);
+  assert(!modeGraph(doc,fm).links.includes(links[4]), "a verified rate overrides the default curve");
   links[0].status = "unresolved";
   assert(modeGraph(doc,other).links.includes(links[1]));
   settings.push({path:m+".active_condition",typed:{type:"source",stored:{category:1,member:0,options:1}}});
@@ -210,4 +211,44 @@ test("disabled trainer profiles and rows cannot provide an active endpoint route
     assert.equal(count(),0);
     field.typed = original;
   }
+});
+
+test("action-specific Offset and first matching Weight rows have complementary verified paths", async () => {
+  const { modeGraph, between } = await import("../test-results/js/models/signal-model.js");
+  const id = "mixes[0]", fm0 = "flight_modes[0]", fm1 = "flight_modes[1]";
+  const use = (from, leaf, role = "modifier") => link(from,id,role,id + "." + leaf);
+  const links = [use(fm0,"actions[0].active_condition","activation"),
+    use("a","actions[0].offset_active"),use("i","actions[0].offset_inactive"),
+    use("d","actions[1].weight"),use(fm0,"actions[1].rates[0].condition","activation"),
+    use("other","actions[1].rates[1].value"),link(id,"out","destination",id+".channels[0].index")];
+  const settings = [links[0], links[4]].map(({field}) => ({ path:field,
+    typed:{ type:"source", stored:{ category:24,member:0,options:0 } } }));
+  settings.push({path:id+".actions[1].rates[1].condition",typed:{ type:"absent" }});
+  const doc = {settings,signalGraph:{links,nodes:[node(id,"mix"),node("out","output"),node(fm0,"mode"),
+    node(fm1,"mode"),...["a","i","d","other"].map(n => node(n,"variable"))],coverage:mixCount}};
+  const routes = mode => {
+    const index = signalIndex(modeGraph(doc,mode));
+    return ["a","i","d","other"].filter(source => between(index,source,"out").links.size);
+  };
+  assert.deepEqual(routes(fm0),["a"]);
+  assert.deepEqual(routes(fm1),["i","d","other"]);
+  links[0].status = links[4].status = "unresolved";
+  assert.deepEqual(routes(fm0),["a","i","d","other"]);
+});
+
+test("curve rates distinguish an unset condition, an unread one and a matching None selector", async () => {
+  const { modeGraph } = await import("../test-results/js/models/signal-model.js");
+  const mix = "mixes[0]", fm = "flight_modes[0]", root = mix + ".curve";
+  const links = [link("c",mix,"modifier",root+".default"),link("c",mix,"modifier",root+".rates[0].curve"),
+    link("c",mix,"modifier",root+".rates[1].curve"),link(fm,mix,"activation",root+".rates[2].condition"),
+    link("c",mix,"modifier",root+".rates[3].curve")];
+  const settings = [
+    {path:root+".rates[0].condition",typed:{type:"absent"}},
+    {path:root+".rates[2].curve",typed:{type:"absent"}},
+    {path:root+".rates[2].condition",typed:{type:"source",stored:{category:24,member:0,options:0}}},
+    {path:root+".rates[3].condition",typed:{type:"source",stored:{category:1,member:0,options:0}}},
+  ];
+  const doc = {settings, signalGraph:{nodes:[node("c","curve"),node(fm,"mode"),node(mix,"mix")],links,coverage:mixCount}};
+  assert.deepEqual(modeGraph(doc,fm).links, [links[2],links[3]]);
+  assert.equal(modeGraph(doc).links.length,5, "all assignments remain inspectable");
 });

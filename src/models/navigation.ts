@@ -141,6 +141,10 @@ export function mountNavigation(host: HTMLElement, render: (view: Visit) => void
     if (state.generation !== generation) {
       // A new file replaces the current entry. Skip the contiguous older
       // document prefix on native Back, without opening retired selections.
+      // When Models was the very first entry there is no page before
+      // that prefix. The browser ignores out-of-range jumps, so synchronize
+      // the landing entry first to keep subsequent app Back steps usable.
+      history.replaceState(stamp(), "");
       history.go(-1 - state.modelVisit);
       return;
     }

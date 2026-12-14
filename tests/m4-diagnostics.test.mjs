@@ -165,3 +165,16 @@ test("an enabled effect with an Always off gate cannot keep an unused branch liv
   field("audio.active_condition", { category: 1, member: 0, options: 0 }, "source");
   assert.deepEqual(findings(), []);
 });
+
+test("a variable read only by an Always off weight action has no effective path", () => {
+  const { node, link, field, findings } = fixture();
+  const id = "mixes[0]", gate = id + ".actions[0].active_condition";
+  node("variable","V"); node("mix", id); node("output","O");
+  field(gate, { category:1,member:0,options:1 }, "source");
+  link("V", id, "modifier", id + ".actions[0].weight");
+  link(id,"O","destination",id+".channels[0].index");
+  const result = findings().find(f => f.kind === "chain");
+  assert(result?.ids.includes("V") && result.fields.includes(gate));
+  field(gate, { category:1,member:0,options:0 }, "source");
+  assert.deepEqual(findings(), []);
+});

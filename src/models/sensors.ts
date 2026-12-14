@@ -24,7 +24,7 @@ type Column = keyof typeof columns;
 const keys = Object.keys(columns) as Column[];
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
-export function mountSensors(host: HTMLElement, update: (snapshot: Snapshot) => void, inspect: (path: string) => void) {
+export function mountSensors(host: HTMLElement, update: (snapshot: Snapshot, renumbered: boolean) => void, inspect: (path: string) => void) {
   host.innerHTML = `
     <p data-sensor-coverage class="models-muted"></p>
     <p data-sensor-coverage-note class="models-muted"></p>
@@ -74,6 +74,7 @@ export function mountSensors(host: HTMLElement, update: (snapshot: Snapshot) => 
   const filters = keys.map(key => ({ key, input: required<HTMLInputElement>(host, `[data-sensor-filter="${key}"]`) }));
   const selected = new Set<number>();
   let model: Snapshot;
+  let deletedSlots = false;
   let visible: SensorRow[] = [];
   let sort: { key: Column; direction: 1 | -1 } | undefined;
 
@@ -206,6 +207,8 @@ export function mountSensors(host: HTMLElement, update: (snapshot: Snapshot) => 
       filters.forEach(({ input }) => { input.value = ""; });
       sort = undefined;
     }
+    if (!snapshot.staged.length) deletedSlots = false;
+    else if (!model || model.source.path !== snapshot.source.path) deletedSlots = true;
     model = snapshot;
     closePanel();
     edit.hidden = !model.editable || !model.sensors.length;
@@ -237,7 +240,12 @@ export function mountSensors(host: HTMLElement, update: (snapshot: Snapshot) => 
       }
     }
     model = next;
-    update(next);
+    // Deleting and then appending can restore the original count without
+    // restoring the meaning of a slot. Discard must invalidate those visits.
+    if (action.type === "delete") deletedSlots = true;
+    const renumbered = action.type === "delete" || (action.type === "discard" && deletedSlots);
+    if (!next.staged.length) deletedSlots = false;
+    update(next, renumbered);
     if (!next.duplicateWarnings.length) message(next.staged.length
       ? "Changes staged in memory. Preview edits before saving a new copy." : "Original settings restored.");
   }

@@ -163,11 +163,11 @@ export function mountModels(host: HTMLElement): void {
     }
   };
   mode.onchange = () => actions.changeMode(mode.value || undefined);
-  const editor = mountSensors(sensors, next => {
+  const editor = mountSensors(sensors, (next, renumbered) => {
     if (!doc || next.revision <= doc.revision) return;
     // A removal can renumber every following sensor, including referenced
     // slots in other sections. Never reinterpret an old path as a new object.
-    const stable = doc.sensors.length === next.sensors.length &&
+    const stable = !renumbered && doc.sensors.length === next.sensors.length &&
       doc.signalGraph.nodes.length === next.signalGraph.nodes.length &&
       doc.signalGraph.nodes.every((node, i) => node.id === next.signalGraph.nodes[i].id);
     update(next, active, undefined, stable);

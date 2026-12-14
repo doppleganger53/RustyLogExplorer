@@ -222,7 +222,9 @@ export function alwaysOff(typed?: Setting["typed"]) {
 export function inactiveInMode(doc: Snapshot, mode?: string) {
   const slot = mode && /^flight_modes\[(\d+)\]$/.exec(mode);
   const number = slot ? Number(slot[1]) : undefined;
-  const inactive = new Set<string>();
+  // Point each exclusion to the exact field that established it.
+  const inactive = new Map<string, string>();
+  const firstMatch = new Map<string, string>();
   const verified = new Set(doc.signalGraph.links.filter(e => e.status === "resolved" && e.role === "activation")
     .map(e => e.field));
   const count = doc.settings.find(f => f.path === "flight_modes.count")?.typed;
@@ -230,47 +232,73 @@ export function inactiveInMode(doc: Snapshot, mode?: string) {
     ? (1 << count.stored) - 1 : undefined;
   for (const { path, typed } of doc.settings) {
     const profile = /^(trainer(?:\.(?:bluetooth|cable))?)\.mode$/.exec(path)?.[1];
-    if (profile && typed?.type === "enum" && typed.stored.raw === 0) inactive.add(profile);
+    if (profile && typed?.type === "enum" && typed.stored.raw === 0) inactive.set(profile, path);
     const flag = /^(functions\[\d+\])\.enabled$/.exec(path) ??
       /^(trainer(?:\.\w+)?\.channels\[\d+\])\.mode$/.exec(path);
     if (flag && (typed?.type === "enum" && typed.stored.raw === 0 ||
       typed?.type === "integer" && typed.stored === 0 && flag[1].startsWith("functions"))) {
-      inactive.add(flag[1]);
+      inactive.set(flag[1], path);
     }
     const mix = /^(mixes\[\d+\])\.flight_mode_mask$/.exec(path)?.[1];
     if (mix && typed?.type === "integer" && (
         number !== undefined && number < 32 && (typed.stored & (1 << number)) === 0 ||
-        savedMask !== undefined && (typed.stored & savedMask) === 0)) inactive.add(mix);
+        savedMask !== undefined && (typed.stored & savedMask) === 0)) inactive.set(mix, path);
 
     const gate = /^((?:mixes|functions)\[\d+\](?:\.actions\[\d+\])?(?:(?:\.curve)?\.rates\[\d+\])?)\.(?:active_condition|condition)$/.exec(path);
     if (!gate) continue;
-    if (alwaysOff(typed)) inactive.add(gate[1]);
-    if (number === undefined || !verified.has(path) || typed?.type !== "source") continue;
+    const owner = gate[1];
+    const rateStart = owner.indexOf(".rates[");
+    const base = rateStart < 0 ? undefined : owner.slice(0, rateStart);
+    // Conditions are decoded in file order. Once a rate is known to match,
+    // later alternatives cannot win, even if earlier conditions are unknown.
+    if (base && firstMatch.has(base)) {
+      inactive.set(owner, firstMatch.get(base)!);
+      continue;
+    }
+    // A saved None condition on a curve rate never selects that rate.
+    // A missing condition field remains unread, so it cannot exclude it.
+    if (base?.endsWith(".curve") && typed?.type === "absent") inactive.set(owner, path);
+    if (typed?.type !== "source") continue;
     const { category, options, member } = typed.stored;
-    if (category === 24 && options <= 1 && (member === number) === (options === 1)) inactive.add(gate[1]);
+    if (options > 1) continue;
+    let active: boolean;
+    if (category === 1 && member === 0) active = options === 0;
+    else if (category === 24 && number !== undefined && verified.has(path) && member < 32) {
+      active = (member === number) !== (options === 1);
+    } else continue;
+
+    if (!active) {
+      inactive.set(owner, path);
+    } else if (base) {
+      // A proven match rules out the fallback even if another rate is unresolved.
+      firstMatch.set(base, path);
+      inactive.set(base + (base.endsWith(".curve") ? ".default" : ".weight"), path);
+    } else if (owner.includes(".actions[")) {
+      inactive.set(owner + ".offset_inactive", path);
+    }
   }
   // A stored trainer table can outlive the link selection or be disabled.
   const links = doc.settings.find(f => f.path === "trainer.links")?.typed;
   const link = doc.settings.find(f => f.path === "trainer.links[0]")?.typed;
   if (links?.type === "integer" && links.stored === 0) {
-    inactive.add("trainer.cable");
-    inactive.add("trainer.bluetooth");
+    inactive.set("trainer.cable", "trainer.links");
+    inactive.set("trainer.bluetooth", "trainer.links");
   } else if (link?.type === "enum" && (link.stored.raw === 0 || link.stored.raw === 1)) {
-    inactive.add(link.stored.raw === 0 ? "trainer.bluetooth" : "trainer.cable");
+    inactive.set(link.stored.raw === 0 ? "trainer.bluetooth" : "trainer.cable", "trainer.links[0]");
   }
   for (const { id } of doc.signalGraph.nodes) {
     const parent = /^(trainer(?:\.\w+)?)\.channels\[/.exec(id)?.[1];
-    if (parent && inactive.has(parent)) inactive.add(id);
+    if (parent && inactive.has(parent)) inactive.set(id, inactive.get(parent)!);
   }
   return inactive;
 }
 
-export function inactiveField(path: string, exclusions: Set<string>) {
-  // An Offset action has an explicit inactive branch of its own.
+export function inactiveField(path: string, exclusions: ReadonlyMap<string, string>) {
+  // The inactive offset still applies when only the action is disabled.
   const action = /^(mixes\[\d+\]\.actions\[\d+\])\./.exec(path)?.[1];
-  if (action && exclusions.has(action)) return !path.endsWith(".offset_inactive");
+  if (action && exclusions.has(action) && !path.endsWith(".offset_inactive")) return exclusions.get(action);
   const rate = /^(.+\.rates\[\d+\])\./.exec(path)?.[1];
-  return !!rate && exclusions.has(rate);
+  return (rate && exclusions.get(rate)) || exclusions.get(path.replace(/\.exponent$/, ""));
 }
 
 export function modeGraph(doc: Snapshot, mode?: string): SignalGraph {

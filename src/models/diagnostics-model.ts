@@ -1,5 +1,5 @@
 import type { Snapshot } from "./api";
-import { alwaysOff, signalCoverage, signalIndex, type SignalLink } from "./signal-model.js";
+import { alwaysOff, inactiveField, inactiveInMode, signalCoverage, signalIndex, type SignalLink } from "./signal-model.js";
 import { mixStacks } from "./trace.js";
 
 export interface Finding {
@@ -150,16 +150,18 @@ export function diagnostics(doc: Snapshot) {
   // "Write logs" selects a whole class without individual references.
   const logsLogic = graph.nodes.some(n => n.kind === "function" && !blocked.has(n.id) &&
     number(n.id + ".key") === 6 && number(n.id + ".write_logic_switches") !== 0);
+  const exclusions = inactiveInMode(doc);
+  const excluded = (link: SignalLink) => exclusions.get(link.to) ?? inactiveField(link.field, exclusions);
   const live = new Set<string>();
   for (const { id, kind } of graph.nodes) {
     if (logsLogic && kind === "logic") live.add(id);
-    if (candidates.has(id) || blocked.has(id)) continue;
+    if (candidates.has(id) || blocked.has(id) || exclusions.has(id)) continue;
     const uses = index.outgoing.get(id)!;
     if (!uses.length || uses.some(l => !ignored.has(l))) live.add(id);
   }
   for (const id of live) {
     for (const edge of index.incoming.get(id) ?? []) {
-      if (!ignored.has(edge) && !blocked.has(edge.from)) live.add(edge.from);
+      if (!ignored.has(edge) && !blocked.has(edge.from) && !exclusions.has(edge.from) && !excluded(edge)) live.add(edge.from);
     }
   }
   const dead = new Set([...candidates].filter(id => !live.has(id)));
@@ -174,7 +176,8 @@ export function diagnostics(doc: Snapshot) {
       for (const l of index.outgoing.get(id)!) {
         links.push(l);
         if (dead.has(l.to)) ids.add(l.to);
-        if (blocked.has(l.to)) evidence.push(blocked.get(l.to)!);
+        const gate = blocked.get(l.to) ?? excluded(l);
+        if (gate) evidence.push(gate);
         for (const use of index.outgoing.get(l.to) ?? []) {
           const override = ignored.get(use);
           if (override) evidence.push(...override.fields);

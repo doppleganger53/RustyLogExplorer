@@ -33,3 +33,9 @@ Availability treats a proportional assignment as a use of the whole control. A n
 Open the [two-branch synthetic model](../../fixtures/models/controls/controls-trace.bin). Start at Aileron, then CH1. Open the SA middle condition on the first mix and check `mixes[0].active_condition` and `0A 00 01 00`. Return one step and check focus. Choose **Whole model** to recover both destinations. The [automated walkthrough](../../tools/qa/models/signal-trace.mjs) adds shared logic, repeated curves, a direct output curve, incomplete records and mode-specific assignments using [generated fixtures](../../tools/qa/models/drive.py).
 
 See [control evidence](CONTROLS.md), the [board and format matrix](COMPATIBILITY.md) and [packaged QA instructions](../../tools/qa/README.md).
+
+## Conditional settings
+
+A Free mix can have multiple actions. Each action has its own activation. In the X20RS 1.6.8, 26.1.0 and 26.1.2 checks, a zero input and an Offset action with +30% active and −20% inactive produced +307 and −205 as its gate changed. Disabling the whole mix removed both contributions.
+
+[Weight and curve actions](https://ethos-doc.frsky-rc.com/model-setup/mixes/#weight-action) select the first matching rate in saved order. With a 20% default, FM0 at 45% and Always on at 75%, the two modes gave 461 and 768 at full input. Swapping the rows gave 768 in both. The default applies when no alternative matches. An unset curve condition selects no rate. A matching row with its curve set to None bypasses the default curve. Unread conditions stay uncertain. All modes retains each saved assignment for inspection.

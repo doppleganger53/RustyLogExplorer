@@ -12,7 +12,7 @@ interface Assignment {
   field: string;
   source?: PhysicalSource;
   link?: SignalLink;
-  logging?: boolean;
+  logging?: string;
   uncertainty?: string;
 }
 
@@ -94,7 +94,7 @@ export function availability(doc: Snapshot, mode?: string) {
       const uncertainty = raw(id + ".enabled") !== 1 || raw(flag) !== 1
         ? "Write logs settings are incomplete."
         : control.kind === "function_switch" ? "Write logs coverage of function switches is unverified." : undefined;
-      uses.set(field, { field, logging: true, uncertainty });
+      uses.set(field, { field, logging: id, uncertainty });
     }
     usesById.set(control.id, uses);
   }
@@ -129,7 +129,7 @@ export function availability(doc: Snapshot, mode?: string) {
     }
     // Require verified exclusion at every direct consumer. An intermediate logical switch,
     // orphan or filtered-out branch is still a saved use in its own right.
-    const owners = uses.flatMap(u => u.link ? [u.link.to] : []);
+    const owners = uses.flatMap(u => u.link ? [u.link.to] : u.logging ? [u.logging] : []);
     if (selected && owners.length === uses.length && owners.every(id => {
       const kind = index.nodes.get(id)?.kind;
       return selected.excluded.has(id) && (kind === "mix" && masks.has(id) ||
