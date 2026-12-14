@@ -19,20 +19,22 @@ enum AudioKind {
     CountdownValue,
     CountdownBeep,
     PlayFile,
+    PlayValue,
 }
 fn read_actions(c: &mut Cursor<'_>) -> Result<Vec<AudioAction>> {
     let n = c.count(10)?;
     let mut result = Vec::new();
     for _ in 0..n {
         let tag = c.byte()?;
-        let start = c.word()?;
-        let step = c.word()?;
         let kind = match tag {
             0 => AudioKind::CountdownValue,
             1 => AudioKind::CountdownBeep,
             2 => AudioKind::PlayFile,
+            3 => AudioKind::PlayValue,
             _ => return Err(c.unsupported("timer audio action")),
         };
+        let start = c.word()?;
+        let step = c.word()?;
         let filename = if tag == 2 { Some(c.text()?.1) } else { None };
         let haptic = c.byte()?;
         if haptic > 1 {
@@ -805,7 +807,8 @@ fn functions(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
                     &format!("{path}.reset_condition"),
                 )?;
                 byte(c, f, "Special functions", &format!("{path}.mode"))?;
-                let n = c.count(64)?;
+                // Largest sequence verified on both boards, not a firmware maximum.
+                let n = c.count(74)?;
                 for j in 0..n {
                     let at = c.pos;
                     let kind = c.byte()?;
@@ -850,6 +853,21 @@ fn functions(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
                                 format!("{} s", f64::from(duration) / 10.),
                                 false,
                             ));
+                        }
+                        3 => {
+                            f.push(enumeration(
+                                "Special functions",
+                                format!("{path}.elements[{j}].key"),
+                                at..c.pos,
+                                kind.into(),
+                                Some("Wait condition"),
+                            ));
+                            source(
+                                c,
+                                f,
+                                "Special functions",
+                                &format!("{path}.elements[{j}].condition"),
+                            )?;
                         }
                         _ => return Err(c.unsupported(&format!("function element {kind}"))),
                     }

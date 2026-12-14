@@ -1,0 +1,135 @@
+{
+  "format": "0.1.37",
+  "capture": "ETHOS FCC 1.6.8 a6b30b5e, runtime zeroed and CRC recomputed",
+  "readback": "1.6.8 byte-identical normalized resave and 26.2.0 0a6b337c conversion to 0.2.29",
+  "awPins": "../../simulator/runtime.cjs",
+  "rsPins": "../rf/manifest.json",
+  "fixtures": [
+    {
+      "file": "aw-control.bin",
+      "board": "X20PROAW",
+      "bytes": 485,
+      "sha256": "c65873dd931cadf47264940dba3bf7cf763ff753a6276d8fc9a48c08f00ce4ef",
+      "source": "Lua timer save"
+    },
+    {
+      "file": "aw-countdown.bin",
+      "board": "X20PROAW",
+      "bytes": 491,
+      "sha256": "ff44542165b006b7dddba591023ca6417329c71a8f65847a19e184ab66db9b83",
+      "source": "Lua timer save"
+    },
+    {
+      "file": "aw-mixed.bin",
+      "board": "X20PROAW",
+      "bytes": 510,
+      "sha256": "05ccc2bd17f210499847c717dc5459f5969f0e974c1f1a1764da58d8cb5bc514",
+      "source": "Lua timer save"
+    },
+    {
+      "file": "aw-single.bin",
+      "board": "X20PROAW",
+      "bytes": 491,
+      "sha256": "5973e64503d458da27cf401ecb57fc018ec05614f697de278cbd40e0b25648e7",
+      "source": "Lua timer save"
+    },
+    {
+      "file": "rs-control.bin",
+      "board": "X20RS",
+      "bytes": 485,
+      "sha256": "bb9f51d9930bba67dc3ed48db31df8e54af4b71344e2cd34b093c2ab6d50c772",
+      "source": "Lua timer save"
+    },
+    {
+      "file": "rs-countdown.bin",
+      "board": "X20RS",
+      "bytes": 491,
+      "sha256": "79f5997a5d68693c760689521d25f302934d524df2cc70dd51f25971ba7037ce",
+      "source": "Lua timer save"
+    },
+    {
+      "file": "rs-mixed.bin",
+      "board": "X20RS",
+      "bytes": 510,
+      "sha256": "6a27d0cbe1565031e3b7a57d1f8ffbd2c741d9f21e816652a68c655995be2c8d",
+      "source": "Lua timer save"
+    },
+    {
+      "file": "rs-single.bin",
+      "board": "X20RS",
+      "bytes": 491,
+      "sha256": "ba48f3db500100d455f1da333fb8b37fbf66e9fd0e227399c609a94d66f437d3",
+      "source": "Lua timer save"
+    },
+    {
+      "file": "aw-fs1.bin",
+      "board": "X20PROAW",
+      "bytes": 518,
+      "sha256": "357c0c41fae91e7f1dc19e9b072e78c9b6377401f1e7af6eb7b64fb44d1b5208",
+      "source": "native menu from single save"
+    },
+    {
+      "file": "aw-sequence-64.bin",
+      "board": "X20PROAW",
+      "bytes": 999,
+      "sha256": "a069135c123018cdcb66543b2cd08a2db45da79e626a9120bcb48dd2f047ba57",
+      "source": "synthetic sequence and following Screenshot inserted into fs1 save"
+    },
+    {
+      "file": "aw-sequence-65.bin",
+      "board": "X20PROAW",
+      "bytes": 1007,
+      "sha256": "6a38791ce52c42c03f847cc5ccfb61e8dc6b91a9a721bcc8e3b6808218d3f392",
+      "source": "synthetic sequence and following Screenshot inserted into fs1 save"
+    },
+    {
+      "file": "aw-sequence-74.bin",
+      "board": "X20PROAW",
+      "bytes": 1079,
+      "sha256": "0fb7973bd50a19a5122020037ba9907916fc5ed3ceacdb58eebc75a2346c8f40",
+      "source": "synthetic sequence and following Screenshot inserted into fs1 save"
+    },
+    {
+      "file": "aw-unset.bin",
+      "board": "X20PROAW",
+      "bytes": 515,
+      "sha256": "d600e9799765af8c5791b877a5e658d75ecc509cd6bb1b61df31af2952a20b3f",
+      "source": "native menu from single save"
+    },
+    {
+      "file": "rs-fs1.bin",
+      "board": "X20RS",
+      "bytes": 518,
+      "sha256": "c29ed7eb4bea365e38358a4a3a8e0f2451733b30fc463448b7c6553fedd5c973",
+      "source": "native menu from single save"
+    },
+    {
+      "file": "rs-sequence-64.bin",
+      "board": "X20RS",
+      "bytes": 999,
+      "sha256": "098a4c5536b5279c8607a6439542c41688b6839b1d553b087118ce6a237a53d6",
+      "source": "synthetic sequence and following Screenshot inserted into fs1 save"
+    },
+    {
+      "file": "rs-sequence-65.bin",
+      "board": "X20RS",
+      "bytes": 1007,
+      "sha256": "f2d248130089ab5c79de36719a5cd4dc58886e91b3f10a6bc7f318bfe5622938",
+      "source": "synthetic sequence and following Screenshot inserted into fs1 save"
+    },
+    {
+      "file": "rs-sequence-74.bin",
+      "board": "X20RS",
+      "bytes": 1079,
+      "sha256": "e261745671dc877a6b50498ce9b6bd78ee5833613efb287a561e8ffc5c8e3dbe",
+      "source": "synthetic sequence and following Screenshot inserted into fs1 save"
+    },
+    {
+      "file": "rs-unset.bin",
+      "board": "X20RS",
+      "bytes": 515,
+      "sha256": "fd0da3f0cb5b177a715a6c121b41cb0fa4cb632c3a5b14b045f38fbe25893fdd",
+      "source": "native menu from single save"
+    }
+  ]
+}
