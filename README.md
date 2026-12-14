@@ -110,7 +110,7 @@ The NSIS installer is under `src-tauri/target/release/bundle/nsis/`. The same re
 
 Use the [packaged QA guide](tools/qa/README.md) to pick checks for the affected workflow. See the [Windows workflow](.github/workflows/windows.yml) for the CI jobs and the evidence they upload.
 
-The [Model Explorer checks](tools/qa/README.md#model-explorer-verification) cover fixture integrity, portable runtime tests, pinned decoder parity and optional firmware replay. The app build and portable tests use checked-in fixtures and run without the FrSky WebSimulator.
+The [Model Explorer checks](tools/qa/README.md#model-explorer-verification) cover fixture integrity, portable runtime tests and optional firmware replay. The app build and portable tests use checked-in fixtures and run without the FrSky WebSimulator.
 
 Run Smoke, Library or Models in Windows Sandbox with synthetic data and working files outside the checkout. [Optional local Sandbox checks](tools/qa/local-sandbox/README.md)
 

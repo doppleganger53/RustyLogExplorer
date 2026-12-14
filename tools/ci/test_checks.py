@@ -62,7 +62,7 @@ class RoutingTests(unittest.TestCase):
             "fixtures/models/manifest.json",
             "fixtures/models/simulator/runtime.test.cjs",
             "tools/qa/models/check.mjs",
-            "tools/qa/models/parity/compare.py",
+            "tools/qa/models/coverage-fixtures.py",
         ):
             with self.subTest(path=path):
                 self.assertEqual(self.route(path), {"desktop", "packaged-models"})
