@@ -154,3 +154,14 @@ test("unrepresented reads and missing inputs cannot prove replacement", () => {
   doc.signalGraph.links.find(l => l.from === "stick").status = "missing";
   assert.equal(findings()[0].confirmed, false);
 });
+
+test("an enabled effect with an Always off gate cannot keep an unused branch live", () => {
+  const { node, field, link, findings } = fixture();
+  node("logic", "L"); node("function", "audio");
+  field("audio.enabled", { raw: 1 }, "enum");
+  field("audio.active_condition", { category: 1, member: 0, options: 1 }, "source");
+  link("L", "audio", "value", "audio.source");
+  assert.deepEqual(findings().map(f => f.kind), ["disabled", "chain"]);
+  field("audio.active_condition", { category: 1, member: 0, options: 0 }, "source");
+  assert.deepEqual(findings(), []);
+});

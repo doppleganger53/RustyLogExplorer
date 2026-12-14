@@ -26,11 +26,44 @@ pub(super) fn decode(model: &mut Model) -> Result<()> {
     Ok(())
 }
 
+fn trainer_enum(
+    c: &mut Cursor<'_>,
+    f: &mut Vec<Field>,
+    path: &str,
+    labels: &[(u8, &str)],
+) -> Result<u8> {
+    let start = c.pos;
+    let raw = c.byte()?;
+    let label = labels
+        .iter()
+        .find(|(n, _)| *n == raw)
+        .map(|(_, name)| *name);
+    f.push(prefix::enumeration(
+        "Trainer",
+        path,
+        start..c.pos,
+        raw.into(),
+        label,
+    ));
+    Ok(raw)
+}
+
 fn trainer(c: &mut Cursor<'_>, f: &mut Vec<Field>, link: &str) -> Result<()> {
     let path = format!("trainer.{link}");
     c.path = path.clone();
-    expected(c, 0)?;
-    match byte(c, f, "Trainer", &format!("{path}.settings_type"))? {
+    // The link can retain its entire Master configuration while disabled.
+    trainer_enum(
+        c,
+        f,
+        &format!("{path}.mode"),
+        &[(0, "Disabled"), (2, "Master")],
+    )?;
+    match trainer_enum(
+        c,
+        f,
+        &format!("{path}.settings_type"),
+        &[(0, "None"), (2, "Master")],
+    )? {
         0 => return Ok(()),
         2 => {}
         _ => return Err(c.unsupported("trainer settings variant")),
@@ -39,7 +72,12 @@ fn trainer(c: &mut Cursor<'_>, f: &mut Vec<Field>, link: &str) -> Result<()> {
     for i in 0..16 {
         let row = format!("{path}.channels[{i}]");
         c.path = row.clone();
-        byte(c, f, "Trainer", &format!("{row}.mode"))?;
+        trainer_enum(
+            c,
+            f,
+            &format!("{row}.mode"),
+            &[(0, "Off"), (1, "Add"), (2, "Replace")],
+        )?;
         let p = c.pos;
         let weight = c.byte()? as i8;
         f.push(Field::number(
@@ -81,15 +119,10 @@ fn settings(c: &mut Cursor<'_>, f: &mut Vec<Field>, curves: &mut Vec<Range<usize
     match links {
         0 => {}
         1 => {
-            let p = c.pos;
-            expected(c, 1)?;
-            f.push(prefix::enumeration(
-                "Trainer",
-                "trainer.links[0]",
-                p..c.pos,
-                1,
-                Some("Bluetooth"),
-            ));
+            let link = trainer_enum(c, f, "trainer.links[0]", &[(0, "Cable"), (1, "Bluetooth")])?;
+            if link > 1 {
+                return Err(c.unsupported("trainer link type"));
+            }
         }
         _ => return Err(c.unsupported("trainer link list")),
     }

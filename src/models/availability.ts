@@ -1,6 +1,6 @@
 import type { Snapshot } from "./api";
 import type { ExplorerNav } from "./explorer";
-import { availability, inputGroups, type InputRow } from "./availability-model";
+import { availability, inputGroups, isEdge, type InputRow } from "./availability-model";
 import { roleLabel } from "./signal-model";
 import "./availability.css";
 
@@ -37,9 +37,10 @@ export function renderAvailability(host: HTMLElement, doc: Snapshot, nav: Explor
     if (item.reason) name.append(element("p", item.reason, "availability-warning"));
     if (item.potential.length && !showModes) name.append(element("p", "Potential positions · " + item.potential.join(", ")));
     const uses = element("div", "", "availability-uses");
-    for (const { field, link, source } of item.uses) {
+    for (const { field, link, source, logging } of item.uses) {
       const position = source?.category === 9 ? "Proportional · all positions" : source?.position;
-      const caption = [position, source?.inverted && "inverted", link && roleLabel[link.role],
+      const caption = [logging && "Write logs", position, source?.inverted && "inverted",
+        isEdge(source) && "Edge", link && roleLabel[link.role],
         link && result.labels.get(link.to), field].filter(Boolean).join(" · ");
       const button = element("button", caption);
       button.type = "button";
@@ -71,7 +72,7 @@ export function renderAvailability(host: HTMLElement, doc: Snapshot, nav: Explor
   free.append(groups);
   if (nav.mode) {
     const current = group("mode", "Available in this flight mode", result.inMode.length,
-      result.selected ? result.selected.label + " · Only assignments excluded by saved mix masks." : "Flight mode unavailable.");
+      result.selected ? result.selected.label + " · Only assignments excluded by verified mode settings." : "Flight mode unavailable.");
     if (result.uncheckedMasks) current.append(element("p", "Inputs with unread mix masks remain assigned.", "availability-warning"));
     for (const item of result.inMode) current.append(row(item, true));
   }

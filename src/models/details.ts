@@ -1,7 +1,7 @@
 import type { Setting, Snapshot } from "./api";
 import type { ExplorerNav } from "./explorer";
 import { assignments, detailIndex, previewPoints, type DetailIndex } from "./details-model";
-import { roleLabel } from "./signal-model";
+import { inactiveField, inactiveInMode, roleLabel } from "./signal-model";
 import "./details.css";
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, text = "", style?: string) {
@@ -60,7 +60,8 @@ function preview(points: NonNullable<ReturnType<typeof previewPoints>>) {
 
 export function renderCurves(host: HTMLElement, doc: Snapshot, nav: ExplorerNav, ids: string[]) {
   const index = detailIndex(doc);
-  const rows = assignments(index, ids);
+  const excluded = nav.mode ? inactiveInMode(doc, nav.mode) : undefined;
+  const rows = assignments(index, ids).filter(({ field }) => !excluded || !inactiveField(field.path, excluded));
   if (!rows.length) return;
   const section = el("div", "", "model-curves");
   section.append(el("h3", "Curve assignments · " + rows.length),

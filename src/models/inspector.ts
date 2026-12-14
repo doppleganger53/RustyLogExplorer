@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { describeError, required } from "../ui";
 import type { Snapshot } from "./api";
+import type { Visit } from "./navigation";
 import { dependencyIndex } from "./dependency-model";
 import { filterRows, objectFor, rowsFor, telemetrySummary, type Row } from "./rows";
 
@@ -55,6 +56,7 @@ export function mountInspector(
   const detail = required<HTMLElement>(host, "[data-model-detail]");
   const scroll = required<HTMLElement>(host, ".model-scroll");
   let doc: Snapshot;
+  let saved: NonNullable<Visit["inspector"]>;
   let rows: Row[] = [];
   let filtered: Row[] = [];
   let page = 0;
@@ -62,6 +64,9 @@ export function mountInspector(
 
   function select(index: number, focus: boolean) {
     const row = filtered[index];
+    saved.selected = row?.path;
+    saved.section = section.value;
+    saved.filter = filter.value;
     const selected = tbody.rows[index % pageSize];
     for (const node of tbody.rows) {
       node.tabIndex = node === selected ? 0 : -1;
@@ -146,12 +151,15 @@ export function mountInspector(
   prev.onclick = () => render((page - 1) * pageSize);
   next.onclick = () => render((page + 1) * pageSize);
 
-  return (snapshot: Snapshot, diff: boolean, includeRuntime?: boolean, path?: string) => {
+  return (snapshot: Snapshot, diff: boolean, includeRuntime: boolean | undefined, path: string | undefined,
+          state: NonNullable<Visit["inspector"]>) => {
     doc = snapshot;
+    saved = state;
     rows = rowsFor(doc, diff, includeRuntime);
     const sections = [...new Set(rows.map(row => row.section))];
     section.replaceChildren(new Option("All sections", ""), ...sections.map(name => new Option(name, name)));
-    filter.value = "";
+    section.value = saved.section && sections.includes(saved.section) ? saved.section : "";
+    filter.value = saved.filter ?? "";
     const limits = [];
     if (diff && doc.comparisonLimited) limits.push("Some settings could not be compared because a decoder stopped.");
     if (diff && (doc.telemetryCoverage.state !== "complete" || doc.earlierTelemetryCoverage?.state !== "complete")) {
@@ -160,9 +168,10 @@ export function mountInspector(
     required(host, "[data-model-comparison-coverage]").textContent = limits.join(" ");
     required<HTMLElement>(host, "[data-before]").hidden = !diff;
     required(host, "[data-status]").textContent = diff ? "Change" : "Access";
-    filtered = rows;
-    const exact = path ? rows.findIndex(row => row.path === path) : -1;
-    const index = path && exact < 0 ? rows.findIndex(row => row.path.startsWith(path + ".")) : exact;
+    filtered = filterRows(rows, section.value, filter.value);
+    const focus = saved.selected ?? path;
+    const exact = focus ? filtered.findIndex(row => row.path === focus) : -1;
+    const index = focus && exact < 0 ? filtered.findIndex(row => row.path.startsWith(focus + ".")) : exact;
     render(Math.max(0, index), index >= 0 && !host.closest("[hidden]"));
   };
 }

@@ -148,3 +148,66 @@ test("verified endpoint routes preserve parallel assignments and exclude unknown
   assert.equal(inversion(parallel, fields), "Reversed assignment");
   assert.equal(inversion(graph.links[2], fields), undefined);
 });
+
+test("logic prerequisites include the other operand without following its other destinations", async () => {
+  const { between } = await import("../test-results/js/models/signal-model.js");
+  const sa = link("sa","logic","value","logic_switches[0].values[0]");
+  const sb = link("sb","logic","value","logic_switches[0].values[1]");
+  const gate = link("logic","mixed","activation","mixes[0].active_condition");
+  const unrelated = link("sb","monitor","value","mixes[1].input");
+  const index = signalIndex({ ...graph, nodes: [...graph.nodes, node("sb","control"), node("logic","logic")],
+    links: [sa, sb, gate, unrelated, graph.links[2]] });
+  const full = signalTrace(index,"sa");
+  assert(full.nodes.has("sb"));
+  assert(!full.nodes.has("monitor"));
+  const result = between(index,"sa","ch1");
+  assert(result.context.has(sb));
+  assert(!result.links.has(sb));
+});
+
+test("nested gates remove individual routes, preserve unverified ones and retain other uses", async () => {
+  const { modeGraph, between } = await import("../test-results/js/models/signal-model.js");
+  const m = "mixes[0]", fm = "flight_modes[1]", other = "flight_modes[0]";
+  const action = m + ".actions[0]", rate = m + ".actions[1].curve.rates[0]";
+  const links = [
+    link(fm, m, "activation", action + ".active_condition"),
+    link("var", m, "modifier", action + ".weight"),
+    link(fm, m, "activation", rate + ".condition"),
+    link("c", m, "modifier", rate + ".curve"),
+    link("c", m, "modifier", m + ".actions[1].curve.default"),
+    link(m,"ch1","destination",m + ".channels[0].index"),
+  ];
+  const settings = [links[0], links[2]].map(({field}) => ({ path: field,
+    typed: {type: "source", stored: {category:24, member:1, options:0}} }));
+  const doc = { settings, signalGraph:{ nodes:[node(m,"mix"), node(fm,"mode"), node(other,"mode"),
+    node("var","variable"),node("c","curve"),node("ch1","output")], links, coverage:mixCount }};
+  const filtered = modeGraph(doc,other);
+  assert.deepEqual(filtered.links,links.slice(4));
+  assert.equal(between(signalIndex(filtered),"var","ch1").links.size,0);
+  assert.equal(modeGraph(doc,fm).links.length,6);
+  links[0].status = "unresolved";
+  assert(modeGraph(doc,other).links.includes(links[1]));
+  settings.push({path:m+".active_condition",typed:{type:"source",stored:{category:1,member:0,options:1}}});
+  assert.equal(modeGraph(doc,fm).links.length,0);
+  const all = modeGraph(doc);
+  assert.equal(all.links.length,6);
+  assert.equal(between(signalIndex(all),"c","ch1").links.size,0);
+});
+
+test("disabled trainer profiles and rows cannot provide an active endpoint route", async () => {
+  const { modeGraph, between } = await import("../test-results/js/models/signal-model.js");
+  const id = "trainer.bluetooth", row = id + ".channels[0]";
+  const links = [link(id,row,"activation",row + ".mode"),link(row,"ch1","destination",row + ".destination")];
+  const setting = raw => ({type:"enum",stored:{raw}});
+  const doc = { settings: [{path:"trainer.links",typed:{type:"integer",stored:1}},
+    {path:"trainer.links[0]",typed:setting(1)}, {path:id + ".mode",typed:setting(2)}, {path:row + ".mode",typed:setting(1)}],
+    signalGraph:{nodes:[node(id,"trainer"),node(row,"trainer"),node("ch1","output")],links,coverage:mixCount}};
+  const count = () => between(signalIndex(modeGraph(doc)),id,"ch1").links.size;
+  assert.equal(count(),2);
+  for (const field of doc.settings.slice(1)) {
+    const original = field.typed;
+    field.typed = setting(0);
+    assert.equal(count(),0);
+    field.typed = original;
+  }
+});

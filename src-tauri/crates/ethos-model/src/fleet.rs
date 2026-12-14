@@ -247,7 +247,7 @@ impl IndexedModel {
                 reason,
             });
         }
-        let editable_source = model.supports_edits() && archive_member.is_none();
+        let editable_source = model.supports_sensor_edits() && archive_member.is_none();
         let name = model
             .field("model.name")
             .map(|field| field.value.clone())
@@ -565,6 +565,17 @@ mod tests {
                 .join(format!("{name}.bin")),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn newly_framed_sensor_is_read_only_in_fleet_results() {
+        let model = Model::parse(&fixture_bytes("m4/sport/aw-0b30-0-alone")).unwrap();
+        let entry = IndexedModel::from_model("sensor.bin".into(), None, model).unwrap();
+        assert!(!entry.summary.editable);
+        assert!(entry
+            .sensors
+            .iter()
+            .all(|s| !s.editable_physical_id && !s.editable_application_id));
     }
 
     fn write_file(root: &Path, relative: &str, bytes: &[u8]) -> PathBuf {

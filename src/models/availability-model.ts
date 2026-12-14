@@ -12,6 +12,12 @@ interface Assignment {
   field: string;
   source?: PhysicalSource;
   link?: SignalLink;
+  logging?: boolean;
+  uncertainty?: string;
+}
+
+export function isEdge(source?: PhysicalSource) {
+  return !!source && (source.category === 10 || source.category === 15) && (source.options & 8) !== 0;
 }
 
 export interface InputRow {
@@ -66,12 +72,30 @@ export function availability(doc: Snapshot, mode?: string) {
   const masks = new Set(doc.settings.filter(f => f.typed.type === "integer" && f.path.endsWith(".flight_mode_mask"))
     .map(f => f.path.split(".")[0]));
   const uncheckedMasks = selected && doc.signalGraph.nodes.some(n => n.kind === "mix" && !masks.has(n.id));
+  const fieldsByPath = new Map(doc.settings.map(f => [f.path, f.typed]));
+  function raw(path: string) {
+    const value = fieldsByPath.get(path);
+    return value?.type === "enum" ? value.stored.raw : value?.type === "integer" ? value.stored : undefined;
+  }
+  // Write logs consumes whole control classes without a packed source per input.
+  const logs = doc.settings.filter(f => /^functions\[\d+\]\.key$/.test(f.path) && raw(f.path) === 6)
+    .map(f => f.path.slice(0, -4)).filter(id => raw(id + ".enabled") !== 0);
   const usesById = new Map<string, Map<string, Assignment>>();
   for (const control of doc.controlInventory) {
     if (!inputGroups.some(([kind]) => kind === control.kind)) continue;
     const uses = new Map<string, Assignment>();
     // Includes implicit stick links, whose key has no physical source operand.
     for (const link of index.outgoing.get(control.id) ?? []) uses.set(link.field, { field: link.field, link });
+    for (const id of logs) {
+      const switches = control.kind === "switch" || control.kind === "function_switch";
+      const flag = id + (switches ? ".write_switches" : ".write_sticks_and_pots");
+      if (raw(flag) === 0) continue;
+      const field = fieldsByPath.has(flag) ? flag : id + ".key";
+      const uncertainty = raw(id + ".enabled") !== 1 || raw(flag) !== 1
+        ? "Write logs settings are incomplete."
+        : control.kind === "function_switch" ? "Write logs coverage of function switches is unverified." : undefined;
+      uses.set(field, { field, logging: true, uncertainty });
+    }
     usesById.set(control.id, uses);
   }
   // A decoded operand remains an assignment even outside the diagram.
@@ -86,8 +110,8 @@ export function availability(doc: Snapshot, mode?: string) {
     if (!fields) continue;
     const uses = [...fields.values()];
     const row: InputRow = { control, uses, potential: [], otherModes: [] };
-    for (const { source, link } of uses) {
-      if (source) row.reason = physicalUncertainty(source);
+    for (const { source, link, uncertainty } of uses) {
+      row.reason = uncertainty ?? (source && physicalUncertainty(source));
       if (row.reason) break;
       if (link && link.status !== "resolved" || source?.inverted === null ||
           source?.position && !control.positions.includes(source.position)) {
@@ -106,14 +130,18 @@ export function availability(doc: Snapshot, mode?: string) {
     // Require verified exclusion at every direct consumer. An intermediate logical switch,
     // orphan or filtered-out branch is still a saved use in its own right.
     const owners = uses.flatMap(u => u.link ? [u.link.to] : []);
-    if (selected && owners.length === uses.length && owners.every(id => selected.excluded.has(id))) {
+    if (selected && owners.length === uses.length && owners.every(id => {
+      const kind = index.nodes.get(id)?.kind;
+      return selected.excluded.has(id) && (kind === "mix" && masks.has(id) ||
+        kind === "function" && raw(id + ".enabled") === 1);
+    })) {
       row.otherModes = modes.filter(m => m.slot < 32 && owners.some(id => !m.excluded.has(id)))
         .map(m => m.label);
       if (row.otherModes.length) inMode.push(row);
     }
     if (control.kind === "switch") {
       row.potential = control.positions.filter(position => !uses.some(({ source }) =>
-        !source?.position || (source.inverted ? source.position !== position : source.position === position)));
+        !source?.position || isEdge(source) || (source.inverted ? source.position !== position : source.position === position)));
     }
     if (row.potential.length) partial.push(row);
     else assigned.push(row);

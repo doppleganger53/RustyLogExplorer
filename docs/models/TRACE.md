@@ -18,13 +18,13 @@ Choose **Trace to…** to search for the other endpoint. Alternatively select tw
 
 Open a mix in the side panel or choose **Full page**. A setting opens its exact field and saved bytes. Each default or conditional curve assignment stays in saved order, even when the curve is reused. A preview joins the saved points. ETHOS smoothing and live interpolation are outside the preview. Curves used only by mixes appear in the drill-down. A curve on an output also appears in the overview.
 
-**Back**, Alt+Left and the mouse Back button return one step. Use the breadcrumbs to revisit an earlier step or **Whole model** to jump to the overview. Opening a different model or changing a staged document invalidates previous selections.
+**Back**, Alt+Left and the mouse Back button return one step. Use the breadcrumbs to revisit an earlier step or **Whole model** to jump to the overview. Staging an ID edit refreshes the model while keeping the investigation. A different model or a structural change that can renumber objects clears previous selections.
 
 ## Coverage and modes
 
 Arrows distinguish values, activation conditions, modifiers and destinations. A selected flight mode hides verified exclusions. Conditional and unknown paths can remain. The model cannot establish a switch's current state, a Lua script's behavior or a live output. [Dependencies](DEPENDENCIES.md) follows stored references for inspection and edit checks.
 
-Availability treats a proportional assignment as a use of the whole control. A negated position includes the other known positions. Moving a switch can pass through an assigned position. A potentially available position is a reason to inspect existing uses. Missing assignments cannot establish that a control is free.
+Availability treats a proportional assignment as a use of the whole control. A negated position includes the other known positions. Moving a switch can pass through an assigned position. A potentially available position is a reason to inspect existing uses. Incomplete decoding cannot establish that a control is free. [Write logs](https://ethos-doc.frsky-rc.com/model-setup/special-functions/#action-write-logs) can use an entire group of switches or analog controls through a single setting.
 
 **Diagnostics** evaluates the full saved graph, even from a filtered view. Inspect the evidence and exact fields for a finding, including any other destinations, timers or audio effects. Incomplete coverage can make an apparently unused chain uncertain. Findings do not authorize removal.
 

@@ -290,23 +290,41 @@ fn modern_glasses_widget_and_connector_are_independent_effects() {
     }
 }
 #[test]
-fn modern_trainer_selection_has_distinct_channel_rows_with_raw_modes() {
+fn modern_trainer_keeps_configured_rows_and_distinguishes_unknown_modes() {
     for version in ["26.1.0", "26.1.2"] {
-        let graph = fixture(&format!("m4/modern/{version}-trainer")).signal_graph();
+        let model = fixture(&format!("m4/modern/{version}-trainer"));
+        let graph = model.signal_graph();
         let trace = graph
             .trace("trainer.links[0]", SignalDirection::Forward)
             .unwrap();
+        // Saved relationships survive both State Disable and channel Off.
         assert!(trace.nodes.contains("trainer.bluetooth"));
         assert!(trace
             .fields
             .contains("trainer.bluetooth.channels[0].destination"));
         assert!(!trace.nodes.contains("trainer.cable"));
-        assert!(graph
+        for (i, label) in ["Off", "Add", "Replace"].iter().enumerate() {
+            let path = format!("trainer.bluetooth.channels[{i}].mode");
+            assert!(graph.links.iter().any(|l| l.field == path
+                && l.status == SignalStatus::Resolved
+                && matches!(&l.value, Value::Enum {raw, label: Some(name)} if *raw == i as i64 && name == label)));
+        }
+
+        let path = "trainer.bluetooth.channels[1].mode";
+        let unknown_state = patch(&model, &[("trainer.bluetooth.mode", &[99])]);
+        assert!(unknown_state
+            .signal_graph()
             .links
             .iter()
-            .any(|l| l.field == "trainer.bluetooth.channels[1].mode"
-                && l.status == SignalStatus::Unresolved
-                && l.value == Value::Integer(1)));
+            .any(|l| l.field == "trainer.links[0]" && l.status == SignalStatus::Unresolved));
+        let unknown = patch(&model, &[("trainer.bluetooth.mode", &[2]), (path, &[99])]);
+        assert!(unknown.signal_graph().links.iter().any(|l| l.field == path
+            && l.status == SignalStatus::Unresolved
+            && l.value
+                == Value::Enum {
+                    raw: 99,
+                    label: None
+                }));
     }
 }
 
@@ -429,4 +447,50 @@ fn saved_fades_preserve_units_and_source_valued_settings() {
         .any(|l| l.field == "flight_modes[1].fade_out"
             && l.from == "control:1381:analog:3"
             && l.role == SignalRole::Modifier));
+}
+
+#[test]
+fn unknown_operation_retains_record_boundaries_but_cannot_verify_destination_flow() {
+    let model = patch(&trace_fixture(), &[("mixes[0].operation", &[255])]);
+    assert!(model.decode_stop().is_none());
+    let graph = model.signal_graph();
+    assert_eq!(graph.coverage.decoded_mixes, 2);
+    assert_eq!(graph.coverage.partial_mixes, ["mixes[0]"]);
+    assert!(graph.links.iter().any(|l| l.from == "mixes[0]"
+        && l.role == SignalRole::Destination
+        && l.status == SignalStatus::Unresolved));
+    assert!(graph.links.iter().any(|l| l.from == "mixes[1]"
+        && l.role == SignalRole::Destination
+        && l.status == SignalStatus::Resolved));
+}
+
+#[test]
+fn extra_trim_members_start_after_the_boards_physical_trims() {
+    let source = fixture("extra-trim-name");
+    let start = source.field("extra_trims.count").unwrap().range.start;
+    let end = source.field("cross_trims.count").unwrap().range.start;
+    let rows = source.raw(start..end).unwrap();
+    for (seed, first) in [(trace_fixture(), 6), (fixture("m4/matrix/X20S"), 4)] {
+        let model = patch(
+            &seed,
+            &[
+                ("extra_trims.count", rows),
+                ("mixes[0].input", &[14, 0, first, 0]),
+            ],
+        );
+        let graph = model.signal_graph();
+        let input = graph
+            .links
+            .iter()
+            .find(|l| l.field == "mixes[0].input")
+            .unwrap();
+        assert_eq!(input.from, "extra_trims[0]");
+        assert_eq!(input.status, SignalStatus::Resolved);
+        let missing = patch(&seed, &[("mixes[0].input", &[14, 0, first, 0])]);
+        assert!(missing
+            .signal_graph()
+            .links
+            .iter()
+            .any(|l| l.field == "mixes[0].input" && l.status == SignalStatus::Missing));
+    }
 }

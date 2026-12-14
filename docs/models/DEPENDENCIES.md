@@ -26,7 +26,7 @@ point to curve slots 0–49. Inline Expo may itself use a source.
 | Logic switches | Inputs and active condition | Logic switch sources, including references from other switches |
 | Variables | Default, limits, rates, action conditions and operands, including Repurpose trim targets | Variable sources |
 | Flight modes | Active condition and fade operands | Flight mode sources and per-mode trim rows. The separate signal graph uses the saved mode mask. |
-| Physical and extra trims | Custom conditions, per-mode rows and extra trim triggers | Trim sources and cross-trim assignments. Throttle input trim selectors `65535` (Default) and `65534` (None) do not link to a trim slot. Extra trim member numbering remains unresolved. |
+| Physical and extra trims | Custom conditions, per-mode rows and extra trim triggers | Trim sources and cross-trim assignments. Throttle input trim selectors `65535` (Default) and `65534` (None) do not link to a trim slot. Extra trim members start at 4 on X20S and 6 on X20RS and X20 Pro AW. |
 | Output channels | Offset, limit and center sources, framed curve and source operands | Channel sources, mix destinations, Channels widgets and verified RF or trainer spans |
 | Mixes | Active condition, inputs, actions, weights, rates, curve selectors and output assignments | No packed source identifies a mix directly. A destination link goes **from the mix to its output**. |
 | Sensors | Reset source on each variant, calculated inputs and arithmetic operands | Telemetry value and alive sources. S.Port, DIY and calculated sensors share the same slot sequence. |
@@ -56,7 +56,7 @@ A source has one identity per board and control. A use carries its position, opt
 
 The mix mask has one inclusion bit per saved flight mode, starting at FM0. Multiple enabled modes are alternatives. Selecting a mode removes known exclusions and retains unknowns. A flight-mode value in a comparison can matter even when that mode is inactive. An always-enabled condition has no controlling switch. An unset condition and an unread condition are different states.
 
-A saved object can be inspected even when its body is incomplete. A partial mix header alone supplies no routes. Completed sensor slots preceding an unsupported record may supply read-only signal details. The incomplete collection remains unavailable for comparison, sensor editing and fleet searches. Unknown identities and unresolved options stay visible.
+A [repurposed trim](https://ethos-doc.frsky-rc.com/model-setup/variables-vars/#repurposed-trim) adjusts the variable under its saved condition. A saved object can be inspected even when its body is incomplete. A partial mix header alone supplies no routes. Completed sensor slots preceding an unsupported record may supply read-only signal details. The incomplete collection remains unavailable for comparison, sensor editing and fleet searches. Unknown identities and unresolved options stay visible.
 
 ## Interpreting findings
 

@@ -53,9 +53,9 @@ function findEndpoint(host: HTMLElement, index: SignalIndex, start: string, nav:
   query.oninput = filter;
   query.onkeydown = event => {
     if (event.key === "ArrowDown") { event.preventDefault(); choices.focus(); }
-    if (event.key === "Enter") go.click();
+    if (event.key === "Enter") { event.preventDefault(); go.click(); }
   };
-  choices.onkeydown = event => { if (event.key === "Enter") go.click(); };
+  choices.onkeydown = event => { if (event.key === "Enter") { event.preventDefault(); go.click(); } };
   choices.ondblclick = () => go.click();
   picker.onclose = () => picker.remove();
   picker.append(element("h3", title), query, choices, go, button("Cancel", () => picker.close()));
@@ -103,7 +103,7 @@ export function renderSignal(host: HTMLElement, doc: Snapshot, nav: ExplorerNav,
     const from = physical && physicalLabel(physical) || label(edge.from);
     const role = edge.field.endsWith(".key") && edge.role === "value" ? "Value input from mix type" : roleLabel[edge.role];
     const limit = physical && physicalUncertainty(physical);
-    return [role, from + " → " + label(edge.to), inversion(edge, fields), edge.status !== "resolved" && edge.status, limit].filter(Boolean).join(" · ");
+    return [role, from + " → " + label(edge.to), inversion(edge, fields), edge.disabled && "Inactive", edge.status !== "resolved" && edge.status, limit].filter(Boolean).join(" · ");
   }
 
   const bar = element("div", "", "signal-toolbar");
@@ -219,7 +219,9 @@ export function renderSignal(host: HTMLElement, doc: Snapshot, nav: ExplorerNav,
       panel.append(expand);
     }
 
-    for (const [output, stack] of mixStacks(index, view.links)) {
+    const allStacks = mixStacks(index, new Set(graph.links));
+    for (const output of mixStacks(index, view.links).keys()) {
+      const stack = allStacks.get(output)!;
       const section = element("section", "", "trace-stack");
       section.dataset.stack = output;
       section.append(element("h3", label(output) + " · Mix stack"));
@@ -232,13 +234,17 @@ export function renderSignal(host: HTMLElement, doc: Snapshot, nav: ExplorerNav,
         const operation = op?.type === "enum" && op.stored.label || "Operation unverified";
         const mix = button(label(id), () => nav.trace(id));
         mix.dataset.mix = id;
+        if (!view.links.has(edge)) {
+          mix.title = "Other write to " + label(output);
+          mix.append(document.createTextNode(" · other write"));
+        }
         section.append(mix);
         const step = element("li");
         step.append(button(operation + " · " + label(id), () => nav.trace(id)));
         if (operation === "Replace") step.append(element("p", "Overrides the preceding result when active."));
         if (edge.status !== "resolved") step.append(element("p", edge.status, "signal-limit"));
         for (const input of index.incoming.get(id) ?? []) {
-          if (view.links.has(input)) step.append(element("p", description(input)));
+          step.append(element("p", description(input)));
         }
         list.append(step);
       }

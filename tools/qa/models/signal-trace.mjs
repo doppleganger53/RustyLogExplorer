@@ -182,6 +182,10 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
     await click(summary);
     await activate('[data-route=outputs]');
     await activate(object(ch1Id));
+    if (size === 'short') {
+      evidence.focusedOutput = await waitFor(() => dom(() => document.activeElement.dataset.signalNode === 'channels[0]' &&
+        document.activeElement.dataset.signalNode), 'keyboard focus on selected output');
+    }
     await expectGraph(reverseNodes, reverse);
     await click(summary);
     await activate(whole);
@@ -216,13 +220,34 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
     await expectGraph(reverseNodes, reverse);
     await activate(overview);
     await view('overview');
+    if (size === 'short') {
+      const before = await scale();
+      await activate(trace + ' [aria-label="Zoom in"]');
+      evidence.overviewZoom = await scale();
+      assert.notEqual(evidence.overviewZoom, before);
+    }
     await activate(aileron, 8);
     await activate(ch1, 8);
+    if (size === 'short') {
+      evidence.paired = await dom(() => {
+        const cards = [...document.querySelectorAll('.diagram-card')];
+        const pressed = cards.filter(card => card.getAttribute('aria-pressed') === 'true');
+        const highlighted = getComputedStyle(pressed[0]).boxShadow;
+        return highlighted === 'none' ? [] : cards.filter(card => getComputedStyle(card).boxShadow === highlighted)
+          .map(card => card.dataset.signalNode).sort();
+      });
+      assert.deepEqual(evidence.paired, [ch1Id, aileronId], 'only paired cards carry the selection ring');
+    }
     await action('Show connections');
     await view('connections');
     assert.deepEqual(await graph(), pair, 'both endpoint methods select the same route');
 
     await activate(overview);
+    if (size === 'short') {
+      evidence.restoredZoom = await scale();
+      assert.equal(evidence.restoredZoom, evidence.overviewZoom);
+      assert(!await dom(() => !!document.querySelector('.diagram-card[aria-pressed=true]')));
+    }
     evidence.reverseGraph = await hoverTrace(ch1);
     await expectGraph(reverseNodes, reverse);
     await visible(enablingSwitch, 'middle');
@@ -270,6 +295,23 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
     await selected(aileron);
     await activate(overview);
     assert.deepEqual(await graph(), original);
+    if (size === 'short') {
+      await click('[data-model-tab=settings]');
+      await fill('[data-model-filter]', 'mixes[1].');
+      await click('[data-model-rows] tr:nth-child(2)');
+      const selection = () => dom(() => ({
+        filter: document.querySelector('[data-model-filter]').value,
+        field: document.querySelector('[data-model-rows] tr.is-selected').cells[1].textContent,
+      }));
+      const before = await selection();
+      assert(before.field.startsWith('mixes[1].'));
+      await action('Trace', '[data-model-detail]');
+      await selected(node('mixes[1]'));
+      await activate(back);
+      await visible('[data-model-detail] h3', before.field);
+      evidence.restoredSelection = await selection();
+      assert.deepEqual(evidence.restoredSelection, before);
+    }
     await checkDrive(size, evidence);
   }
 
@@ -295,7 +337,7 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
     assert(all.nodes.includes('curves[1]') && !all.nodes.includes('curves[0]'), 'only direct output curve in overview');
     assert(all.links.some(([field, role]) => field === 'channels[0].curve' && role === 'modifier'));
     await visible(ch1, 'Drive');
-    const ordered = await dom(() => [...document.querySelectorAll('.diagram-card[data-kind=mix]')]
+    const ordered = evidence.mixOrder = await dom(() => [...document.querySelectorAll('.diagram-card[data-kind=mix]')]
       .sort((a, b) => a.offsetTop - b.offsetTop).map(b => b.dataset.signalNode));
     assert.deepEqual(ordered, Array.from({ length: 18 }, (_, i) => 'mixes[' + i + ']'));
     assert(await dom(() => document.querySelector('.diagram-map').getBoundingClientRect().width > 0));
@@ -359,17 +401,18 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
     await activate(overview);
     await fill('[data-model-mode]', 'flight_modes[1]');
     const filtered = await graph();
+    evidence.modeMixes = filtered.nodes.filter(id => id.startsWith('mixes['));
     assert(!filtered.nodes.includes('mixes[1]') && filtered.nodes.includes(mixId));
     await action('Availability');
     await visible('[data-group=global] [data-control]', '');
     await visible('[data-group=partial] [data-control="' + switchId + '"]', 'Potential positions');
-    await visible('[data-group=mode] [data-control="control:1381:analog:2"]', 'mixes[1].input');
+    evidence.modeAvailable = await visible('[data-group=mode] [data-control="control:1381:analog:2"]', 'mixes[1].input');
     assert(!await dom(() => !!document.querySelector('[data-group=global] [data-control="control:1381:analog:2"]')));
     await capture('model-availability-' + size);
     await activate(back);
     await view('overview');
     await action('Diagnostics');
-    await visible('[data-finding=override]', 'Replace');
+    evidence.override = await visible('[data-finding=override]', 'Replace');
     assert(!await dom(() => !!document.querySelector('[data-finding=unused] [data-trace^="logic_switches"]')),
       'logic feeding enabled audio is used in every mode');
     await capture('model-diagnostics-' + size);
@@ -404,13 +447,15 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
   await click(summary);
   await activate('[data-route=mixes]');
   await activate('[data-section=Mixes] [data-object="mixes[0]"]');
-  await visible('[data-model-browser] [data-assignment="mixes[0].actions[1].curve.rates[2].curve"]', 'Condition · Unread');
+  results.unread = await visible('[data-model-browser] [data-assignment="mixes[0].actions[1].curve.rates[2].curve"]', 'Condition · Unread');
+  results.readOnly = [];
   for (const path of readOnly) {
     await openModel(path);
     await visible('.overview-line', 'Read only');
     await click('[data-model-tab=sensors]');
     assert(await dom(() => !document.querySelector('[data-sensor-tools]').getClientRects().length &&
       !document.querySelector('[data-sensor-stage]').getClientRects().length && !document.querySelector('[data-sensor-slot] input')));
+    results.readOnly.push(basename(path));
   }
 
   await openModel(limited);
@@ -426,6 +471,7 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
   await visible(ch1, 'CH1 Roll');
   results.after = await inputHashes();
   assert.deepEqual(results.after, results.before);
-  assert.deepEqual(await extraHashes(), results.additionalInputs);
+  results.additionalAfter = await extraHashes();
+  assert.deepEqual(results.additionalAfter, results.additionalInputs);
   await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false });
 }

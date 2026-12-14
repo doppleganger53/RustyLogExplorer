@@ -18,6 +18,7 @@ export interface SignalLink {
   role: SignalRole;
   field: string;
   status: SignalStatus;
+  disabled?: boolean;
 }
 
 export interface SignalGraph {
@@ -143,7 +144,7 @@ function follow(index: SignalIndex, start: string, direction: "forward" | "backw
   const visited = new Set([start]);
   for (const current of visited) {
     for (const link of adjacent.get(current) ?? []) {
-      if (verified && link.status !== "resolved") continue;
+      if (verified && (link.status !== "resolved" || link.disabled)) continue;
       links.add(link);
       visited.add(direction === "forward" ? link.to : link.from);
     }
@@ -164,7 +165,8 @@ function prerequisites(index: SignalIndex, nodes: Set<string>, core: Set<SignalL
   const pending = new Set<string>();
   for (const id of nodes) {
     for (const link of index.incoming.get(id) ?? []) {
-      if (core.has(link) || link.role !== "activation" && link.role !== "modifier") continue;
+      const operand = link.role === "value" && index.nodes.get(id)?.kind === "logic";
+      if (core.has(link) || !operand && link.role !== "activation" && link.role !== "modifier") continue;
       extra.add(link);
       if (!nodes.has(link.from)) pending.add(link.from);
     }
@@ -210,44 +212,83 @@ export function signalTrace(index: SignalIndex, start: string, branch?: string) 
   return { nodes, links };
 }
 
-// Only a verified exclusion is negative evidence. An opaque mask, missing
-// condition or unsupported option is deliberately kept in the visible graph.
-export function inactiveInMode(doc: Snapshot, mode: string) {
-  const slot = /^flight_modes\[(\d+)\]$/.exec(mode);
+export function alwaysOff(typed?: Setting["typed"]) {
+  return typed?.type === "source" && typed.stored.category === 1 &&
+    typed.stored.member === 0 && typed.stored.options === 1;
+}
+
+// Return object paths and exact action / rate prefixes. A false action must
+// not suppress its entire owner or another use of the same curve.
+export function inactiveInMode(doc: Snapshot, mode?: string) {
+  const slot = mode && /^flight_modes\[(\d+)\]$/.exec(mode);
+  const number = slot ? Number(slot[1]) : undefined;
   const inactive = new Set<string>();
-  if (!slot || Number(slot[1]) >= 32) return inactive;
-  for (const field of doc.settings) {
-    const action = /^(functions\[\d+\])\.enabled$/.exec(field.path)?.[1];
-    if (action && (field.typed?.type === "enum" && field.typed.stored.raw === 0 ||
-      field.typed?.type === "integer" && field.typed.stored === 0)) inactive.add(action);
-    const owner = /^(mixes\[\d+\])\.flight_mode_mask$/.exec(field.path)?.[1];
-    if (owner && field.typed?.type === "integer" && (field.typed.stored & (1 << Number(slot[1]))) === 0) {
-      inactive.add(owner);
+  const verified = new Set(doc.signalGraph.links.filter(e => e.status === "resolved" && e.role === "activation")
+    .map(e => e.field));
+  const count = doc.settings.find(f => f.path === "flight_modes.count")?.typed;
+  const savedMask = count?.type === "integer" && count.stored > 0 && count.stored <= 20
+    ? (1 << count.stored) - 1 : undefined;
+  for (const { path, typed } of doc.settings) {
+    const profile = /^(trainer(?:\.(?:bluetooth|cable))?)\.mode$/.exec(path)?.[1];
+    if (profile && typed?.type === "enum" && typed.stored.raw === 0) inactive.add(profile);
+    const flag = /^(functions\[\d+\])\.enabled$/.exec(path) ??
+      /^(trainer(?:\.\w+)?\.channels\[\d+\])\.mode$/.exec(path);
+    if (flag && (typed?.type === "enum" && typed.stored.raw === 0 ||
+      typed?.type === "integer" && typed.stored === 0 && flag[1].startsWith("functions"))) {
+      inactive.add(flag[1]);
     }
+    const mix = /^(mixes\[\d+\])\.flight_mode_mask$/.exec(path)?.[1];
+    if (mix && typed?.type === "integer" && (
+        number !== undefined && number < 32 && (typed.stored & (1 << number)) === 0 ||
+        savedMask !== undefined && (typed.stored & savedMask) === 0)) inactive.add(mix);
+
+    const gate = /^((?:mixes|functions)\[\d+\](?:\.actions\[\d+\])?(?:(?:\.curve)?\.rates\[\d+\])?)\.(?:active_condition|condition)$/.exec(path);
+    if (!gate) continue;
+    if (alwaysOff(typed)) inactive.add(gate[1]);
+    if (number === undefined || !verified.has(path) || typed?.type !== "source") continue;
+    const { category, options, member } = typed.stored;
+    if (category === 24 && options <= 1 && (member === number) === (options === 1)) inactive.add(gate[1]);
   }
-  // A resolved, direct activation selects one mode or its inverse. Never
-  // prune a whole object on an action, rate, modifier or nested condition.
-  const fields = new Map(doc.settings.map(field => [field.path, field.typed]));
-  for (const edge of doc.signalGraph.links) {
-    if (edge.status !== "resolved" || edge.role !== "activation" ||
-        edge.field !== edge.to + ".active_condition" ||
-        !/^(mixes|functions)\[\d+\]$/.test(edge.to)) continue;
-    const value = fields.get(edge.field);
-    if (value?.type !== "source" || value.stored.category !== 24 || value.stored.options > 1) continue;
-    if ((edge.from === mode) === (value.stored.options === 1)) inactive.add(edge.to);
+  // A stored trainer table can outlive the link selection or be disabled.
+  const links = doc.settings.find(f => f.path === "trainer.links")?.typed;
+  const link = doc.settings.find(f => f.path === "trainer.links[0]")?.typed;
+  if (links?.type === "integer" && links.stored === 0) {
+    inactive.add("trainer.cable");
+    inactive.add("trainer.bluetooth");
+  } else if (link?.type === "enum" && (link.stored.raw === 0 || link.stored.raw === 1)) {
+    inactive.add(link.stored.raw === 0 ? "trainer.bluetooth" : "trainer.cable");
+  }
+  for (const { id } of doc.signalGraph.nodes) {
+    const parent = /^(trainer(?:\.\w+)?)\.channels\[/.exec(id)?.[1];
+    if (parent && inactive.has(parent)) inactive.add(id);
   }
   return inactive;
 }
 
+export function inactiveField(path: string, exclusions: Set<string>) {
+  // An Offset action has an explicit inactive branch of its own.
+  const action = /^(mixes\[\d+\]\.actions\[\d+\])\./.exec(path)?.[1];
+  if (action && exclusions.has(action)) return !path.endsWith(".offset_inactive");
+  const rate = /^(.+\.rates\[\d+\])\./.exec(path)?.[1];
+  return !!rate && exclusions.has(rate);
+}
+
 export function modeGraph(doc: Snapshot, mode?: string): SignalGraph {
   const graph = doc.signalGraph;
-  if (!mode || !graph.nodes.some(n => n.kind === "mode" && n.id === mode)) return graph;
-  const inactive = inactiveInMode(doc, mode);
-  // A mask's mode links are alternatives. A mode used as an operand is
-  // different: the inactive value can still satisfy a comparison.
-  const links = graph.links.filter(l => !inactive.has(l.from) && !inactive.has(l.to) &&
-    (!l.field.endsWith(".flight_mode_mask") || l.from === mode));
-  const visible = new Set<string>([mode]);
+  const selected = mode && graph.nodes.some(n => n.kind === "mode" && n.id === mode) ? mode : undefined;
+  const inactive = inactiveInMode(doc, selected);
+  const disabled = (l: SignalLink) => inactive.has(l.from) || inactive.has(l.to) || inactiveField(l.field, inactive);
+  if (!selected) {
+    // All modes retains saved, disabled relationships for inspection. Endpoint
+    // searches must not promote those relationships to effective routes.
+    if (!inactive.size) return graph;
+    return { ...graph, links: graph.links.map(l => disabled(l) ? { ...l, disabled: true } : l) };
+  }
+  // A mask's mode links are alternatives. Negative operands can still satisfy
+  // a comparison and must remain visible.
+  const links = graph.links.filter(l => !disabled(l) &&
+    (!l.field.endsWith(".flight_mode_mask") || l.from === selected));
+  const visible = new Set<string>([selected]);
   const index = signalIndex({ ...graph, links });
   for (const node of graph.nodes) {
     if (inactive.has(node.id)) continue;

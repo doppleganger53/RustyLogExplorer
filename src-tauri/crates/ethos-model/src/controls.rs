@@ -88,6 +88,7 @@ impl Model {
     pub fn physical_sources(&self) -> BTreeMap<String, PhysicalSource> {
         self.fields
             .iter()
+            .chain(&self.signal_sensor_fields)
             .filter_map(|field| {
                 PhysicalSource::resolve(self.board, &field.typed)
                     .map(|source| (field.path.clone(), source))

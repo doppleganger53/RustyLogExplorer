@@ -150,12 +150,23 @@ fn trainer_link_and_channel_conditions_have_independent_fields() {
                 options: 0
             }
         );
+        assert_eq!(m.field("trainer.bluetooth.mode").unwrap().value, "Disabled");
+        assert_eq!(
+            m.field("trainer.bluetooth.settings_type").unwrap().value,
+            "Master"
+        );
         for i in 0..3 {
             let row = |k: &str| {
                 m.field(&format!("trainer.bluetooth.channels[{i}].{k}"))
                     .unwrap()
             };
-            assert_eq!(row("mode").typed, Value::Integer(i));
+            assert_eq!(
+                row("mode").typed,
+                Value::Enum {
+                    raw: i,
+                    label: Some(["Off", "Add", "Replace"][i as usize].into())
+                }
+            );
             assert_eq!(row("weight").typed, Value::Integer(95));
             assert_eq!(
                 row("destination").typed,
@@ -175,5 +186,48 @@ fn trainer_link_and_channel_conditions_have_independent_fields() {
             );
         }
         assert_eq!(m.field("mixes.count").unwrap().typed, Value::Integer(4));
+    }
+}
+
+#[test]
+fn modern_trainer_link_state_and_unknown_modes_are_preserved() {
+    for b in [
+        include_bytes!("../../../../fixtures/models/m4/modern/26.1.0-trainer.bin").as_slice(),
+        include_bytes!("../../../../fixtures/models/m4/modern/26.1.2-trainer.bin").as_slice(),
+    ] {
+        // Move the Master settings to the cable slot and select the cable tab.
+        // Both original link states are disabled in these native fixtures.
+        for (link, offset) in [("cable", 45), ("bluetooth", 47)] {
+            let mut bytes = b.to_vec();
+            if link == "cable" {
+                bytes[45..174].rotate_left(2);
+                bytes[183] = 0;
+            }
+            bytes[offset] = 2;
+            let crc = crc16(&bytes[16..]);
+            bytes[14..16].copy_from_slice(&crc.to_le_bytes());
+            let m = Model::parse(&bytes).unwrap();
+            assert!(m.decode_stop().is_none());
+            assert_eq!(m.to_bytes(), bytes);
+            let mode = format!("trainer.{link}.mode");
+            assert_eq!(m.field(&mode).unwrap().value, "Master");
+            assert_eq!(m.field(&mode).unwrap().range, offset..offset + 1);
+            let row = format!("trainer.{link}.channels[1].mode");
+            bytes[m.field(&row).unwrap().range.start] = 99;
+            bytes[offset] = 99;
+            let crc = crc16(&bytes[16..]);
+            bytes[14..16].copy_from_slice(&crc.to_le_bytes());
+            let m = Model::parse(&bytes).unwrap();
+            for path in [&mode, &row] {
+                assert_eq!(
+                    m.field(path).unwrap().typed,
+                    Value::Enum {
+                        raw: 99,
+                        label: None
+                    }
+                );
+            }
+            assert_eq!(m.to_bytes(), bytes);
+        }
     }
 }

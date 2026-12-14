@@ -205,3 +205,51 @@ fn unsupported_record_stops_before_plausible_following_bytes() {
         assert!(Model::parse(&bytes).is_err());
     }
 }
+
+#[test]
+fn a_reversed_fixed_output_without_a_name_or_consumer_is_still_configured() {
+    for version in [51, 11, 15, 16] {
+        let model = Model::parse(&fixture(0x0581, version)).unwrap();
+        assert_eq!(model.field("channels[55].name").unwrap().value, "");
+        assert_eq!(model.field("channels[55].invert").unwrap().value, "On");
+        assert!(model
+            .signal_graph()
+            .nodes
+            .iter()
+            .any(|node| node.id == "channels[55]"));
+    }
+}
+
+#[test]
+fn v51_fades_and_throttle_tail_have_independent_original_ranges() {
+    let mut bytes = fixture(0x0581, 51);
+    let original = Model::parse(&bytes).unwrap();
+    let count = original.field("mixes.count").unwrap().range.start;
+    let first = original.field("mixes[0].key").unwrap().range.start;
+    bytes[count - 2..count].copy_from_slice(&[5, 255]);
+    bytes[count] = 2;
+    let mut throttle = vec![
+        16, 0, 0, 0, 1, 0, 255, 255, 255, 255, 1, 0, 0, 0, 8, 0, 2, 0, 0, 128, 0, 0, 1, 3, 0, 171,
+        255, 156, 255, 1, 0,
+    ];
+    let hold = first + throttle.len();
+    throttle.extend((-65_636i32).to_le_bytes());
+    throttle.extend(1u32.to_le_bytes());
+    bytes.splice(first..first, throttle);
+    seal(&mut bytes);
+    let m = Model::parse(&bytes).unwrap();
+    for (leaf, at, raw) in [("fade_in", count - 2, 5), ("fade_out", count - 1, 255)] {
+        let f = m.field(&format!("flight_modes[0].{leaf}")).unwrap();
+        assert_eq!(f.range, at..at + 1);
+        assert!(matches!(f.typed, Value::FixedPoint {raw: n,scale:10} if n == raw));
+    }
+    let value = m.field("mixes[0].hold.value").unwrap();
+    assert_eq!(value.range, hold..hold + 4);
+    assert_eq!(value.value, "-65636");
+    let trim = m.field("mixes[0].low_position_trim").unwrap();
+    assert_eq!(trim.range, hold + 4..hold + 8);
+    assert_eq!(trim.value, "On");
+    assert!(m.field("mixes[0].input_trim").is_none());
+    assert_eq!(m.field("mixes[1].key").unwrap().range.start, hold + 8);
+    assert_eq!(m.to_bytes(), bytes);
+}

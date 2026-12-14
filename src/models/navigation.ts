@@ -14,6 +14,7 @@ export interface Visit {
   mode?: string;
   trace: TraceState;
   title: string;
+  inspector?: { section?: string; filter?: string; selected?: string };
   restore?: () => void;
 }
 
@@ -70,7 +71,10 @@ export function mountNavigation(host: HTMLElement, render: (view: Visit) => void
     work.scrollTo(0, 0);
     render(view);
     crumbs.scrollLeft = crumbs.scrollWidth;
-    view.restore?.();
+    if (view.restore) view.restore();
+    else if (view.page === "signal" && view.trace.selected) {
+      work.querySelector<HTMLElement>("[data-signal-node][aria-current=true]")?.focus({ preventScroll: true });
+    }
   }
 
   function jump(to: number) {
@@ -102,6 +106,24 @@ export function mountNavigation(host: HTMLElement, render: (view: Visit) => void
     paint();
   }
 
+  function whole() {
+    // Keep the previous overview immutable. Returning to it starts a new
+    // history step so Back can still recover the trace that led here.
+    const prior = visits.slice(0, cursor + 1).reverse().find(v =>
+      v.page === "signal" && !v.trace.selected && !v.trace.functions && !v.mode);
+    if (prior && prior === current()) return;
+    const trace = prior ? structuredClone(prior.trace) : newTrace();
+    trace.paired = [];
+    open("signal", { mode: undefined, trace, restore: prior?.restore });
+  }
+
+  function refresh() {
+    // A non-structural sensor edit leaves object and field identities intact.
+    // The editor keeps its own selection and filters across this repaint.
+    remember();
+    paint();
+  }
+
   function back() { jump(cursor - 1); }
 
   previous.onclick = back;
@@ -115,7 +137,14 @@ export function mountNavigation(host: HTMLElement, render: (view: Visit) => void
   });
   window.addEventListener("popstate", event => {
     const state = event.state;
-    if (!showing() || state?.generation !== generation || !visits[state.modelVisit] || cursor === state.modelVisit) return;
+    if (!showing() || !state || !Number.isInteger(state.modelVisit)) return;
+    if (state.generation !== generation) {
+      // A new file replaces the current entry. Skip the contiguous older
+      // document prefix on native Back, without opening retired selections.
+      history.go(-1 - state.modelVisit);
+      return;
+    }
+    if (!visits[state.modelVisit] || cursor === state.modelVisit) return;
     remember();
     cursor = state.modelVisit;
     paint();
@@ -133,5 +162,5 @@ export function mountNavigation(host: HTMLElement, render: (view: Visit) => void
     back();
   });
 
-  return { open, back, current, previous: () => visits[cursor - 1] };
+  return { open, back, whole, refresh, current, previous: () => visits[cursor - 1] };
 }

@@ -172,10 +172,26 @@ impl Model {
             .filter(|record| record.path.starts_with("mixes["))
             .map(|record| record.path.as_str())
             .collect();
+        let unknown_operations: BTreeSet<_> = self
+            .fields
+            .iter()
+            .filter_map(|field| {
+                let id = field.path.strip_suffix(".operation")?;
+                (id.starts_with("mixes[") && field.is_unresolved_enum()).then_some(id)
+            })
+            .collect();
         let modes: Vec<_> = self
             .records
             .iter()
             .filter(|r| r.path.starts_with("flight_modes["))
+            .collect();
+        let uncertain_trainers: BTreeSet<_> = self
+            .fields
+            .iter()
+            .filter_map(|field| {
+                let id = field.path.strip_suffix(".mode")?;
+                (id.starts_with("trainer.") && field.is_unresolved_enum()).then_some(id)
+            })
             .collect();
         let mut nodes = BTreeMap::new();
         let mut first_fields = BTreeMap::new();
@@ -212,7 +228,9 @@ impl Model {
             if kind == SignalNodeKind::Mix {
                 let complete = complete_mixes.contains(id.as_str());
                 if leaf == ".key"
-                    && (!complete || !matches!(field.typed, Value::Enum { raw: 1, .. }))
+                    && (!complete
+                        || unknown_operations.contains(id.as_str())
+                        || !matches!(field.typed, Value::Enum { raw: 1, .. }))
                 {
                     partial_mixes.push(id.clone());
                 }
@@ -235,8 +253,20 @@ impl Model {
             }
             if kind == SignalNodeKind::Output {
                 // Default output projections do not configure an isolated channel.
-                let configured = (leaf == ".default"
-                    && matches!(field.typed, Value::Enum { raw: 0, .. }))
+                // Fixed early output arrays have no Custom / Default flag.
+                let adjusted = match (leaf, &field.typed) {
+                    (".invert", Value::Enum { raw: 1, .. }) => true,
+                    (".center", Value::FixedPoint { raw, .. }) => *raw != 0,
+                    (".limit_min", Value::FixedPoint { raw, scale }) => {
+                        *raw != -100 * i64::from(*scale)
+                    }
+                    (".limit_max", Value::FixedPoint { raw, scale }) => {
+                        *raw != 100 * i64::from(*scale)
+                    }
+                    _ => false,
+                };
+                let configured = adjusted
+                    || (leaf == ".default" && matches!(field.typed, Value::Enum { raw: 0, .. }))
                     || (leaf == ".name" && !field.value.is_empty())
                     || matches!(field.typed, Value::Source { .. } | Value::Reference { .. });
                 if !configured && !stored.contains_key(field.path.as_str()) {
@@ -257,6 +287,21 @@ impl Model {
                     (id.clone(), node.id.clone())
                 } else {
                     (node.id.clone(), id.clone())
+                };
+                // An unknown row mode or link State must not make a usable
+                // endpoint route, even when the destination itself is known.
+                let status = if status == SignalStatus::Resolved
+                    && kind == SignalNodeKind::Trainer
+                    && [&from, &to].iter().any(|id| {
+                        let parent = id
+                            .split_once(".channels[")
+                            .map_or(id.as_str(), |(root, _)| root);
+                        uncertain_trainers.contains(id.as_str())
+                            || uncertain_trainers.contains(parent)
+                    }) {
+                    SignalStatus::Unresolved
+                } else {
+                    status
                 };
                 nodes.entry(node.id.clone()).or_insert(node);
                 links.push(SignalLink {
@@ -337,10 +382,16 @@ impl Model {
                     );
                 }
             }
-            if field.path == "trainer.links[0]" && matches!(field.typed, Value::Enum { raw: 1, .. })
+            if field.path == "trainer.links[0]"
+                && matches!(field.typed, Value::Enum { raw: 0 | 1, .. })
             {
+                let selected = if matches!(field.typed, Value::Enum { raw: 0, .. }) {
+                    "trainer.cable"
+                } else {
+                    "trainer.bluetooth"
+                };
                 connect(
-                    object_node("trainer.bluetooth", kind, &dependencies),
+                    object_node(selected, kind, &dependencies),
                     SignalStatus::Resolved,
                     SignalRole::Destination,
                     field,
@@ -349,7 +400,14 @@ impl Model {
             if let Some(uses) = uses {
                 for saved in uses {
                     let target_kind = object_kind(&saved.target).unwrap_or(SignalNodeKind::Source);
-                    let status = operand_status(&field.typed, saved.status, self.bytes[6] != 0);
+                    let status = if role == SignalRole::Destination
+                        && unknown_operations.contains(id.as_str())
+                        && saved.status == ReferenceStatus::Resolved
+                    {
+                        SignalStatus::Unresolved
+                    } else {
+                        operand_status(&field.typed, saved.status, self.bytes[6] != 0)
+                    };
                     let node = object_node(&saved.target, target_kind, &dependencies);
                     connect(node, status, role, field);
                 }

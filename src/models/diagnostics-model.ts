@@ -1,5 +1,5 @@
 import type { Snapshot } from "./api";
-import { signalCoverage, signalIndex, type SignalLink } from "./signal-model.js";
+import { alwaysOff, signalCoverage, signalIndex, type SignalLink } from "./signal-model.js";
 import { mixStacks } from "./trace.js";
 
 export interface Finding {
@@ -73,6 +73,11 @@ export function diagnostics(doc: Snapshot) {
       } else if (number(enabled) !== 1) {
         add("unknown", false, "The action’s enabled state is unavailable.", [id], [enabled]);
       }
+    }
+    const gate = id + ".active_condition";
+    if ((kind === "mix" || kind === "function") && !blocked.has(id) && alwaysOff(values.get(gate))) {
+      blocked.set(id, gate);
+      add("disabled", true, "The saved activation condition is Always off.", [id], [gate]);
     }
     if (kind === "mix" && mask(id) === 0) {
       const field = id + ".flight_mode_mask";

@@ -87,12 +87,12 @@
 .diagram-card strong { font-size: 14px; }
 .diagram-card span { color: #c6d2da; }
 .diagram-card[aria-current] { box-shadow: 0 0 0 3px var(--accent); }
-.diagram-card[aria-pressed] { box-shadow: 0 0 0 4px #ffc872; }
+.diagram-card[aria-pressed=true] { box-shadow: 0 0 0 4px #ffc872; }
 .diagram-card:is(:hover, :focus-visible), .diagram-fold:is(:hover, :focus-visible) {
   outline: 2px solid white;
   outline-offset: 5px;
 }
-.signal-diagram.is-previewing .diagram-card:not(.on-path, [aria-pressed]) { opacity: .38; }
+.signal-diagram.is-previewing .diagram-card:not(.on-path, [aria-pressed=true]) { opacity: .38; }
 .signal-diagram.is-previewing path:not(.on-path) { opacity: .1; }
 .diagram-scene path.on-path { opacity: 1; stroke-width: 3; }
 .diagram-map {

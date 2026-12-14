@@ -117,11 +117,7 @@ export function mountModels(host: HTMLElement): void {
       visit(page, { path, title, mode: next, trace: { ...newTrace(), selected: trace.selected,
         functions: trace.functions, target: trace.target } });
     },
-    whole: () => {
-      const view = navigation.current();
-      if (view?.page === "signal" && !view.trace.selected && !view.trace.functions && !view.mode) return;
-      visit("signal", { mode: undefined });
-    },
+    whole: navigation.whole,
     summary: () => visit("summary"),
     outputs: () => visit("outputs"),
     controls: () => visit("controls"),
@@ -168,7 +164,13 @@ export function mountModels(host: HTMLElement): void {
   };
   mode.onchange = () => actions.changeMode(mode.value || undefined);
   const editor = mountSensors(sensors, next => {
-    if (doc && next.revision > doc.revision) update(next, active);
+    if (!doc || next.revision <= doc.revision) return;
+    // A removal can renumber every following sensor, including referenced
+    // slots in other sections. Never reinterpret an old path as a new object.
+    const stable = doc.sensors.length === next.sensors.length &&
+      doc.signalGraph.nodes.length === next.signalGraph.nodes.length &&
+      doc.signalGraph.nodes.every((node, i) => node.id === next.signalGraph.nodes[i].id);
+    update(next, active, undefined, stable);
   }, inspect);
   mountDiscovery(find, (source, earlier, slot, readOnly, runtime) =>
     run(() => load(source, earlier, slot, readOnly, runtime)));
@@ -212,7 +214,7 @@ export function mountModels(host: HTMLElement): void {
     const signalDoc = prefix?.length && (page === "signal" || page === "details" ||
       page === "settings" && path && prefix.some(field => field.path === path))
       ? { ...doc, settings: doc.settings.concat(prefix) } : doc;
-    if (!inspector.hidden) display(signalDoc, page === "differences", includeRuntime, path);
+    if (!inspector.hidden) display(signalDoc, page === "differences", includeRuntime, path, view.inspector ??= {});
     if (!sensors.hidden) editor.show(doc, slot);
     if (!health.hidden) showHealth(health, doc, inspect);
     if (!dependencies.hidden) graph(doc, path);
@@ -231,7 +233,7 @@ export function mountModels(host: HTMLElement): void {
     }
   }
 
-  function update(next: Snapshot, tab: Page, slot?: number) {
+  function update(next: Snapshot, tab: Page, slot?: number, refresh = false) {
     mode.replaceChildren(new Option("All modes", ""));
     for (const field of next.settings) {
       const match = /^flight_modes\[(\d+)\]\.name$/.exec(field.path);
@@ -257,7 +259,8 @@ export function mountModels(host: HTMLElement): void {
     required(warnings, "summary").textContent = next.decodeStop
       ? decoderStopSummary(next.decodeStop) : `Decoder warnings (${next.warnings.length})`;
     required(warnings, "div").textContent = next.warnings.join("\n");
-    visit(tab, { slot }, true);
+    if (refresh) navigation.refresh();
+    else visit(tab, { slot }, true);
   }
 
   async function run(task: () => Promise<void>) {

@@ -9,14 +9,26 @@ pub(super) fn decode(
     // Only the single, unnamed default mode with four zero trim values was verified.
     c.path = "flight_modes".into();
     let at = c.pos;
-    if c.data.get(at..at + 17) != Some(&[1, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) {
+    if c.data.get(at..at + 15) != Some(&[1, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0]) {
         return Err(c.unsupported("early flight mode or trim values"));
     }
     count(c, f, "Flight modes", "flight_modes", 1)?;
     let mode = c.pos;
     prefix::expected(c, 0)?;
     source(c, f, "Flight modes", "flight_modes[0].active_condition")?;
-    fixed(c, f, "Flight modes", "flight_modes[0].parameters", 13)?;
+    fixed(c, f, "Flight modes", "flight_modes[0].parameters", 11)?;
+    for leaf in ["fade_in", "fade_out"] {
+        let start = c.pos;
+        let raw = i64::from(c.byte()?);
+        f.push(Field::new(
+            "Flight modes",
+            format!("flight_modes[0].{leaf}"),
+            start..c.pos,
+            Value::FixedPoint { raw, scale: 10 },
+            format!("{} s", raw as f64 / 10.),
+            false,
+        ));
+    }
     c.record("flight_modes[0]".into(), mode);
     for i in 0..count(c, f, "Mixes", "mixes", 120)? {
         let path = format!("mixes[{i}]");
@@ -122,7 +134,17 @@ fn selector(c: &mut Cursor<'_>, f: &mut Vec<Field>, path: &str) -> Result<()> {
 fn free(c: &mut Cursor<'_>, f: &mut Vec<Field>, path: &str) -> Result<()> {
     prefix::mix_channels(c, f, path, 1)?;
     source(c, f, "Mixes", &format!("{path}.input"))?;
-    byte(c, f, "Mixes", &format!("{path}.operation"))?;
+    let start = c.pos;
+    let operation = c.byte()?;
+    f.push(enumeration(
+        "Mixes",
+        format!("{path}.operation"),
+        start..c.pos,
+        operation.into(),
+        ["Add", "Multiply", "Replace"]
+            .get(usize::from(operation))
+            .copied(),
+    ));
     byte(c, f, "Mixes", &format!("{path}.inverted_outputs"))?;
     fixed(c, f, "Mixes", &format!("{path}.additional_flags"), 7)?;
     source(c, f, "Mixes", &format!("{path}.offset"))?;
@@ -149,7 +171,11 @@ fn throttle(c: &mut Cursor<'_>, f: &mut Vec<Field>, path: &str) -> Result<()> {
             ));
         }
         let at = c.pos;
-        let value = c.word()? as i16;
+        let value = if state == "cut" {
+            i32::from(c.word()? as i16)
+        } else {
+            c.dword()? as i32
+        };
         let field = if state == "cut" {
             "cut.idle_value"
         } else {
@@ -170,7 +196,22 @@ fn throttle(c: &mut Cursor<'_>, f: &mut Vec<Field>, path: &str) -> Result<()> {
             );
         }
     }
-    fixed(c, f, "Mixes", &format!("{path}.trim_parameters"), 6)
+    // The complete last word is lowPositionTrim. The newer inputTrim selector
+    // has no separately verified storage in this format.
+    let at = c.pos;
+    let raw = c.dword()?;
+    f.push(enumeration(
+        "Mixes",
+        format!("{path}.low_position_trim"),
+        at..c.pos,
+        raw.into(),
+        match raw {
+            0 => Some("Off"),
+            1 => Some("On"),
+            _ => None,
+        },
+    ));
+    Ok(())
 }
 
 fn curve_table(

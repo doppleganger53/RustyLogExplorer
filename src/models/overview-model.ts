@@ -66,7 +66,9 @@ export function recordCells(view: Overview, collection: Collection, id: string, 
   const label = [title, name].filter(Boolean).join(" · ");
   const source = view.doc.physicalSources[id + ".active_condition"];
   const assignment = source && physicalLabel(source);
-  const active = assignment && !source.uncertainty && !source.unknownOptions ? assignment : get("active_condition");
+  const condition = assignment && !source.uncertainty && !source.unknownOptions ? assignment : get("active_condition");
+  const mask = get("flight_mode_mask");
+  const active = mask.startsWith("Excluded from ") ? [condition, mask.split(" · ")[0]].filter(Boolean).join(" · ") : condition;
   switch (collection.root) {
     case "channels": {
       const direction = get("invert");

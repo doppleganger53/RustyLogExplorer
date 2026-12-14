@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { availability } from "../test-results/js/models/availability-model.js";
+import { availability, isEdge } from "../test-results/js/models/availability-model.js";
 
 const sa = { id: "switch:0", kind: "switch", name: "SA", positions: ["up", "middle", "down"] };
 const sb = { ...sa, id: "switch:1", positions: ["up", "down"] }; // duplicate display name
@@ -90,11 +90,67 @@ test("stops, incomplete mixes, unchecked scripts and unidentified inputs withhol
 test("known control with uncertain options only withholds its own positions and modes", () => {
   const doc = model();
   assign(doc, sa, "mixes[0].input", "middle");
-  doc.physicalSources["mixes[0].input"].unknownOptions = 8;
-  Object.assign(doc.physicalSources["mixes[0].input"], { member: 1, options: 8 });
+  doc.physicalSources["mixes[0].input"].unknownOptions = 4;
+  Object.assign(doc.physicalSources["mixes[0].input"], { member: 1, options: 4 });
   doc.signalGraph.links[0].status = "unresolved";
   const result = availability(doc, landing);
   assert.deepEqual(result.global, [sb, pot, stick]);
   assert.deepEqual([...result.partial, ...result.inMode], []);
   assert.match(result.uncertain[0].reason, /Unknown options/);
+});
+
+test("Write logs flags reserve whole input classes with jumps and uncertain function switches", () => {
+  const doc = model();
+  const slider = { id: "analog:8", kind: "slider", name: "Slider left", positions: [] };
+  const fs = { id: "fs:0", kind: "function_switch", name: "FS1", positions: [] };
+  doc.controlInventory.push(slider, fs);
+  assign(doc, sa, "mixes[0].active_condition", "up");
+  const flag = (name, raw) => {
+    const stored = { raw };
+    doc.settings.push({ path: "functions[0]." + name, typed: { type: "enum", stored } });
+    return stored;
+  };
+  flag("key", 6);
+  const enabled = flag("enabled", 1);
+  const switches = flag("write_switches", 1);
+  const analogs = flag("write_sticks_and_pots", 1);
+  const result = availability(doc, landing);
+  assert.deepEqual([...result.global, ...result.partial, ...result.inMode], []);
+  assert.deepEqual(result.assigned.map(r => r.control), [sa, sb, pot, stick, slider]);
+  assert.equal(result.assigned[0].uses[1].field, "functions[0].write_switches");
+  assert.equal(result.assigned.at(-1).uses[0].field, "functions[0].write_sticks_and_pots");
+  assert.equal(result.uncertain[0].control, fs);
+  analogs.raw = 0;
+  assert.deepEqual(availability(doc).global, [pot, stick, slider]);
+  switches.raw = 0;
+  assert.deepEqual(availability(doc).global, [sb, pot, stick, slider, fs]);
+  analogs.raw = 1;
+  enabled.raw = 0;
+  assert.deepEqual(availability(doc).global, [sb, pot, stick, slider, fs]);
+  enabled.raw = 2;
+  assert.deepEqual(availability(doc).uncertain.map(r => r.control), [pot, stick, slider]);
+});
+
+test("Edge assignments reserve the switch without implying a spare level", () => {
+  for (const options of [8, 9]) {
+    const doc = model();
+    assign(doc, sa, "mixes[0].active_condition", "middle", options === 9);
+    const source = doc.physicalSources["mixes[0].active_condition"];
+    source.options = options;
+    assert.equal(isEdge(source), true);
+    assert.equal(isEdge({ category: 15, options }), true);
+    const result = availability(doc);
+    assert.deepEqual(result.partial, []);
+    assert.deepEqual(result.assigned[0].potential, []);
+  }
+});
+
+test("direct mode condition cannot establish reuse with an unread mix mask", () => {
+  const doc = model();
+  assign(doc, pot, "mixes[0].input");
+  doc.settings[0].typed = { type: "opaque" };
+  const field = "mixes[0].active_condition";
+  doc.settings.push({ path: field, typed: { type: "source", stored: { category: 24, member: 0, options: 0 } } });
+  doc.signalGraph.links.push({ field, role: "activation", status: "resolved", from: "flight_modes[0]", to: "mixes[0]" });
+  assert.deepEqual(availability(doc, landing).inMode, []);
 });

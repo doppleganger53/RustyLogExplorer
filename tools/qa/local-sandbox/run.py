@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -49,6 +50,16 @@ MODELS += ["tools/qa/models/drive.py"] + ["fixtures/models/" + name + ".bin" for
 SUITE_FILES = {"smoke": [], "library": LIBRARY, "models": MODELS}
 MODEL_NOTICE_CHECKS = ("NOTICE.md", "licenses/zip.txt", "licenses/typed-path.txt")
 MODEL_DEPENDENCY_VIEWS = ("720p", "short", "1080p", "4k-150", "branches")
+MODEL_TRACE_VIEWS = {"short": (1280, 640, 1), "720p": (1280, 720, 1),
+                     "wide": (1920, 1080, 1), "4k-150": (2560, 1440, 1.5)}
+# Pinned synthetic drive.py outputs and the three read-only profiles.
+MODEL_TRACE_HASHES = {
+    "drive.bin": "bf54ae432d045041dc43482d8cf8505ba8a3df9dc91431aa03a68226322b2a58",
+    "incomplete.bin": "9735d55d56c6f24a8dfd7355ea19328a1c7988a745ebd9dc0571955c2d9b5554",
+    "X20S.bin": "f3137d649253a37e0b647bdec1585677d4b58f27f76817e5ab368f82d5e4f0e5",
+    "X20RS.bin": "3620dc8b95f6f481180f69cb2e85bd7ee55ddbea95368ac3882246308543394b",
+    "26.1.2-stock.bin": "6215413a78eb1f1fe10b287e511ef307c2ada03f9803645492970f55de2d3633",
+}
 MODEL_COVERAGE_CASES = ("empty", "unread", "partial", "later-warning")
 TRUSTED_RECEIPT_FIELDS = {
     "trustedBuildSha256", "guestName", "routes", "inputsReadOnly", "initialPolicy",
@@ -217,6 +228,50 @@ def read_evidence(path):
     return content
 
 
+def contains(record, field, text):
+    return isinstance(record.get(field), str) and text in record[field]
+
+
+def evidence_links(record, field):
+    graph = record.get(field)
+    return graph["links"] if isinstance(graph, dict) and isinstance(graph.get("links"), list) else []
+
+
+def verify_trace_view(size, view):
+    width, height, scale = MODEL_TRACE_VIEWS[size]
+    if not isinstance(view, dict) or view.get("field") != "mixes[0].active_condition":
+        raise ValueError(f"Invalid signal trace at {size}.")
+    actual = view.get("viewport")
+    ratio = actual.get("devicePixelRatio") if isinstance(actual, dict) else None
+    # Match Math.fround in the guest. WebView2 can report 1.0000000149011612.
+    if (type(ratio) not in (float, int) or not 0 < ratio < 3 or struct.pack("f", ratio) != struct.pack("f", scale)
+            or actual.get("innerWidth") != width or actual.get("innerHeight") != height):
+        raise ValueError(f"Invalid measured viewport at {size}.")
+    mixes = [f"mixes[{i}]" for i in range(18)]
+    curve = "mixes[0].actions[1].curve."
+    paths = ["channels[0].curve", curve + "default", *(curve + f"rates[{i}].curve" for i in range(3))]
+    rows = view.get("assignments")
+    if (not isinstance(rows, list) or len(rows) != len(paths) or not all(
+            isinstance(row, list) and len(row) == 2 and row[0] == path and isinstance(row[1], str)
+            and label in row[1] for row, path, label in zip(rows, paths, ("CV2", "CV1", "SA up", "SA middle", "Unset")))):
+        raise ValueError(f"Incomplete whole-model evidence for curve assignments at {size}.")
+    if (view.get("returnFocus") is not True or view.get("mixOrder") != mixes
+            or ["channels[0].curve", "modifier"] not in evidence_links(view, "dense")
+            or ["logic_switches[1].values[0]", "value"] not in evidence_links(view, "sharedLogic")
+            or any([f"functions[{slot}].active_condition", "activation"] not in evidence_links(view, "sharedLogic")
+                   for slot in (0, 1))
+            or view.get("modeMixes") != sorted(mix for mix in mixes if mix != "mixes[1]")
+            or not contains(view, "modeAvailable", "mixes[1].input") or not contains(view, "override", "Replace")):
+        raise ValueError(f"Incomplete whole-model evidence at {size}.")
+    if size == "short":
+        selection = view.get("restoredSelection")
+        if (view.get("focusedOutput") != "channels[0]" or view.get("paired") != ["channels[0]", "control:1381:analog:3"]
+                or not view.get("overviewZoom") or view.get("overviewZoom") != view.get("restoredZoom")
+                or not isinstance(selection, dict) or selection.get("filter") != "mixes[1]."
+                or not str(selection.get("field")).startswith("mixes[1].")):
+            raise ValueError("Missing keyboard, pair or navigation evidence.")
+
+
 def verify_model_views(report):
     trace = report.get("signalTrace")
     coverage = report.get("coverage")
@@ -230,17 +285,27 @@ def verify_model_views(report):
 
     if not trace.get("limited") or not trace.get("limitedDetails"):
         raise ValueError("Missing limited signal trace evidence.")
+    if trace.get("additionalInputs") != MODEL_TRACE_HASHES or trace.get("additionalAfter") != MODEL_TRACE_HASHES:
+        raise ValueError("Missing or changed whole-model fixture hashes.")
+    if (trace.get("readOnly") != ["X20S.bin", "X20RS.bin", "26.1.2-stock.bin"]
+            or not contains(trace, "unread", "Condition · Unread") or not contains(report, "staged", "4 staged")):
+        raise ValueError("Missing read-only, incomplete or staged model evidence.")
+    feedback = evidence_links(trace, "feedback")
+    for field in ("timers[0].start_condition", "timers[0].reset_condition", "telemetry.sensors[1].reset_source"):
+        if feedback.count([field, "activation"]) != 1:
+            raise ValueError("Invalid feedback cycle evidence.")
     screenshots = ["model-signal-limited-coverage.png"]
-    for size, source in (("short", "loose"), ("wide", "zip")):
+    for size in MODEL_TRACE_VIEWS:
         view = trace.get(size)
-        if not isinstance(view, dict) or view.get("field") != "mixes[0].active_condition":
-            raise ValueError(f"Invalid signal trace at {size}.")
+        verify_trace_view(size, view)
+        screenshots.extend(f"model-{case}-{size}.png" for case in ("drive", "curves", "availability", "diagnostics"))
         for field, suffix in (("forward", "forward"), ("reverse", "reverse"), ("return", "returned")):
             stem = f"model-signal-{size}-{suffix}"
             if view.get(field + "Screenshot") != stem:
                 raise ValueError(f"Missing signal trace evidence for {stem}.")
             screenshots.append(stem + ".png")
 
+    for size, source in (("short", "loose"), ("wide", "zip")):
         entries = coverage.get(source)
         for case in MODEL_COVERAGE_CASES:
             entry = entries.get(case) if isinstance(entries, dict) else None
