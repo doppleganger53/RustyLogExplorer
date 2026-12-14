@@ -6,6 +6,7 @@ import { copyFile, mkdir, mkdtemp, readFile, rename, writeFile } from 'node:fs/p
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { checkSignalTrace } from './signal-trace.mjs';
 import { createPackagedSession, waitFor } from '../shared/packaged-session.mjs';
 import { checkDependencies } from './dependencies.mjs';
 
@@ -137,8 +138,12 @@ try {
   }), 'first telemetry sample pinned');
   evidence.pinned = await visible('[data-inspector-time]', '23:59:59');
 
-  phase = 'inspect references and recover from a broken file';
+  phase = 'trace saved controls, mix conditions and destinations';
   await click('[data-nav=models]');
+  evidence.signalTrace = {};
+  await checkSignalTrace(session, { click, choose, visible, sha256 }, fixtures, scratch, evidence.signalTrace);
+
+  phase = 'inspect references and recover from a broken file';
   await choose('[data-model-open]', layout);
   const initial = await visible('[data-model-summary]', 'layout-references.bin');
   await click('[data-model-tab=health]');

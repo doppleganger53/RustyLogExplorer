@@ -1,0 +1,484 @@
+{
+  "board": "X20 Pro AW FCC",
+  "release": "1.6.8",
+  "revision": "a6b30b5e",
+  "source": "https://github.com/FrSkyRC/ETHOS-Feedback-Community/releases/download/1.6.8/X20PROAW-FCC-WebSimulator.zip",
+  "archiveSha256": "efe70e0e2c529951772108d8fe4535059273464276e740640963ba8d6cd0ab12",
+  "jsSha256": "cbcc6a04ea0fbab56c7d19f8637d7f3fb95b0a99d25e9a2ffe5228ae9060e77d",
+  "wasmSha256": "a81ceb4de5c282a60da708986d6dd4c2afcf4871d848e75ac4f3eaa2562826ea",
+  "inputFormat": "0.1.37",
+  "outputFormat": "0.1.37",
+  "normalized": "Final four model runTime bytes zeroed and payload CRC recomputed after matching-firmware save.",
+  "fixtures": [
+    {
+      "file": "controls-sticks.bin",
+      "requested": "Save the four stick functions and Pot1/Pot2.",
+      "accepted": [
+        [
+          "0.startCondition",
+          "Rudder",
+          "8",
+          "0",
+          "0"
+        ],
+        [
+          "0.resetCondition",
+          "Elevator",
+          "8",
+          "1",
+          "0"
+        ],
+        [
+          "1.startCondition",
+          "Throttle",
+          "8",
+          "2",
+          "0"
+        ],
+        [
+          "1.resetCondition",
+          "Aileron",
+          "8",
+          "3",
+          "0"
+        ],
+        [
+          "2.startCondition",
+          "Pot1",
+          "8",
+          "4",
+          "0"
+        ],
+        [
+          "2.resetCondition",
+          "Pot2",
+          "8",
+          "5",
+          "0"
+        ]
+      ],
+      "bytes": 468,
+      "sha256": "c7afe2fa39bde8d752f7d20e8e860be7b77f63d01f15a1e737e2204304a28735",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "timers.0.startCondition": {
+          "category": "analog",
+          "member": 0
+        },
+        "timers.0.resetCondition": {
+          "category": "analog",
+          "member": 1
+        },
+        "timers.1.startCondition": {
+          "category": "analog",
+          "member": 2
+        },
+        "timers.1.resetCondition": {
+          "category": "analog",
+          "member": 3
+        },
+        "timers.2.startCondition": {
+          "category": "analog",
+          "member": 4
+        },
+        "timers.2.resetCondition": {
+          "category": "analog",
+          "member": 5
+        }
+      }
+    },
+    {
+      "file": "controls-analog.bin",
+      "requested": "Save Pot3, two sliders, two extension analog members and inverted Aileron.",
+      "accepted": [
+        [
+          "0.startCondition",
+          "Pot3",
+          "8",
+          "8",
+          "0"
+        ],
+        [
+          "0.resetCondition",
+          "Slider left",
+          "8",
+          "9",
+          "0"
+        ],
+        [
+          "1.startCondition",
+          "Slider right",
+          "8",
+          "10",
+          "0"
+        ],
+        [
+          "1.resetCondition",
+          "Ext1",
+          "8",
+          "6",
+          "0"
+        ],
+        [
+          "2.startCondition",
+          "Ext2",
+          "8",
+          "7",
+          "0"
+        ],
+        [
+          "2.resetCondition",
+          "-Aileron",
+          "8",
+          "3",
+          "1"
+        ]
+      ],
+      "bytes": 468,
+      "sha256": "5d582b3f108102bd391c426a765db59f399e9c70adbeb4694616f478ea86526b",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "timers.0.startCondition": {
+          "category": "analog",
+          "member": 8
+        },
+        "timers.0.resetCondition": {
+          "category": "analog",
+          "member": 9
+        },
+        "timers.1.startCondition": {
+          "category": "analog",
+          "member": 10
+        },
+        "timers.1.resetCondition": {
+          "category": "analog",
+          "member": 6
+        },
+        "timers.2.startCondition": {
+          "category": "analog",
+          "member": 7
+        },
+        "timers.2.resetCondition": {
+          "category": "analog",
+          "member": 3,
+          "options": 1
+        }
+      }
+    },
+    {
+      "file": "controls-switches.bin",
+      "requested": "Save proportional switches, their inversion, and expansion members.",
+      "accepted": [
+        [
+          "0.startCondition",
+          "SA",
+          "9",
+          "0",
+          "0"
+        ],
+        [
+          "0.resetCondition",
+          "-SA",
+          "9",
+          "0",
+          "1"
+        ],
+        [
+          "1.startCondition",
+          "SF",
+          "9",
+          "5",
+          "0"
+        ],
+        [
+          "1.resetCondition",
+          "SL",
+          "9",
+          "11",
+          "0"
+        ],
+        [
+          "2.startCondition",
+          "SM",
+          "9",
+          "12",
+          "0"
+        ],
+        [
+          "2.resetCondition",
+          "SN",
+          "9",
+          "13",
+          "0"
+        ]
+      ],
+      "bytes": 468,
+      "sha256": "b35b7317cb7073e180564cce00bcb058091e50d23e671e87ac1f4adee178cdd2",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "timers.0.startCondition": {
+          "category": "switch",
+          "member": 0
+        },
+        "timers.0.resetCondition": {
+          "category": "switch",
+          "member": 0,
+          "options": 1
+        },
+        "timers.1.startCondition": {
+          "category": "switch",
+          "member": 5
+        },
+        "timers.1.resetCondition": {
+          "category": "switch",
+          "member": 11
+        },
+        "timers.2.startCondition": {
+          "category": "switch",
+          "member": 12
+        },
+        "timers.2.resetCondition": {
+          "category": "switch",
+          "member": 13
+        }
+      }
+    },
+    {
+      "file": "controls-positions.bin",
+      "requested": "Save all three SA positions, end of stock positions and unverified positions.",
+      "accepted": [
+        [
+          "0.startCondition",
+          "SA↑",
+          "10",
+          "0",
+          "0"
+        ],
+        [
+          "0.resetCondition",
+          "SA-",
+          "10",
+          "1",
+          "0"
+        ],
+        [
+          "1.startCondition",
+          "SA↓",
+          "10",
+          "2",
+          "0"
+        ],
+        [
+          "1.resetCondition",
+          "SL↓",
+          "10",
+          "35",
+          "0"
+        ],
+        [
+          "2.startCondition",
+          "SF-",
+          "10",
+          "16",
+          "0"
+        ],
+        [
+          "2.resetCondition",
+          "SM↑",
+          "10",
+          "36",
+          "0"
+        ]
+      ],
+      "bytes": 468,
+      "sha256": "d6f53f60079384fe9acf52996b5114ea508287d6592c880da0bdbe67c6ba2de8",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "timers.0.startCondition": {
+          "category": "switch_position",
+          "member": 0
+        },
+        "timers.0.resetCondition": {
+          "category": "switch_position",
+          "member": 1
+        },
+        "timers.1.startCondition": {
+          "category": "switch_position",
+          "member": 2
+        },
+        "timers.1.resetCondition": {
+          "category": "switch_position",
+          "member": 35
+        },
+        "timers.2.startCondition": {
+          "category": "switch_position",
+          "member": 16
+        },
+        "timers.2.resetCondition": {
+          "category": "switch_position",
+          "member": 36
+        }
+      }
+    },
+    {
+      "file": "controls-options.bin",
+      "requested": "Save repeated SA, position inversion, unverified option bits and a function switch.",
+      "accepted": [
+        [
+          "0.startCondition",
+          "SA-",
+          "10",
+          "1",
+          "0"
+        ],
+        [
+          "0.resetCondition",
+          "!SA-",
+          "10",
+          "1",
+          "1"
+        ],
+        [
+          "1.startCondition",
+          "╂SA↑",
+          "10",
+          "0",
+          "8"
+        ],
+        [
+          "1.resetCondition",
+          "╂!SA↑",
+          "10",
+          "0",
+          "9"
+        ],
+        [
+          "2.startCondition",
+          "FS1",
+          "12",
+          "0",
+          "0"
+        ],
+        [
+          "2.resetCondition",
+          "!SA↓",
+          "10",
+          "2",
+          "129"
+        ]
+      ],
+      "bytes": 468,
+      "sha256": "5c8877d454279a2538eeaed928fd51bd081cf6d57222a7364ef15a2677eb3ede",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "timers.0.startCondition": {
+          "category": "switch_position",
+          "member": 1
+        },
+        "timers.0.resetCondition": {
+          "category": "switch_position",
+          "member": 1,
+          "options": 1
+        },
+        "timers.1.startCondition": {
+          "category": "switch_position",
+          "member": 0,
+          "options": 8
+        },
+        "timers.1.resetCondition": {
+          "category": "switch_position",
+          "member": 0,
+          "options": 9
+        },
+        "timers.2.startCondition": {
+          "category": "function_switch",
+          "member": 0
+        },
+        "timers.2.resetCondition": {
+          "category": "switch_position",
+          "member": 2,
+          "options": 129
+        }
+      }
+    },
+    {
+      "file": "controls-trace.bin",
+      "requested": "Assign Aileron to CH1 through an SA middle-enabled Free mix and share Aileron with an always-enabled Free mix to CH2.",
+      "accepted": [],
+      "bytes": 532,
+      "sha256": "a1656b4bdf4b1995711bce73ee98dcfea1155d6de475d6eaa6f1177e77a6f784",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 2,
+        "mixes.0.key": "free",
+        "mixes.0.input": {
+          "category": "analog",
+          "member": 3
+        },
+        "mixes.0.activeCondition": {
+          "category": "switch_position",
+          "member": 1
+        },
+        "mixes.0.channels.0": {
+          "index": 1,
+          "invert": false
+        },
+        "mixes.1.key": "free",
+        "mixes.1.input": {
+          "category": "analog",
+          "member": 3
+        },
+        "mixes.1.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.1.channels.0": {
+          "index": 2,
+          "invert": false
+        }
+      }
+    }
+  ]
+}

@@ -7,7 +7,7 @@ const path = require('node:path');
 const test = require('node:test');
 const { validate } = require('./validate.cjs');
 const { checkModel, changedRanges, crc16, digest } = require('./runtime.cjs');
-const { compareCapture, verifySeed } = require('../verify-replay.cjs');
+const { compareCapture, verifyReplay, verifySeed } = require('../verify-replay.cjs');
 
 const fixtures = path.join(__dirname, '..');
 const input = path.join(fixtures, 'throttle-after.bin');
@@ -34,6 +34,11 @@ test('fixture provenance, header, exact lengths, CRC and digests', () => {
     { start: 14, end: 16 }, { start: 366, end: 367 }, { start: 402, end: 403 },
     { start: 447, end: 448 }, { start: 487, end: 488 },
   ]);
+});
+
+test('extended controls captures match their separate manifest', () => {
+  const controls = path.join(fixtures, 'controls');
+  assert.deepEqual(verifyReplay(controls, controls), { files: 6, variations: [] });
 });
 
 test('missing and incompatible runtimes return diagnostics without executing selected JS', async t => {

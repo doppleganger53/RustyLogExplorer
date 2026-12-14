@@ -29,6 +29,7 @@ export function mountInspector(
   host.innerHTML = `
     <div class="models-tools">
       <button data-back-dependencies hidden>Back to dependencies</button>
+      <button data-back-signal hidden>Back to signal flow</button>
       <select data-model-section aria-label="Model section"></select>
       <input type="search" data-model-filter aria-label="Filter fields or values" placeholder="Filter fields or values">
       <span data-model-count role="status" class="models-muted"></span>

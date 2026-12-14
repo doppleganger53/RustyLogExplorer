@@ -34,7 +34,10 @@ LIBRARY = ["tools/qa/shared/map-pixels.mjs"] + [
 ] + ["fixtures/library/" + name for name in (
     "comparison.log", "feet-altitude.csv", "legacy-schema.sql", "no-gps.csv",
     "packed-gps-altitude.csv", "primary.csv", "replay-gps-gaps.csv")]
-MODELS = ["tools/qa/models/" + name for name in ("branches.py", "check.mjs", "dependencies.mjs")] + [
+MODELS = ["tools/qa/models/signal-trace.mjs", "fixtures/models/category-multi.bin",
+          "fixtures/models/controls/controls-trace.bin"] + [
+    "tools/qa/models/" + name for name in ("branches.py", "check.mjs", "dependencies.mjs")
+] + [
     "fixtures/midnight.csv", "fixtures/models/layout-references.bin",
     "fixtures/models/throttle-after.bin", "fixtures/models/throttle-before.bin",
 ]

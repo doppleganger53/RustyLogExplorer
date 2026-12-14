@@ -1,0 +1,380 @@
+import { icon, required } from "../ui";
+import type { Snapshot } from "./api";
+import {
+  physicalLabel, physicalUncertainty, roleLabel, signalCoverage, signalIndex, signalTrace,
+  type SignalLink, type SignalNode,
+} from "./signal-model";
+import "./signal.css";
+
+interface View { selected?: string; branch?: string; focus?: string }
+
+const columns = ["Inputs", "Processing", "Destinations"] as const;
+const column = (node: SignalNode) => node.kind === "mix" ? 1 : node.kind === "output" ? 2 : 0;
+const compare = new Intl.Collator(undefined, { numeric: true }).compare;
+
+function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = "", className = "") {
+  const node = document.createElement(tag);
+  if (text) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+function shape<K extends keyof SVGElementTagNameMap>(tag: K) {
+  return document.createElementNS("http://www.w3.org/2000/svg", tag);
+}
+
+function button(label: string, onClick: (control: HTMLButtonElement) => void, className = "") {
+  const control = element("button", label, className);
+  control.type = "button";
+  control.onclick = () => onClick(control);
+  return control;
+}
+
+export function mountSignal(host: HTMLElement, inspect: (path: string, restore: () => void) => void) {
+  host.innerHTML = `
+    <div class="signal-toolbar">
+      <div class="signal-history" aria-label="Trace navigation">
+        <button type="button" data-signal-back aria-label="Back in trace" title="Back in trace">←</button>
+        <button type="button" data-signal-forward aria-label="Forward in trace" title="Forward in trace">→</button>
+      </div>
+      <button type="button" data-signal-overview>Whole model</button>
+      <p data-signal-status role="status"></p>
+      <button type="button" data-signal-exit hidden>Exit branch focus</button>
+    </div>
+    <div class="signal-body">
+      <div class="signal-scroll">
+        <div class="signal-canvas">
+          <svg class="signal-links" aria-hidden="true"></svg>
+        </div>
+      </div>
+      <aside class="signal-detail" aria-label="Trace details"></aside>
+    </div>
+    <div class="signal-footer">
+      <div class="signal-legend" aria-label="Link types">
+        <span><i class="signal-key" aria-hidden="true"></i> Value path</span>
+        <span><i class="signal-key activation" aria-hidden="true"></i> Activation condition</span>
+      </div>
+      <div data-signal-coverage></div>
+      <p data-signal-static>Saved configuration · Static view</p>
+    </div>`;
+  const scroll = required<HTMLElement>(host, ".signal-scroll");
+  const canvas = required<HTMLElement>(host, ".signal-canvas");
+  const layer = required<SVGSVGElement>(canvas, "svg");
+  const detail = required<HTMLElement>(host, ".signal-detail");
+  const coverage = required<HTMLElement>(host, "[data-signal-coverage]");
+  const status = required<HTMLElement>(host, "[data-signal-status]");
+  const back = required<HTMLButtonElement>(host, "[data-signal-back]");
+  const forward = required<HTMLButtonElement>(host, "[data-signal-forward]");
+  const overview = required<HTMLButtonElement>(host, "[data-signal-overview]");
+  const exit = required<HTMLButtonElement>(host, "[data-signal-exit]");
+  let snapshot: Snapshot;
+  let index: ReturnType<typeof signalIndex>;
+  let fields: Map<string, Snapshot["settings"][number]>;
+  let history: View[] = [{}];
+  let cursor = 0;
+  const nodes = new Map<string, HTMLButtonElement>();
+  const connectors = new Map<SignalLink, { group: SVGGElement; path: SVGPathElement; terminal: SVGPathElement }>();
+
+  function focus(key?: string) {
+    if (!key) return;
+    host.querySelector<HTMLElement>('[data-signal-focus="' + CSS.escape(key) + '"]')?.focus();
+  }
+
+  function navigate(view: View) {
+    history.splice(cursor + 1);
+    history.push(view);
+    cursor++;
+    render();
+    focus(view.focus);
+  }
+
+  function select(id: string) {
+    if (history[cursor].selected === id && !history[cursor].branch) return focus(id);
+    navigate({ selected: id, focus: id });
+  }
+
+  function step(delta: number) {
+    cursor += delta;
+    render();
+    focus(history[cursor].focus ?? nodes.keys().next().value);
+  }
+
+  function leaveBranch() {
+    const { selected, branch } = history[cursor];
+    if (branch) navigate({ selected, focus: "branch:" + branch });
+  }
+
+  function draw() {
+    const box = canvas.getBoundingClientRect();
+    if (!box.width || !box.height) return;
+    const rects = new Map([...nodes].map(([id, node]) => [id, node.getBoundingClientRect()]));
+    for (const [link, { path, terminal }] of connectors) {
+      const from = rects.get(link.from);
+      const to = rects.get(link.to);
+      if (!from || !to) continue;
+      const direction = from.left < to.left ? 1 : -1;
+      const condition = link.role === "activation";
+      const hasCondition = index.incoming.get(link.to)?.some(edge => edge.role === "activation");
+      const fraction = condition ? .32 : hasCondition || direction === -1 ? .68 : .5;
+      const startX = (direction === 1 ? from.right : from.left) - box.left;
+      const endX = (direction === 1 ? to.left : to.right) - box.left - direction;
+      const startY = from.top + from.height * (direction === 1 ? .5 : .68) - box.top;
+      const endY = to.top + to.height * fraction - box.top;
+      const bend = (endX - startX) * .45;
+      path.setAttribute("d", `M ${startX} ${startY} C ${startX + bend} ${startY} ${endX - bend} ${endY} ${endX - 6 * direction} ${endY}`);
+      terminal.setAttribute("d", condition
+        ? `M ${endX - 8 * direction} ${endY} l ${4 * direction} -4 ${4 * direction} 4 ${-4 * direction} 4 z`
+        : `M ${endX} ${endY} l ${-8 * direction} -4 v 8 z`);
+    }
+  }
+
+  function caption(node: SignalNode) {
+    if (node.kind === "mix") {
+      if (snapshot.signalGraph.coverage.partialMixes.includes(node.id)) return "Some mix links unavailable";
+      return [fields.get(node.id + ".key")?.value ?? "Mix", fields.get(node.id + ".operation")?.value]
+        .filter(Boolean).join(" · ");
+    }
+    if (node.kind === "output") return "Output channel";
+    if (node.kind === "source") return "Saved source";
+    const sources = (index.outgoing.get(node.id) ?? []).map(link => snapshot.physicalSources[link.field]);
+    const kind = sources.find(source => source?.control)?.control?.kind;
+    if (kind === "switch") {
+      const positions = new Set(sources.map(source => source?.position));
+      const position = positions.size === 1 ? [...positions][0] : null;
+      return position ? "Switch · " + position : "Physical switch";
+    }
+    return "Physical " + (kind ?? "control");
+  }
+
+  function build() {
+    nodes.clear();
+    connectors.clear();
+    layer.replaceChildren();
+    canvas.replaceChildren(layer);
+    const lanes: SignalNode[][] = columns.map(() => []);
+    for (const node of index.nodes.values()) lanes[column(node)].push(node);
+    for (const lane of lanes) lane.sort((a, b) => compare(a.id, b.id));
+    const mixOrder = new Map(lanes[1].map((node, i) => [node.id, i]));
+    const firstUse = (node: SignalNode) => Math.min(...(index.outgoing.get(node.id) ?? [])
+      .map(edge => 2 * (mixOrder.get(edge.to) ?? Infinity) + (edge.role === "activation" ? 0 : 1)));
+    lanes[0].sort((a, b) => firstUse(a) - firstUse(b) || compare(a.id, b.id));
+    const rows = Math.max(1, ...lanes.map(lane => lane.length));
+    canvas.style.gridTemplateRows = "28px repeat(" + rows + ", minmax(75px, 1fr))";
+    canvas.classList.toggle("signal-dense", rows > 6);
+    const glyphs = { control: "adjust", mix: "layers", output: "signal", source: "file" } as const;
+    for (const [laneIndex, lane] of lanes.entries()) {
+      const heading = element("h3", columns[laneIndex], "signal-column");
+      heading.style.gridColumn = String(laneIndex + 1);
+      canvas.append(heading);
+      for (const [rowIndex, node] of lane.entries()) {
+        const control = button("", () => select(node.id), "signal-node");
+        control.dataset.signalNode = node.id;
+        control.dataset.signalFocus = node.id;
+        control.style.gridColumn = String(laneIndex + 1);
+        control.style.gridRow = String(rowIndex + 2);
+        control.title = labelOf(node.id);
+        const mark = element("span", "", "signal-icon");
+        mark.innerHTML = icon(glyphs[node.kind]);
+        const label = element("span", "", "signal-node-text");
+        label.append(element("strong", labelOf(node.id)), element("small", caption(node)));
+        const count = (index.incoming.get(node.id)?.length ?? 0) + (index.outgoing.get(node.id)?.length ?? 0);
+        control.setAttribute("aria-description", count + (count === 1 ? " saved link. " : " saved links. ") +
+          "Select to review relationships.");
+        control.append(mark, label);
+        canvas.append(control);
+        nodes.set(node.id, control);
+      }
+    }
+    for (const link of snapshot.signalGraph.links) {
+      const group = shape("g");
+      group.dataset.signalLink = link.field;
+      group.dataset.role = link.role;
+      group.dataset.status = link.status;
+      const path = shape("path");
+      path.dataset.line = "";
+      const terminal = shape("path");
+      terminal.dataset.terminal = link.role === "activation" ? "diamond" : "arrow";
+      group.append(path, terminal);
+      layer.append(group);
+      connectors.set(link, { group, path, terminal });
+    }
+    canvas.classList.toggle("signal-empty", !nodes.size);
+    scroll.scrollTo(0, 0);
+  }
+
+  const labelOf = (id: string) => index.labels.get(id) ?? id;
+
+  function nodeAction(id: string, label = labelOf(id)) {
+    return button(label, () => select(id), "signal-detail-node");
+  }
+
+  function setting(parent: HTMLElement, path: string, label: string) {
+    if (!fields.has(path)) return;
+    const control = button("Setting ↗", current => {
+      const position = [scroll.scrollLeft, scroll.scrollTop, detail.scrollTop] as const;
+      inspect(path, () => {
+        scroll.scrollTo(position[0], position[1]);
+        detail.scrollTop = position[2];
+        current.focus({ preventScroll: true });
+      });
+    });
+    control.dataset.signalSetting = path;
+    control.setAttribute("aria-label", "Open saved setting for " + label);
+    control.title = path;
+    parent.append(control);
+  }
+
+  function linksList(edges: SignalLink[], anchor: string) {
+    const list = element("ul", "", "signal-relations");
+    const order = { value: 0, activation: 1, destination: 2 };
+    for (const edge of [...edges].sort((a, b) => order[a.role] - order[b.role])) {
+      const item = element("li");
+      const id = edge.from === anchor ? edge.to : edge.from;
+      const physical = snapshot.physicalSources[edge.field];
+      const label = (physical && id === edge.from && physicalLabel(physical)) || labelOf(id);
+      const role = roleLabel[edge.role];
+      item.append(element("span", role, "signal-role"));
+      const row = element("div", "", "signal-detail-row");
+      row.append(nodeAction(id, label));
+      setting(row, edge.field, role.toLowerCase() + " · " + label);
+      item.append(row);
+      if (edge.status !== "resolved") {
+        const message = (physical && physicalUncertainty(physical)) ??
+          (edge.status === "missing" ? "Missing target" : "Unresolved target");
+        const savedValue = !physical && fields.get(edge.field)?.value;
+        item.append(element("p", savedValue ? message + " · Saved value " + savedValue : message, "signal-limit"));
+      }
+      list.append(item);
+    }
+    detail.append(list);
+  }
+
+  function renderDetails(view: View, links: Set<SignalLink>) {
+    detail.replaceChildren();
+    detail.scrollTop = 0;
+    if (!view.selected) {
+      detail.append(element("h2", nodes.size ? "Trace a connection" : "Signal flow"));
+      detail.append(element("p", nodes.size
+        ? "Select a control to follow its destinations, or select an output to see its contributors."
+        : snapshot.signalGraph.coverage.declaredMixes === 0 ? "This model has no saved mixes." : "No decoded signal links are available."));
+      return;
+    }
+    const node = index.nodes.get(view.branch ?? view.selected)!;
+    detail.append(element("h2", labelOf(node.id)), element("p", caption(node)));
+    if (node.kind === "output") {
+      const writers = [...links].filter(edge => edge.to === node.id && edge.role === "destination");
+      if (!writers.length) detail.append(element("p", "No decoded mixes write to this channel."));
+      for (const writer of writers) {
+        const heading = element("h3");
+        heading.append(nodeAction(writer.from));
+        detail.append(heading);
+        linksList([writer], writer.from);
+        linksList(index.incoming.get(writer.from) ?? [], writer.from);
+      }
+      return;
+    }
+    const uses = index.outgoing.get(node.id) ?? [];
+    if (node.kind === "mix") {
+      const incoming = index.incoming.get(node.id) ?? [];
+      if (incoming.length) {
+        detail.append(element("h3", "Inputs to this mix"));
+        linksList(incoming, node.id);
+      }
+    } else {
+      const branches = new Map<string, Set<string>>();
+      for (const edge of links) {
+        if (edge.role !== "destination") continue;
+        const writers = branches.get(edge.to) ?? new Set();
+        writers.add(labelOf(edge.from));
+        branches.set(edge.to, writers);
+      }
+      if (branches.size) {
+        detail.append(element("h3", "Destinations"));
+        const list = element("ul", "", "signal-relations");
+        for (const [id, writers] of branches) {
+          const item = element("li");
+          const row = element("div", "", "signal-detail-row");
+          const route = nodeAction(id);
+          route.append(element("small", [...writers].join(", ")));
+          const branch = button("Focus branch", () =>
+            navigate({ selected: view.selected, branch: id, focus: "exit" }));
+          branch.dataset.signalBranch = id;
+          branch.dataset.signalFocus = "branch:" + id;
+          branch.setAttribute("aria-label", "Focus branch to " + labelOf(id));
+          row.append(route, branch);
+          item.append(row);
+          list.append(item);
+        }
+        detail.append(list);
+      }
+    }
+    if (uses.length) {
+      detail.append(element("h3", node.kind === "mix" ? "Destinations" : "Uses of " + node.label));
+      linksList(uses, node.id);
+    }
+    if (!links.size) detail.append(element("p", "No decoded links to trace."));
+    if (node.setting) {
+      const row = element("div", "", "signal-record-setting");
+      setting(row, node.setting, node.label);
+      detail.append(row);
+    }
+  }
+
+  function render() {
+    const view = history[cursor];
+    const traced = view.selected ? signalTrace(index, view.selected, view.branch) : undefined;
+    const links = traced?.links ?? new Set<SignalLink>();
+    for (const [id, control] of nodes) {
+      control.setAttribute("aria-pressed", String(id === view.selected));
+      control.dataset.tone = !traced ? "overview" : traced.nodes.has(id) ? "path" : "context";
+    }
+    for (const [link, { group }] of connectors) {
+      group.dataset.tone = !traced ? "overview" : links.has(link) ? "path" : "context";
+    }
+    host.dataset.view = view.branch ? "branch" : view.selected ? "trace" : "overview";
+    overview.disabled = !view.selected;
+    exit.hidden = !view.branch;
+    back.disabled = cursor === 0;
+    forward.disabled = cursor === history.length - 1;
+    if (view.selected && view.branch) status.textContent = "Focused branch · " + labelOf(view.selected) + " → " + labelOf(view.branch);
+    else if (view.selected && index.nodes.get(view.selected)?.kind === "output") status.textContent = "Contributors to " + labelOf(view.selected);
+    else if (view.selected && index.nodes.get(view.selected)?.kind !== "mix") {
+      const count = new Set([...links].filter(link => link.role === "destination").map(link => link.to)).size;
+      status.textContent = "From " + labelOf(view.selected) + " · " + count + (count === 1 ? " destination" : " destinations");
+    } else status.textContent = view.selected ? "Trace · " + labelOf(view.selected) : "Decoded model";
+    renderDetails(view, links);
+  }
+
+  exit.dataset.signalFocus = "exit";
+  exit.onclick = leaveBranch;
+  overview.onclick = () => navigate({ focus: nodes.keys().next().value });
+  back.onclick = () => step(-1);
+  forward.onclick = () => step(1);
+  host.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || !history[cursor].branch) return;
+    event.preventDefault();
+    leaveBranch();
+  });
+  new ResizeObserver(draw).observe(canvas);
+
+  return (doc: Snapshot) => {
+    if (snapshot !== doc) {
+      snapshot = doc;
+      index = signalIndex(doc.signalGraph);
+      fields = new Map(doc.settings.map(field => [field.path, field]));
+      history = [{}];
+      cursor = 0;
+      build();
+      render();
+      const info = signalCoverage(doc.signalGraph);
+      coverage.classList.toggle("signal-limit", info.incomplete);
+      coverage.replaceChildren();
+      if (info.details.length) {
+        const details = element("details");
+        details.append(element("summary", info.label), element("p", info.details.join(" ")));
+        coverage.append(details);
+      } else coverage.textContent = info.label;
+    }
+    draw();
+  };
+}

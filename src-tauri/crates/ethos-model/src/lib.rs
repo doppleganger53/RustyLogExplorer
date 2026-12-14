@@ -1,5 +1,6 @@
 //! Same-format editing is enabled only for verified S.Port telemetry IDs and sensor management.
 mod compare;
+mod controls;
 mod curves;
 mod dependencies;
 mod discovery;
@@ -13,6 +14,7 @@ mod prefix;
 mod radio;
 mod sections_after;
 mod sensor_edit;
+mod signal;
 mod sport_catalog;
 pub mod timeline;
 mod trainer;
@@ -20,6 +22,9 @@ mod trims;
 mod variables;
 
 pub use compare::{compare, DiffKind, Difference};
+pub use controls::{
+    ControlKind, ControlUncertainty, PhysicalControl, PhysicalSource, SwitchPosition,
+};
 pub use dependencies::{DeletePreview, Dependencies, DependencyLink, ReferenceStatus};
 pub use discovery::{open_zip_model, zip_model_members};
 pub use edit::{Change, Edit};
@@ -27,6 +32,10 @@ pub use graph::GraphFormat;
 pub use health::{HealthDefect, HealthReport};
 pub use sensor_edit::{SensorCopy, SensorDraft, SENSOR_FIELDS};
 use serde::Serialize;
+pub use signal::{
+    SignalCoverage, SignalDecodeStop, SignalDirection, SignalGraph, SignalLink, SignalNode,
+    SignalNodeKind, SignalRole, SignalStatus, SignalTrace,
+};
 use std::{fmt, fs, io::Read, ops::Range, path::Path};
 
 pub type Result<T> = std::result::Result<T, Error>;
