@@ -3,6 +3,7 @@ import type { Setting, Snapshot } from "./api";
 import type { ExplorerNav } from "./explorer";
 import { collections, countCaption, overview, pickerGroups, recordCells, searchGroups, stagedSettingCount, type Overview } from "./overview-model";
 import { rowsFor, sensorCoverageNote } from "./rows";
+import { signalCoverage } from "./signal-model";
 import "./overview.css";
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = "", style = "") {
@@ -28,13 +29,12 @@ function page(host: HTMLElement) {
 
 function coverage(view: Overview) {
   const { doc } = view;
-  const partial = doc.decodeStop || doc.warnings.length || doc.signalGraph.coverage.partialMixes.length ||
-    doc.signalGraph.links.some(l => l.status !== "resolved") || doc.telemetryCoverage.state !== "complete" ||
-    doc.settings.some(f => f.access === "Opaque" || f.access === "Unresolved enum");
-  const note = doc.decodeStop ? doc.decodeStop.path + " · " + doc.decodeStop.reason :
-    sensorCoverageNote(doc.telemetryCoverage, doc.settings) || "Some settings or links remain unverified.";
-  return partial ? element("p", "Partial coverage · " + note, "overview-limit") :
-    element("p", "No decoder stops reported", "models-muted");
+  const signal = signalCoverage(doc.signalGraph);
+  const note = doc.decodeStop ? doc.decodeStop.path + " · " + doc.decodeStop.reason
+    : doc.warnings[0] || (signal.incomplete && signal.label) || sensorCoverageNote(doc.telemetryCoverage, doc.settings);
+  if (note) return element("p", "Partial coverage · " + note, "overview-limit");
+  const opaque = doc.settings.some(f => f.access === "Opaque" || f.access === "Unresolved enum");
+  return element("p", opaque ? "Some saved parameters are preserved as raw bytes." : "No decoder stops reported", "models-muted");
 }
 
 export function renderSummary(host: HTMLElement, doc: Snapshot, nav: ExplorerNav) {

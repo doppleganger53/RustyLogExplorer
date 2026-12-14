@@ -1,7 +1,7 @@
 import type { Setting, Snapshot } from "./api";
 import type { ExplorerNav } from "./explorer";
 import { assignments, detailIndex, previewPoints, type DetailIndex } from "./details-model";
-import { inactiveField, inactiveInMode, roleLabel } from "./signal-model";
+import { inactiveField, inactiveInMode, mixIssue, roleLabel } from "./signal-model";
 import "./details.css";
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, text = "", style?: string) {
@@ -130,19 +130,32 @@ export function renderDetails(host: HTMLElement, doc: Snapshot, nav: ExplorerNav
   if (!full) toolbar.append(button("Full page", () => nav.details(id)));
   toolbar.append(button("Diagram", () => nav.trace(id)));
   panel.append(el("h3", index.labels.get(id)), el("small", id, "models-muted"), toolbar);
-  if (doc.signalGraph.coverage.partialMixes.includes(id) || doc.decodeStop?.path === id || doc.decodeStop?.path.startsWith(id + "."))
-    panel.append(el("p", "Partial coverage · some settings or links remain unread.", "models-error"));
+  const issue = mixIssue(doc.signalGraph, id);
+  if (issue) panel.append(el("p", issue, "models-error"));
+  else if (doc.decodeStop?.path === id || doc.decodeStop?.path.startsWith(id + "."))
+    panel.append(el("p", "Decoder stopped at " + doc.decodeStop.path + " · " + doc.decodeStop.reason, "models-error"));
   const fields = doc.settings.filter(f => f.path === id || f.path.startsWith(id + ".") || f.path === node.setting);
   if (fields.length) {
     const slot = /^mixes\[(\d+)\]$/.exec(id);
     const title = slot ? "Mix " + (Number(slot[1]) + 1) + " in saved order" : "Saved settings";
-    const list = fieldList(index, nav, id, fields);
+    // A stock mix's raw record can overlap its decoded settings. Keep
+    // access to the bytes without presenting the envelope as a lost link.
+    const raw = fields.filter(f => slot && f.typed.type === "opaque" &&
+      (f.path === id + ".parameters" || f.path.endsWith(".preceding_bytes")));
+    const settings = fields.filter(f => !raw.includes(f));
+    const list = fieldList(index, nav, id, settings);
     if (full) panel.append(el("h3", title), list);
     else {
       const group = el("details");
       group.open = node.kind !== "output";
-      group.append(el("summary", title + " · " + fields.length), list);
+      group.append(el("summary", title + " · " + settings.length), list);
       panel.append(group);
+    }
+    if (raw.length) {
+      const bytes = el("details");
+      bytes.append(el("summary", "Raw record bytes"));
+      for (const field of raw) bytes.append(jump(nav, field, field.path, field.value));
+      panel.append(bytes);
     }
   }
   if (!full) return;

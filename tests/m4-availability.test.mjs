@@ -169,3 +169,19 @@ test("logging an input class in one mode preserves global use and allows other-m
   assert.deepEqual(result.inMode.map(row => row.control),[sa,sb]);
   assert.deepEqual(result.inMode[0].otherModes,["FM0 · Cruise"]);
 });
+
+test("unused controls remain grouped for review when assignments may be hidden", () => {
+  const doc = model();
+  assign(doc, sa, "mixes[0].active_condition", "middle");
+  doc.settings.push({ path:"screens[2].widgets[0].key", typed:{type:"text", stored:"User widget"} });
+  const partial = availability(doc);
+  assert.deepEqual(partial.candidates, [sb, pot, stick]);
+  assert.deepEqual(partial.global, []);
+  assert.deepEqual(partial.uncertain.map(row => row.control), [sa]);
+  assert.match(partial.limits[0], /Screen 3, widget 1/);
+  doc.settings.pop();
+  const complete = availability(doc);
+  assert.deepEqual(complete.global, [sb, pot, stick]);
+  assert.deepEqual(complete.candidates, []);
+  assert.deepEqual(complete.partial.map(row => row.control), [sa]);
+});

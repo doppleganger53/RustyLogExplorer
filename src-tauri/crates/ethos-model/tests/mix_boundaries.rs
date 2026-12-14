@@ -94,12 +94,10 @@ fn former_source_and_tag_bytes_belong_to_the_following_mix_name() {
         assert_eq!(bytes[following + 4], 1);
         assert_eq!(bytes[following + 8], byte);
         assert_eq!(field(&model, "curves.count").range.start, curves);
-        assert!(model
-            .signal_graph()
-            .coverage
-            .partial_mixes
-            .iter()
-            .any(|m| m == "mixes[1]"));
+        assert!(
+            model.signal_graph().coverage.partial_mixes.is_empty(),
+            "{name}"
+        );
         assert_eq!(
             field(&model, "mixes[1].flight_mode_mask").typed,
             Value::Integer(u32::MAX.into())

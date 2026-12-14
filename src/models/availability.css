@@ -47,3 +47,4 @@
   border: 1px solid #364f5a;
 }
 .availability-uses button:hover { background: #193732; border-color: #467a70; }
+[data-availability] [data-group=candidates] .availability-groups span { color: #f4ca8e; }

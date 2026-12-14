@@ -28,6 +28,7 @@ export interface SignalGraph {
     declaredMixes: number | null;
     decodedMixes: number;
     partialMixes: string[];
+    partialMixReasons?: Record<string, string[]>;
     stop: { path: string; reason: string; offset: number } | null;
   };
 }
@@ -337,16 +338,23 @@ export function modeGraph(doc: Snapshot, mode?: string): SignalGraph {
   };
 }
 
-export function signalCoverage(graph: SignalGraph) {
-  const { declaredMixes, decodedMixes, partialMixes, stop } = graph.coverage;
-  const unresolved = graph.links.filter(link => link.status === "unresolved").length;
-  const missing = graph.links.filter(link => link.status === "missing").length;
+export function mixIssue(graph: SignalGraph, id: string) {
+  if (!graph.coverage.partialMixes.includes(id)) return;
+  return graph.coverage.partialMixReasons?.[id]?.join(" · ") || "Mix relationships incomplete";
+}
+
+export function signalCoverage(graph: SignalGraph, view?: { nodes: Set<string>; links: Set<SignalLink> }) {
+  const { declaredMixes, decodedMixes, stop } = graph.coverage;
+  const partialMixes = graph.coverage.partialMixes.filter(id => !view || view.nodes.has(id));
+  const links = view ? [...view.links] : graph.links;
+  const unresolved = links.filter(link => link.status === "unresolved").length;
+  const missing = links.filter(link => link.status === "missing").length;
   const count = declaredMixes === null ? "Mix records unread"
     : decodedMixes !== declaredMixes ? decodedMixes + " of " + declaredMixes + " mix records decoded"
     : decodedMixes === 0 ? "No saved mixes"
     : decodedMixes + (decodedMixes === 1 ? " mix record decoded" : " mix records decoded");
   const limits = [
-    ...(partialMixes.length ? ["Some mix links unavailable"] : []),
+    ...(partialMixes.length ? [partialMixes.length + (partialMixes.length === 1 ? " mix needs review" : " mixes need review")] : []),
     ...(unresolved ? [unresolved + (unresolved === 1 ? " unresolved link" : " unresolved links")] : []),
     ...(missing ? [missing + (missing === 1 ? " missing target" : " missing targets")] : []),
   ];
@@ -354,8 +362,12 @@ export function signalCoverage(graph: SignalGraph) {
     label: [count, ...limits].join(" · "),
     incomplete: declaredMixes === null || decodedMixes !== declaredMixes || limits.length > 0,
     details: [
-      ...(partialMixes.length ? ["Only directly decoded links are shown for " +
-        partialMixes.map(id => graph.nodes.find(node => node.id === id)?.label ?? id).join(", ") + "."] : []),
+      ...partialMixes.map(id => {
+        const name = graph.nodes.find(node => node.id === id)?.label;
+        return [name, id, mixIssue(graph, id)].filter(Boolean).join(" · ");
+      }),
+      ...links.filter(link => link.status !== "resolved" && !partialMixes.includes(link.from) &&
+        !partialMixes.includes(link.to)).map(link => link.field + " · " + link.status),
       ...(stop ? ["Decoder stopped at " + stop.path + " · " + stop.reason + " · byte " + stop.offset] : []),
     ],
   };

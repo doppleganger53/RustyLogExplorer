@@ -38,16 +38,16 @@ const reverse = {
 export async function checkSignalTrace(session, { click, choose, visible, sha256, fill }, fixtures, scratch, results) {
   const { dom, cdp, screenshot } = session;
   const model = join(scratch, 'controls-trace.bin');
-  const limited = join(scratch, 'category-multi.bin');
+  const stock = join(scratch, 'category-multi.bin');
   await Promise.all([
     copyFile(join(fixtures, 'models/controls/controls-trace.bin'), model),
-    copyFile(join(fixtures, 'models/category-multi.bin'), limited),
+    copyFile(join(fixtures, 'models/category-multi.bin'), stock),
   ]);
-  const inputHashes = async () => ({ trace: await sha256(model), limited: await sha256(limited) });
+  const inputHashes = async () => ({ trace: await sha256(model), stock: await sha256(stock) });
   results.before = await inputHashes();
   assert.deepEqual(results.before, {
     trace: 'a1656b4bdf4b1995711bce73ee98dcfea1155d6de475d6eaa6f1177e77a6f784',
-    limited: '68edbe969498671d17922ab740781ccd09ab2d2a55d108996f272b8170f3fe15',
+    stock: '68edbe969498671d17922ab740781ccd09ab2d2a55d108996f272b8170f3fe15',
   }, 'Use the recorded ETHOS simulator fixtures');
 
   async function activate(selector, modifiers = 0) {
@@ -250,7 +250,11 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
     }
     evidence.reverseGraph = await hoverTrace(ch1);
     await expectGraph(reverseNodes, reverse);
-    await visible(enablingSwitch, 'middle');
+    await visible(enablingSwitch + ' strong', 'SA');
+    assert(await dom(selector => {
+      const card = document.querySelector(selector);
+      return /middle/i.test(card.title) && card.getAttribute('aria-label') === card.title;
+    }, enablingSwitch), 'compact control exposes the switch position');
     await visible(trace, 'SA middle');
     evidence.connectors = await dom(() => [...document.querySelectorAll('[data-signal-link]')].map(l =>
       ({ role: l.dataset.role, dash: getComputedStyle(l).strokeDasharray, arrow: l.hasAttribute('marker-end'), length: l.getTotalLength() })));
@@ -334,6 +338,19 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
     await visible(whole, 'Whole model');
     await activate(whole);
     const all = evidence.dense = await graph();
+    evidence.cards = await dom(() => {
+      const cards = [...document.querySelectorAll('.diagram-card')];
+      return {
+        heights: [...new Set(cards.map(card => card.offsetHeight))],
+        singleLine: cards.every(card => {
+          const label = card.querySelector(':scope > strong');
+          return label?.innerText.trim() && getComputedStyle(label).whiteSpace === 'nowrap' &&
+            label.offsetHeight <= card.clientHeight && card.innerText.trim() === label.innerText.trim();
+        }),
+      };
+    });
+    assert.deepEqual(evidence.cards, { heights: [32], singleLine: true });
+    assert(!all.nodes.some(id => id.startsWith('functions[')), 'Whole model omits action boxes');
     assert(all.nodes.includes('curves[1]') && !all.nodes.includes('curves[0]'), 'only direct output curve in overview');
     assert(all.links.some(([field, role]) => field === 'channels[0].curve' && role === 'modifier'));
     await visible(ch1, 'Drive');
@@ -387,6 +404,12 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
     await view('functions');
     await activate('.diagram-card[data-kind=logic][aria-expanded=false]');
     const expanded = evidence.sharedLogic = await graph();
+    await activate(node('logic_switches[0]'));
+    await view('trace');
+    evidence.actionTrace = (await graph()).nodes.filter(id => id.startsWith('functions['));
+    assert.deepEqual(evidence.actionTrace, ['functions[0]', 'functions[1]']);
+    await activate(back);
+    await view('functions');
     for (const slot of [0, 1]) {
       const id = 'functions[' + slot + ']';
       assert(expanded.links.some(([field]) => field === id + '.active_condition'));
@@ -401,6 +424,8 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
     await activate(overview);
     await fill('[data-model-mode]', 'flight_modes[1]');
     const filtered = await graph();
+    evidence.modeFunctions = filtered.nodes.filter(id => id.startsWith('functions['));
+    assert.deepEqual(evidence.modeFunctions, [], 'filtered Whole model also omits action boxes');
     evidence.modeMixes = filtered.nodes.filter(id => id.startsWith('mixes['));
     assert(!filtered.nodes.includes('mixes[1]') && filtered.nodes.includes(mixId));
     await action('Availability');
@@ -441,8 +466,18 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
   assert(await dom(() => !!document.querySelector('[data-signal-link="timers[0].counting_source"][data-status=unresolved]')));
 
   await openModel(incomplete);
-  await activate('[data-route=availability]');
-  await visible('[data-group=uncertain]', 'Availability unknown');
+  await activate(whole);
+  results.limited = await visible(trace + ' [data-signal-coverage]', '0 of 18 mix records decoded');
+  assert(results.limited.includes('1 mix needs review'));
+  await click(trace + ' [data-signal-coverage] summary');
+  results.limitedDetails = await visible(trace + ' [data-signal-coverage] p', 'mixes[0].actions[1].curve.rates');
+  assert(results.limitedDetails.includes('Mix record incomplete'));
+  await screenshot('model-signal-limited-coverage');
+  await action('Availability');
+  results.candidates = await visible('[data-group=candidates]', 'to verify');
+  await visible('[data-group=candidates] [data-control="control:1381:switch:1"]', 'SB');
+  assert(!await dom(() => !!document.querySelector('[data-group=candidates] [data-control="control:1381:switch:0"]')),
+    'SA has a decoded curve assignment');
   assert(!await dom(() => !!document.querySelector('[data-group=global] [data-control]')));
   await click(summary);
   await activate('[data-route=mixes]');
@@ -458,14 +493,19 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
     results.readOnly.push(basename(path));
   }
 
-  await openModel(limited);
+  await openModel(stock);
   await activate(whole);
-  results.limited = await visible(trace + ' [data-signal-coverage]', '5 mix records decoded · Some mix links unavailable');
-  await click(trace + ' [data-signal-coverage] summary');
-  results.limitedDetails = await visible(trace + ' [data-signal-coverage] p', 'Only directly decoded links are shown for');
+  results.stockCoverage = await visible(trace + ' [data-signal-coverage]', '5 mix records decoded');
+  assert.equal(results.stockCoverage, '5 mix records decoded', 'stock wizard mixes have verified links');
   await visible(ch1, 'CH1 Roll');
   await visible(ch2, 'CH2 Pitch');
-  await screenshot('model-signal-limited-coverage');
+  await screenshot('model-signal-stock');
+  await action('Availability');
+  results.stockAvailable = await visible('[data-group=global] [data-control="' + switchId + '"]', 'SA');
+  assert(!await dom(() => !!document.querySelector('[data-group=global] [data-control="control:1381:analog:3"]')),
+    'implicit Roll stick is in use');
+  await activate(back);
+  await view('overview');
   await activate(ch1);
   await selected(ch1);
   await visible(ch1, 'CH1 Roll');

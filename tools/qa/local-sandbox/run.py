@@ -255,6 +255,13 @@ def verify_trace_view(size, view):
             isinstance(row, list) and len(row) == 2 and row[0] == path and isinstance(row[1], str)
             and label in row[1] for row, path, label in zip(rows, paths, ("CV2", "CV1", "SA up", "SA middle", "Unset")))):
         raise ValueError(f"Incomplete whole-model evidence for curve assignments at {size}.")
+    dense = view.get("dense")
+    nodes = dense.get("nodes") if isinstance(dense, dict) else None
+    if (view.get("cards") != {"heights": [32], "singleLine": True}
+            or not isinstance(nodes, list) or not all(mix in nodes for mix in mixes)
+            or any(str(node).startswith("functions[") for node in nodes) or view.get("modeFunctions") != []
+            or view.get("actionTrace") != ["functions[0]", "functions[1]"]):
+        raise ValueError(f"Invalid compact diagram or special function evidence at {size}.")
     if (view.get("returnFocus") is not True or view.get("mixOrder") != mixes
             or ["channels[0].curve", "modifier"] not in evidence_links(view, "dense")
             or ["logic_switches[1].values[0]", "value"] not in evidence_links(view, "sharedLogic")
@@ -276,14 +283,20 @@ def verify_model_views(report):
     trace = report.get("signalTrace")
     coverage = report.get("coverage")
     coverage_inputs = {name + ".bin" for name in MODEL_COVERAGE_CASES} | {"telemetry-coverage.zip"}
-    for name, section, inputs in (("signalTrace", trace, {"trace", "limited"}),
+    for name, section, inputs in (("signalTrace", trace, {"trace", "stock"}),
                                   ("coverage", coverage, coverage_inputs)):
         before = section.get("before") if isinstance(section, dict) else None
         if (not isinstance(before, dict) or set(before) != inputs or before != section.get("after")
                 or not all(is_sha256(value) for value in before.values())):
             raise ValueError(f"Missing or changed Models {name} input hashes.")
 
-    if not trace.get("limited") or not trace.get("limitedDetails"):
+    if trace.get("stockCoverage") != "5 mix records decoded" or trace.get("stockAvailable") != "SA":
+        raise ValueError("Missing stock mix or availability evidence.")
+    if (not contains(trace, "limited", "0 of 18 mix records decoded")
+            or not contains(trace, "limited", "1 mix needs review")
+            or not contains(trace, "limitedDetails", "Mix record incomplete")
+            or not contains(trace, "limitedDetails", "mixes[0].actions[1].curve.rates")
+            or not contains(trace, "candidates", "to verify")):
         raise ValueError("Missing limited signal trace evidence.")
     if trace.get("additionalInputs") != MODEL_TRACE_HASHES or trace.get("additionalAfter") != MODEL_TRACE_HASHES:
         raise ValueError("Missing or changed whole-model fixture hashes.")
@@ -294,7 +307,7 @@ def verify_model_views(report):
     for field in ("timers[0].start_condition", "timers[0].reset_condition", "telemetry.sensors[1].reset_source"):
         if feedback.count([field, "activation"]) != 1:
             raise ValueError("Invalid feedback cycle evidence.")
-    screenshots = ["model-signal-limited-coverage.png"]
+    screenshots = ["model-signal-limited-coverage.png", "model-signal-stock.png"]
     for size in MODEL_TRACE_VIEWS:
         view = trace.get(size)
         verify_trace_view(size, view)

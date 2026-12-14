@@ -27,7 +27,14 @@ function overview(index: SignalIndex, functions?: boolean) {
   }
   const nodes = new Set<string>();
   for (const { id, kind } of index.nodes.values()) {
+    // Special functions belong to their dedicated overview. Do not remove
+    // their consumers from the shared index used by traces and diagnostics.
+    if (kind === "function") continue;
     const uses = index.outgoing.get(id) ?? [];
+    if (kind === "source") {
+      const edges = [...uses, ...(index.incoming.get(id) ?? [])];
+      if (edges.length && edges.every(l => index.nodes.get(l.from === id ? l.to : l.from)?.kind === "function")) continue;
+    }
     if (kind === "curve" && uses.length && uses.every(e => index.nodes.get(e.to)?.kind === "mix")) continue;
     nodes.add(id);
   }

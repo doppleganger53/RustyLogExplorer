@@ -208,6 +208,11 @@ fn keeps_each_destination_and_missing_channel_field() {
     assert_eq!(missing.role, SignalRole::Destination);
     assert_eq!(missing.field, "mixes[0].channels[2].index");
     assert_eq!(missing.status, SignalStatus::Missing);
+    assert_eq!(graph.coverage.partial_mixes, ["mixes[0]"]);
+    assert_eq!(
+        graph.coverage.partial_mix_reasons["mixes[0]"],
+        ["Destination missing (mixes[0].channels[2].index)"]
+    );
     assert_eq!(missing.value, Value::Integer(65));
     assert!(graph
         .nodes
@@ -260,6 +265,14 @@ fn retains_unresolved_operands_and_distinguishes_absence_and_constants() {
         ],
     );
     let graph = model.signal_graph();
+    assert_eq!(graph.coverage.partial_mixes, ["mixes[0]"]);
+    assert_eq!(
+        graph.coverage.partial_mix_reasons["mixes[0]"],
+        [
+            "Condition unresolved (mixes[0].active_condition)",
+            "Input unresolved (mixes[0].input)",
+        ]
+    );
     for (field, from, category, options, member) in [
         ("mixes[0].input", "source:1381:08:12ad:40", 8, 0x40, 0x12ad),
         (
@@ -385,7 +398,7 @@ fn keeps_verified_records_before_a_stop_and_marks_unmodeled_relationships() {
     let stock = fixture("category-multi").signal_graph();
     assert_eq!(stock.coverage.declared_mixes, Some(5));
     assert_eq!(stock.coverage.decoded_mixes, 5);
-    assert_eq!(stock.coverage.partial_mixes.len(), 5);
+    assert!(stock.coverage.partial_mixes.is_empty());
     assert!(stock.coverage.stop.is_none());
     assert!(stock
         .links

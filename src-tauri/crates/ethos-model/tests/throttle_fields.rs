@@ -150,7 +150,7 @@ fn ls_curve_and_trim_keep_precise_links_beside_a_free_mix_on_the_same_output() {
         .filter(|f| f.section == "Mixes")
         .all(|f| !f.editable));
     let graph = model.signal_graph();
-    assert_eq!(graph.coverage.partial_mixes, ["mixes[0]"]);
+    assert!(graph.coverage.partial_mixes.is_empty());
     for (leaf, role) in [
         ("curve.default", SignalRole::Modifier),
         ("curve.rates[0].curve", SignalRole::Modifier),

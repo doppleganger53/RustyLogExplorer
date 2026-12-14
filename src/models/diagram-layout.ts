@@ -1,8 +1,8 @@
 import type { DiagramView } from "./explorer";
 import type { SignalNode } from "./signal-model";
 
-export const boxWidth = 176, boxHeight = 54;
-const gap = 74, row = 80, margin = 40;
+export const boxWidth = 176, boxHeight = 32;
+const gap = 74, rowGap = 20, row = boxHeight + rowGap, margin = 40;
 
 export interface Box {
   id: string;
@@ -87,7 +87,7 @@ export function diagramLayout(view: DiagramView) {
     column.forEach((box, i) => {
       const desired = target.get(box)!;
       const last = margin + (rows - column.length + i) * row;
-      box.y = Math.min(last, Math.max(next, isFinite(desired) ? Math.round(desired / row - .5) * row + margin : next));
+      box.y = Math.min(last, Math.max(next, isFinite(desired) ? Math.round((desired - margin) / row) * row + margin : next));
       next = box.y + row;
     });
   }
@@ -98,13 +98,13 @@ export function diagramLayout(view: DiagramView) {
     const port = (counts.get(to) ?? 0) + 1;
     counts.set(to, port);
     const offset = port / (totals.get(to)! + 1) - .5;
-    const x = from.x + boxWidth, y = from.y + boxHeight / 2 + offset * 24;
-    const end = to.x - 3, bottom = to.y + boxHeight / 2 + offset * 42;
+    const x = from.x + boxWidth, y = from.y + boxHeight / 2 + offset * (boxHeight - 16);
+    const end = to.x - 3, bottom = to.y + boxHeight / 2 + offset * (boxHeight - 10);
     const lane = 22 + offset * 26;
     // Use the spaces between rows for long spans, return links and self-loops.
     const path = end - x === gap - 3
       ? `M${x} ${y} C${x + gap * .55} ${y} ${end - gap * .55} ${bottom} ${end} ${bottom}`
-      : `M${x} ${y} H${x + lane} V${to.y - 13 + offset * 18} H${end - lane} V${bottom} H${end}`;
+      : `M${x} ${y} H${x + lane} V${to.y - rowGap / 2 + offset * (rowGap - 10)} H${end - lane} V${bottom} H${end}`;
     return { link, path };
   });
   return {

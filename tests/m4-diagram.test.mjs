@@ -47,6 +47,17 @@ test("Dense fan-in and cycles stay inside the scene with no box overlaps", () =>
   }
   const { boxes, routes, width, height } = diagramLayout({ nodes, links, overview: true, state: state() });
   assert.equal(routes.length, links.length);
+  assert.ok(boxHeight <= 34 && height < 160 * 55);
+  const output = boxes.find(b => b.id === "output");
+  for (const { link, path } of routes) {
+    const from = boxes.find(b => b.id === link.from);
+    const to = boxes.find(b => b.id === link.to);
+    const coords = path.match(/[\d.]+/g).map(Number);
+    assert.ok(coords[1] > from.y && coords[1] < from.y + boxHeight);
+    const endY = coords.at(link.field === "self" ? -2 : -1);
+    assert.ok(endY > to.y && endY < to.y + boxHeight);
+    if (link.field === "self") assert.ok(coords[3] > 0 && coords[3] < output.y);
+  }
   for (const a of boxes) {
     assert.ok(a.x >= 0 && a.x + boxWidth <= width && a.y >= 0 && a.y + boxHeight <= height);
     assert.ok(boxes.every(b => a === b || Math.abs(b.x - a.x) >= boxWidth || Math.abs(b.y - a.y) >= boxHeight));

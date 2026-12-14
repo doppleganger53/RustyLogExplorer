@@ -1,6 +1,6 @@
 import type { Snapshot } from "./api";
 import {
-  inactiveInMode, physicalUncertainty, signalIndex, type PhysicalControl, type PhysicalSource, type SignalLink,
+  inactiveInMode, mixIssue, physicalUncertainty, signalIndex, type PhysicalControl, type PhysicalSource, type SignalLink,
 } from "./signal-model.js";
 
 export const inputGroups = [
@@ -37,7 +37,7 @@ function coverageLimits(doc: Snapshot) {
   if (!doc.controlInventory.length) limits.push("No verified stock control inventory.");
   if (stopped) limits.push("Decoding stopped at " + stopped.path + " · " + stopped.reason);
   if (declaredMixes === null || declaredMixes !== decodedMixes) limits.push("Mix list incomplete.");
-  if (partialMixes.length) limits.push("Some mix inputs may be hidden in " + partialMixes.join(", ") + ".");
+  for (const id of partialMixes) limits.push(id + " · " + mixIssue(doc.signalGraph, id));
   if (doc.telemetryCoverage.state !== "complete") limits.push("Telemetry assignments are incomplete.");
   const unchecked = doc.settings.find(({ path, typed }) =>
     typed.type === "source" && typed.stored.category === 29 ||
@@ -45,7 +45,11 @@ function coverageLimits(doc: Snapshot) {
     /^lua\.(sources|tasks)\.count$/.test(path) && typed.type === "integer" && typed.stored > 0 ||
     path.includes(".widgets[") && path.endsWith(".key") && ["opaque", "text"].includes(typed.type) ||
     typed.type === "opaque" && /\.(input|source|trigger|condition|active_condition|operand|target)$/.test(path));
-  if (unchecked) limits.push("Unchecked assignments may be present in " + unchecked.path + ".");
+  if (unchecked) {
+    const widget = /^screens\[(\d+)\]\.widgets\[(\d+)\]/.exec(unchecked.path);
+    limits.push(widget ? "Screen " + (Number(widget[1]) + 1) + ", widget " + (Number(widget[2]) + 1) +
+      " may read additional inputs." : "Unchecked assignments may be present in " + unchecked.path + ".");
+  }
   const unknown = Object.entries(doc.physicalSources).find(([, source]) => !source.control);
   if (unknown) limits.push("Unidentified control at " + unknown[0] + ".");
   const unresolved = doc.signalGraph.links.find(l => l.status !== "resolved" && !doc.physicalSources[l.field]);
@@ -57,6 +61,7 @@ export function availability(doc: Snapshot, mode?: string) {
   const index = signalIndex(doc.signalGraph);
   const limits = coverageLimits(doc);
   const global: PhysicalControl[] = [];
+  const candidates: PhysicalControl[] = [];
   const partial: InputRow[] = [];
   const assigned: InputRow[] = [];
   const uncertain: InputRow[] = [];
@@ -119,12 +124,15 @@ export function availability(doc: Snapshot, mode?: string) {
         break;
       }
     }
-    if (limits.length || row.reason) {
-      uncertain.push(row);
+    if (!uses.length) {
+      // Keep unused-looking controls together even on an incomplete read.
+      // Only a complete usage inventory can confirm global availability.
+      if (limits.length) candidates.push(control);
+      else global.push(control);
       continue;
     }
-    if (!uses.length) {
-      global.push(control);
+    if (limits.length || row.reason) {
+      uncertain.push(row);
       continue;
     }
     // Require verified exclusion at every direct consumer. An intermediate logical switch,
@@ -146,5 +154,5 @@ export function availability(doc: Snapshot, mode?: string) {
     if (row.potential.length) partial.push(row);
     else assigned.push(row);
   }
-  return { global, partial, assigned, uncertain, inMode, limits, selected, uncheckedMasks, labels: index.labels };
+  return { global, candidates, partial, assigned, uncertain, inMode, limits, selected, uncheckedMasks, labels: index.labels };
 }

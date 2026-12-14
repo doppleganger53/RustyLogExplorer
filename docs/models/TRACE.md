@@ -8,11 +8,11 @@ Choose **Models → Open model**. The Summary separates the identity, editing st
 | **Outputs** | Pick a channel by number and saved name. Review its incoming mixes in ETHOS order. Expand **Operation chain** for individual writes and overrides. |
 | **Controls** | Select a control to see all affected branches. Open **Control availability** to check existing assignments before repurposing an input. |
 | **List** | Expand an ETHOS section to review its records and individual settings. Search the model by name, path or value. |
-| **Special functions** | Follow triggers and inputs toward the actions. Expand a group of connected logical switches to inspect its operators and shared branches. |
+| **Special functions** | Whole model omits these actions. Open Special functions to follow triggers and inputs toward the actions. Full traces still show the actions that use a selected control. Expand a group of connected logical switches to inspect its operators and shared branches. |
 
 ## Focusing a trace
 
-Hover previews the paths through one object. Click or press Enter on an object to open the full trace. **Direct connections** limits it to one step. Expand individual neighbors there or return to **Full trace**. An output that also feeds another mix remains part of the graph.
+The overview uses a single line per box. Hover or focus a box for its full label and role. Hover previews the paths through one object. Click or press Enter on an object to open the full trace. **Direct connections** limits it to one step. Expand individual neighbors there or return to **Full trace**. An output that also feeds another mix remains part of the graph.
 
 Choose **Trace to…** to search for the other endpoint. Alternatively select two objects with Ctrl or Shift and choose **Show connections**. Either order works. The result follows verified links between the two endpoints. Expand a side condition or modifier for its other inputs. A missing route can reflect incomplete decoding.
 
@@ -24,7 +24,7 @@ Open a mix in the side panel or choose **Full page**. A setting opens its exact 
 
 Arrows distinguish values, activation conditions, modifiers and destinations. A selected flight mode hides verified exclusions. Conditional and unknown paths can remain. The model cannot establish a switch's current state, a Lua script's behavior or a live output. [Dependencies](DEPENDENCIES.md) follows stored references for inspection and edit checks.
 
-Availability treats a proportional assignment as a use of the whole control. A negated position includes the other known positions. Moving a switch can pass through an assigned position. A potentially available position is a reason to inspect existing uses. Incomplete decoding cannot establish that a control is free. [Write logs](https://ethos-doc.frsky-rc.com/model-setup/special-functions/#action-write-logs) can use an entire group of switches or analog controls through a single setting.
+Availability treats a proportional assignment as a use of the whole control. A negated position includes the other known positions. Moving a switch can pass through an assigned position. A potentially available position is a reason to inspect existing uses. Controls with no saved use appear first, under **Available inputs**. When a record or script could hide uses, the heading says **to verify** and the view explains the gap. Known assignments remain listed separately. [Write logs](https://ethos-doc.frsky-rc.com/model-setup/special-functions/#action-write-logs) can use an entire group of switches or analog controls through a single setting.
 
 **Diagnostics** evaluates the full saved graph, even from a filtered view. Inspect the evidence and exact fields for a finding, including any other destinations, timers or audio effects. Incomplete coverage can make an apparently unused chain uncertain. Findings do not authorize removal.
 

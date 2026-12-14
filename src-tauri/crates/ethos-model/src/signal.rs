@@ -73,7 +73,10 @@ pub struct SignalCoverage {
     pub declared_mixes: Option<usize>,
     /// Records decoded through their end, including mixes with unmodeled relationships.
     pub decoded_mixes: usize,
+    /// Only gaps in signal flow, in saved order. Opaque parameter spans
+    /// can overlap decoded links and do not alone make a mix partial.
     pub partial_mixes: Vec<String>,
+    pub partial_mix_reasons: BTreeMap<String, Vec<String>>,
     pub stop: Option<SignalDecodeStop>,
 }
 
@@ -199,6 +202,16 @@ impl Model {
         let mut cross_trims = BTreeMap::new();
         let mut links = Vec::new();
         let mut partial_mixes = Vec::new();
+        let mut partial_mix_reasons = BTreeMap::<String, Vec<String>>::new();
+        let mut gap = |id: &str, reason: &str| {
+            let reasons = partial_mix_reasons.entry(id.to_owned()).or_insert_with(|| {
+                partial_mixes.push(id.to_owned());
+                Vec::new()
+            });
+            if !reasons.iter().any(|r| r == reason) {
+                reasons.push(reason.to_owned());
+            }
+        };
 
         for field in fields {
             if field.path.starts_with("cross_trims[") {
@@ -227,28 +240,29 @@ impl Model {
             first_fields.entry(id.clone()).or_insert(&field.path);
             if kind == SignalNodeKind::Mix {
                 let complete = complete_mixes.contains(id.as_str());
-                if leaf == ".key"
-                    && (!complete
-                        || unknown_operations.contains(id.as_str())
-                        || !matches!(field.typed, Value::Enum { raw: 1, .. }))
-                {
-                    partial_mixes.push(id.clone());
-                }
-                if complete
-                    && leaf == ".channels.count"
-                    && matches!(field.typed, Value::Integer(24))
-                    && self.bytes[5..8] == [0, 2, 20]
-                    && !partial_mixes.contains(&id)
-                {
-                    partial_mixes.push(id.clone());
-                }
                 if !complete {
                     // A known header is discoverable even when the body stopped
                     // early. Do not infer routes across that incomplete record.
                     if leaf == ".key" {
+                        gap(&id, "Mix record incomplete");
                         nodes.insert(id.clone(), object_node(&id, kind, &dependencies));
                     }
                     continue;
+                }
+                // An unset operand or channel zero is a decoded choice. Test
+                // the stored selector, not the number of incoming edges.
+                match (leaf, &field.typed) {
+                    (".key", Value::Enum { raw: 17, .. }) => gap(&id, "Implicit input unverified"),
+                    (".operation", _) if field.is_unresolved_enum() => {
+                        gap(&id, "Unknown mix operation")
+                    }
+                    (".channels.count", Value::Integer(24)) if self.bytes[5..8] == [0, 2, 20] => {
+                        gap(&id, "24 destinations unverified on this firmware")
+                    }
+                    (".trim", Value::Integer(0 | 1)) => {}
+                    (".trim", Value::Integer(_)) => gap(&id, "Unknown trim setting"),
+                    (".trim", _) if field.is_unresolved_enum() => gap(&id, "Unknown trim setting"),
+                    _ => {}
                 }
             }
             if kind == SignalNodeKind::Output {
@@ -303,6 +317,25 @@ impl Model {
                 } else {
                     status
                 };
+                if kind == SignalNodeKind::Mix
+                    && status != SignalStatus::Resolved
+                    && !(role == SignalRole::Destination
+                        && status == SignalStatus::Unresolved
+                        && unknown_operations.contains(id.as_str()))
+                {
+                    let relationship = match role {
+                        SignalRole::Value => "Input",
+                        SignalRole::Activation => "Condition",
+                        SignalRole::Modifier => "Modifier",
+                        SignalRole::Destination => "Destination",
+                    };
+                    let detail = if status == SignalStatus::Missing {
+                        "missing"
+                    } else {
+                        "unresolved"
+                    };
+                    gap(&id, &format!("{relationship} {detail} ({})", field.path));
+                }
                 nodes.entry(node.id.clone()).or_insert(node);
                 links.push(SignalLink {
                     from,
@@ -361,6 +394,9 @@ impl Model {
                                 SignalRole::Modifier,
                                 cross,
                             );
+                        } else if stick.is_some() {
+                            gap(&id, "Stick trim mapping unavailable");
+                            continue;
                         }
                     }
                     _ => {}
@@ -420,6 +456,8 @@ impl Model {
                             SignalRole::Value,
                             field,
                         );
+                    } else if stick.is_some() {
+                        gap(&id, "Stick input unavailable");
                     }
                 }
             } else if matches!(field.typed, Value::Source { .. })
@@ -447,6 +485,7 @@ impl Model {
                 declared_mixes,
                 decoded_mixes: complete_mixes.len(),
                 partial_mixes,
+                partial_mix_reasons,
                 stop: self.unverified.as_ref().map(|stop| SignalDecodeStop {
                     path: stop.path.clone(),
                     reason: stop.reason.clone(),

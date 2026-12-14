@@ -39,7 +39,7 @@ fn envelope(mut bytes: Vec<u8>) -> Vec<u8> {
 }
 
 #[test]
-fn compound_records_reach_known_mix_then_named_curve_and_keep_partial_coverage() {
+fn compound_records_reach_known_mix_then_named_curve_and_verify_links() {
     for (name, starts, end) in [
         ("k29-k26-curves", &[284, 320][..], 354),
         ("k29-k26-activation-weight", &[284, 316], 350),
@@ -49,6 +49,7 @@ fn compound_records_reach_known_mix_then_named_curve_and_keep_partial_coverage()
         let model = open(name);
         let graph = model.signal_graph();
         assert_eq!(graph.coverage.decoded_mixes, starts.len());
+        assert!(graph.coverage.partial_mixes.is_empty());
         for (i, start) in starts.iter().enumerate() {
             let root = format!("mixes[{i}]");
             assert_eq!(field(&model, &format!("{root}.key")).range.start, *start);
@@ -56,7 +57,6 @@ fn compound_records_reach_known_mix_then_named_curve_and_keep_partial_coverage()
                 field(&model, &format!("{root}.flight_mode_mask")).typed,
                 Value::Integer(u32::MAX.into())
             );
-            assert!(graph.coverage.partial_mixes.contains(&root));
             let input = graph
                 .links
                 .iter()
@@ -284,7 +284,7 @@ fn only_source_valued_offsets_feed_the_mix_without_implying_complete_coverage() 
     ] {
         let model = open(name);
         let graph = model.signal_graph();
-        assert_eq!(graph.coverage.partial_mixes, ["mixes[0]"]);
+        assert!(graph.coverage.partial_mixes.is_empty());
         let value = graph
             .links
             .iter()

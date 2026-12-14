@@ -74,7 +74,7 @@
   text-align: left;
   border: 1px solid #4c6472;
   border-radius: 7px;
-  padding: 5px 10px;
+  padding: 3px 7px;
   background: #1b2b36;
 }
 .diagram-card { border-left: 4px solid #87c8fc; }
@@ -82,10 +82,24 @@
 .diagram-card:is([data-kind=output], [data-kind=function]) { border-left-color: #6be1bb; background: #18352f; }
 .diagram-card:is([data-kind=curve], [data-kind=logic]) { border-left-color: #d0a6fa; background: #30273c; }
 .diagram-card.has-fold { padding-right: 32px; }
-.diagram-fold { padding: 2px 6px; font-size: 15px; }
-.diagram-card > * { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
-.diagram-card strong { font-size: 14px; }
-.diagram-card span { color: #c6d2da; }
+.diagram-card[aria-expanded=false] { padding-right: 22px; }
+.diagram-card[aria-expanded=false]::after {
+  content: "+";
+  position: absolute;
+  right: 7px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 16px;
+}
+.diagram-fold { padding: 0; text-align: center; font-size: 15px; }
+.diagram-card strong {
+  display: block;
+  font-size: 14px;
+  line-height: 20px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
 .diagram-card[aria-current] { box-shadow: 0 0 0 3px var(--accent); }
 .diagram-card[aria-pressed=true] { box-shadow: 0 0 0 4px #ffc872; }
 .diagram-card:is(:hover, :focus-visible), .diagram-fold:is(:hover, :focus-visible) {

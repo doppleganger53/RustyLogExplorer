@@ -143,7 +143,7 @@ node fixtures/models/verify-replay.cjs fixtures/models/complex "$replay" --parti
 
 ### Ele => Camber and Rud => Ele
 
-On X20 Pro AW FCC 1.6.8, adding **Ele => Camber** saves key `23`. The menu allowed one to eight destinations. The packed input after the destinations changed from Elevator (`08 00 01 00`) to Rudder (`08 00 00 00`) in a separate save. **Rud => Ele** saves key `27` with one to four destinations. The native list shows Rudder, but the record goes directly from destinations to weights. Signal flow links the fixed Rudder function through the saved mix key. Additional unverified settings keep these mixes partial.
+On X20 Pro AW FCC 1.6.8, adding **Ele => Camber** saves key `23`. The menu allowed one to eight destinations. The packed input after the destinations changed from Elevator (`08 00 01 00`) to Rudder (`08 00 00 00`) in a separate save. **Rud => Ele** saves key `27` with one to four destinations. The native list shows Rudder, but the record goes directly from destinations to weights. Signal flow links the fixed Rudder function through the saved mix key. Stored parameter bytes can overlap decoded fields. Signal coverage reports a gap only when a relationship remains unverified.
 
 Both use the header, curve and weight encodings above. Independent saves changed activation to FS1, selected a conditional curve and reassigned outputs. In `k23-k27-k26-curves` the three records occupy byte ranges [284, 326), [326, 357) and [357, 391). The named curve follows. The telemetry pair retains four S.Port sensors. The [menu replay](../../fixtures/models/decoder/mix/generate.cjs) checks native resaves and the 26.2.0 converted settings against the [recorded expectations](../../fixtures/models/decoder/mix/manifest.json).
 
@@ -154,7 +154,7 @@ node fixtures/models/verify-replay.cjs fixtures/models/decoder/mix "$replay"
 
 ### Additional mix layouts
 
-The X20 Pro AW FCC 1.6.8 saves below use the common header through activation. Destination lists store a byte count and one channel byte per assignment. Non-Free signal paths remain partial. An implicit input supplies no stored source reference.
+The X20 Pro AW FCC 1.6.8 saves below use the common header through activation. Destination lists store a byte count and one channel byte per assignment. The decoder identifies verified implicit inputs from the saved mix type. These inputs do not have a separate source operand. An unverified implicit input, such as key 17, remains a coverage gap.
 
 | Key and native mix | Body after activation, in stored order |
 | --- | --- |

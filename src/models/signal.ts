@@ -3,7 +3,7 @@ import { renderCurves, renderDetails } from "./details";
 import { renderDiagram } from "./diagram";
 import type { ExplorerNav, TraceState } from "./explorer";
 import {
-  inversion, modeGraph, physicalLabel, physicalUncertainty, roleLabel, signalCoverage, signalIndex, signalTrace,
+  inversion, mixIssue, modeGraph, physicalLabel, physicalUncertainty, roleLabel, signalCoverage, signalIndex, signalTrace,
   switchCaption, type SignalIndex, type SignalLink, type SignalNode,
 } from "./signal-model";
 import { contextKey, mixStacks, traceView } from "./trace";
@@ -84,7 +84,8 @@ export function renderSignal(host: HTMLElement, doc: Snapshot, nav: ExplorerNav,
 
   function caption(node: SignalNode) {
     const { id, kind } = node;
-    if (kind === "mix" && graph.coverage.partialMixes.includes(id)) return "Some mix links unavailable";
+    const issue = kind === "mix" && mixIssue(graph, id);
+    if (issue) return issue;
     if (kind === "control") {
       const uses = index.outgoing.get(id) ?? [];
       if (uses.some(edge => edge.field.endsWith(".key"))) return "Physical stick";
@@ -175,7 +176,7 @@ export function renderSignal(host: HTMLElement, doc: Snapshot, nav: ExplorerNav,
     body.append(canvas);
   }
 
-  const info = signalCoverage(doc.signalGraph);
+  const info = signalCoverage(graph, view);
   const coverage = element(info.details.length ? "details" : "span");
   coverage.dataset.signalCoverage = "";
   if (info.details.length) coverage.append(element("summary", info.label), element("p", info.details.join(" ")));

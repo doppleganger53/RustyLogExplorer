@@ -106,3 +106,21 @@ test("Unresolved context stays visible but cannot establish a verified route", (
   assert.ok(focused.context.includes(condition));
   assert.ok(traceView(index, state("CH1")).links.has(condition));
 });
+
+test("Whole model omits special functions and their private targets without deleting traced uses", () => {
+  const { index } = synthetic();
+  const whole = traceView(index, state());
+  assert(!whole.nodes.has("sound") && !whole.nodes.has("timer"));
+  assert(![...whole.links].some(l => l.to === "sound" || l.to === "timer"));
+  assert(whole.nodes.has("B") && whole.nodes.has("mixes[2]"));
+  const p = traceView(index, state("switch"));
+  assert(p.nodes.has("sound") && p.nodes.has("timer"));
+  assert.equal(traceView(index, state("switch", {target:"sound"})).links.size > 0, true);
+  const reset = { id:"reset",kind:"function",label:"Reset" };
+  const target = { id:"all",kind:"source",label:"All timers" };
+  const separate = signalIndex({ nodes:[reset,target], links:[
+    { from:"reset",to:"all",role:"destination",field:"functions[0].target",status:"resolved" },
+  ] });
+  assert.equal(traceView(separate,state()).nodes.size,0);
+  assert(traceView(separate,state("reset")).nodes.has("all"));
+});

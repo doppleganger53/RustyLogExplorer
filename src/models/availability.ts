@@ -19,7 +19,7 @@ export function renderAvailability(host: HTMLElement, doc: Snapshot, nav: Explor
   root.append(element("h2", "Control availability"),
     element("p", "Saved signal assignments on stock controls. Check radio configuration and startup checks separately. Stick names identify functions.", "models-muted"));
 
-  function group(id: string, title: string, count: number, note?: string) {
+  function group(id: string, title: string, count: number | string, note?: string) {
     const section = element("section");
     section.dataset.group = id;
     section.append(element("h3", title + " · " + count));
@@ -53,12 +53,18 @@ export function renderAvailability(host: HTMLElement, doc: Snapshot, nav: Explor
     return card;
   }
 
-  if (result.limits.length) root.append(element("p", result.limits.join(" "), "availability-warning"));
-  const free = group("global", "Available inputs", result.global.length,
-    result.global.length ? "No assignments across all modes." : "No globally free inputs confirmed.");
+  const verify = result.limits.length > 0;
+  const available = verify ? result.candidates : result.global;
+  const free = verify
+    ? group("candidates", "Available inputs", available.length + " to verify",
+      available.length ? "No assignment found in the decoded settings. Check these inputs in ETHOS before using them."
+        : "No unused inputs found in the decoded settings.")
+    : group("global", "Available inputs", available.length,
+      available.length ? "No saved assignments in any flight mode." : "All stock inputs have saved assignments.");
+  if (verify) free.append(element("p", result.limits.join(" "), "availability-warning"));
   const groups = element("div", "", "availability-groups");
   for (const [kind, label] of inputGroups) {
-    const controls = result.global.filter(c => c.kind === kind);
+    const controls = available.filter(c => c.kind === kind);
     if (!controls.length) continue;
     const list = element("div");
     list.append(element("strong", label));
@@ -79,12 +85,10 @@ export function renderAvailability(host: HTMLElement, doc: Snapshot, nav: Explor
   const partial = group("partial", "Partially assigned inputs", result.partial.length,
     result.partial.length ? "Potential positions are not guaranteed safe. Moving through a position can trigger or cancel an action. Inverted conditions apply in every other position." : undefined);
   for (const item of result.partial) partial.append(row(item));
-  if (result.uncertain.length || result.limits.length) {
-    const unknown = group("uncertain", "Availability unknown", result.uncertain.length,
-      "Only known assignments are shown. Other uses or positions may be hidden.");
-    const unconfirmed = result.uncertain.filter(item => !item.uses.length);
-    if (unconfirmed.length) unknown.append(element("p", "No confirmed use · " + unconfirmed.map(item => item.control.name).join(", ")));
-    for (const item of result.uncertain) if (item.uses.length) unknown.append(row(item));
+  if (result.uncertain.length) {
+    const unknown = group("uncertain", "Assignments to check", result.uncertain.length,
+      "These inputs have saved uses. Some positions or additional uses are uncertain.");
+    for (const item of result.uncertain) unknown.append(row(item));
   }
   if (result.assigned.length) {
     const assigned = group("assigned", "Other assigned inputs", result.assigned.length);

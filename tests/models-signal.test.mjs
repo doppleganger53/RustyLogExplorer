@@ -80,7 +80,7 @@ test("coverage distinguishes an unread count, a known zero, and partly represent
   const partial = coverage({ decodedMixes: 2, partialMixes: ["mixed"] }, [
     { status: "unresolved" }, { status: "missing" },
   ]);
-  assert.match(partial.label, /2 of 3 mix records decoded · Some mix links unavailable · 1 unresolved link · 1 missing target/);
+  assert.match(partial.label, /2 of 3 mix records decoded · 1 mix needs review · 1 unresolved link · 1 missing target/);
   assert.match(partial.details[0], /mixed/);
 });
 
@@ -251,4 +251,18 @@ test("curve rates distinguish an unset condition, an unread one and a matching N
   const doc = {settings, signalGraph:{nodes:[node("c","curve"),node(fm,"mode"),node(mix,"mix")],links,coverage:mixCount}};
   assert.deepEqual(modeGraph(doc,fm).links, [links[2],links[3]]);
   assert.equal(modeGraph(doc).links.length,5, "all assignments remain inspectable");
+});
+
+test("a trace explains its own gaps without inheriting another object's warning", () => {
+  const graph = {
+    nodes: [node("mixes[0]", "mix", "Stock"), node("mixes[1]", "mix", "Coupling")],
+    links: [link("sg","fn","activation","functions[0].active_condition","unresolved")],
+    coverage: { ...mixCount, partialMixes:["mixes[1]"], partialMixReasons:{"mixes[1]":["Implicit input unverified"]} },
+  };
+  const local = signalCoverage(graph,{nodes:new Set(["mixes[0]"]),links:new Set()});
+  assert.equal(local.incomplete,false);
+  assert.deepEqual(local.details,[]);
+  const full = signalCoverage(graph);
+  assert.match(full.label, /1 mix needs review/);
+  assert.deepEqual(full.details, ["Coupling · mixes[1] · Implicit input unverified", "functions[0].active_condition · unresolved"]);
 });

@@ -101,10 +101,7 @@ fn explicit_input_activation_and_ordered_destinations_keep_their_setting_paths()
     assert_eq!(field(&model, "curves[0].name").value, "Bench curve");
     assert!(model.field("mixes[1].input").is_none());
     let graph = model.signal_graph();
-    assert_eq!(
-        graph.coverage.partial_mixes,
-        ["mixes[0]", "mixes[1]", "mixes[2]"]
-    );
+    assert!(graph.coverage.partial_mixes.is_empty());
     assert_eq!(
         graph
             .links

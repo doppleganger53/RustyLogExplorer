@@ -200,8 +200,10 @@ class SandboxTests(unittest.TestCase):
         references = {view: {"connectors": 2, "clipping": [], "controls": []}
                       for view in run.MODEL_DEPENDENCY_VIEWS}
         references["inspected"] = "timers[0].start_condition"
-        trace_inputs = dict(trace=sha, limited=sha)
-        trace = dict(before=trace_inputs, after=trace_inputs, limited="Limited", limitedDetails="Decoded links only")
+        trace_inputs = dict(trace=sha, stock=sha)
+        trace = dict(before=trace_inputs, after=trace_inputs, stockCoverage="5 mix records decoded",
+                     stockAvailable="SA", limited="0 of 18 mix records decoded · 1 mix needs review", candidates="12 to verify",
+                     limitedDetails="Mix record incomplete. Decoder stopped at mixes[0].actions[1].curve.rates")
         trace.update(additionalInputs=run.MODEL_TRACE_HASHES, additionalAfter=run.MODEL_TRACE_HASHES,
                      readOnly=["X20S.bin", "X20RS.bin", "26.1.2-stock.bin"], unread="Condition · Unread")
         trace["feedback"] = dict(links=[[field, "activation"] for field in
@@ -209,7 +211,7 @@ class SandboxTests(unittest.TestCase):
         coverage_inputs = dict.fromkeys(["empty.bin", "unread.bin", "partial.bin", "later-warning.bin",
                                          "telemetry-coverage.zip"], sha)
         coverage = dict(before=coverage_inputs, after=coverage_inputs)
-        screenshots = ["model-signal-limited-coverage"]
+        screenshots = ["model-signal-limited-coverage", "model-signal-stock"]
         mixes = [f"mixes[{i}]" for i in range(18)]
         curve = "mixes[0].actions[1].curve."
         rows = [["channels[0].curve", "CV2"], [curve + "default", "CV1"],
@@ -219,7 +221,9 @@ class SandboxTests(unittest.TestCase):
         for size, (width, height, scale) in run.MODEL_TRACE_VIEWS.items():
             trace[size] = dict(field="mixes[0].active_condition", returnFocus=True,
                                viewport=dict(innerWidth=width, innerHeight=height, devicePixelRatio=scale + 1e-8),
-                               mixOrder=mixes, dense=dict(links=[["channels[0].curve", "modifier"]]),
+                               cards=dict(heights=[32], singleLine=True), modeFunctions=[],
+                               actionTrace=["functions[0]", "functions[1]"],
+                               mixOrder=mixes, dense=dict(nodes=mixes, links=[["channels[0].curve", "modifier"]]),
                                sharedLogic=dict(links=logic),
                                assignments=rows, modeMixes=sorted(mixes[:1] + mixes[2:]),
                                modeAvailable="mixes[1].input", override="Replace",
@@ -262,6 +266,15 @@ class SandboxTests(unittest.TestCase):
                 run.verify(self.home, manifest)
             image.write_bytes(PNG)
         cases = [
+            ({"signalTrace": trace | {"stockCoverage": "5 mix records decoded · Some mix links unavailable"}},
+             "stock mix"),
+            ({"signalTrace": trace | {"candidates": None}}, "limited signal"),
+            ({"signalTrace": trace | {"limitedDetails": ""}}, "limited signal"),
+            ({"signalTrace": trace | {"short": trace["short"] | {"cards": dict(heights=[54], singleLine=False)}}},
+             "compact diagram"),
+            ({"signalTrace": trace | {"wide": trace["wide"] | {"modeFunctions": ["functions[1]"]}}},
+             "special function"),
+            ({"signalTrace": trace | {"720p": trace["720p"] | {"actionTrace": []}}}, "special function"),
             ({"signalTrace": None}, "signalTrace input hashes"),
             ({"signalTrace": trace | {"additionalAfter": {}}}, "whole-model fixture hashes"),
             ({"signalTrace": trace | {"additionalInputs": run.MODEL_TRACE_HASHES | {"drive.bin": sha}}},

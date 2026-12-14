@@ -118,23 +118,24 @@ export function renderDiagram(host: HTMLElement, view: DiagramView) {
     const node = members[0];
     const folded = members.length > 1;
     const title = folded ? members.length + " logical switches" : node.label;
-    const caption = folded ? "Expand chain ›" : view.caption(node);
+    const caption = folded ? "Expand chain · " + members.map(n => n.label).join(" · ") : view.caption(node);
     const card = element("button", "diagram-card");
     card.type = "button";
     card.style.cssText = `left:${x}px;top:${y}px;width:${boxWidth}px;height:${boxHeight}px`;
     card.dataset.signalNode = id;
     card.dataset.kind = node.kind;
-    card.title = folded ? members.map(n => n.label).join(" · ") : [title, caption].filter(Boolean).join(" · ");
+    card.title = [title, caption].filter(Boolean).join(" · ");
+    card.setAttribute("aria-label", card.title);
     const uses = members.flatMap(n => descriptions.get(n.id) ?? []);
     if (uses.length) card.setAttribute("aria-description", uses.join(". "));
     card.tabIndex = current === box ? 0 : -1;
-    card.append(element("strong", "", title), element("span", "", caption));
+    card.append(element("strong", "", title));
     if (folded) card.setAttribute("aria-expanded", "false");
     if (members.some(n => view.selected === n.id)) card.setAttribute("aria-current", "true");
     const paired = members.some(n => view.paired.includes(n.id));
     if (paired) card.setAttribute("aria-pressed", "true");
     card.onmouseenter = () => highlight(box);
-    card.onmouseleave = () => highlight();
+    card.onmouseleave = () => highlight(boxes.find(item => cards.get(item) === document.activeElement));
     card.onfocus = () => {
       for (const button of cards.values()) button.tabIndex = button === card ? 0 : -1;
       state.focus = id;
@@ -158,7 +159,7 @@ export function renderDiagram(host: HTMLElement, view: DiagramView) {
     if (!folded && group === id) {
       const close = control("−", "Collapse logical chain at " + title, () => toggleGroup(id));
       close.className = "diagram-fold";
-      close.style.cssText = `left:${x + boxWidth - 30}px;top:${y + 12}px`;
+      close.style.cssText = `left:${x + boxWidth - 28}px;top:${y + (boxHeight - 24) / 2}px;width:24px;height:24px`;
       card.classList.add("has-fold");
       scene.append(close);
     }
