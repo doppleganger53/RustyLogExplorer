@@ -20,7 +20,8 @@ class SandboxTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.home = Path(temp.name)
+        # Windows runners can supply TEMP via an 8.3 alias. Match the launcher's resolved path.
+        self.home = Path(temp.name).resolve()
         self.app = self.home / run.APP
         self.app.write_bytes(b"mock application")
         sha = run.digest(self.app)
