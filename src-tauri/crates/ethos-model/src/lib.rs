@@ -221,14 +221,45 @@ pub struct Model {
     references: Vec<dependencies::Reference>,
     fields: Vec<Field>,
     warnings: Vec<String>,
-    unverified: Option<UnverifiedRegion>,
+    telemetry_coverage: TelemetryCoverage,
+    unverified: Option<DecodeStop>,
 }
 
-#[derive(Clone, Debug)]
-struct UnverifiedRegion {
-    path: String,
-    reason: String,
-    offset: usize,
+/// Progress through the counted sensor records, including Calculated and DIY.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(
+    tag = "state",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum TelemetryCoverage {
+    Unread,
+    /// The count and an ordered prefix were read, but the collection remains unverified.
+    Partial {
+        decoded_records: u16,
+        declared_records: u16,
+    },
+    Complete {
+        records: u16,
+    },
+}
+
+impl TelemetryCoverage {
+    pub fn is_complete(self) -> bool {
+        matches!(self, Self::Complete { .. })
+    }
+}
+
+/// First unsupported structure, with identity from fields read before the stop.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DecodeStop {
+    pub path: String,
+    pub reason: String,
+    pub offset: usize,
+    pub record_name: Option<String>,
+    pub record_type: Option<String>,
+    #[serde(skip)]
     bytes: Range<usize>,
 }
 
@@ -328,6 +359,7 @@ impl Model {
             records: Vec::new(),
             references: Vec::new(),
             warnings: Vec::new(),
+            telemetry_coverage: TelemetryCoverage::Unread,
             unverified: None,
             fields: vec![
                 Field::new(
@@ -370,7 +402,7 @@ impl Model {
             ],
         };
         legacy::decode(&mut model)?;
-        if !model.supports_edits() {
+        if !model.supports_sensor_edits() {
             for field in &mut model.fields {
                 field.editable = false;
             }
@@ -381,6 +413,10 @@ impl Model {
 
     pub fn supports_edits(&self) -> bool {
         self.board == 0x1381
+    }
+
+    pub fn supports_sensor_edits(&self) -> bool {
+        self.supports_edits() && self.telemetry_coverage.is_complete()
     }
 
     fn require_edit_support(&self) -> Result<()> {
@@ -431,6 +467,12 @@ impl Model {
     }
     pub fn warnings(&self) -> &[String] {
         &self.warnings
+    }
+    pub fn telemetry_coverage(&self) -> TelemetryCoverage {
+        self.telemetry_coverage
+    }
+    pub fn decode_stop(&self) -> Option<&DecodeStop> {
+        self.unverified.as_ref()
     }
     pub fn raw(&self, range: Range<usize>) -> Option<&[u8]> {
         self.bytes.get(range)

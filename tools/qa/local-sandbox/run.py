@@ -41,6 +41,8 @@ MODELS = ["tools/qa/models/signal-trace.mjs", "fixtures/models/category-multi.bi
     "fixtures/midnight.csv", "fixtures/models/layout-references.bin",
     "fixtures/models/throttle-after.bin", "fixtures/models/throttle-before.bin",
 ]
+MODELS += ["tools/qa/models/coverage-fixtures.py", "tools/qa/models/coverage.mjs",
+           "fixtures/models/default.bin", "fixtures/models/free-mix.bin"]
 SUITE_FILES = {"smoke": [], "library": LIBRARY, "models": MODELS}
 MODEL_NOTICE_CHECKS = ("NOTICE.md", "licenses/zip.txt", "licenses/typed-path.txt")
 MODEL_DEPENDENCY_VIEWS = ("720p", "short", "1080p", "4k-150", "branches")

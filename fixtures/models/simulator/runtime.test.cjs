@@ -124,3 +124,18 @@ test('ETHOS 26.2.0 identifies its own output format', {
   assert.equal(report.status, 'converted', report.message);
   assert.equal(report.resultFormat, '0.2.29');
 });
+
+test('complex captures match the manifest, generation cases and selected seeds', () => {
+  const directory = path.join(fixtures, 'complex');
+  const { mixCases } = require('../complex/cases.cjs');
+  const { telemetryCases } = require('../complex/telemetry.cjs');
+  const expectedFiles = [...mixCases, ...telemetryCases].map(item => `${item.id}.bin`).sort();
+  const captures = JSON.parse(fs.readFileSync(path.join(directory, 'manifest.json'), 'utf8')).fixtures;
+  assert.deepEqual(verifyReplay(directory, directory), { files: expectedFiles.length, variations: [] });
+  assert.deepEqual(captures.map(item => item.file).sort(), expectedFiles);
+  const entries = new Map([...manifest.fixtures, ...captures].map(item => [item.file, item]));
+  for (const item of captures) {
+    assert.equal(item.nativeResave, true, item.file);
+    if (item.seed) assert.equal(item.seedSha256, entries.get(item.seed)?.sha256, item.file);
+  }
+});

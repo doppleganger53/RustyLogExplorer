@@ -98,6 +98,82 @@ fn x20rs_board_is_read_only_even_for_a_loose_file() {
 }
 
 #[test]
+fn sensor_coverage_in_snapshot_is_for_the_current_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let partial = ModelSource {
+        path: dir.path().join("partial.bin"),
+        member: None,
+    };
+    let complete = fixture("throttle-before");
+    let original = complete.load().unwrap();
+    let field = original
+        .field("telemetry.sensors[1].application_id")
+        .unwrap();
+    let mut bytes = original.to_bytes();
+    bytes[field.range.clone()].copy_from_slice(&0xfeeeu16.to_le_bytes());
+    let crc = ethos_model::crc16(&bytes[16..]);
+    bytes[14..16].copy_from_slice(&crc.to_le_bytes());
+    std::fs::write(&partial.path, &bytes).unwrap();
+
+    let session = ModelSession::default();
+    let current = session
+        .open(partial.clone(), Some(complete.clone()), false, 0)
+        .unwrap();
+    assert!(!current.editable);
+    assert!(current.sensors.is_empty());
+    assert!(current.defects.is_empty());
+    assert!(current.comparison_limited);
+    assert!(current
+        .settings
+        .iter()
+        .all(|f| f.access != "Edit in Sensors"));
+    assert!(current
+        .differences
+        .iter()
+        .all(|row| row.change.section != "Telemetry"));
+    let revision = current.revision;
+    let snapshot = serde_json::to_value(current).unwrap();
+    assert_eq!(
+        snapshot["telemetryCoverage"],
+        serde_json::json!({
+            "state": "partial", "decodedRecords": 1, "declaredRecords": 4
+        })
+    );
+    assert_eq!(
+        snapshot["earlierTelemetryCoverage"],
+        serde_json::json!({ "state": "complete", "records": 4 })
+    );
+    assert_eq!(snapshot["decodeStop"]["recordName"], "Throttle volts");
+    assert_eq!(snapshot["decodeStop"]["recordType"], "S.Port");
+    assert_eq!(snapshot["decodeStop"]["path"], "telemetry.sensors[1]");
+    assert_eq!(snapshot["decodeStop"]["offset"], 0x1af);
+    assert_eq!(
+        snapshot["decodeStop"]["reason"],
+        "S.Port Application ID FEEE, sub-ID 1"
+    );
+
+    let current = session
+        .open(complete, Some(partial.clone()), false, revision)
+        .unwrap();
+    assert!(current.editable);
+    assert!(current.comparison_limited);
+    assert_eq!(
+        current.telemetry_coverage,
+        ethos_model::TelemetryCoverage::Complete { records: 4 }
+    );
+    assert_eq!(
+        current.earlier_telemetry_coverage,
+        Some(ethos_model::TelemetryCoverage::Partial {
+            decoded_records: 1,
+            declared_records: 4
+        })
+    );
+    assert!(current.decode_stop.is_none());
+    assert!(current.warnings[0].starts_with("Earlier backup"));
+    assert_eq!(std::fs::read(&partial.path).unwrap(), bytes);
+}
+
+#[test]
 fn rejects_unsupported_or_corrupt_models_without_changing_the_open_model() {
     let dir = tempfile::tempdir().unwrap();
     let bad = ModelSource {

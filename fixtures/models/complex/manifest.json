@@ -1,0 +1,2185 @@
+{
+  "board": "X20 Pro AW FCC",
+  "release": "1.6.8",
+  "revision": "a6b30b5e",
+  "source": "https://github.com/FrSkyRC/ETHOS-Feedback-Community/releases/download/1.6.8/X20PROAW-FCC-WebSimulator.zip",
+  "archiveSha256": "efe70e0e2c529951772108d8fe4535059273464276e740640963ba8d6cd0ab12",
+  "jsSha256": "cbcc6a04ea0fbab56c7d19f8637d7f3fb95b0a99d25e9a2ffe5228ae9060e77d",
+  "wasmSha256": "a81ceb4de5c282a60da708986d6dd4c2afcf4871d848e75ac4f3eaa2562826ea",
+  "inputFormat": "0.1.37",
+  "outputFormat": "0.1.37",
+  "normalized": "Final four model runTime bytes zeroed and payload CRC recomputed after matching-firmware save.",
+  "fixtures": [
+    {
+      "file": "mix-camber.bin",
+      "requested": "Add the stock Camber mix.",
+      "accepted": [],
+      "bytes": 484,
+      "sha256": "214b51063b9cc0e7ce270f3b1b8e676edfed3abb1c232b8d0b16fcb7c8cf8dee",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 1,
+        "mixes.0.key": "camber",
+        "mixes.0.name": "Camber",
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.input": null,
+        "mixes.0.channels": [
+          null,
+          null,
+          null
+        ],
+        "mixes.0.weights": [
+          10,
+          10,
+          10
+        ]
+      },
+      "compareWith": "default.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          282,
+          284
+        ],
+        "afterPayloadSpan": [
+          282,
+          318
+        ]
+      },
+      "seed": "default.bin",
+      "seedSha256": "3a7b0f8eb2aa150a1989743e73d5ee237f1c0abca3f867f853b7904dc0ef9e9b"
+    },
+    {
+      "file": "mix-camber-min.bin",
+      "requested": "Set Camber to its native minimum of one output.",
+      "accepted": [],
+      "bytes": 478,
+      "sha256": "9675e494c5a09f7c7fe8e02bf1bff523636edebf56fc08b4ad2dfe6302535a0d",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 1,
+        "mixes.0.key": "camber",
+        "mixes.0.name": "Camber",
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.input": null,
+        "mixes.0.channels": [
+          null
+        ],
+        "mixes.0.weights": [
+          10
+        ]
+      },
+      "compareWith": "mix-camber.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          307,
+          316
+        ],
+        "afterPayloadSpan": [
+          307,
+          310
+        ]
+      },
+      "seed": "default.bin",
+      "seedSha256": "3a7b0f8eb2aa150a1989743e73d5ee237f1c0abca3f867f853b7904dc0ef9e9b"
+    },
+    {
+      "file": "mix-camber-max.bin",
+      "requested": "Set Camber to its native maximum of 12 outputs.",
+      "accepted": [],
+      "bytes": 511,
+      "sha256": "d2f0871e1bbdc4339cbf5b5df4d2029d3f282eaa20ae8e6303b25daded002aaf",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 1,
+        "mixes.0.key": "camber",
+        "mixes.0.name": "Camber",
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.input": null,
+        "mixes.0.channels": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "mixes.0.weights": [
+          10,
+          10,
+          10,
+          10,
+          10,
+          10,
+          10,
+          10,
+          10,
+          10,
+          10,
+          10
+        ]
+      },
+      "compareWith": "mix-camber.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          307,
+          312
+        ],
+        "afterPayloadSpan": [
+          307,
+          339
+        ]
+      },
+      "seed": "default.bin",
+      "seedSha256": "3a7b0f8eb2aa150a1989743e73d5ee237f1c0abca3f867f853b7904dc0ef9e9b"
+    },
+    {
+      "file": "mix-rud-to-ail.bin",
+      "requested": "Add the stock Rud => Ail mix.",
+      "accepted": [],
+      "bytes": 484,
+      "sha256": "7256a8d5b7022f2b7fad3260fa3b76b1beee3d4efbb0a294b2d9d0741f15c1e6",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 1,
+        "mixes.0.key": "rud_to_ail",
+        "mixes.0.name": "Rud => Ail",
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.channels": [
+          null,
+          null
+        ],
+        "mixes.0.weights": [
+          50,
+          50
+        ]
+      },
+      "compareWith": "default.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          282,
+          284
+        ],
+        "afterPayloadSpan": [
+          282,
+          318
+        ]
+      },
+      "seed": "default.bin",
+      "seedSha256": "3a7b0f8eb2aa150a1989743e73d5ee237f1c0abca3f867f853b7904dc0ef9e9b"
+    },
+    {
+      "file": "mix-rud-to-ail-min.bin",
+      "requested": "Set Rud => Ail to its native minimum of one output.",
+      "accepted": [],
+      "bytes": 481,
+      "sha256": "9abcff5a58dd06a7c976a2e652b080576bff85e9ea04b91b60ae2245b292078c",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 1,
+        "mixes.0.key": "rud_to_ail",
+        "mixes.0.name": "Rud => Ail",
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.channels": [
+          null
+        ],
+        "mixes.0.weights": [
+          50
+        ]
+      },
+      "compareWith": "mix-rud-to-ail.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          311,
+          316
+        ],
+        "afterPayloadSpan": [
+          311,
+          313
+        ]
+      },
+      "seed": "default.bin",
+      "seedSha256": "3a7b0f8eb2aa150a1989743e73d5ee237f1c0abca3f867f853b7904dc0ef9e9b"
+    },
+    {
+      "file": "mix-rud-to-ail-max.bin",
+      "requested": "Set Rud => Ail to its native maximum of four outputs.",
+      "accepted": [],
+      "bytes": 490,
+      "sha256": "3a5fb3360a34d0e2a852cc17603ae77ef6e5c767218d70f3fb5ddff396381a68",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 1,
+        "mixes.0.key": "rud_to_ail",
+        "mixes.0.name": "Rud => Ail",
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.channels": [
+          null,
+          null,
+          null,
+          null
+        ],
+        "mixes.0.weights": [
+          50,
+          50,
+          50,
+          50
+        ]
+      },
+      "compareWith": "mix-rud-to-ail.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          311,
+          314
+        ],
+        "afterPayloadSpan": [
+          311,
+          320
+        ]
+      },
+      "seed": "default.bin",
+      "seedSha256": "3a7b0f8eb2aa150a1989743e73d5ee237f1c0abca3f867f853b7904dc0ef9e9b"
+    },
+    {
+      "file": "mix-rud-to-ail-max-weight.bin",
+      "requested": "Set the first Rud => Ail weight to +200.",
+      "accepted": [],
+      "bytes": 485,
+      "sha256": "eee152f8a79b1bf853201fc8251299d76f2e6b8059795f0ca242d80247669e08",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 1,
+        "mixes.0.key": "rud_to_ail",
+        "mixes.0.name": "Rud => Ail",
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.channels": [
+          null,
+          null
+        ],
+        "mixes.0.weights": [
+          200,
+          50
+        ]
+      },
+      "compareWith": "mix-rud-to-ail.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          314,
+          316
+        ],
+        "afterPayloadSpan": [
+          314,
+          317
+        ]
+      },
+      "seed": "default.bin",
+      "seedSha256": "3a7b0f8eb2aa150a1989743e73d5ee237f1c0abca3f867f853b7904dc0ef9e9b"
+    },
+    {
+      "file": "mix-rud-to-ail-curve-rates.bin",
+      "requested": "Select Bench curve as the default and on the FS1 conditional row.",
+      "accepted": [],
+      "bytes": 522,
+      "sha256": "7913ef7cc1bbd15c91f0319bd37ecc98fe6d2a7b76409e3898cfec351bb495e4",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 1,
+        "curves.0.name": "Bench curve",
+        "mixes.0.key": "rud_to_ail",
+        "mixes.0.name": "Rud => Ail",
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": {
+            "index": 0,
+            "type": "curve"
+          },
+          "multiCurves": [
+            {
+              "activeCondition": {
+                "category": "function_switch",
+                "member": 0
+              },
+              "curve": {
+                "index": 0,
+                "type": "curve"
+              }
+            }
+          ]
+        },
+        "mixes.0.channels": [
+          null,
+          null
+        ],
+        "mixes.0.weights": [
+          50,
+          50
+        ]
+      },
+      "compareWith": "curve-custom.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 15
+          }
+        ],
+        "beforePayloadSpan": [
+          282,
+          284
+        ],
+        "afterPayloadSpan": [
+          282,
+          323
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "mix-camber-rud-to-ail-settings.bin",
+      "requested": "Save both mixes with assigned destinations, Camber input, weight and curve, and Rud => Ail name and activation.",
+      "accepted": [],
+      "bytes": 556,
+      "sha256": "6c09bfa63c9a9cf5a5ae867a8a8cf894ba716e8da83ed79b716eb26d293aa47b",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 2,
+        "curves.0.name": "Bench curve",
+        "mixes.0.key": "camber",
+        "mixes.0.name": "Camber",
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": {
+            "index": 0,
+            "type": "curve"
+          },
+          "multiCurves": []
+        },
+        "mixes.0.input": {
+          "category": "analog",
+          "member": 0
+        },
+        "mixes.0.channels": [
+          4,
+          null,
+          null
+        ],
+        "mixes.0.weights": [
+          -200,
+          10,
+          10
+        ],
+        "mixes.1.key": "rud_to_ail",
+        "mixes.1.name": "Rud => AilQ",
+        "mixes.1.activeCondition": {
+          "category": "function_switch",
+          "member": 0
+        },
+        "mixes.1.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.1.channels": [
+          3,
+          null
+        ],
+        "mixes.1.weights": [
+          50,
+          50
+        ]
+      },
+      "compareWith": "curve-custom.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 10
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          282,
+          284
+        ],
+        "afterPayloadSpan": [
+          282,
+          357
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "mix-camber-rud-to-ail-telemetry.bin",
+      "requested": "Add both stock mixes to the four-sensor S.Port model.",
+      "accepted": [],
+      "bytes": 679,
+      "sha256": "b355fedaacc7b97d7053d25e6b94866a06370eee05a7b3e37f6a67fcc778d0d2",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 2,
+        "telemetry.sensors.length": 4,
+        "telemetry.sensors.0.key.appId": 26627,
+        "telemetry.sensors.0.name": "Throttle amps",
+        "telemetry.sensors.3.key.subId": 4,
+        "telemetry.sensors.3.name": "Throttle pos",
+        "mixes.0.key": "camber",
+        "mixes.0.name": "Camber",
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.input": null,
+        "mixes.0.channels": [
+          null,
+          null,
+          null
+        ],
+        "mixes.0.weights": [
+          10,
+          10,
+          10
+        ],
+        "mixes.1.key": "rud_to_ail",
+        "mixes.1.name": "Rud => Ail",
+        "mixes.1.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.1.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.1.channels": [
+          null,
+          null
+        ],
+        "mixes.1.weights": [
+          50,
+          50
+        ]
+      },
+      "compareWith": "throttle-before.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          287,
+          289
+        ],
+        "afterPayloadSpan": [
+          287,
+          357
+        ]
+      },
+      "seed": "throttle-before.bin",
+      "seedSha256": "566ff2b7cfc0face36a8bd0216e76d297c7355b2b16be7a416b7a914339824d2"
+    },
+    {
+      "file": "sport-adc3-tail.bin",
+      "requested": "Discover ADC3 (0900/0) and an adjacent S.Port servo voltage sensor.",
+      "accepted": [
+        [
+          "ADC3",
+          "0",
+          "1",
+          "0",
+          "3",
+          "2304"
+        ],
+        [
+          "SRV1 volt",
+          "0",
+          "1",
+          "1",
+          "4",
+          "26627"
+        ]
+      ],
+      "bytes": 517,
+      "sha256": "2ea1a5dbcd89f61d89bc1a8671db82c2d338e01994d8d9b3f3cceb8620607648",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "telemetry.sensors.length": 2,
+        "telemetry.sensors.0.key": {
+          "type": "sport",
+          "appId": 2304,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 3,
+          "subId": 0
+        },
+        "telemetry.sensors.0.name": "ADC3",
+        "telemetry.sensors.0.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.1.key": {
+          "type": "sport",
+          "appId": 26627,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 4,
+          "subId": 1
+        },
+        "telemetry.sensors.1.name": "SRV1 volt",
+        "telemetry.sensors.1.sensorLostWarningDelay": 10000
+      },
+      "compareWith": "default.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          353,
+          355
+        ],
+        "afterPayloadSpan": [
+          353,
+          422
+        ]
+      }
+    },
+    {
+      "file": "sport-suffix-matrix.bin",
+      "requested": "Discover 20 S.Port identities in order, including ADC3 and the verified additional suffixes.",
+      "accepted": [
+        [
+          "Temp1",
+          "0",
+          "1",
+          "0",
+          "3",
+          "1024"
+        ],
+        [
+          "Bat1 voltage",
+          "0",
+          "1",
+          "0",
+          "4",
+          "3856"
+        ],
+        [
+          "Bat2 voltage",
+          "0",
+          "1",
+          "1",
+          "5",
+          "3856"
+        ],
+        [
+          "Current",
+          "0",
+          "1",
+          "2",
+          "6",
+          "3856"
+        ],
+        [
+          "Temp2",
+          "0",
+          "1",
+          "0",
+          "7",
+          "1040"
+        ],
+        [
+          "ADC4",
+          "0",
+          "1",
+          "0",
+          "8",
+          "2320"
+        ],
+        [
+          "RPM",
+          "0",
+          "1",
+          "0",
+          "9",
+          "1280"
+        ],
+        [
+          "RxBatt",
+          "0",
+          "1",
+          "0",
+          "10",
+          "61700"
+        ],
+        [
+          "Altitude",
+          "0",
+          "1",
+          "0",
+          "11",
+          "3888"
+        ],
+        [
+          "VSpeed",
+          "0",
+          "1",
+          "1",
+          "12",
+          "3888"
+        ],
+        [
+          "GPS",
+          "0",
+          "1",
+          "255",
+          "13",
+          "2048"
+        ],
+        [
+          "GPS speed",
+          "0",
+          "1",
+          "0",
+          "14",
+          "2096"
+        ],
+        [
+          "GPS alt",
+          "0",
+          "1",
+          "0",
+          "15",
+          "2080"
+        ],
+        [
+          "GPS clock",
+          "0",
+          "1",
+          "255",
+          "16",
+          "2128"
+        ],
+        [
+          "S.P voltage",
+          "0",
+          "1",
+          "0",
+          "17",
+          "4144"
+        ],
+        [
+          "S.P current",
+          "0",
+          "1",
+          "1",
+          "18",
+          "4144"
+        ],
+        [
+          "S.P temp",
+          "0",
+          "1",
+          "2",
+          "19",
+          "4144"
+        ],
+        [
+          "Air speed",
+          "0",
+          "1",
+          "0",
+          "20",
+          "2560"
+        ],
+        [
+          "ADC3",
+          "0",
+          "1",
+          "0",
+          "21",
+          "2304"
+        ],
+        [
+          "SRV1 volt",
+          "0",
+          "1",
+          "1",
+          "22",
+          "26627"
+        ]
+      ],
+      "bytes": 1113,
+      "sha256": "4ee06e65f3e9bd45136b9a459402751142ac8d9234869efd614c8301ba2992fb",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "telemetry.sensors.length": 20,
+        "telemetry.sensors.0.key": {
+          "type": "sport",
+          "appId": 1024,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 3,
+          "subId": 0
+        },
+        "telemetry.sensors.0.name": "Temp1",
+        "telemetry.sensors.0.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.1.key": {
+          "type": "sport",
+          "appId": 3856,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 4,
+          "subId": 0
+        },
+        "telemetry.sensors.1.name": "Bat1 voltage",
+        "telemetry.sensors.1.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.2.key": {
+          "type": "sport",
+          "appId": 3856,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 5,
+          "subId": 1
+        },
+        "telemetry.sensors.2.name": "Bat2 voltage",
+        "telemetry.sensors.2.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.3.key": {
+          "type": "sport",
+          "appId": 3856,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 6,
+          "subId": 2
+        },
+        "telemetry.sensors.3.name": "Current",
+        "telemetry.sensors.3.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.4.key": {
+          "type": "sport",
+          "appId": 1040,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 7,
+          "subId": 0
+        },
+        "telemetry.sensors.4.name": "Temp2",
+        "telemetry.sensors.4.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.5.key": {
+          "type": "sport",
+          "appId": 2320,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 8,
+          "subId": 0
+        },
+        "telemetry.sensors.5.name": "ADC4",
+        "telemetry.sensors.5.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.6.key": {
+          "type": "sport",
+          "appId": 1280,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 9,
+          "subId": 0
+        },
+        "telemetry.sensors.6.name": "RPM",
+        "telemetry.sensors.6.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.7.key": {
+          "type": "sport",
+          "appId": 61700,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 10,
+          "subId": 0
+        },
+        "telemetry.sensors.7.name": "RxBatt",
+        "telemetry.sensors.7.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.8.key": {
+          "type": "sport",
+          "appId": 3888,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 11,
+          "subId": 0
+        },
+        "telemetry.sensors.8.name": "Altitude",
+        "telemetry.sensors.8.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.9.key": {
+          "type": "sport",
+          "appId": 3888,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 12,
+          "subId": 1
+        },
+        "telemetry.sensors.9.name": "VSpeed",
+        "telemetry.sensors.9.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.10.key": {
+          "type": "sport",
+          "appId": 2048,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 13
+        },
+        "telemetry.sensors.10.name": "GPS",
+        "telemetry.sensors.10.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.11.key": {
+          "type": "sport",
+          "appId": 2096,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 14,
+          "subId": 0
+        },
+        "telemetry.sensors.11.name": "GPS speed",
+        "telemetry.sensors.11.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.12.key": {
+          "type": "sport",
+          "appId": 2080,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 15,
+          "subId": 0
+        },
+        "telemetry.sensors.12.name": "GPS alt",
+        "telemetry.sensors.12.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.13.key": {
+          "type": "sport",
+          "appId": 2128,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 16
+        },
+        "telemetry.sensors.13.name": "GPS clock",
+        "telemetry.sensors.13.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.14.key": {
+          "type": "sport",
+          "appId": 4144,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 17,
+          "subId": 0
+        },
+        "telemetry.sensors.14.name": "S.P voltage",
+        "telemetry.sensors.14.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.15.key": {
+          "type": "sport",
+          "appId": 4144,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 18,
+          "subId": 1
+        },
+        "telemetry.sensors.15.name": "S.P current",
+        "telemetry.sensors.15.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.16.key": {
+          "type": "sport",
+          "appId": 4144,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 19,
+          "subId": 2
+        },
+        "telemetry.sensors.16.name": "S.P temp",
+        "telemetry.sensors.16.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.17.key": {
+          "type": "sport",
+          "appId": 2560,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 20,
+          "subId": 0
+        },
+        "telemetry.sensors.17.name": "Air speed",
+        "telemetry.sensors.17.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.18.key": {
+          "type": "sport",
+          "appId": 2304,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 21,
+          "subId": 0
+        },
+        "telemetry.sensors.18.name": "ADC3",
+        "telemetry.sensors.18.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.19.key": {
+          "type": "sport",
+          "appId": 26627,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 22,
+          "subId": 1
+        },
+        "telemetry.sensors.19.name": "SRV1 volt",
+        "telemetry.sensors.19.sensorLostWarningDelay": 10000
+      },
+      "compareWith": "default.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 10
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          353,
+          355
+        ],
+        "afterPayloadSpan": [
+          353,
+          1018
+        ]
+      }
+    },
+    {
+      "file": "sport-suffix-matrix-reverse.bin",
+      "requested": "Discover the same S.Port identities in reverse order.",
+      "accepted": [
+        [
+          "SRV1 volt",
+          "0",
+          "1",
+          "1",
+          "3",
+          "26627"
+        ],
+        [
+          "ADC3",
+          "0",
+          "1",
+          "0",
+          "4",
+          "2304"
+        ],
+        [
+          "Air speed",
+          "0",
+          "1",
+          "0",
+          "5",
+          "2560"
+        ],
+        [
+          "S.P temp",
+          "0",
+          "1",
+          "2",
+          "6",
+          "4144"
+        ],
+        [
+          "S.P current",
+          "0",
+          "1",
+          "1",
+          "7",
+          "4144"
+        ],
+        [
+          "S.P voltage",
+          "0",
+          "1",
+          "0",
+          "8",
+          "4144"
+        ],
+        [
+          "GPS clock",
+          "0",
+          "1",
+          "255",
+          "9",
+          "2128"
+        ],
+        [
+          "GPS alt",
+          "0",
+          "1",
+          "0",
+          "10",
+          "2080"
+        ],
+        [
+          "GPS speed",
+          "0",
+          "1",
+          "0",
+          "11",
+          "2096"
+        ],
+        [
+          "GPS",
+          "0",
+          "1",
+          "255",
+          "12",
+          "2048"
+        ],
+        [
+          "VSpeed",
+          "0",
+          "1",
+          "1",
+          "13",
+          "3888"
+        ],
+        [
+          "Altitude",
+          "0",
+          "1",
+          "0",
+          "14",
+          "3888"
+        ],
+        [
+          "RxBatt",
+          "0",
+          "1",
+          "0",
+          "15",
+          "61700"
+        ],
+        [
+          "RPM",
+          "0",
+          "1",
+          "0",
+          "16",
+          "1280"
+        ],
+        [
+          "ADC4",
+          "0",
+          "1",
+          "0",
+          "17",
+          "2320"
+        ],
+        [
+          "Temp2",
+          "0",
+          "1",
+          "0",
+          "18",
+          "1040"
+        ],
+        [
+          "Current",
+          "0",
+          "1",
+          "2",
+          "19",
+          "3856"
+        ],
+        [
+          "Bat2 voltage",
+          "0",
+          "1",
+          "1",
+          "20",
+          "3856"
+        ],
+        [
+          "Bat1 voltage",
+          "0",
+          "1",
+          "0",
+          "21",
+          "3856"
+        ],
+        [
+          "Temp1",
+          "0",
+          "1",
+          "0",
+          "22",
+          "1024"
+        ]
+      ],
+      "bytes": 1113,
+      "sha256": "26b049cf4cda424141fecf64809fcc6dfa4cfb6ad6d5c58384a748f0f1b72f93",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "telemetry.sensors.length": 20,
+        "telemetry.sensors.0.key": {
+          "type": "sport",
+          "appId": 26627,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 3,
+          "subId": 1
+        },
+        "telemetry.sensors.0.name": "SRV1 volt",
+        "telemetry.sensors.0.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.1.key": {
+          "type": "sport",
+          "appId": 2304,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 4,
+          "subId": 0
+        },
+        "telemetry.sensors.1.name": "ADC3",
+        "telemetry.sensors.1.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.2.key": {
+          "type": "sport",
+          "appId": 2560,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 5,
+          "subId": 0
+        },
+        "telemetry.sensors.2.name": "Air speed",
+        "telemetry.sensors.2.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.3.key": {
+          "type": "sport",
+          "appId": 4144,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 6,
+          "subId": 2
+        },
+        "telemetry.sensors.3.name": "S.P temp",
+        "telemetry.sensors.3.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.4.key": {
+          "type": "sport",
+          "appId": 4144,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 7,
+          "subId": 1
+        },
+        "telemetry.sensors.4.name": "S.P current",
+        "telemetry.sensors.4.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.5.key": {
+          "type": "sport",
+          "appId": 4144,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 8,
+          "subId": 0
+        },
+        "telemetry.sensors.5.name": "S.P voltage",
+        "telemetry.sensors.5.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.6.key": {
+          "type": "sport",
+          "appId": 2128,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 9
+        },
+        "telemetry.sensors.6.name": "GPS clock",
+        "telemetry.sensors.6.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.7.key": {
+          "type": "sport",
+          "appId": 2080,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 10,
+          "subId": 0
+        },
+        "telemetry.sensors.7.name": "GPS alt",
+        "telemetry.sensors.7.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.8.key": {
+          "type": "sport",
+          "appId": 2096,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 11,
+          "subId": 0
+        },
+        "telemetry.sensors.8.name": "GPS speed",
+        "telemetry.sensors.8.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.9.key": {
+          "type": "sport",
+          "appId": 2048,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 12
+        },
+        "telemetry.sensors.9.name": "GPS",
+        "telemetry.sensors.9.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.10.key": {
+          "type": "sport",
+          "appId": 3888,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 13,
+          "subId": 1
+        },
+        "telemetry.sensors.10.name": "VSpeed",
+        "telemetry.sensors.10.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.11.key": {
+          "type": "sport",
+          "appId": 3888,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 14,
+          "subId": 0
+        },
+        "telemetry.sensors.11.name": "Altitude",
+        "telemetry.sensors.11.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.12.key": {
+          "type": "sport",
+          "appId": 61700,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 15,
+          "subId": 0
+        },
+        "telemetry.sensors.12.name": "RxBatt",
+        "telemetry.sensors.12.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.13.key": {
+          "type": "sport",
+          "appId": 1280,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 16,
+          "subId": 0
+        },
+        "telemetry.sensors.13.name": "RPM",
+        "telemetry.sensors.13.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.14.key": {
+          "type": "sport",
+          "appId": 2320,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 17,
+          "subId": 0
+        },
+        "telemetry.sensors.14.name": "ADC4",
+        "telemetry.sensors.14.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.15.key": {
+          "type": "sport",
+          "appId": 1040,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 18,
+          "subId": 0
+        },
+        "telemetry.sensors.15.name": "Temp2",
+        "telemetry.sensors.15.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.16.key": {
+          "type": "sport",
+          "appId": 3856,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 19,
+          "subId": 2
+        },
+        "telemetry.sensors.16.name": "Current",
+        "telemetry.sensors.16.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.17.key": {
+          "type": "sport",
+          "appId": 3856,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 20,
+          "subId": 1
+        },
+        "telemetry.sensors.17.name": "Bat2 voltage",
+        "telemetry.sensors.17.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.18.key": {
+          "type": "sport",
+          "appId": 3856,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 21,
+          "subId": 0
+        },
+        "telemetry.sensors.18.name": "Bat1 voltage",
+        "telemetry.sensors.18.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.19.key": {
+          "type": "sport",
+          "appId": 1024,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 22,
+          "subId": 0
+        },
+        "telemetry.sensors.19.name": "Temp1",
+        "telemetry.sensors.19.sensorLostWarningDelay": 10000
+      },
+      "compareWith": "sport-suffix-matrix.bin",
+      "changes": {
+        "ranges": [
+          {
+            "start": 14,
+            "end": 16
+          },
+          {
+            "start": 359,
+            "end": 360
+          },
+          {
+            "start": 361,
+            "end": 377
+          },
+          {
+            "start": 380,
+            "end": 381
+          },
+          {
+            "start": 385,
+            "end": 387
+          },
+          {
+            "start": 389,
+            "end": 390
+          },
+          {
+            "start": 392,
+            "end": 393
+          },
+          {
+            "start": 394,
+            "end": 408
+          },
+          {
+            "start": 409,
+            "end": 410
+          },
+          {
+            "start": 415,
+            "end": 417
+          },
+          {
+            "start": 420,
+            "end": 422
+          },
+          {
+            "start": 424,
+            "end": 425
+          },
+          {
+            "start": 427,
+            "end": 454
+          },
+          {
+            "start": 456,
+            "end": 457
+          },
+          {
+            "start": 458,
+            "end": 474
+          },
+          {
+            "start": 475,
+            "end": 476
+          },
+          {
+            "start": 477,
+            "end": 553
+          },
+          {
+            "start": 555,
+            "end": 557
+          },
+          {
+            "start": 559,
+            "end": 562
+          },
+          {
+            "start": 563,
+            "end": 580
+          },
+          {
+            "start": 581,
+            "end": 584
+          },
+          {
+            "start": 587,
+            "end": 591
+          },
+          {
+            "start": 599,
+            "end": 619
+          },
+          {
+            "start": 620,
+            "end": 624
+          },
+          {
+            "start": 626,
+            "end": 627
+          },
+          {
+            "start": 628,
+            "end": 656
+          },
+          {
+            "start": 658,
+            "end": 662
+          },
+          {
+            "start": 663,
+            "end": 668
+          },
+          {
+            "start": 669,
+            "end": 685
+          },
+          {
+            "start": 686,
+            "end": 706
+          },
+          {
+            "start": 707,
+            "end": 714
+          },
+          {
+            "start": 715,
+            "end": 738
+          },
+          {
+            "start": 740,
+            "end": 746
+          },
+          {
+            "start": 747,
+            "end": 775
+          },
+          {
+            "start": 777,
+            "end": 778
+          },
+          {
+            "start": 784,
+            "end": 785
+          },
+          {
+            "start": 786,
+            "end": 790
+          },
+          {
+            "start": 791,
+            "end": 802
+          },
+          {
+            "start": 805,
+            "end": 812
+          },
+          {
+            "start": 813,
+            "end": 815
+          },
+          {
+            "start": 816,
+            "end": 835
+          },
+          {
+            "start": 836,
+            "end": 838
+          },
+          {
+            "start": 839,
+            "end": 841
+          },
+          {
+            "start": 843,
+            "end": 889
+          },
+          {
+            "start": 890,
+            "end": 891
+          },
+          {
+            "start": 892,
+            "end": 925
+          },
+          {
+            "start": 926,
+            "end": 940
+          },
+          {
+            "start": 941,
+            "end": 943
+          },
+          {
+            "start": 944,
+            "end": 946
+          },
+          {
+            "start": 948,
+            "end": 949
+          },
+          {
+            "start": 950,
+            "end": 964
+          },
+          {
+            "start": 965,
+            "end": 966
+          },
+          {
+            "start": 971,
+            "end": 973
+          },
+          {
+            "start": 976,
+            "end": 978
+          },
+          {
+            "start": 980,
+            "end": 981
+          },
+          {
+            "start": 982,
+            "end": 1001
+          },
+          {
+            "start": 1002,
+            "end": 1010
+          }
+        ]
+      }
+    },
+    {
+      "file": "special-audio-wait.bin",
+      "requested": "Add Play audio Wait duration at the default 1.0 seconds.",
+      "accepted": [],
+      "bytes": 471,
+      "sha256": "a77f4c8f19cb6212aa6f8e51d691b4e5c7937a4e49de25362007658121bedf0d",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "functions.length": 1,
+        "functions.0.key": "play_audio",
+        "functions.0.elements": [
+          {
+            "key": 2,
+            "duration": 10
+          }
+        ]
+      },
+      "compareWith": "sf-play-audio.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          301,
+          303
+        ],
+        "afterPayloadSpan": [
+          301,
+          305
+        ]
+      },
+      "seed": "default.bin",
+      "seedSha256": "3a7b0f8eb2aa150a1989743e73d5ee237f1c0abca3f867f853b7904dc0ef9e9b"
+    },
+    {
+      "file": "special-audio-wait-plus.bin",
+      "requested": "Increase Wait duration by one tenth of a second.",
+      "accepted": [],
+      "bytes": 471,
+      "sha256": "e41d32e2bbb25daab208d891f17dd2ada2be26160d3d2d911035a555c0fa06fd",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "functions.length": 1,
+        "functions.0.key": "play_audio",
+        "functions.0.elements": [
+          {
+            "key": 2,
+            "duration": 11
+          }
+        ]
+      },
+      "compareWith": "special-audio-wait.bin",
+      "changes": {
+        "ranges": [
+          {
+            "start": 14,
+            "end": 16
+          },
+          {
+            "start": 304,
+            "end": 305
+          }
+        ]
+      },
+      "seed": "default.bin",
+      "seedSha256": "3a7b0f8eb2aa150a1989743e73d5ee237f1c0abca3f867f853b7904dc0ef9e9b"
+    },
+    {
+      "file": "special-audio-wait-min.bin",
+      "requested": "Save the native Wait duration minimum of zero seconds.",
+      "accepted": [],
+      "bytes": 471,
+      "sha256": "b6a2bfbcefbb6ef193cb02211b6ba2695b321f3c0498cefa22366f72e3ea74a4",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "functions.length": 1,
+        "functions.0.key": "play_audio",
+        "functions.0.elements": [
+          {
+            "key": 2,
+            "duration": 0
+          }
+        ]
+      },
+      "compareWith": "special-audio-wait.bin",
+      "changes": {
+        "ranges": [
+          {
+            "start": 14,
+            "end": 16
+          },
+          {
+            "start": 304,
+            "end": 305
+          }
+        ]
+      },
+      "seed": "default.bin",
+      "seedSha256": "3a7b0f8eb2aa150a1989743e73d5ee237f1c0abca3f867f853b7904dc0ef9e9b"
+    },
+    {
+      "file": "special-audio-wait-max.bin",
+      "requested": "Save the native Wait duration maximum of 10.0 seconds.",
+      "accepted": [],
+      "bytes": 471,
+      "sha256": "e512bc3dff77d36ae51119d7ab740356d85d0bb0dcd6aca8204e98744006e54e",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "functions.length": 1,
+        "functions.0.key": "play_audio",
+        "functions.0.elements": [
+          {
+            "key": 2,
+            "duration": 100
+          }
+        ]
+      },
+      "compareWith": "special-audio-wait.bin",
+      "changes": {
+        "ranges": [
+          {
+            "start": 14,
+            "end": 16
+          },
+          {
+            "start": 304,
+            "end": 305
+          }
+        ]
+      },
+      "seed": "default.bin",
+      "seedSha256": "3a7b0f8eb2aa150a1989743e73d5ee237f1c0abca3f867f853b7904dc0ef9e9b"
+    },
+    {
+      "file": "special-audio-wait-condition.bin",
+      "requested": "Save the distinct Wait condition element after choosing Play audio.",
+      "accepted": [],
+      "bytes": 471,
+      "sha256": "eae069842d0b7a3768843d741941659386f4a2afed2061ef5ecab5e3ba9bbd92",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "functions.length": 1,
+        "functions.0.key": "play_audio",
+        "functions.0.elements": [
+          {
+            "key": 3,
+            "condition": null
+          }
+        ]
+      },
+      "compareWith": "special-audio-wait.bin",
+      "changes": {
+        "ranges": [
+          {
+            "start": 14,
+            "end": 16
+          },
+          {
+            "start": 303,
+            "end": 305
+          }
+        ]
+      },
+      "seed": "default.bin",
+      "seedSha256": "3a7b0f8eb2aa150a1989743e73d5ee237f1c0abca3f867f853b7904dc0ef9e9b"
+    },
+    {
+      "file": "special-audio-wait-value.bin",
+      "requested": "Save Wait duration and an adjacent Play value before ADC3 and servo voltage.",
+      "accepted": [],
+      "bytes": 542,
+      "sha256": "8553048daa6778e6f3a4eef972e6a075cdd021b392d786eb0874e81515e4f063",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "functions.length": 1,
+        "functions.0.key": "play_audio",
+        "functions.0.elements": [
+          {
+            "key": 2,
+            "duration": 10
+          },
+          {
+            "key": 1,
+            "haptic": false,
+            "source": null,
+            "unit": true
+          }
+        ],
+        "telemetry.sensors.length": 2,
+        "telemetry.sensors.0.key": {
+          "type": "sport",
+          "appId": 2304,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 3,
+          "subId": 0
+        },
+        "telemetry.sensors.0.name": "ADC3",
+        "telemetry.sensors.0.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.1.key": {
+          "type": "sport",
+          "appId": 26627,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 4,
+          "subId": 1
+        },
+        "telemetry.sensors.1.name": "SRV1 volt",
+        "telemetry.sensors.1.sensorLostWarningDelay": 10000
+      },
+      "compareWith": "sport-adc3-tail.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 10
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          290,
+          290
+        ],
+        "afterPayloadSpan": [
+          290,
+          315
+        ]
+      },
+      "seed": "sport-adc3-tail.bin",
+      "seedSha256": "2ea1a5dbcd89f61d89bc1a8671db82c2d338e01994d8d9b3f3cceb8620607648"
+    },
+    {
+      "file": "special-audio-wait-file.bin",
+      "requested": "Save Wait duration and an adjacent Play file before ADC3 and servo voltage.",
+      "accepted": [],
+      "bytes": 541,
+      "sha256": "263121e3f863d307d52d6c13435dbe09f05b6c22a0811010c1a415f10864b033",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "functions.length": 1,
+        "functions.0.key": "play_audio",
+        "functions.0.elements": [
+          {
+            "key": 2,
+            "duration": 10
+          },
+          {
+            "key": 0,
+            "filename": "",
+            "haptic": true
+          }
+        ],
+        "telemetry.sensors.length": 2,
+        "telemetry.sensors.0.key": {
+          "type": "sport",
+          "appId": 2304,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 3,
+          "subId": 0
+        },
+        "telemetry.sensors.0.name": "ADC3",
+        "telemetry.sensors.0.sensorLostWarningDelay": 10000,
+        "telemetry.sensors.1.key": {
+          "type": "sport",
+          "appId": 26627,
+          "module": 0,
+          "band": 1,
+          "rx": 0,
+          "physId": 4,
+          "subId": 1
+        },
+        "telemetry.sensors.1.name": "SRV1 volt",
+        "telemetry.sensors.1.sensorLostWarningDelay": 10000
+      },
+      "compareWith": "sport-adc3-tail.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 10
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          290,
+          290
+        ],
+        "afterPayloadSpan": [
+          290,
+          314
+        ]
+      },
+      "seed": "sport-adc3-tail.bin",
+      "seedSha256": "2ea1a5dbcd89f61d89bc1a8671db82c2d338e01994d8d9b3f3cceb8620607648"
+    }
+  ]
+}

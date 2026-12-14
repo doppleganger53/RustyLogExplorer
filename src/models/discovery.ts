@@ -301,7 +301,7 @@ export function mountDiscovery(
       append(group, "strong", `${pair.earlier_date} → ${pair.later_date}`);
       append(group, "span", `${label(backupFolder, pair.earlier)} → ${label(backupFolder, pair.later)}`, "models-muted");
       const hidden = pair.hidden_runtime ? " · Runtime hidden" : "";
-      append(group, "span", `${pair.count} difference${pair.count === 1 ? "" : "s"}${hidden}`, "models-muted");
+      append(group, "span", `${pair.count} decoded difference${pair.count === 1 ? "" : "s"}${hidden}`, "models-muted");
       action(group, "Compare", () => openModel(source(pair.later), source(pair.earlier), undefined, true, includeRuntime))
         .dataset.modelComparePair = "";
     }

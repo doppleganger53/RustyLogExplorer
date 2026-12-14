@@ -6,6 +6,7 @@ import { mountDiscovery } from "./discovery";
 import { mountInspector, showHealth } from "./inspector";
 import { mountDependencies } from "./dependencies";
 import { mountSensors } from "./sensors";
+import { decoderStopSummary, telemetrySummary } from "./rows";
 import "./models.css";
 
 const tabs = {
@@ -163,7 +164,8 @@ export function mountModels(host: HTMLElement): void {
     const current = document.createElement("strong");
     current.textContent = `${value("model.name") || "Unnamed model"} · ${sourceName(doc.source)}`;
     current.title = doc.source.path;
-    const info = [value("header.board"), value("header.format"), `${doc.sensors.length} sensors`,
+    summary.dataset.telemetryCoverage = doc.telemetryCoverage.state;
+    const info = [value("header.board"), value("header.format"), telemetrySummary(doc.telemetryCoverage, doc.decodeStop),
       !doc.editable ? "Read only" : doc.staged.length ? "Staged changes" : "Original"];
     summary.replaceChildren(current, document.createTextNode(info.join(" · ")));
     if (doc.earlier) {
@@ -173,7 +175,8 @@ export function mountModels(host: HTMLElement): void {
       summary.append(earlier);
     }
     warnings.hidden = !next.warnings.length;
-    required(warnings, "summary").textContent = `Decoder warnings (${next.warnings.length})`;
+    required(warnings, "summary").textContent = next.decodeStop
+      ? decoderStopSummary(next.decodeStop) : `Decoder warnings (${next.warnings.length})`;
     required(warnings, "div").textContent = next.warnings.join("\n");
     show(tab, undefined, slot);
   }

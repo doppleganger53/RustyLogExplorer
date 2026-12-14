@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
 import { describeError, required } from "../ui";
 import type { Snapshot } from "./api";
+import { telemetrySummary } from "./rows";
 import "./sensors.css";
 
 export interface SensorRow {
@@ -25,6 +26,8 @@ const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "bas
 
 export function mountSensors(host: HTMLElement, update: (snapshot: Snapshot) => void, inspect: (path: string) => void) {
   host.innerHTML = `
+    <p data-sensor-coverage class="models-muted"></p>
+    <p data-sensor-coverage-note class="models-muted"></p>
     <p role="status" data-sensor-status></p>
     <div class="models-tools" data-sensor-tools>
       <button data-sensor-preview class="group-action primary">Preview edits</button>
@@ -66,7 +69,8 @@ export function mountSensors(host: HTMLElement, update: (snapshot: Snapshot) => 
   const edit = required<HTMLFormElement>(host, "[data-sensor-ids]");
   const physical = required<HTMLInputElement>(host, "[data-sensor-physical]");
   const application = required<HTMLInputElement>(host, "[data-sensor-application]");
-  const body = required<HTMLTableSectionElement>(host, "tbody");
+  const table = required<HTMLTableElement>(host, ".sensor-list");
+  const body = table.tBodies[0];
   const filters = keys.map(key => ({ key, input: required<HTMLInputElement>(host, `[data-sensor-filter="${key}"]`) }));
   const selected = new Set<number>();
   let model: Snapshot;
@@ -122,7 +126,8 @@ export function mountSensors(host: HTMLElement, update: (snapshot: Snapshot) => 
     physical.placeholder = sameIds ? first.physical : "";
     application.placeholder = sameIds ? first.application : "";
     if (reset) edit.reset();
-    el("[data-sensor-help]").textContent = !model.editable ? "Read only. Inspect a sensor for its decoded settings."
+    el("[data-sensor-help]").textContent = !model.sensors.length ? ""
+      : !model.editable ? "Read only. Inspect a sensor for its decoded settings."
       : sameIds ? `Physical ID 00–1B. Application ID ${application.disabled ? "is read only" : first.applicationRange}. Blank fields keep their values.`
       : selected.size ? "Choose S.Port sensors with matching IDs to change their IDs together."
       : "Check a slot to edit it, or select an S.Port sensor name to select every slot with matching IDs.";
@@ -190,8 +195,8 @@ export function mountSensors(host: HTMLElement, update: (snapshot: Snapshot) => 
       show.onclick = () => inspect(`telemetry.sensors[${sensor.slot}]${sensor.name ? ".name" : ""}`);
       row.insertCell().append(show);
     }
-    el("[data-sensor-empty]").textContent = visible.length ? ""
-      : model.sensors.length ? "No sensors match the filters." : "No decoded sensors.";
+    el("[data-sensor-empty]").textContent = model.sensors.length && !visible.length
+      ? "No sensors match the filters." : "";
     syncSelection(reset);
   }
 
@@ -203,7 +208,13 @@ export function mountSensors(host: HTMLElement, update: (snapshot: Snapshot) => 
     }
     model = snapshot;
     closePanel();
-    edit.hidden = !model.editable;
+    edit.hidden = !model.editable || !model.sensors.length;
+    table.hidden = !model.sensors.length;
+    const coverage = el("[data-sensor-coverage]");
+    coverage.dataset.sensorCoverage = model.telemetryCoverage.state;
+    coverage.textContent = telemetrySummary(model.telemetryCoverage, model.decodeStop);
+    el("[data-sensor-coverage-note]").textContent = model.telemetryCoverage.state === "partial"
+      ? "The decoder could not verify the full list, so no sensor rows are shown." : "";
     button("[data-sensor-preview]").disabled = button("[data-sensor-discard]").disabled = !model.staged.length;
     if (slot !== undefined && model.sensors.some(s => s.slot === slot)) selected.add(slot);
     message(model.duplicateWarnings.join(" "), !!model.duplicateWarnings.length);
