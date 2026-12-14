@@ -80,6 +80,10 @@ export async function checkCoverage(session, { click, choose, visible, sha256 },
       await click('[data-model-tab=sensors]');
       entry.sensors = await visible(`[data-sensor-coverage=${fixture.state}]`, fixture.label);
       assert.equal(entry.sensors, fixture.label, context + ': Sensors coverage');
+      if (fixture.state === 'partial') {
+        entry.sensorExplanation = await visible('[data-sensor-coverage-note]',
+          'The decoder could not verify the full list, so no sensor rows are shown.');
+      }
       entry.slots = await dom(() => [...document.querySelectorAll('[data-sensor-slot]')].map(row => row.dataset.sensorSlot));
       assert.deepEqual(entry.slots, fixture.slots, context + ': sensor rows');
       entry.editTools = await dom(() => !!document.querySelector('[data-sensor-tools]').getClientRects().length);
@@ -120,13 +124,60 @@ export async function checkCoverage(session, { click, choose, visible, sha256 },
     }
   }
 
-  // The last current model has all four sensor records. Comparing with an
-  // incomplete earlier file must not turn unread data into added records.
-  await choose('[data-model-compare]', join(folder, 'partial.bin'));
+  // Compare with a fully decoded peer to distinguish unread settings from removals.
+  await choose(open, join(folder, 'partial.bin'));
+  await visible('[data-model-summary][data-telemetry-coverage=partial]', 'partial.bin');
+  await choose('[data-model-compare]', join(fixtures, 'models', 'throttle-before.bin'));
   results.comparison = await visible('[data-model-comparison-coverage]',
     'Telemetry comparison unavailable because one or both sensor sections are unread or incomplete.');
-  assert(await dom(() => !Array.from(document.querySelector('[data-model-section]').options)
-    .some(option => option.value === 'Telemetry')), 'Incomplete comparison has no Telemetry differences');
+  assert.match(results.comparison, /Some settings could not be compared because a decoder stopped/);
+  assert(await dom(() => {
+    const sections = [...document.querySelector('[data-model-section]').options].map(option => option.value);
+    const rows = [...document.querySelectorAll('[data-model-rows] tr')];
+    return ['Telemetry', 'Screens', 'Checklist', 'Lua'].every(section => !sections.includes(section)) &&
+      rows.every(row => row.cells[1].textContent !== 'model.additional_controls');
+  }), 'Unread sections produce no false removals');
+
+  // A stop after telemetry still allows comparing all verified sensor IDs.
+  await choose(open, join(folder, 'later-warning.bin'));
+  await visible('[data-model-summary][data-telemetry-coverage=complete]', 'later-warning.bin');
+  await choose('[data-model-compare]', join(fixtures, 'models', 'throttle-after.bin'));
+  results.laterComparison = await visible('[data-model-comparison-coverage]',
+    'Some settings could not be compared because a decoder stopped.');
+  assert.doesNotMatch(results.laterComparison, /Telemetry comparison unavailable/);
+  await waitFor(() => dom(() => {
+    const idRows = [...document.querySelectorAll('[data-model-rows] tr')]
+      .filter(row => row.cells[1].textContent.endsWith('.application_id'));
+    return idRows.length === 4 && idRows.every(row => row.cells[2].textContent === '6802' &&
+      row.cells[3].textContent === '6803' && row.cells[4].textContent === 'changed');
+  }), 'four verified Application IDs remain comparable after a later stop');
+
+  await click('[data-model-tab=find]');
+  await choose('[data-model-fleet-folder]', folder);
+  await dom(() => {
+    const form = document.querySelector('[data-fleet-query]');
+    form.reset();
+    form.elements.application_id.value = '6803';
+  });
+  await click('[data-model-find]');
+  const fleet = '[data-model-fleet-results]';
+  await visible(fleet + ' h3', 'Matched models (2)');
+  const unsupported = fleet + ' > details:last-of-type';
+  const unaffected = fleet + ' > details:nth-last-of-type(2)';
+  assert.equal(await visible(unaffected + ' summary', 'Unaffected models'), 'Unaffected models (2)');
+  assert.equal(await visible(unsupported + ' summary', 'Unreadable or unsupported files'), 'Unreadable or unsupported files (4)');
+  await click(unaffected + ' summary');
+  await click(unsupported + ' summary');
+  const groupItems = selector => dom(selector => [...document.querySelectorAll(`${selector} > p`)]
+    .map(item => item.textContent), selector);
+  results.fleet = { unaffected: await groupItems(unaffected), unsupported: await groupItems(unsupported) };
+  assert.equal(results.fleet.unaffected.length, 2);
+  assert(results.fleet.unaffected.every(entry => entry.endsWith('empty.bin')));
+  for (const file of ['partial.bin', `${archive} · radio/models/partial.bin`]) {
+    assert(results.fleet.unsupported.some(entry => entry.startsWith(file + ' · unsupported · Telemetry incomplete') &&
+      entry.includes('1 of 4 sensor records read') && entry.includes('S.Port Application ID FEEE, sub-ID 1')),
+    `${file} is unsupported despite the known 6803 record`);
+  }
 
   results.after = await hashInputs();
   assert.deepEqual(results.after, results.before, 'Coverage models and archive remain unchanged');

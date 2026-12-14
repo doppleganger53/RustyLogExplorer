@@ -1,3 +1,4 @@
+use ethos_model::fleet::{FleetIndex, SportFilter, UnreadableKind};
 use ethos_model::{
     compare, crc16, open_zip_model, zip_model_members, DiffKind, Edit, Model, SensorDraft,
     TelemetryCoverage,
@@ -194,6 +195,68 @@ fn comparison_only_reports_sensor_changes_with_coverage_on_both_sides() {
 }
 
 #[test]
+fn stopped_comparison_compares_shared_fields_and_fully_decoded_sensors() {
+    let full = Model::parse(THROTTLE).unwrap();
+    let partial = patch(
+        THROTTLE,
+        "telemetry.sensors[1].application_id",
+        &0xfeeeu16.to_le_bytes(),
+    );
+    let renamed = Model::parse(&patch(&partial, "model.name", b"\x05Track")).unwrap();
+    for differences in [compare(&full, &renamed), compare(&renamed, &full)] {
+        assert!(differences
+            .iter()
+            .any(|diff| diff.path == "model.name" && diff.kind == DiffKind::Changed));
+        assert!(differences.iter().all(|diff| {
+            !matches!(diff.kind, DiffKind::Added | DiffKind::Removed)
+                && !matches!(
+                    diff.section.as_str(),
+                    "Telemetry" | "Screens" | "Checklist" | "Lua"
+                )
+                && diff.path != "model.additional_controls"
+        }));
+    }
+
+    let later = Model::parse(&patch(THROTTLE, "screens[0].widgets[1].key", &[254])).unwrap();
+    let after = Model::parse(include_bytes!(
+        "../../../../fixtures/models/throttle-after.bin"
+    ))
+    .unwrap();
+    let differences = compare(&later, &after);
+    assert_eq!(
+        differences
+            .iter()
+            .filter(|diff| diff.kind == DiffKind::Changed
+                && diff.path.ends_with(".application_id")
+                && diff.before.as_deref() == Some("6803")
+                && diff.after.as_deref() == Some("6802"))
+            .count(),
+        4
+    );
+    let empty = Model::parse(EMPTY).unwrap();
+    assert!(compare(&empty, &later)
+        .iter()
+        .any(|diff| diff.section == "Telemetry"
+            && diff.path == "Throttle volts"
+            && diff.kind == DiffKind::Added));
+    let free_mix_with_later_stop =
+        Model::parse(&patch(MIX, "screens[0].widgets[1].key", &[254])).unwrap();
+    assert!(free_mix_with_later_stop.decode_stop().is_some());
+    // Absence in a fully decoded peer is verified even if the other model stopped later.
+    for (differences, kind) in [
+        (compare(&empty, &free_mix_with_later_stop), DiffKind::Added),
+        (
+            compare(&free_mix_with_later_stop, &empty),
+            DiffKind::Removed,
+        ),
+    ] {
+        assert!(differences
+            .iter()
+            .any(|diff| diff.path == "mixes[0].name" && diff.kind == kind));
+    }
+}
+
+#[test]
 fn zip_members_report_the_same_coverage_and_preserve_the_archive() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("models.zip");
@@ -217,4 +280,62 @@ fn zip_members_report_the_same_coverage_and_preserve_the_archive() {
     }
     assert_eq!(fs::read(&path).unwrap(), original);
     assert_eq!(dir.path().read_dir().unwrap().count(), 1);
+}
+
+#[test]
+fn fleet_search_marks_incomplete_telemetry_unsupported_for_loose_and_zip_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    let archive_path = dir.path().join("coverage.zip");
+    let mut archive = ZipWriter::new(fs::File::create(&archive_path).unwrap());
+    for (name, bytes, _) in cases() {
+        fs::write(dir.path().join(name), &bytes).unwrap();
+        archive
+            .start_file(format!("radio/models/{name}"), SimpleFileOptions::default())
+            .unwrap();
+        archive.write_all(&bytes).unwrap();
+    }
+    archive.finish().unwrap();
+
+    let found = FleetIndex::scan(dir.path())
+        .unwrap()
+        .find(&SportFilter {
+            application_id: Some(0x6803),
+            ..SportFilter::default()
+        })
+        .unwrap();
+    assert_eq!(found.matched.len(), 2);
+    assert!(found.matched.iter().all(|entry| {
+        entry.model.label_under(dir.path()).ends_with("later.bin")
+            && entry.matches.len() == 4
+            && entry.model.warnings[0].contains("widget type 254")
+    }));
+    assert_eq!(found.unaffected.len(), 2);
+    assert!(found
+        .unaffected
+        .iter()
+        .all(|entry| entry.label_under(dir.path()).ends_with("empty.bin")));
+    assert_eq!(found.unreadable.len(), 6);
+    assert!(found
+        .unreadable
+        .iter()
+        .all(|entry| entry.kind == UnreadableKind::Unsupported));
+    for label in ["partial.bin", "coverage.zip::radio/models/partial.bin"] {
+        let entry = found
+            .unreadable
+            .iter()
+            .find(|entry| entry.label_under(dir.path()) == label)
+            .unwrap();
+        assert!(entry
+            .reason
+            .contains("Telemetry incomplete · 1 of 4 sensor records read"));
+        assert!(entry.reason.contains("telemetry.sensors[1] at 0x1AF"));
+    }
+    assert_eq!(
+        found
+            .unreadable
+            .iter()
+            .filter(|entry| entry.reason.starts_with("Telemetry unread"))
+            .count(),
+        2
+    );
 }

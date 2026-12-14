@@ -141,6 +141,7 @@ pub(crate) struct Snapshot {
     telemetry_coverage: ethos_model::TelemetryCoverage,
     earlier_telemetry_coverage: Option<ethos_model::TelemetryCoverage>,
     decode_stop: Option<ethos_model::DecodeStop>,
+    comparison_limited: bool,
     staged: Vec<Difference>,
     duplicate_warnings: Vec<String>,
 }
@@ -150,7 +151,9 @@ impl Workspace {
         let current = &self.current;
         let mut warnings = current.warnings().to_vec();
         let mut differences = Vec::new();
+        let mut comparison_limited = false;
         if let Some((_, backup)) = &self.earlier {
+            comparison_limited = current.decode_stop().is_some() || backup.decode_stop().is_some();
             warnings.extend(
                 backup
                     .warnings()
@@ -221,6 +224,7 @@ impl Workspace {
                 .as_ref()
                 .map(|(_, model)| model.telemetry_coverage()),
             decode_stop: health.decode_stop,
+            comparison_limited,
             staged: compare(&self.original, current),
             duplicate_warnings: current.sensor_key_warnings(&self.original),
         }

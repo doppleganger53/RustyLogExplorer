@@ -122,6 +122,7 @@ fn sensor_coverage_in_snapshot_is_for_the_current_model() {
     assert!(!current.editable);
     assert!(current.sensors.is_empty());
     assert!(current.defects.is_empty());
+    assert!(current.comparison_limited);
     assert!(current
         .settings
         .iter()
@@ -155,6 +156,7 @@ fn sensor_coverage_in_snapshot_is_for_the_current_model() {
         .open(complete, Some(partial.clone()), false, revision)
         .unwrap();
     assert!(current.editable);
+    assert!(current.comparison_limited);
     assert_eq!(
         current.telemetry_coverage,
         ethos_model::TelemetryCoverage::Complete { records: 4 }

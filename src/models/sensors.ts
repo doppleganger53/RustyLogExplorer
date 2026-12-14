@@ -27,6 +27,7 @@ const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "bas
 export function mountSensors(host: HTMLElement, update: (snapshot: Snapshot) => void, inspect: (path: string) => void) {
   host.innerHTML = `
     <p data-sensor-coverage class="models-muted"></p>
+    <p data-sensor-coverage-note class="models-muted"></p>
     <p role="status" data-sensor-status></p>
     <div class="models-tools" data-sensor-tools>
       <button data-sensor-preview class="group-action primary">Preview edits</button>
@@ -212,6 +213,8 @@ export function mountSensors(host: HTMLElement, update: (snapshot: Snapshot) => 
     const coverage = el("[data-sensor-coverage]");
     coverage.dataset.sensorCoverage = model.telemetryCoverage.state;
     coverage.textContent = telemetrySummary(model.telemetryCoverage, model.decodeStop);
+    el("[data-sensor-coverage-note]").textContent = model.telemetryCoverage.state === "partial"
+      ? "The decoder could not verify the full list, so no sensor rows are shown." : "";
     button("[data-sensor-preview]").disabled = button("[data-sensor-discard]").disabled = !model.staged.length;
     if (slot !== undefined && model.sensors.some(s => s.slot === slot)) selected.add(slot);
     message(model.duplicateWarnings.join(" "), !!model.duplicateWarnings.length);

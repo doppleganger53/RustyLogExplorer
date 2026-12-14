@@ -24,7 +24,7 @@ A model identity combines the board word with the trimmed, case-folded filename 
 | Through telemetry | The count includes S.Port, DIY and calculated records. Only a complete collection can establish zero sensors. |
 | Through telemetry with a later stop | The sensor count remains valid. Health describes the remaining limit, and the existing safeguards on references and writing copies still apply. |
 
-ZIP members and backup history stay read-only. A settings comparison omits telemetry when either side lacks a complete collection and explains the omission. [Packaged coverage checks](../../tools/qa/models/coverage.mjs)
+Find S.Port ID lists unread and partial collections as unsupported. Only a verified search can classify a model as unaffected. ZIP members and backup history stay read-only. A settings comparison omits telemetry when either side lacks a complete collection and explains the omission. An ordinary setting is reported as added or removed only when the side missing it decoded fully. [Packaged coverage checks](../../tools/qa/models/coverage.mjs)
 
 ## What changed
 

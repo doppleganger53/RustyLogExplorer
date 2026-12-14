@@ -147,9 +147,12 @@ export function mountInspector(
     const sections = [...new Set(rows.map(row => row.section))];
     section.replaceChildren(new Option("All sections", ""), ...sections.map(name => new Option(name, name)));
     filter.value = "";
-    required(host, "[data-model-comparison-coverage]").textContent = diff &&
-      (doc.telemetryCoverage.state !== "complete" || doc.earlierTelemetryCoverage?.state !== "complete")
-      ? "Telemetry comparison unavailable because one or both sensor sections are unread or incomplete." : "";
+    const limits = [];
+    if (diff && doc.comparisonLimited) limits.push("Some settings could not be compared because a decoder stopped.");
+    if (diff && (doc.telemetryCoverage.state !== "complete" || doc.earlierTelemetryCoverage?.state !== "complete")) {
+      limits.push("Telemetry comparison unavailable because one or both sensor sections are unread or incomplete.");
+    }
+    required(host, "[data-model-comparison-coverage]").textContent = limits.join(" ");
     required<HTMLElement>(host, "[data-before]").hidden = !diff;
     required(host, "[data-status]").textContent = diff ? "Change" : "Access";
     filtered = rows;

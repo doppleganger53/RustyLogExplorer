@@ -52,6 +52,7 @@ export interface Snapshot {
   telemetryCoverage: TelemetryCoverage;
   earlierTelemetryCoverage: TelemetryCoverage | null;
   decodeStop: DecodeStop | null;
+  comparisonLimited: boolean;
   staged: Difference[];
   duplicateWarnings: string[];
 }

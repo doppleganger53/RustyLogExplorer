@@ -180,6 +180,15 @@ impl<'a> FieldIndex<'a> {
             if f.summary || (!include_telemetry && f.section == "Telemetry") {
                 continue;
             }
+            // Opaque tails may start at different points in the two inputs.
+            if model.decode_stop().is_some()
+                && matches!(
+                    f.path.as_str(),
+                    "model.unverified" | "model.after_telemetry"
+                )
+            {
+                continue;
+            }
             if let Some((slot, leaf)) = f
                 .path
                 .strip_prefix("telemetry.sensors[")
@@ -281,8 +290,10 @@ fn diff_fields(
     left: &BTreeMap<&str, &Field>,
     right: &BTreeMap<&str, &Field>,
     prefix: &str,
+    complete: (bool, bool),
     out: &mut Vec<Difference>,
 ) {
+    let (earlier_complete, current_complete) = complete;
     for leaf in left
         .keys()
         .chain(right.keys())
@@ -297,14 +308,14 @@ fn diff_fields(
                     out.push(diff);
                 }
             }
-            (Some(x), None) => out.push(Difference::new(
+            (Some(x), None) if current_complete => out.push(Difference::new(
                 &x.section,
                 path,
                 DiffKind::Removed,
                 Some(x.value.clone()),
                 None,
             )),
-            (None, Some(y)) => out.push(Difference::new(
+            (None, Some(y)) if earlier_complete => out.push(Difference::new(
                 &y.section,
                 path,
                 DiffKind::Added,
@@ -404,6 +415,8 @@ pub fn compare(a: &Model, b: &Model) -> Vec<Difference> {
         &left_fields.ordinary,
         &right_fields.ordinary,
         "",
+        // An ordinary field can be absent simply because decoding never reached it.
+        (a.decode_stop().is_none(), b.decode_stop().is_none()),
         &mut result,
     );
     pairs.sort_by_key(|(x, _)| x.slot);
@@ -426,6 +439,7 @@ pub fn compare(a: &Model, b: &Model) -> Vec<Difference> {
             &x.fields,
             &y.fields,
             &format!("{label}."),
+            (true, true),
             &mut result,
         );
     }
