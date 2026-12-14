@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { filterRows, objectFor, rowsFor } from "../test-results/js/models/rows.js";
+import { decoderStopSummary, filterRows, objectFor, rowsFor, telemetrySummary } from "../test-results/js/models/rows.js";
 
 const sensor = { section: "Telemetry", path: "telemetry.sensors[3].application_id", value: "6802", access: "Edit in Sensors" };
 const changed = { section: "Telemetry", path: "Throttle [slot 0].application_id",
@@ -37,4 +37,21 @@ test("dependency navigation uses the referring object and exact slot boundaries"
   assert.equal(objectFor({ graph }, "timers[1].source.member"), "timers[1]");
   assert.equal(objectFor({ graph }, "timers[1].source.other"), "timers[1].source");
   assert.equal(objectFor({ graph }, "timers[10].name"), undefined);
+});
+
+test("telemetry summaries distinguish verified zero, unread, partial, and a later stop", () => {
+  const stop = { path: "telemetry.sensors[1]", offset: 0x1af, recordName: "Throttle volts", recordType: "S.Port",
+    reason: "S.Port Application ID FEEE, sub-ID 1" };
+  assert.equal(telemetrySummary({ state: "complete", records: 0 }, null), "0 sensors");
+  assert.equal(telemetrySummary({ state: "unread" }, stop), "Telemetry unread");
+  assert.equal(telemetrySummary({ state: "partial", decodedRecords: 0, declaredRecords: 4 }, stop),
+    "Telemetry incomplete · 0 of 4 sensor records read");
+  assert.equal(telemetrySummary({ state: "partial", decodedRecords: 1, declaredRecords: 4 }, stop),
+    "Telemetry incomplete · 1 of 4 sensor records read");
+  assert.equal(telemetrySummary({ state: "complete", records: 4 }, stop),
+    "4 sensors · Decoder stopped after telemetry");
+  assert.equal(decoderStopSummary(stop),
+    "Decoder stopped · Throttle volts · S.Port · S.Port Application ID FEEE, sub-ID 1");
+  assert.equal(decoderStopSummary({ ...stop, recordName: null, recordType: null }),
+    "Decoder stopped · S.Port Application ID FEEE, sub-ID 1");
 });

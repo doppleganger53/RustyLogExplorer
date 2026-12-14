@@ -311,4 +311,4 @@ module.exports = { cases: [...cases, ...structureCases, ...require('./structures
   ...require('./curves.cjs').curveCases(tool), ...require('./logic.cjs').logicCases,
   mixedTelemetry('mixed-telemetry-before', false), mixedTelemetry('mixed-telemetry-after', true),
   ...require('./variables.cjs').variableCases, ...require('./categories.cjs').categoryCases(tool),
-  ...require('./radio.cjs').radioCases, ...bitmaps, ...require('./trim-trainer.cjs').trimTrainerCases], variantKeys };
+  ...require('./radio.cjs').radioCases, ...bitmaps, ...require('./trim-trainer.cjs').trimTrainerCases], variantKeys, tool };

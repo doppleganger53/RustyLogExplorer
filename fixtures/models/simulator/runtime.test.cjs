@@ -7,7 +7,7 @@ const path = require('node:path');
 const test = require('node:test');
 const { validate } = require('./validate.cjs');
 const { checkModel, changedRanges, crc16, digest } = require('./runtime.cjs');
-const { compareCapture, verifySeed } = require('../verify-replay.cjs');
+const { compareCapture, verifyReplay, verifySeed } = require('../verify-replay.cjs');
 
 const fixtures = path.join(__dirname, '..');
 const input = path.join(fixtures, 'throttle-after.bin');
@@ -118,4 +118,19 @@ test('ETHOS 26.2.0 identifies its own output format', {
   const report = await validate([process.env.ETHOS_EDITOR_SIM_2620, input]);
   assert.equal(report.status, 'converted', report.message);
   assert.equal(report.resultFormat, '0.2.29');
+});
+
+test('complex captures match the manifest, generation cases and selected seeds', () => {
+  const directory = path.join(fixtures, 'complex');
+  const { mixCases } = require('../complex/cases.cjs');
+  const { telemetryCases } = require('../complex/telemetry.cjs');
+  const expectedFiles = [...mixCases, ...telemetryCases].map(item => `${item.id}.bin`).sort();
+  const captures = JSON.parse(fs.readFileSync(path.join(directory, 'manifest.json'), 'utf8')).fixtures;
+  assert.deepEqual(verifyReplay(directory, directory), { files: expectedFiles.length, variations: [] });
+  assert.deepEqual(captures.map(item => item.file).sort(), expectedFiles);
+  const entries = new Map([...manifest.fixtures, ...captures].map(item => [item.file, item]));
+  for (const item of captures) {
+    assert.equal(item.nativeResave, true, item.file);
+    if (item.seed) assert.equal(item.seedSha256, entries.get(item.seed)?.sha256, item.file);
+  }
 });

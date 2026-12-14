@@ -439,6 +439,16 @@ fn mix_channels(c: &mut Cursor<'_>, f: &mut Fields, root: &str) -> Result<usize>
     }
     Ok(usize::from(n))
 }
+fn mix_curve(c: &mut Cursor<'_>, f: &mut Fields, path: &str) -> Result<()> {
+    super::curves::reference(c, f, &format!("{path}.default"))?;
+    let n = count(c, f, "Mixes", &format!("{path}.rates"), 120)?;
+    for i in 0..n {
+        let rate = format!("{path}.rates[{i}]");
+        super::curves::reference(c, f, &format!("{rate}.curve"))?;
+        source(c, f, "Mixes", &format!("{rate}.condition"))?;
+    }
+    Ok(())
+}
 fn free_mix(c: &mut Cursor<'_>, f: &mut Fields, path: &str) -> Result<()> {
     let n = byte(c, f, "Mixes", &format!("{path}.channels.count"))?;
     for j in 0..n {
@@ -482,19 +492,7 @@ fn free_mix(c: &mut Cursor<'_>, f: &mut Fields, path: &str) -> Result<()> {
         ));
         source(c, f, "Mixes", &format!("{action}.active_condition"))?;
         match variant {
-            0 => {
-                super::curves::reference(c, f, &format!("{action}.curve.default"))?;
-                let n = count(c, f, "Mixes", &format!("{action}.curve.rates"), 120)?;
-                for k in 0..n {
-                    super::curves::reference(c, f, &format!("{action}.curve.rates[{k}].curve"))?;
-                    source(
-                        c,
-                        f,
-                        "Mixes",
-                        &format!("{action}.curve.rates[{k}].condition"),
-                    )?;
-                }
-            }
+            0 => mix_curve(c, f, &format!("{action}.curve"))?,
             1 => {
                 let (r, v, s) = c.source()?;
                 f.push(Field::new(
@@ -554,7 +552,9 @@ fn mixes(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
             16 => Some("Throttle"),
             17 => Some("Ailerons to flaps"),
             20 => Some("Butterfly"),
+            21 => Some("Camber"),
             22 => Some("Flaps to elevator"),
+            26 => Some("Rud => Ail"),
             _ => None,
         };
         f.push(enumeration(
@@ -600,6 +600,17 @@ fn mixes(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
                 mix_channels(c, f, &path)?;
                 for _ in 0..7 {
                     c.source()?;
+                }
+            }
+            21 | 26 => {
+                mix_curve(c, f, &format!("{path}.curve"))?;
+                c.path = path.clone();
+                let n = mix_channels(c, f, &path)?;
+                if key == 21 {
+                    source(c, f, "Mixes", &format!("{path}.input"))?;
+                }
+                for j in 0..n {
+                    source(c, f, "Mixes", &format!("{path}.weights[{j}]"))?;
                 }
             }
             8 | 9 | 10 | 12 | 13 | 14 => {
@@ -652,7 +663,7 @@ fn mixes(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
             }
             _ => return Err(c.unsupported(&format!("mix key {key}"))),
         }
-        if key != 1 {
+        if !matches!(key, 1 | 21 | 26) {
             f.push(Field::opaque(
                 "Mixes",
                 format!("{path}.parameters"),
@@ -727,7 +738,9 @@ fn functions(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
                 byte(c, f, "Special functions", &format!("{path}.mode"))?;
                 let n = c.count(64)?;
                 for j in 0..n {
-                    match c.byte()? {
+                    let at = c.pos;
+                    let kind = c.byte()?;
+                    match kind {
                         0 => {
                             label(
                                 c,
@@ -747,7 +760,29 @@ fn functions(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
                             )?;
                             c.bytes(2)?;
                         }
-                        _ => return Err(c.unsupported("function element")),
+                        2 => {
+                            f.push(enumeration(
+                                "Special functions",
+                                format!("{path}.elements[{j}].key"),
+                                at..c.pos,
+                                kind.into(),
+                                Some("Wait duration"),
+                            ));
+                            let at = c.pos;
+                            let duration = c.byte()?;
+                            f.push(Field::new(
+                                "Special functions",
+                                format!("{path}.elements[{j}].duration"),
+                                at..c.pos,
+                                Value::FixedPoint {
+                                    raw: duration.into(),
+                                    scale: 10,
+                                },
+                                format!("{} s", f64::from(duration) / 10.),
+                                false,
+                            ));
+                        }
+                        _ => return Err(c.unsupported(&format!("function element {kind}"))),
                     }
                 }
                 fixed(c, f, "Special functions", &format!("{path}.timing"), 8)?;

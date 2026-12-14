@@ -173,11 +173,11 @@ struct FieldIndex<'a> {
 }
 
 impl<'a> FieldIndex<'a> {
-    fn new(model: &'a Model) -> Self {
+    fn new(model: &'a Model, include_telemetry: bool) -> Self {
         let mut ordinary = BTreeMap::new();
         let mut slots: BTreeMap<usize, FieldMap<'a>> = BTreeMap::new();
         for f in &model.fields {
-            if f.summary {
+            if f.summary || (!include_telemetry && f.section == "Telemetry") {
                 continue;
             }
             if let Some((slot, leaf)) = f
@@ -322,8 +322,10 @@ pub fn compare(a: &Model, b: &Model) -> Vec<Difference> {
         return Vec::new();
     }
     let mut result = Vec::new();
-    let left_fields = FieldIndex::new(a);
-    let right_fields = FieldIndex::new(b);
+    let include_telemetry =
+        a.telemetry_coverage().is_complete() && b.telemetry_coverage().is_complete();
+    let left_fields = FieldIndex::new(a, include_telemetry);
+    let right_fields = FieldIndex::new(b, include_telemetry);
     let left = grouped(&left_fields.records, |r| Some((r.variant, r.name)));
     let right = grouped(&right_fields.records, |r| Some((r.variant, r.name)));
     let mut removed = BTreeMap::new();

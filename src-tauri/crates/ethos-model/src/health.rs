@@ -1,4 +1,4 @@
-use crate::{Model, ReferenceStatus};
+use crate::{DecodeStop, Model, ReferenceStatus, TelemetryCoverage};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -9,6 +9,8 @@ pub struct HealthReport {
     pub defects: Vec<HealthDefect>,
     pub coverage: Vec<String>,
     pub unused: Vec<String>,
+    pub telemetry_coverage: TelemetryCoverage,
+    pub decode_stop: Option<DecodeStop>,
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -94,6 +96,8 @@ impl Model {
             defects,
             coverage: graph.notes,
             unused: graph.unused,
+            telemetry_coverage: self.telemetry_coverage(),
+            decode_stop: self.decode_stop().cloned(),
         }
     }
 }

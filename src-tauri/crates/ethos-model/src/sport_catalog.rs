@@ -28,6 +28,16 @@ pub(crate) fn sport_suffix(app: u16, sub: u8) -> Option<usize> {
         (0xf108, 0..=2) | (0x0de0, 0 | 1) | (0xf103, 0) => Some(10),
         (0xf010 | 0xf011 | 0x0100, 0) => Some(3),
         (0xf101, 0) => Some(18),
+        // Individual captures match both orders of the mixed S.Port fixture.
+        (0x0900 | 0x0910 | 0x0830 | 0x0a00, 0)
+        | (0x0f10, 2)
+        | (0x0f30, 1)
+        | (0x0800 | 0x0850, 255)
+        | (0x1030, 1 | 2) => Some(2),
+        (0x0f30 | 0x0820, 0) => Some(3),
+        (0x0400 | 0x0410, 0) => Some(6),
+        (0x0500, 0) => Some(7),
+        (0x0f10, 0 | 1) | (0xf104 | 0x1030, 0) => Some(10),
         _ => None,
     }
 }

@@ -86,16 +86,43 @@ A firmware experiment establishes the values it exercised. Sensor names, bitmap 
 | Trims | `trim`, `trim-range-*`, `extra-trim-*` | `step` (`0..=6`: `Exponential`..`Custom`), `mode` (`0..=3`: `Shared`/`Per flight mode`/`Custom`/`Off`), `play_audio` (`Off`/`On`) | Per-mode `default`/`lines`; extra trims add `name`, `trigger_up`, `trigger_down` | None in verified trim framing |
 | RF system | `rf-*` | `rf.module_types` (`Off` or module name), `type`, `protocol`, `enabled` (`Off`/`On`), `failsafe_mode` (XJT D16 `0..=4`), `bands[*].enabled`, `channel_range` | Module-specific band list (`[0]`, `[0,2]`, `[0,1,2]`), receiver slots (`0..3`) | `rf.modules[i].flags` (4 bytes), `enabled.preceding_bytes` (1 byte); `failsafe_mode` unresolved outside XJT D16 |
 | Flight modes | `flight-mode` | `name`, `audio`, `active_condition`, `fade_in`, `fade_out` | Counted collection (`flight_modes.count`), cross-referenced by category `24` | `active_condition.preceding_bytes` (1 byte) |
-| Mixes | `free-mix`, `mix-action-*`, `category-*` | `key` (`1`, `4..=17`, `20`, `22`), `operation` (`Add`/`Multiply`/`Replace`), Free actions (`Curve`/`Weight`/`Differential`/`Offset`/`Slow`/`Trim`), `cut.sticky` | Free mix counted `actions`, per-action `rates`/`curve.rates`, curve selectors, `trim` source ref (`mix-action-trim` -> `trims[0]`) | `flight_mode_mask` (4 bytes), non-free mix `parameters` |
+| Mixes | `free-mix`, `mix-action-*`, `category-*`, `mix-camber*`, `mix-rud-to-ail*` | `key` (`1`, `4..=17`, `20..=22`, `26`), `operation` (`Add`/`Multiply`/`Replace`), Free actions (`Curve`/`Weight`/`Differential`/`Offset`/`Slow`/`Trim`), `cut.sticky` | Counted Free actions and rates, curve selectors, trim refs, and the Camber and Rud => Ail fields below | `flight_mode_mask` (4 bytes), `parameters` on older non-free variants |
 | Curves | `curve`, `curve-*` | `type` (`None`/`Expo`/`Function`/`Custom`), `function` (`0..=6`), `easy_mode` (`Off`/`On`), `smooth` (`Off`/`On`), `points` | Easy mode (Y only) vs explicit X/Y (`2..=21` points), curve slot references (`2..=51`) | `name.preceding_bytes` (1 byte) |
 | Logic switches | `logic-*` | `key` (`1..=15`: `Around`..`Edge`), `negative`/`confirm_on`/`confirm_off` (`Off`/`On`), `delay_on`/`delay_off`/`min_duration`/`max_duration`, `check_interval` | `values` (`2..=9` inputs), trailing `check_interval` (`u8` tenths) on `Delta` (`7`) and `\|Delta\|` (`8`) | None |
 | Variables | `variable`, `var-*` | `default`, `minimum`, `maximum`, `rates`, `actions` (`Assign`..`Repurpose`) | Counted `rates` (0–9) and `actions` (0–10); `Repurpose` adds `Trim` target + `step` | None |
-| Special functions | `special-function`, `sf-*` | `key` (`0..=3`, `5..=11`), `enabled`/`confirmation`/`write_*`/`center_silent` (`Off`/`On`), `module` (`Internal`/`External`) | Per-function payload (`Reset`, `Screenshot`, `Set failsafe`, `Play audio` elements, `Play haptic`, `Write logs`, `Play text`, `Go to screen`, `Lock touchscreen`, `Load model`, `Play vario`) | `timing` (8 bytes on `Play audio`/`Play haptic`/`Play text`) |
+| Special functions | `special-function`, `sf-*`, `special-audio-wait*` | `key` (`0..=3`, `5..=11`), `enabled`/`confirmation`/`write_*`/`center_silent` (`Off`/`On`), `module` (`Internal`/`External`) | Per-function payload, including counted Play audio elements. Wait duration (`2`) adds one byte in tenths of a second. | `timing` (8 bytes on `Play audio`/`Play haptic`/`Play text`) |
 | Trainer | `trainer`, `trainer-*` | `mode` (`Off`/`Master`/`Slave`), `link` (`0..=3`), Master `channels[0..16].mode` (`Off`/`Add`/`Replace`), `destination`, `active_condition`, Slave `channel_range` | Role-dependent body (0 bytes for `Off`, 16 channel rows for `Master`, start/count for `Slave`) | None |
-| Telemetry | `throttle-*`, `sensor-variants`, `servo-addresses`, `xact-*`, `diy`, `calculated-*`, `calc-*`, `telemetry-*` | `variant` (`S.Port`/`Calculated`/`DIY`), `formula` (`0..=6`), `display_unit` (`0..=45`), `operations[*].operator` (`Add`), `persistent`/`invert`/`competition` (`Off`/`On`), `bluetooth` (`None`/`Telemetry`) | S.Port catalog suffix widths, DIY `lost_delay`, Calculated optional `stored_value` (`Consumption`/`Trip`) and `sources` (`1..=4` on `Multi LiPo`) and `operations` (`Custom`) | `telemetry.additional_flags` (1 byte), S.Port `parameters`, Calculated `key_reserved` (6 bytes), DIY trailing `parameters` (10 bytes) |
+| Telemetry | `throttle-*`, `sensor-variants`, `servo-addresses`, `xact-*`, `diy`, `calculated-*`, `calc-*`, `telemetry-*`, `sport-adc3-tail`, `sport-suffix-matrix*` | `variant` (`S.Port`/`Calculated`/`DIY`), `formula` (`0..=6`), `display_unit` labels (`0..=45`), `operations[*].operator` (`Add`), `persistent`/`invert`/`competition` (`Off`/`On`), `bluetooth` (`None`/`Telemetry`) | S.Port catalog suffix widths, DIY `lost_delay`, Calculated optional `stored_value` (`Consumption`/`Trip`) and `sources` (`1..=4` on `Multi LiPo`) and `operations` (`Custom`) | `telemetry.additional_flags` (1 byte), S.Port `parameters`, Calculated `key_reserved` (6 bytes), DIY trailing `parameters` (10 bytes) |
 | Checklist | `checklist`, `checklist-*` | `switches.sa` (`No check`/`Up`/`Middle`/`Down`), `failsafe` (`Off`/`On`), `throttle_value` | Counted `pot_values` | High switch bits in `checklist.switches`, `analog_checks`, `function_switches` remain raw integers |
 | Lua references | `lua-references`, `widget-reference` | `lua.sources`, `lua.tasks`, widget `FxView` 8-byte ASCII keys | Length-delimited `configuration` blobs | `configuration` payload bytes (owned by external Lua script) |
 | Screens & widgets | `screen`, `screen-*`, `*-widget`, `widget-*`, `chart-*` | `layout` (`0..=14`: `1+3 with trims`..`2x3 with trims`), widget `key` (`0..=9` + Lua key), `title`/`reversed_order`/`vertical`/`inverted`/`auto_range` (`Off`/`On`), Value `source` | Counted screens & widgets; `auto_range == 0` includes manual `maximum`/`minimum` (`i32`) | `screens.selection` (1 byte), Lua widget `configuration` |
+
+## Camber and Rud => Ail mixes
+
+Synthetic saves from the pinned X20 Pro AW FCC ETHOS 1.6.8 native Mixes menus establish the layouts for `0.1.37`. The 26.2.0 `0.2.29` conversion corroborates the saved settings as JSON. The [complex fixture manifest](../../fixtures/models/complex/manifest.json) records the seed, comparison and expected read-back for each [menu replay](../../fixtures/models/complex/cases.cjs). Matching 1.6.8 reopens and resaves reproduced the captures after runtime and CRC normalization.
+
+To replay the selected mix captures, use a fresh output directory and the extracted runtimes from [Reproduce the corpus](#reproduce-the-corpus). The generator recreates historical seeds in memory.
+
+```powershell
+node fixtures/models/complex/generate.cjs "$sim168" "$replay" "$sim2612" "$sim2620" --case mix-camber-rud-to-ail-settings --case mix-camber-rud-to-ail-telemetry
+node fixtures/models/verify-replay.cjs fixtures/models/complex "$replay" --partial
+```
+
+| Stored order | Evidence |
+| --- | --- |
+| Common mix header | Little-endian `u32` key (`21` Camber or `26` Rud => Ail), tag `01`, byte-counted name, four-byte flight mode mask and packed activation source. Renaming Rud => Ail to `Rud => AilQ` leaves the key intact. Changing activation from Always on to FS1 changes `01 00 00 00` to `0C 00 00 00`. The flight mode mask stays opaque. |
+| Curve | Default selector followed by a little-endian `u16` count and that many `(selector, packed condition)` pairs. Selector `02` refers to `curves[0]` in the Bench curve captures. The conditional Rud => Ail capture adds `01 00 02 0C 00 00 00` after the default selector in place of an empty count. |
+| Destinations | A byte count followed by one byte per output. `00` means unassigned, `04` selects CH4 and `03` selects CH3. The Camber menu saved counts from 1 to 12 and Rud => Ail from 1 to 4. |
+| Camber input | One packed operand after the destinations. Unassigned is `00`. Assigning the first analog member saves `08 00 00 00`. Rud => Ail shows a fixed Rudder source in the native list and proceeds directly to the weights in the file. |
+| Weights | One packed operand per output, in output order. Default values use `81 0A` (Camber) and `81 32` (Rud => Ail). Changing only the first weight to −200 or +200 expands that operand to `82 38 FF` or `82 C8 00`. |
+
+`mix-camber-rud-to-ail-settings` saves both mixes before a named curve. `mix-camber-rud-to-ail-telemetry` adds both to the four-sensor S.Port seed and retains their order and IDs. The decoder reads the records sequentially and exposes their fields read-only.
+
+## Play audio Wait duration
+
+The 1.6.8 native Play audio editor writes a Wait duration element as `02` followed by one unsigned byte in tenths of a second. The same saves converted by 26.2.0 report `duration` values `0`, `10`, `11` and `100` for 0, 1.0, 1.1 and 10.0 seconds. Separate synthetic byte probes at `101` and `255` survived matching 1.6.8 resaves and 26.2.0 read-back, so the decoder reads the full byte range. The native control offers 0–10 seconds.
+
+The `special-audio-wait-value` and `special-audio-wait-file` captures place a Play value or Play file immediately after Wait duration, followed by eight timing bytes and the rest of the model. Both models contain ADC3 and servo voltage. The explicit `special-audio-wait-condition` capture has element `03` and produces an unsupported-variant stop. [Generation cases](../../fixtures/models/complex/telemetry.cjs)
 
 ## Telemetry collection
 
@@ -114,6 +141,22 @@ The default file's 16-bit little-endian slot count begins at offset 353. A five-
 After the text, the first 11 bytes hold a display unit, decimal count, flags and two 32-bit limits. The reset source follows. A missing source is one zero byte. The observed telemetry and switch-position references store a one-byte category, one option byte and a two-byte little-endian member. A timer referencing telemetry slot 1 stored `16 00 01 00`. Variable and arithmetic operands need additional framing.
 
 The S.Port catalog (`crates/ethos-model/src/sport_catalog.rs`) defines the record suffix lengths after the reset source, including the two-byte lost-sensor delay. Equal lengths can encode different fields. In a controlled read-back, substituting `0100` for `F010` changed a 10,000 ms warning delay to 12,839 ms.
+
+### ADC3 and additional S.Port identities
+
+ADC3 is `0900/0`. The `sport-adc3-tail` fixture identifies its two-byte suffix as `10 27` (`10000` in 26.2.0 JSON), immediately followed by the servo voltage record. The 1.6.8 Lua API rejected the separate `0900/1` creation attempt. `0910/0` is ADC4.
+
+Individual 1.6.8 saves of the catalog entries below matched byte-for-byte in the `sport-suffix-matrix` and `sport-suffix-matrix-reverse` collections after accounting for the deliberately assigned Physical IDs. The comparison included the next records and trailing sections. Independent 26.2.0 read-back corroborated names, order and identities. [Complex fixture manifest](../../fixtures/models/complex/manifest.json)
+
+| Bytes after reset | Application ID / Sub-ID |
+| --- | --- |
+| 2 | `0900/0`, `0910/0`, `0F10/2`, `0F30/1`, `0800/255`, `0830/0`, `0850/255`, `1030/1`, `1030/2`, `0A00/0` |
+| 3 | `0F30/0`, `0820/0` |
+| 6 | `0400/0`, `0410/0` |
+| 7 | `0500/0` |
+| 10 | `0F10/0`, `0F10/1`, `F104/0`, `1030/0` |
+
+The native GPS and GPS clock records use Sub-ID `FF` (`255`). Converted JSON omits that Sub-ID and renumbers their display units from saved `48` and `49` to `55` and `56`. The decoder retains the original byte values. These new identities are inspectable, and the Application ID writer still requires a verified compatible address family.
 
 FrSky documents the XACT address range in its [telemetry manual](https://ethos-doc.frsky-rc.com/model-setup/telemetry/). The `xact-matrix` fixture covers all 96 address and Sub-ID combinations supported by the inspector. `xact-matrix-remap` independently saves the same records with their Application IDs rotated by one. The pinned X20 Pro AW FCC ETHOS 1.6.8 simulator produced both. Replacing the ID bytes and checksum reproduces the remapped fixture exactly.
 

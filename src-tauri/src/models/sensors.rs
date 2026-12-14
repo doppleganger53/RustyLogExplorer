@@ -106,7 +106,7 @@ fn edit_at<T>(
 ) -> Result<T, String> {
     let mut guard = session.get(revision)?;
     let workspace = guard.as_mut().ok_or("Open a model first.")?;
-    if !workspace.editable || !workspace.current.supports_edits() {
+    if !workspace.editable || !workspace.current.supports_sensor_edits() {
         return Err("This model is read-only.".into());
     }
     task(workspace)
