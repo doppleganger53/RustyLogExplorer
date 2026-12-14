@@ -98,7 +98,7 @@ Profile a repeatable miss after functional parity. If the chart or its data tran
 
 ## Altitude presentation
 
-Convert feet-labeled altitude to meters for 3D rendering. Keep sensor readouts in their recorded units. Every view that renders elevated geometry must let the pilot toggle true scale and vertical exaggeration, including Flight Map and the milestone 3 heatmaps. For a 10 ft rise, verify 3.048 m at true scale and 15.24 m at 5×.
+Convert feet-labeled altitude to meters for 3D rendering. The original rewrite kept sensor readouts in their recorded units. Readouts now follow [Display units](README.md#display-units). Choose **As recorded** to keep the source unit. Every view that renders elevated geometry must let the pilot toggle true scale and vertical exaggeration, including Flight Map and the milestone 3 heatmaps. For a 10 ft rise, verify 3.048 m at true scale and 15.24 m at 5×.
 
 In Flight Map, project the visible path, marker and readout using Sloppy's zoom- and pitch-dependent screen-space altitude rule at the same camera settings. Check the displayed marker position as well as the underlying height. This choice applies specifically to the Flight Map presentation.
 
