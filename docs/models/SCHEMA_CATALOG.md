@@ -16,7 +16,7 @@ For binary offsets, fixture provenance and regeneration commands, see the [forma
 | [Source Encodings & Categories](#source-encodings--categories) | Operand tags (`0x00`, `0x80–0x83`, `0x01–0x1D`) and all 21 named source categories |
 | [Model Settings](#model-settings) | Airframe categories (`model.type`), option widths, helicopter swash type |
 | [Flight Modes](#flight-modes) | Flight mode collection fields and cross-reference category |
-| [Mixes](#mixes) | All 17 decoded mix keys, Free mix operations, and all 6 Free mix actions |
+| [Mixes](#mixes) | 19 decoded mix keys, Free mix operations, and all 6 Free mix actions |
 | [Channels (Outputs)](#channels-outputs) | Default vs Custom slots, toggles, and channel parameters |
 | [Timers](#timers) | Direction modes, persistence modes, custom stop, and audio action variants |
 | [Trims](#trims) | Step sizes (`0–6`), trim modes (`0–3`), audio toggle, and extra trims |
@@ -134,7 +134,9 @@ Packed source operands are used throughout timers, mixes, channels, logic switch
 | `16` | `Throttle` | Curve refs, `channels`, projected `cut.sticky` (`Off`/`On`), throttle cut/hold sources, opaque `parameters` |
 | `17` | `Ailerons to flaps` | Same as `4` |
 | `20` | `Butterfly` | Curve refs, `channels`, 7 source operands, opaque `parameters` |
+| `21` | `Camber` | `curve.default`, `curve.rates`, `channels`, `input`, `weights[*]` |
 | `22` | `Flaps to elevator` | Curve refs, `channels`, 3 source operands, opaque `parameters` |
+| `26` | `Rud => Ail` | `curve.default`, `curve.rates`, `channels`, `weights[*]` |
 
 ### Free Mix Operation (`mixes[i].operation`)
 
@@ -354,7 +356,7 @@ Collection: `functions[0..functions.count]` (max 100). Every entry starts with `
 | `0` | `Reset` | `target` (source) |
 | `1` | `Screenshot` | *(no extra payload bytes)* |
 | `2` | `Set failsafe` | `module` (`0` = `Internal`, `1` = `External`) |
-| `3` | `Play audio` | `reset_condition` (source), `mode` (`u8`), counted `elements` (`0` = audio label + 1B, `1` = source + 2B), opaque `timing` (8B) |
+| `3` | `Play audio` | `reset_condition` (source), `mode` (`u8`), counted `elements` (`0` = audio label + 1B, `1` = source + 2B, `2` = Wait duration as unsigned tenths of a second in 1B), opaque `timing` (8B) |
 | `5` | `Play haptic` | `pattern` (`u8`), `strength` (`u8`), `select` (`u8`), opaque `timing` (8B) |
 | `6` | `Write logs` | `write_sticks_and_pots`, `write_switches`, `write_logic_switches`, `write_channels` (`Off`/`On`), `write_interval` (`u8`) |
 | `7` | `Play text` | `text` (length-prefixed text), opaque `timing` (8B) |

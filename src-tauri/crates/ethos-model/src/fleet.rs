@@ -3,7 +3,7 @@ use crate::discovery::{
     self, extension_is_bin, extension_is_zip, open_model_source, relative_source_label,
     scan_zip_models, source_label, ZipEntryOutcome,
 };
-use crate::{Error, Model, Result, Value};
+use crate::{Error, Model, Result, TelemetryCoverage, Value};
 use serde::Serialize;
 use std::{
     fmt, fs,
@@ -220,7 +220,33 @@ struct IndexedModel {
 }
 
 impl IndexedModel {
-    fn from_model(path: PathBuf, archive_member: Option<String>, model: Model) -> Self {
+    fn from_model(
+        path: PathBuf,
+        archive_member: Option<String>,
+        model: Model,
+    ) -> std::result::Result<Self, UnreadableEntry> {
+        let coverage_limit = match model.telemetry_coverage() {
+            TelemetryCoverage::Unread => Some("Telemetry unread".into()),
+            TelemetryCoverage::Partial {
+                decoded_records,
+                declared_records,
+            } => Some(format!(
+                "Telemetry incomplete · {decoded_records} of {declared_records} sensor records read"
+            )),
+            TelemetryCoverage::Complete { .. } => None,
+        };
+        if let Some(mut reason) = coverage_limit {
+            for warning in model.warnings() {
+                reason.push_str(" · ");
+                reason.push_str(warning);
+            }
+            return Err(UnreadableEntry {
+                path,
+                archive_member,
+                kind: UnreadableKind::Unsupported,
+                reason,
+            });
+        }
         let editable_source = model.supports_edits() && archive_member.is_none();
         let name = model
             .field("model.name")
@@ -277,7 +303,7 @@ impl IndexedModel {
             sport_sensor_count: sensors.len(),
             warnings: model.warnings().to_vec(),
         };
-        Self { summary, sensors }
+        Ok(Self { summary, sensors })
     }
 }
 
@@ -363,31 +389,27 @@ impl FleetIndex {
                     match scan_zip_models(&path) {
                         Ok(scan) => {
                             for outcome in scan.entries {
-                                match outcome {
+                                let result = match outcome {
                                     ZipEntryOutcome::Model { member, model } => {
-                                        models.push(IndexedModel::from_model(
-                                            path.clone(),
-                                            Some(member),
-                                            model,
-                                        ));
+                                        IndexedModel::from_model(path.clone(), Some(member), model)
                                     }
-                                    ZipEntryOutcome::EntryError { member, error } => {
-                                        unreadable.push(unreadable_from_error(
-                                            path.clone(),
-                                            Some(member),
-                                            &error,
-                                        ));
-                                    }
+                                    ZipEntryOutcome::EntryError { member, error } => Err(
+                                        unreadable_from_error(path.clone(), Some(member), &error),
+                                    ),
                                     ZipEntryOutcome::UnreadableName { index } => {
-                                        unreadable.push(UnreadableEntry {
+                                        Err(UnreadableEntry {
                                             path: path.clone(),
                                             archive_member: None,
                                             kind: UnreadableKind::Unreadable,
                                             reason: format!(
                                                 "unreadable ZIP member name at index {index}"
                                             ),
-                                        });
+                                        })
                                     }
+                                };
+                                match result {
+                                    Ok(model) => models.push(model),
+                                    Err(entry) => unreadable.push(entry),
                                 }
                             }
                         }
@@ -396,9 +418,13 @@ impl FleetIndex {
                         }
                     }
                 } else if !scanning_radio_root && kind.is_file() && extension_is_bin(&path) {
-                    match Model::open(&path) {
-                        Ok(model) => models.push(IndexedModel::from_model(path, None, model)),
-                        Err(error) => unreadable.push(unreadable_from_error(path, None, &error)),
+                    let result = match Model::open(&path) {
+                        Ok(model) => IndexedModel::from_model(path, None, model),
+                        Err(error) => Err(unreadable_from_error(path, None, &error)),
+                    };
+                    match result {
+                        Ok(model) => models.push(model),
+                        Err(entry) => unreadable.push(entry),
                     }
                 }
             }

@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { createPackagedSession, waitFor } from '../shared/packaged-session.mjs';
 import { checkDependencies } from './dependencies.mjs';
+import { checkCoverage } from './coverage.mjs';
 
 const [exe, destination, revision] = process.argv.slice(2);
 assert(exe && destination && revision, 'Usage: node tools/qa/models/check.mjs EXE OUTPUT REVISION');
@@ -161,6 +162,7 @@ try {
   await choose('[data-model-backups]', backups);
   await click('[data-model-trace]');
   await visible('[data-model-compare-pair]', 'Compare');
+  await visible('[data-model-history-results]', '4 decoded differences');
 
   phase = 'recover from a missing file in scrolled backup results';
   const held = join(scratch, 'held.bin');
@@ -285,7 +287,11 @@ try {
     'Group repair exactly reproduces the original firmware fixture');
   evidence.after = await inputs();
   assert.deepEqual(evidence.after, evidence.before, 'All original models and the backup archive are unchanged');
-  console.log('Verified packaged model inspection, search, comparisons, sensor export and telemetry isolation');
+
+  phase = 'verify telemetry coverage on loose files and ZIP members';
+  evidence.coverage = {};
+  await checkCoverage(session, { click, choose, visible, sha256 }, fixtures, scratch, evidence.coverage);
+  console.log('Verified packaged models, telemetry coverage, search, comparisons, sensor export and telemetry isolation');
 } catch (error) {
   evidence.failure = { phase, message: error.message };
   if (session.isConnected()) await screenshot('models-failure').catch(() => {});

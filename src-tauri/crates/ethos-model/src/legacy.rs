@@ -1,4 +1,4 @@
-use super::{Error, Field, Model, Result, Sensor, Value};
+use super::{DecodeStop, Error, Field, Model, Result, Sensor, TelemetryCoverage, Value};
 use std::ops::Range;
 pub(crate) struct Cursor<'a> {
     pub data: &'a [u8],
@@ -201,6 +201,7 @@ fn read_telemetry(
     cur: &mut Cursor<'_>,
     fields: &mut Vec<Field>,
     sensors: &mut Vec<Sensor>,
+    coverage: &mut TelemetryCoverage,
 ) -> Result<()> {
     cur.path = "telemetry.sensors".into();
     let p = cur.pos;
@@ -211,23 +212,17 @@ fn read_telemetry(
         p..cur.pos,
         count,
     ));
-    for slot in 0..usize::from(count) {
+    *coverage = TelemetryCoverage::Partial {
+        declared_records: count,
+        decoded_records: 0,
+    };
+    for slot in 0..count {
         let start = cur.pos;
         let root = format!("telemetry.sensors[{slot}]");
         cur.path = root.clone();
         let key = cur.bytes(8)?;
         let tag = key[0];
         let subtype = key[1];
-        if tag > 2 {
-            return Err(cur.unsupported(&format!("unknown sensor variant {tag}")));
-        }
-        let (name_range, name) = cur.limited_text(15)?;
-        let common_start = cur.pos;
-        let unit = cur.byte()?;
-        let decimals = cur.byte()?;
-        let flags = cur.byte()?;
-        let limits = cur.bytes(8)?;
-        let (reset, v, display) = cur.source()?;
         fields.push(super::prefix::enumeration(
             "Telemetry",
             format!("{root}.variant"),
@@ -240,6 +235,10 @@ fn read_telemetry(
                 _ => None,
             },
         ));
+        if tag > 2 {
+            return Err(cur.unsupported(&format!("unknown sensor variant {tag}")));
+        }
+        let (name_range, name) = cur.limited_text(15)?;
         fields.push(Field::new(
             "Telemetry",
             format!("{root}.name"),
@@ -248,6 +247,12 @@ fn read_telemetry(
             name.clone(),
             false,
         ));
+        let common_start = cur.pos;
+        let unit = cur.byte()?;
+        let decimals = cur.byte()?;
+        let flags = cur.byte()?;
+        let limits = cur.bytes(8)?;
+        let (reset, v, display) = cur.source()?;
         fields.push(super::prefix::enumeration(
             "Telemetry",
             format!("{root}.display_unit"),
@@ -335,7 +340,7 @@ fn read_telemetry(
                     ));
                 }
                 sensors.push(Sensor {
-                    slot,
+                    slot: slot.into(),
                     name,
                     module,
                     band: key[2],
@@ -549,8 +554,55 @@ fn read_telemetry(
             _ => unreachable!(),
         }
         cur.record(root, start);
+        *coverage = TelemetryCoverage::Partial {
+            declared_records: count,
+            decoded_records: slot + 1,
+        };
     }
+    *coverage = TelemetryCoverage::Complete { records: count };
     Ok(())
+}
+
+fn stopped_record(fields: &[Field], path: &str) -> (Option<String>, Option<String>) {
+    // Walk past setting suffixes, stopping at the nearest indexed record.
+    // Its enclosing collection or preceding records cannot identify it.
+    let lookup = |path: &str| fields.iter().rev().find(|field| field.path == path);
+    let mut record_name = None;
+    let mut record_type = None;
+    let mut root = path;
+    loop {
+        if record_name.is_none() {
+            record_name = lookup(&format!("{root}.name"))
+                .filter(|field| matches!(field.typed, Value::Text(_)) && !field.value.is_empty())
+                .map(|field| field.value.clone());
+        }
+        if record_type.is_none() {
+            record_type = ["variant", "key", "type", "layout"]
+                .into_iter()
+                .find_map(|kind| {
+                    let field = lookup(&format!("{root}.{kind}"))?;
+                    match &field.typed {
+                        Value::Enum {
+                            label: Some(label), ..
+                        } => Some(label.clone()),
+                        Value::Enum { raw, label: None } => Some(format!("{kind} {raw}")),
+                        Value::Text(_) if kind == "key" => Some(field.value.clone()),
+                        _ => None,
+                    }
+                });
+        }
+        if root.ends_with(']') {
+            break;
+        }
+        let Some((parent, _)) = root.rsplit_once('.') else {
+            break;
+        };
+        root = parent;
+    }
+    if record_type.is_none() && root.contains(".widgets[") {
+        record_type = Some("Widget".into());
+    }
+    (record_name, record_type)
 }
 
 pub(crate) fn decode(model: &mut Model) -> Result<()> {
@@ -571,61 +623,57 @@ pub(crate) fn decode(model: &mut Model) -> Result<()> {
     let mut fields = Vec::new();
     let mut sensors = Vec::new();
     let result = super::prefix::decode(&mut cur, &mut fields, &mut model.curve_ranges)
-        .and_then(|()| read_telemetry(&mut cur, &mut fields, &mut sensors));
-    let incomplete = match result {
-        Ok(()) => {
-            let issue = match super::sections_after::decode(&mut cur, &mut fields) {
-                Ok(()) => None,
-                Err(e @ Error::Unsupported { .. }) => Some(e),
-                Err(e) => return Err(e),
-            };
-            let through = fields.iter().map(|f| f.range.end).max().unwrap_or(cur.pos);
-            if through < end {
-                fields.push(Field::opaque(
-                    "Other settings",
-                    "model.after_telemetry",
-                    through..end,
-                ));
-            }
-            model.sensors = sensors;
-            issue.map(|e| (e, through..end))
-        }
-        Err(e @ Error::Unsupported { .. }) => {
-            // Incomplete record coverage cannot certify any slot or cross-record key conflicts.
-            fields.retain(|f| f.section != "Telemetry");
-            cur.records
-                .retain(|record| !record.path.starts_with("telemetry.sensors["));
-            for f in &mut fields {
-                f.editable = false;
-            }
-            let through = fields.iter().map(|f| f.range.end).max().unwrap_or(16);
-            if through < end {
-                fields.push(Field::opaque(
-                    "Other settings",
-                    "model.unverified",
-                    through..end,
-                ));
-            }
-            Some((e, through..end))
-        }
-        Err(e) => return Err(e),
-    };
-    if let Some((issue, bytes)) = incomplete {
-        model.warnings.push(issue.to_string());
-        if let Error::Unsupported {
-            path,
-            offset,
-            reason,
-        } = issue
-        {
-            model.unverified = Some(super::UnverifiedRegion {
+        .and_then(|()| {
+            read_telemetry(
+                &mut cur,
+                &mut fields,
+                &mut sensors,
+                &mut model.telemetry_coverage,
+            )
+        })
+        .and_then(|()| super::sections_after::decode(&mut cur, &mut fields));
+    let mut stop = match result {
+        Ok(()) => None,
+        Err(issue) => {
+            let warning = issue.to_string();
+            let Error::Unsupported {
                 path,
-                reason,
                 offset,
-                bytes,
-            });
+                reason,
+            } = issue
+            else {
+                return Err(issue);
+            };
+            model.warnings.push(warning);
+            let (record_name, record_type) = stopped_record(&fields, &path);
+            Some(DecodeStop {
+                path,
+                offset,
+                reason,
+                record_name,
+                record_type,
+                bytes: end..end,
+            })
         }
+    };
+    let remainder = if matches!(model.telemetry_coverage, TelemetryCoverage::Complete { .. }) {
+        model.sensors = sensors;
+        "model.after_telemetry"
+    } else {
+        // Keep the stop metadata and progress without certifying slots or key conflicts.
+        fields.retain(|f| f.section != "Telemetry");
+        cur.records
+            .retain(|record| !record.path.starts_with("telemetry.sensors["));
+        "model.unverified"
+    };
+    let through = fields.iter().map(|f| f.range.end).max().unwrap_or(16);
+    if through < end {
+        fields.push(Field::opaque("Other settings", remainder, through..end));
     }
+    if let Some(stop) = &mut stop {
+        stop.bytes = through..end;
+    }
+    model.unverified = stop;
     let runtime = u32::from_le_bytes(model.bytes[end..end + 4].try_into().unwrap());
     fields.push(Field::number(
         "Model",

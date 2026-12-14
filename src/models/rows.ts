@@ -1,4 +1,19 @@
-import type { Setting, Snapshot } from "./api";
+import type { DecodeStop, Setting, Snapshot, TelemetryCoverage } from "./api";
+
+export function telemetrySummary(coverage: TelemetryCoverage, stop: DecodeStop | null): string {
+  switch (coverage.state) {
+    case "unread": return "Telemetry unread";
+    case "partial": return `Telemetry incomplete · ${coverage.decodedRecords} of ${coverage.declaredRecords} sensor records read`;
+    case "complete": {
+      const count = `${coverage.records} ${coverage.records === 1 ? "sensor" : "sensors"}`;
+      return stop ? `${count} · Decoder stopped after telemetry` : count;
+    }
+  }
+}
+
+export function decoderStopSummary(stop: DecodeStop): string {
+  return ["Decoder stopped", stop.recordName, stop.recordType, stop.reason].filter(Boolean).join(" · ");
+}
 
 // Follow the radio's Model Setup order, with file metadata last.
 const menu = [

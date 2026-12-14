@@ -21,6 +21,18 @@ export interface Difference {
   after: string | null;
 }
 
+export type TelemetryCoverage = { state: "unread" }
+  | { state: "partial"; declaredRecords: number; decodedRecords: number }
+  | { state: "complete"; records: number };
+
+export interface DecodeStop {
+  path: string;
+  offset: number;
+  reason: string;
+  recordName: string | null;
+  recordType: string | null;
+}
+
 export interface Snapshot {
   revision: number;
   source: ModelSource;
@@ -37,6 +49,10 @@ export interface Snapshot {
     coverage: string[];
   };
   sensors: SensorRow[];
+  telemetryCoverage: TelemetryCoverage;
+  earlierTelemetryCoverage: TelemetryCoverage | null;
+  decodeStop: DecodeStop | null;
+  comparisonLimited: boolean;
   staged: Difference[];
   duplicateWarnings: string[];
 }

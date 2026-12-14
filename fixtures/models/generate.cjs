@@ -27,23 +27,28 @@ function changes(before, after) {
     beforePayloadSpan: [prefix, before.length - suffix], afterPayloadSpan: [prefix, after.length - suffix] };
 }
 
-function selectedCases(ids) {
-  if (!ids.length) return cases;
+function selectedCases(availableCases, ids) {
+  if (!ids.length) return availableCases;
   const selected = new Set();
   const pending = [...ids];
   while (pending.length) {
     const current = pending.pop();
     if (!current || selected.has(current)) continue;
-    const item = cases.find(candidate => candidate.id === current);
+    const item = availableCases.find(candidate => candidate.id === current);
     if (!item) throw new Error(`Unknown fixture ${current}.`);
     selected.add(current);
     pending.push(item.compare, item.seed);
   }
-  return cases.filter(item => selected.has(item.id));
+  return availableCases.filter(item => selected.has(item.id));
 }
 
-async function generate(runtimeDir, outputDir, oracleDir, settingsOracleDir, caseIds) {
-  const experiments = selectedCases(caseIds);
+async function generate(runtimeDir, outputDir, oracleDir, settingsOracleDir, caseIds, extensionCases = []) {
+  const extensionIds = new Set(extensionCases.map(item => item.id));
+  if (extensionIds.size && caseIds.some(id => !extensionIds.has(id))) {
+    throw new Error('Choose cases from the selected fixture collection.');
+  }
+  const selectedIds = caseIds.length ? caseIds : [...extensionIds];
+  const experiments = selectedCases([...cases, ...extensionCases], selectedIds);
   const runtime = resolveRuntime(runtimeDir);
   if (runtime.release !== '1.6.8') throw new Error('The legacy fixture generator requires the pinned ETHOS 1.6.8 runtime.');
   const oracle = oracleDir && resolveRuntime(oracleDir);
@@ -132,13 +137,14 @@ async function generate(runtimeDir, outputDir, oracleDir, settingsOracleDir, cas
       entry.category = item.category;
     }
     if (item.legacyCheck) {
-      const {offset, bytes:expected, resave} = item.legacyCheck;
+      const {offset, bytes:expected} = item.legacyCheck;
       assert.deepEqual([...bytes.subarray(offset, offset + expected.length)], expected, `${item.id}: legacy setting bytes`);
-      if (resave) {
-        const reopened = await runFirmware(runtime, {input:bytes});
-        assert.ok(canonicalFixture(reopened.saved).equals(bytes), `${item.id}: native reopen changed stored settings`);
-      }
       entry.legacyCheck = item.legacyCheck;
+    }
+    if (item.reopen || item.legacyCheck?.resave) {
+      const reopened = await runFirmware(runtime, {input:bytes});
+      assert.ok(canonicalFixture(reopened.saved).equals(bytes), `${item.id}: native reopen changed stored settings`);
+      if (item.reopen) entry.nativeResave = true;
     }
     if (item.readback) {
       entry.expectedSettings = item.readback;
@@ -165,15 +171,16 @@ async function generate(runtimeDir, outputDir, oracleDir, settingsOracleDir, cas
         observedByte:bytes[flag], scope:'Fresh wizard generation; preserve the complete byte on repair.' };
       if (seed) assert.equal(bytes[flag], seed[multiWizardFlags[entry.seed]], `${item.id}: source flags changed`);
     }
+    outputs.set(item.id, bytes);
+    if (extensionIds.size && !extensionIds.has(item.id)) continue;
     fs.writeFileSync(path.join(outputDir, entry.file), bytes, { flag: 'wx' });
     manifest.fixtures.push(entry);
-    outputs.set(item.id, bytes);
     console.log(entry.file + ' ' + entry.sha256);
   }
   fs.writeFileSync(path.join(outputDir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx' });
 }
 
-if (require.main === module) {
+function main(extensionCases = []) {
   const args = process.argv.slice(2);
   const caseIds = [];
   while (args.at(-2) === '--case') caseIds.push(args.splice(-2)[1]);
@@ -182,8 +189,9 @@ if (require.main === module) {
     console.error('Usage: node generate.cjs LEGACY_RUNTIME NEW_OUTPUT_DIR [26.1.2_RUNTIME] [26.2.0_RUNTIME] [--case ID]');
     process.exitCode = 1;
   } else {
-    generate(runtimeDir, outputDir, oracleDir, settingsOracleDir, caseIds).catch(error => { console.error(error.message); process.exitCode = 1; });
+    generate(runtimeDir, outputDir, oracleDir, settingsOracleDir, caseIds, extensionCases).catch(error => { console.error(error.message); process.exitCode = 1; });
   }
 }
 
-module.exports = { canonicalFixture, changes };
+if (require.main === module) main();
+module.exports = { canonicalFixture, changes, main };

@@ -52,7 +52,7 @@ impl ModelSession {
         Ok(slot)
     }
 
-    // Only publish a fully decoded selection. A failed read or stale dialog must
+    // Publish after a supported read. A failed read or stale dialog must
     // leave the previous model, comparison and staged changes together.
     fn open(
         &self,
@@ -70,7 +70,7 @@ impl ModelSession {
             return Err("The model changed while opening this selection.".into());
         }
         let doc = Workspace {
-            editable: !read_only && source.member.is_none() && current.supports_edits(),
+            editable: !read_only && source.member.is_none() && current.supports_sensor_edits(),
             source,
             original: current.clone(),
             current,
@@ -138,6 +138,10 @@ pub(crate) struct Snapshot {
     unused: Vec<String>,
     graph: serde_json::Value,
     sensors: Vec<sensors::SensorRow>,
+    telemetry_coverage: ethos_model::TelemetryCoverage,
+    earlier_telemetry_coverage: Option<ethos_model::TelemetryCoverage>,
+    decode_stop: Option<ethos_model::DecodeStop>,
+    comparison_limited: bool,
     staged: Vec<Difference>,
     duplicate_warnings: Vec<String>,
 }
@@ -147,7 +151,9 @@ impl Workspace {
         let current = &self.current;
         let mut warnings = current.warnings().to_vec();
         let mut differences = Vec::new();
+        let mut comparison_limited = false;
         if let Some((_, backup)) = &self.earlier {
+            comparison_limited = current.decode_stop().is_some() || backup.decode_stop().is_some();
             warnings.extend(
                 backup
                     .warnings()
@@ -212,7 +218,14 @@ impl Workspace {
             unused: health.unused,
             graph: serde_json::from_slice(&graph).expect("decoder emits JSON"),
             sensors: sensors::rows(current),
-            staged: compare(&self.original, current),
+            telemetry_coverage: health.telemetry_coverage,
+            earlier_telemetry_coverage: self
+                .earlier
+                .as_ref()
+                .map(|(_, model)| model.telemetry_coverage()),
+            decode_stop: health.decode_stop,
+            comparison_limited,
+            staged: self.original.staged_differences(current),
             duplicate_warnings: current.sensor_key_warnings(&self.original),
         }
     }

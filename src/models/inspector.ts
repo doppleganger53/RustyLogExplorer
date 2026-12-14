@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { describeError, required } from "../ui";
 import type { Snapshot } from "./api";
 import { dependencyIndex } from "./dependency-model";
-import { filterRows, objectFor, rowsFor, type Row } from "./rows";
+import { filterRows, objectFor, rowsFor, telemetrySummary, type Row } from "./rows";
 
 function append(parent: HTMLElement, tag: string, text: string): HTMLElement {
   const node = document.createElement(tag);
@@ -34,6 +34,7 @@ export function mountInspector(
       <span data-model-count role="status" class="models-muted"></span>
       <button data-prev-page>Previous</button><button data-next-page>Next</button>
     </div>
+    <p data-model-comparison-coverage class="models-muted"></p>
     <div class="model-grid">
       <div class="model-scroll">
         <table aria-label="Decoded model fields">
@@ -146,6 +147,12 @@ export function mountInspector(
     const sections = [...new Set(rows.map(row => row.section))];
     section.replaceChildren(new Option("All sections", ""), ...sections.map(name => new Option(name, name)));
     filter.value = "";
+    const limits = [];
+    if (diff && doc.comparisonLimited) limits.push("Some settings could not be compared because a decoder stopped.");
+    if (diff && (doc.telemetryCoverage.state !== "complete" || doc.earlierTelemetryCoverage?.state !== "complete")) {
+      limits.push("Telemetry comparison unavailable because one or both sensor sections are unread or incomplete.");
+    }
+    required(host, "[data-model-comparison-coverage]").textContent = limits.join(" ");
     required<HTMLElement>(host, "[data-before]").hidden = !diff;
     required(host, "[data-status]").textContent = diff ? "Change" : "Access";
     filtered = rows;
@@ -157,7 +164,12 @@ export function mountInspector(
 
 export function showHealth(host: HTMLElement, doc: Snapshot, inspect: (path: string) => void): void {
   host.replaceChildren();
-  append(host, "h2", doc.defects.length ? `Confirmed defects (${doc.defects.length})` : "No confirmed defects");
+  const noDefects = "No confirmed defects in decoded settings";
+  append(host, "h2", doc.defects.length ? `Confirmed defects (${doc.defects.length})`
+    : doc.decodeStop ? "Health check has coverage limits" : noDefects);
+  const telemetry = append(host, "p", telemetrySummary(doc.telemetryCoverage, doc.decodeStop));
+  telemetry.dataset.healthCoverage = doc.telemetryCoverage.state;
+  if (doc.decodeStop && !doc.defects.length) append(host, "p", `${noDefects}.`);
   for (const defect of doc.defects) {
     const item = append(host, "p", defect.description);
     for (const path of defect.fields) action(item, `Show ${path}`, () => inspect(path));
@@ -173,6 +185,6 @@ export function showHealth(host: HTMLElement, doc: Snapshot, inspect: (path: str
       action(item, "Show setting", () => inspect(link.field));
     }
   }
-  notes(host, "Coverage limits", doc.graph.coverage);
+  if (doc.graph.coverage.length) notes(host, "Coverage limits", doc.graph.coverage);
   if (doc.unused.length) notes(host, "No known references · verify on the radio before removal", doc.unused);
 }

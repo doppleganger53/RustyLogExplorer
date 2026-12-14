@@ -173,11 +173,20 @@ struct FieldIndex<'a> {
 }
 
 impl<'a> FieldIndex<'a> {
-    fn new(model: &'a Model) -> Self {
+    fn new(model: &'a Model, include_telemetry: bool) -> Self {
         let mut ordinary = BTreeMap::new();
         let mut slots: BTreeMap<usize, FieldMap<'a>> = BTreeMap::new();
         for f in &model.fields {
-            if f.summary {
+            if f.summary || (!include_telemetry && f.section == "Telemetry") {
+                continue;
+            }
+            // Opaque tails may start at different points in the two inputs.
+            if model.decode_stop().is_some()
+                && matches!(
+                    f.path.as_str(),
+                    "model.unverified" | "model.after_telemetry"
+                )
+            {
                 continue;
             }
             if let Some((slot, leaf)) = f
@@ -281,8 +290,10 @@ fn diff_fields(
     left: &BTreeMap<&str, &Field>,
     right: &BTreeMap<&str, &Field>,
     prefix: &str,
+    confirm_absence: (bool, bool),
     out: &mut Vec<Difference>,
 ) {
+    let (confirm_earlier_absence, confirm_current_absence) = confirm_absence;
     for leaf in left
         .keys()
         .chain(right.keys())
@@ -297,14 +308,14 @@ fn diff_fields(
                     out.push(diff);
                 }
             }
-            (Some(x), None) => out.push(Difference::new(
+            (Some(x), None) if confirm_current_absence => out.push(Difference::new(
                 &x.section,
                 path,
                 DiffKind::Removed,
                 Some(x.value.clone()),
                 None,
             )),
-            (None, Some(y)) => out.push(Difference::new(
+            (None, Some(y)) if confirm_earlier_absence => out.push(Difference::new(
                 &y.section,
                 path,
                 DiffKind::Added,
@@ -318,12 +329,32 @@ fn diff_fields(
 
 /// Compare stored values. Sensor identity matching is independent of the file offsets.
 pub fn compare(a: &Model, b: &Model) -> Vec<Difference> {
+    // A field can be absent simply because decoding never reached it.
+    compare_decoded(a, b, (a.decode_stop().is_none(), b.decode_stop().is_none()))
+}
+
+impl Model {
+    /// Compare this source with the result of staging verified edits to it.
+    pub fn staged_differences(&self, staged: &Self) -> Vec<Difference> {
+        // A preserved decode boundary makes additions and removals in the
+        // decoded settings visible even when both versions have a warning.
+        if self.verify_unverified_region(staged).is_ok() {
+            compare_decoded(self, staged, (true, true))
+        } else {
+            compare(self, staged)
+        }
+    }
+}
+
+fn compare_decoded(a: &Model, b: &Model, confirm_absence: (bool, bool)) -> Vec<Difference> {
     if a.bytes == b.bytes {
         return Vec::new();
     }
     let mut result = Vec::new();
-    let left_fields = FieldIndex::new(a);
-    let right_fields = FieldIndex::new(b);
+    let include_telemetry =
+        a.telemetry_coverage().is_complete() && b.telemetry_coverage().is_complete();
+    let left_fields = FieldIndex::new(a, include_telemetry);
+    let right_fields = FieldIndex::new(b, include_telemetry);
     let left = grouped(&left_fields.records, |r| Some((r.variant, r.name)));
     let right = grouped(&right_fields.records, |r| Some((r.variant, r.name)));
     let mut removed = BTreeMap::new();
@@ -402,6 +433,7 @@ pub fn compare(a: &Model, b: &Model) -> Vec<Difference> {
         &left_fields.ordinary,
         &right_fields.ordinary,
         "",
+        confirm_absence,
         &mut result,
     );
     pairs.sort_by_key(|(x, _)| x.slot);
@@ -424,6 +456,7 @@ pub fn compare(a: &Model, b: &Model) -> Vec<Difference> {
             &x.fields,
             &y.fields,
             &format!("{label}."),
+            (true, true),
             &mut result,
         );
     }
