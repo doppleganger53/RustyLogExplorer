@@ -40,6 +40,11 @@ MODELS = ["tools/qa/models/" + name for name in ("branches.py", "check.mjs", "de
 ]
 SUITE_FILES = {"smoke": [], "library": LIBRARY, "models": MODELS}
 MODEL_NOTICE_CHECKS = ("NOTICE.md", "licenses/zip.txt", "licenses/typed-path.txt")
+MODEL_DEPENDENCY_VIEWS = ("720p", "short", "1080p", "4k-150", "branches")
+TRUSTED_RECEIPT_FIELDS = {
+    "trustedBuildSha256", "guestName", "routes", "inputsReadOnly", "initialPolicy",
+    "immediatePolicy", "policyRefreshExitCode", "policyRefresh", "preLaunchPolicy", "finalPolicy",
+}
 HOSTED = "process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted'"
 
 
@@ -48,8 +53,12 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def is_sha256(value):
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-fA-F]{64}", value) is not None
+
+
 def trusted_digest(value):
-    if re.fullmatch(r"[0-9a-fA-F]{64}", value) is None:
+    if not is_sha256(value):
         raise ValueError("--trusted-build-sha256 requires all 64 hexadecimal characters.")
     return value.lower()
 
@@ -189,21 +198,77 @@ def prepare(home, exe, suite, trusted_sha256=None):
     return folder, manifest
 
 
+def read_evidence(path):
+    try:
+        content = json.loads(path.read_text(encoding="utf-8-sig"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Invalid JSON evidence in {path.name}: {exc.msg}") from exc
+    if not isinstance(content, dict):
+        raise ValueError(f"Expected a JSON object in {path.name}.")
+    return content
+
+
+def verify_models(report, manifest):
+    expected_notices = {name: manifest["resources"][name] for name in MODEL_NOTICE_CHECKS}
+    if (report.get("failure") or report.get("webviewExceptions") != []
+            or report.get("executable") != manifest["sha256"] or report.get("notices") != expected_notices):
+        raise ValueError("Incomplete Models executable, notices or WebView evidence.")
+
+    before = report.get("before")
+    if (not isinstance(before, dict) or set(before) != {"current", "latest", "zip", "layout", "branches", "broken"}
+            or not all(is_sha256(value) for value in before.values()) or before != report.get("after")):
+        raise ValueError("Invalid or changed Models input hashes.")
+
+    comparison = report.get("comparison")
+    if not isinstance(comparison, list) or len(comparison) != 4 or not all(
+        isinstance(row, list) and len(row) == 5 and isinstance(row[1], str)
+        and row[1].endswith(".application_id") and row[2:4] == ["6803", "6802"]
+        for row in comparison
+    ):
+        raise ValueError("Invalid Models comparison evidence.")
+    if report.get("preview") != [[row[1], "6802", "6803"] for row in comparison]:
+        raise ValueError("Invalid Models preview evidence.")
+
+    references = report.get("references")
+    if (not isinstance(references, dict) or references.get("inspected") != "timers[0].start_condition"
+            or report.get("inspected") != "telemetry.sensors[1].name"):
+        raise ValueError("Missing Models reference navigation evidence.")
+    for view in MODEL_DEPENDENCY_VIEWS:
+        metrics = references.get(view)
+        if (not isinstance(metrics, dict) or type(metrics.get("connectors")) is not int
+                or metrics["connectors"] < 1 or metrics.get("clipping") != [] or metrics.get("controls") != []):
+            raise ValueError(f"Invalid Models reference evidence at {view}.")
+    for field, timestamp in (("pinned", "23:59:59"), ("next", "00:00:00.500")):
+        value = report.get(field)
+        if not isinstance(value, str) or not value.startswith(timestamp):
+            raise ValueError(f"Missing Models {field} telemetry evidence.")
+    for field, message in (("refusal", "already exists"), ("saved", "Saved and verified")):
+        value = report.get(field)
+        if not isinstance(value, str) or message not in value:
+            raise ValueError(f"Missing Models {field} copy evidence.")
+    if report.get("export") != manifest["expectedModelCopySha256"]:
+        raise ValueError("Models copy hash did not match the fixture.")
+
+
 def verify(folder, manifest):
     out = folder / "evidence"
     suite = manifest["suite"]
-    result = json.loads((out / "result.json").read_text(encoding="utf-8-sig"))
-    if result["id"] != manifest["id"] or result["suite"] != suite:
+    result = read_evidence(out / "result.json")
+    if result.get("id") != manifest["id"] or result.get("suite") != suite:
         raise ValueError("Mismatched run receipt.")
-    if result["status"] != "passed" or result["exitCode"] != 0:
-        raise RuntimeError(f"Guest failed at {result['step']}: {result['error']}")
-    if result["sha256"].lower() != manifest["sha256"]:
+    if result.get("status") != "passed" or result.get("exitCode") != 0:
+        raise RuntimeError(f"Guest failed at {result.get('step', 'unknown')}: {result.get('error', 'no error recorded')}")
+    app_sha256 = result.get("sha256")
+    if not is_sha256(app_sha256) or app_sha256.lower() != manifest["sha256"]:
         raise ValueError("Guest tested a different executable.")
     trusted_sha256 = manifest.get("trustedBuildSha256")
+    if trusted_sha256 is None and not TRUSTED_RECEIPT_FIELDS.isdisjoint(result):
+        raise ValueError("Unexpected trusted-build policy evidence on a default run.")
+    guest_name = result.get("guestName")
     if trusted_sha256 is not None and (
         result.get("trustedBuildSha256") != trusted_sha256
         or result.get("payloadSha256") != manifest["payload"]
-        or not result.get("guestName") or result["guestName"].lower() == socket.gethostname().lower()
+        or not isinstance(guest_name, str) or not guest_name or guest_name.lower() == socket.gethostname().lower()
         or result.get("inputsReadOnly") is not True or result.get("routes") != 0
         or result.get("initialPolicy") != 1 or result.get("immediatePolicy") != 0
         or result.get("preLaunchPolicy") != 0
@@ -212,25 +277,23 @@ def verify(folder, manifest):
         or result.get("finalPolicy") != 0
     ):
         raise ValueError("Incomplete trusted-build guest policy evidence.")
-    report = json.loads((out / (suite + ".json")).read_text(encoding="utf-8-sig"))
-    if report["revision"] != "local-" + manifest["checkout"] or report.get("error") or report.get("errors"):
+    report = read_evidence(out / (suite + ".json"))
+    if report.get("revision") != "local-" + manifest["checkout"] or report.get("error") or report.get("errors"):
         raise ValueError("Invalid report or failing checks.")
     if suite == "library":
-        if (report["installerExecutableSha256"] != manifest["sha256"] or not report["checks"]["preview"]["persisted"]
-                or not report["checks"]["archiveRestart"] or report["restart"]["webviewExceptions"]):
-            raise ValueError("Incomplete Library or restart evidence.")
+        checks = report.get("checks")
+        restart = report.get("restart")
+        preview = checks.get("preview") if isinstance(checks, dict) else None
+        if (report.get("installerExecutableSha256") != manifest["sha256"]
+                or not isinstance(preview, dict) or not preview.get("persisted") or not checks.get("archiveRestart")
+                or report.get("webviewExceptions") != []
+                or not isinstance(restart, dict) or restart.get("webviewExceptions") != []):
+            raise ValueError("Incomplete Library, restart or WebView evidence.")
         screenshots = ["library-flight-preview.png"]
     elif suite == "models":
-        expected_notices = {name: manifest["resources"][name] for name in MODEL_NOTICE_CHECKS}
-        if (report.get("failure") or report["webviewExceptions"] != [] or report["executable"] != manifest["sha256"]
-                or set(report["before"]) != {"current", "latest", "zip", "layout", "branches", "broken"}
-                or report["before"] != report["after"] or len(report["comparison"]) != 4
-                or len(report["preview"]) != 4 or report["notices"] != expected_notices
-                or "already exists" not in report["refusal"] or "Saved and verified" not in report["saved"]
-                or report["export"] != manifest["expectedModelCopySha256"]):
-            raise ValueError("Incomplete Models, copy or unchanged-input evidence.")
+        verify_models(report, manifest)
         screenshots = ["model-differences.png", "model-preview.png"] + [
-            f"model-dependencies-{name}.png" for name in ("720p", "short", "1080p", "4k-150", "branches")
+            f"model-dependencies-{name}.png" for name in MODEL_DEPENDENCY_VIEWS
         ]
     else:
         if report["sourceRow"] != 1 or report["preview"]["mapDisabled"] is not True:

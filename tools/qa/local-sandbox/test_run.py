@@ -168,7 +168,22 @@ class SandboxTests(unittest.TestCase):
                     (out / "result.json").write_text(json.dumps(result | {field: value}))
                     run.verify(folder, manifest)
 
-    def test_models_rejects_wrong_copy_notices_and_changed_inputs(self):
+    def test_default_run_rejects_any_trusted_policy_evidence(self):
+        folder, manifest = run.prepare(self.home, self.app, "smoke")
+        out = folder / "evidence"
+        report = dict(revision="local-" + manifest["checkout"], sourceRow=1, preview={"mapDisabled": True})
+        (out / "smoke.json").write_text(json.dumps(report))
+        for name in ("startup.png", "preview.png", "sample.png"):
+            (out / name).write_bytes(PNG)
+        result = dict(manifest, status="passed", exitCode=0, payloadSha256=manifest["payload"])
+        (out / "result.json").write_text(json.dumps(result))
+        run.verify(folder, manifest)
+        for field in ("trustedBuildSha256", "finalPolicy", "guestName"):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "default run"):
+                (out / "result.json").write_text(json.dumps(result | {field: None}))
+                run.verify(folder, manifest)
+
+    def test_models_rejects_incomplete_or_mismatched_evidence(self):
         out = self.home / "evidence"
         out.mkdir()
         sha = run.digest(self.app)
@@ -178,18 +193,62 @@ class SandboxTests(unittest.TestCase):
         result = dict(manifest, status="passed", exitCode=0)
         (out / "result.json").write_text(json.dumps(result))
         inputs = dict.fromkeys(("current", "latest", "zip", "layout", "branches", "broken"), sha)
+        fields = [f"Throttle sensor [slot {slot}].application_id" for slot in range(4)]
+        comparison = [["Telemetry", field, "6803", "6802", "changed"] for field in fields]
+        preview = [[field, "6802", "6803"] for field in fields]
+        references = {view: {"connectors": 2, "clipping": [], "controls": []}
+                      for view in run.MODEL_DEPENDENCY_VIEWS}
+        references["inspected"] = "timers[0].start_condition"
         report = dict(revision="local-revision", executable=sha, webviewExceptions=[], before=inputs, after=inputs,
-                      comparison=[None] * 4, preview=[None] * 4, notices=notices, refusal="already exists",
-                      saved="Saved and verified", export=sha)
-        for name in ("model-differences", "model-preview", "model-dependencies-720p",
-                     "model-dependencies-short", "model-dependencies-1080p", "model-dependencies-4k-150",
-                     "model-dependencies-branches"):
+                      comparison=comparison, preview=preview, notices=notices, refusal="already exists",
+                      saved="Saved and verified", export=sha, references=references,
+                      inspected="telemetry.sensors[1].name", pinned="23:59:59 · 0 s elapsed",
+                      next="00:00:00.500 · 1.5 s elapsed")
+        for name in ("model-differences", "model-preview", *(
+            f"model-dependencies-{view}" for view in run.MODEL_DEPENDENCY_VIEWS
+        )):
             (out / (name + ".png")).write_bytes(PNG)
         (out / "models.json").write_text(json.dumps(report))
         run.verify(self.home, manifest)
-        for changes in ({"after": inputs | {"current": "changed"}}, {"export": "wrong"}, {"notices": {}}):
-            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "Incomplete Models"):
+        cases = [
+            ({"after": inputs | {"current": "changed"}}, "input hashes"),
+            ({"before": None}, "input hashes"),
+            ({"export": "wrong"}, "copy hash"),
+            ({"notices": {}}, "notices"),
+            ({"comparison": [None] * 4}, "comparison"),
+            ({"preview": [None] * 4}, "preview"),
+            ({"references": None}, "reference navigation"),
+            ({"references": references | {"branches": None}}, "reference evidence at branches"),
+            ({"inspected": None}, "reference navigation"),
+            ({"pinned": None}, "pinned telemetry"),
+            ({"next": "00:00:00.000"}, "next telemetry"),
+        ]
+        for invalid_hash in (None, "wrong", "z" * 64):
+            malformed = inputs | {"zip": invalid_hash}
+            cases.append(({"before": malformed, "after": malformed}, "input hashes"))
+        for changes, message in cases:
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, message):
                 (out / "models.json").write_text(json.dumps(report | changes))
+                run.verify(self.home, manifest)
+
+    def test_library_requires_no_webview_exceptions_at_start_and_restart(self):
+        out = self.home / "evidence"
+        out.mkdir()
+        sha = run.digest(self.app)
+        manifest = dict(id="run", suite="library", checkout="revision", sha256=sha)
+        (out / "result.json").write_text(json.dumps(dict(manifest, status="passed", exitCode=0)))
+        (out / "library-flight-preview.png").write_bytes(PNG)
+        report = dict(revision="local-revision", installerExecutableSha256=sha,
+                      checks={"preview": {"persisted": ["log"]}, "archiveRestart": {"checked": True}},
+                      webviewExceptions=[], restart={"webviewExceptions": []})
+        (out / "library.json").write_text(json.dumps(report))
+        run.verify(self.home, manifest)
+        for changes in (
+            {"webviewExceptions": ["initial exception"]}, {"webviewExceptions": None},
+            {"restart": {"webviewExceptions": ["restart exception"]}}, {"restart": {}},
+        ):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "Library, restart or WebView"):
+                (out / "library.json").write_text(json.dumps(report | changes))
                 run.verify(self.home, manifest)
 
     def test_reject_incomplete_stale_and_failed_results(self):
