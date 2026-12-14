@@ -21,6 +21,8 @@ pub(crate) fn sport_suffix(app: u16, sub: u8) -> Option<usize> {
             .map(|(_, size)| *size);
     }
     match (app, sub) {
+        // Verified in isolation and between known records (decoder/sport).
+        (0x0210, 0) | (0x0300, 255) => Some(10),
         (0xf101, 1)
         | (0xf107 | 0x0e20 | 0x0dc0 | 0x0df0, 0)
         | (0x0d90 | 0x0dd0, 1)

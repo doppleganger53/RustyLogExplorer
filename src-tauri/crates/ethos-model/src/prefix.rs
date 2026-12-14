@@ -432,8 +432,12 @@ fn operand_list(c: &mut Cursor<'_>) -> Result<()> {
     }
     Ok(())
 }
-fn mix_channels(c: &mut Cursor<'_>, f: &mut Fields, root: &str) -> Result<usize> {
+fn mix_channels(c: &mut Cursor<'_>, f: &mut Fields, root: &str, key: u32) -> Result<usize> {
     let n = byte(c, f, "Mixes", &format!("{root}.channels.count"))?;
+    // Only the native output ranges verified for these two variants are supported.
+    if (key == 23 && !(1..=8).contains(&n)) || (key == 27 && !(1..=4).contains(&n)) {
+        return Err(c.unsupported(&format!("mix key {key} output count {n}")));
+    }
     for j in 0..n {
         byte(c, f, "Mixes", &format!("{root}.channels[{j}].index"))?;
     }
@@ -554,7 +558,9 @@ fn mixes(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
             20 => Some("Butterfly"),
             21 => Some("Camber"),
             22 => Some("Flaps to elevator"),
+            23 => Some("Ele => Camber"),
             26 => Some("Rud => Ail"),
+            27 => Some("Rud => Ele"),
             _ => None,
         };
         f.push(enumeration(
@@ -573,7 +579,7 @@ fn mixes(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
             1 => free_mix(c, f, &path)?,
             4 | 5 | 6 | 17 => {
                 curve_parameters(c)?;
-                mix_channels(c, f, &path)?;
+                mix_channels(c, f, &path, key)?;
                 c.source()?;
                 operand_list(c)?;
                 c.byte()?;
@@ -581,14 +587,14 @@ fn mixes(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
             }
             22 => {
                 curve_parameters(c)?;
-                mix_channels(c, f, &path)?;
+                mix_channels(c, f, &path, key)?;
                 for _ in 0..3 {
                     c.source()?;
                 }
             }
             7 => {
                 curve_parameters(c)?;
-                let n = mix_channels(c, f, &path)?;
+                let n = mix_channels(c, f, &path, key)?;
                 for j in 0..n {
                     source(c, f, "Mixes", &format!("{path}.weights[{j}]"))?;
                 }
@@ -597,16 +603,16 @@ fn mixes(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
             }
             20 => {
                 curve_parameters(c)?;
-                mix_channels(c, f, &path)?;
+                mix_channels(c, f, &path, key)?;
                 for _ in 0..7 {
                     c.source()?;
                 }
             }
-            21 | 26 => {
+            21 | 23 | 26 | 27 => {
                 mix_curve(c, f, &format!("{path}.curve"))?;
                 c.path = path.clone();
-                let n = mix_channels(c, f, &path)?;
-                if key == 21 {
+                let n = mix_channels(c, f, &path, key)?;
+                if matches!(key, 21 | 23) {
                     source(c, f, "Mixes", &format!("{path}.input"))?;
                 }
                 for j in 0..n {
@@ -615,7 +621,7 @@ fn mixes(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
             }
             8 | 9 | 10 | 12 | 13 | 14 => {
                 curve_parameters(c)?;
-                mix_channels(c, f, &path)?;
+                mix_channels(c, f, &path, key)?;
                 source(c, f, "Mixes", &format!("{path}.weight"))?;
                 let n = count(c, f, "Mixes", &format!("{path}.rates"), 120)?;
                 for j in 0..n {
@@ -626,7 +632,7 @@ fn mixes(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
             }
             11 | 15 => {
                 curve_parameters(c)?;
-                let n = mix_channels(c, f, &path)?;
+                let n = mix_channels(c, f, &path, key)?;
                 for j in 0..n {
                     source(c, f, "Mixes", &format!("{path}.weights[{j}]"))?;
                 }
@@ -635,7 +641,7 @@ fn mixes(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
             16 => {
                 c.source()?;
                 curve_parameters(c)?;
-                mix_channels(c, f, &path)?;
+                mix_channels(c, f, &path, key)?;
                 for _ in 0..3 {
                     c.source()?;
                 }
@@ -663,7 +669,7 @@ fn mixes(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
             }
             _ => return Err(c.unsupported(&format!("mix key {key}"))),
         }
-        if !matches!(key, 1 | 21 | 26) {
+        if !matches!(key, 1 | 21 | 23 | 26 | 27) {
             f.push(Field::opaque(
                 "Mixes",
                 format!("{path}.parameters"),
