@@ -13,7 +13,92 @@ pub(crate) fn application_range(app: u16, sub: u8) -> Option<RangeInclusive<u16>
     (XACT_IDS.contains(&app) && XACT_SUFFIXES.iter().any(|(id, _)| *id == sub)).then_some(XACT_IDS)
 }
 
-pub(crate) fn sport_suffix(app: u16, sub: u8) -> Option<usize> {
+pub(crate) fn is_inspection_only(app: u16, sub: u8) -> bool {
+    inspection_suffix(app, sub).is_some() || (XACT_IDS.contains(&app) && sub == 3)
+}
+
+// Exact pairs and observed formats only. The bytes remain opaque. See
+// docs/models/sport.md for native captures and historical upgrade probes.
+fn inspection_suffix(app: u16, sub: u8) -> Option<usize> {
+    match (app, sub) {
+        (0x0d9e, 0)
+        | (0x0dae | 0x0dbf | 0x0dce | 0x0dde, 0 | 1)
+        | (0x0f80, 0..=3)
+        | (0x0f00, 1 | 3)
+        | (0x0d9f | 0x0dcf, 0 | 1)
+        | (0x0b50 | 0x0b60 | 0x0e5f, 1)
+        | (0x0b30, 0 | 1)
+        | (0x0d8e, 0 | 1)
+        | (0x0f20, 2)
+        | (0x0600 | 0x0d90 | 0x0e6c, 0) => Some(2),
+        (0x0401 | 0x0b70, 0) => Some(6),
+        (0x0b60, 0) => Some(7),
+        (0x0b50, 0)
+        | (0x0f00, 0 | 2)
+        | (0x0def, 0 | 1)
+        | (0x0302 | 0x0303, 255)
+        | (0x0e5f, 0)
+        | (0x0f20, 0 | 1) => Some(10),
+        _ => None,
+    }
+}
+
+fn measured_profile(data: &[u8], app: u16, sub: u8) -> bool {
+    let Some([0, 1, version]) = data.get(5..8) else {
+        return false;
+    };
+    // The native matrix covers all three boards. Older upgrade probes
+    // establish only the observed board, format and pair combinations.
+    if *version == 37 {
+        return true;
+    }
+    let board = u16::from_le_bytes([data[12], data[13]]);
+    matches!(
+        (board, *version, app, sub),
+        (0x1581, 23 | 28 | 33 | 34, 0x0b50 | 0x0b60, 0 | 1)
+            | (0x1581, 23 | 28, 0x0d9f | 0x0dbf | 0x0def, 0)
+            | (0x1581, 23 | 28, 0x0def, 1)
+            | (0x1581, 23 | 28, 0x0f80, 0..=3)
+            | (0x1581, 23 | 28, 0x0f00, 0..=3)
+            | (0x1581, 23 | 28, 0x0dbf | 0x0dcf, 1)
+            | (0x1581, 34, 0x0d9e, 0)
+            | (0x1581, 34, 0x0dae | 0x0dce | 0x0dde, 0 | 1)
+            | (0x0581 | 0x1581, 34, 0x0f00, 0..=3)
+            | (0x0581, 34, 0x0f80, 0 | 1)
+            | (0x1581, 34, 0x0f80, 0..=3)
+            | (0x0581 | 0x1581, 34, 0x0dbf | 0x0dcf, 1)
+            | (0x0581 | 0x1581, 34, 0x0def, 0)
+            | (0x1581, 34 | 35, 0x0b30, 0 | 1)
+            | (0x1581, 34, 0x0d8e, 0 | 1)
+            | (0x1581, 34, 0x0e6c, 0)
+            | (0x1581, 23 | 28 | 33 | 34 | 35, 0x0b70, 0)
+            | (0x1581, 23 | 28 | 34, 0x0dcf, 0)
+            | (0x0581, 34, 0x0dcf, 0)
+            | (0x1581, 34, 0x0f20, 0..=2)
+            | (0x1581, 23 | 28 | 34, 0x0d9f, 1)
+            | (0x1581, 22 | 23 | 28 | 34, 0x0e5f, 0 | 1)
+            | (0x1581, 34 | 35, 0x0302, 255)
+            | (0x1581, 34, 0x0303, 255)
+            | (0x0581, 19 | 22 | 34, 0x0e5f, 0 | 1)
+            | (0x0581, 34 | 35, 0x0401 | 0x0600, 0)
+            | (0x0581, 34, 0x0d9f, 1)
+            | (0x0581, 35, 0x0303, 255)
+    )
+}
+
+pub(crate) fn sport_suffix(data: &[u8], app: u16, sub: u8) -> Option<usize> {
+    // These historical XACT records disappear during a firmware upgrade.
+    // Never extend the native XACT edit matrix to sub-ID 3.
+    if XACT_IDS.contains(&app) && sub == 3 {
+        return match (data.get(12..14), data.get(5..8)) {
+            (Some([0x81, 0x05]), Some([0, 1, 19 | 22]))
+            | (Some([0x81, 0x15]), Some([0, 1, 22 | 23 | 28])) => Some(2),
+            _ => None,
+        };
+    }
+    if let Some(size) = inspection_suffix(app, sub) {
+        return measured_profile(data, app, sub).then_some(size);
+    }
     if application_range(app, sub).is_some() {
         return XACT_SUFFIXES
             .iter()
@@ -73,4 +158,36 @@ pub(crate) fn default_parameters(app: u16, sub: u8) -> Option<&'static [u8]> {
         // The fixture's reset source must be unset so append cannot import a foreign slot.
         (model.bytes[start + 11] == 0).then(|| &model.bytes[start..sensor.range.end])
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sport_suffix;
+
+    fn size(board: u16, version: u8, app: u16, sub: u8) -> Option<usize> {
+        let mut header = [0; 16];
+        header[5..8].copy_from_slice(&[0, 1, version]);
+        header[12..14].copy_from_slice(&board.to_le_bytes());
+        sport_suffix(&header, app, sub).map(|n| crate::later::sport_suffix(&header, app, sub, n))
+    }
+
+    #[test]
+    fn historical_profiles_keep_only_measured_boundaries() {
+        for id in 0x6800..=0x680f {
+            assert_eq!(size(0x0581, 19, id, 3), Some(2));
+            assert_eq!(size(0x1581, 28, id, 3), Some(2));
+            assert_eq!(size(0x1581, 34, id, 3), None);
+            assert_eq!(size(0x1381, 37, id, 3), None);
+            assert!(super::application_range(id, 3).is_none());
+        }
+        assert_eq!(size(0x0581, 19, 0x0e5f, 0), Some(10));
+        assert_eq!(size(0x0581, 19, 0x0e5f, 1), Some(2));
+        assert_eq!(size(0x0581, 19, 0x0100, 0), Some(2));
+        assert_eq!(size(0x0581, 37, 0x0100, 0), Some(3));
+        assert_eq!(size(0x1581, 19, 0x0e5f, 1), None);
+        assert_eq!(size(0x1581, 34, 0x0f20, 1), Some(10));
+        assert_eq!(size(0x1581, 34, 0x0f20, 2), Some(2));
+        assert_eq!(size(0x1581, 35, 0x0f20, 2), None);
+        assert_eq!(size(0x1381, 34, 0x0f20, 1), None);
+    }
 }

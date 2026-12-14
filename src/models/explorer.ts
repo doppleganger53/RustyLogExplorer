@@ -1,0 +1,56 @@
+import type { SignalLink, SignalNode } from "./signal-model";
+
+export interface ExplorerNav {
+  mode?: string;
+  changeMode(mode?: string): void;
+  connect(start: string, target: string): void;
+  back(): void;
+  summary(): void;
+  whole(): void;
+  outputs(): void;
+  controls(): void;
+  functions(): void;
+  list(section?: string): void;
+  trace(id: string): void;
+  details(id: string): void;
+  setting(path: string): void;
+  health(): void;
+  availability(): void;
+  diagnostics(): void;
+}
+
+export interface DiagramState {
+  zoom?: number;
+  left?: number;
+  top?: number;
+  expanded: Set<string>;
+  collapsed: Set<string>;
+  focus?: string;
+}
+
+export interface DiagramView {
+  nodes: SignalNode[];
+  links: SignalLink[];
+  selected?: string;
+  paired: string[];
+  overview: boolean;
+  state: DiagramState;
+  preview(id: string): { nodes: Set<string>; links: Set<SignalLink> };
+  select(id: string, pair: boolean): void;
+  caption(node: SignalNode): string;
+  describe(link: SignalLink): string;
+}
+
+export interface TraceState {
+  selected?: string;
+  target?: string;
+  functions?: boolean;
+  direct?: boolean;
+  expanded: Set<string>;
+  paired: string[];
+  diagram: DiagramState;
+}
+
+export function newTrace(): TraceState {
+  return { expanded: new Set(), paired: [], diagram: { expanded: new Set(), collapsed: new Set() } };
+}

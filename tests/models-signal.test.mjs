@@ -105,3 +105,46 @@ test("switch captions identify consistent inversion and stay neutral for shared 
   assert.equal(switchCaption([inverted, { ...inverted, position: "up" }]), "Physical switch · inverted");
   assert.deepEqual([inverted, positive].map(physicalLabel), ["SA middle · inverted", "SA middle"]);
 });
+
+test("mode choices remove only excluded writes and explicit mode gates", async () => {
+  const { modeGraph } = await import("../test-results/js/models/signal-model.js");
+  const modes = [0, 1].map(i => node("flight_modes[" + i + "]", "mode"));
+  const mix = node("mixes[0]", "mix");
+  const other = node("mixes[1]", "mix");
+  const unverified = node("mixes[2]", "mix");
+  const gate = "mixes[1].active_condition";
+  const mask = "mixes[0].flight_mode_mask";
+  const doc = {
+    settings: [
+      { path: mask, typed: { type: "integer", stored: 0xfffffffe } },
+      { path: gate, typed: { type: "source", stored: { category: 24, member: 1, options: 1 } } },
+      { path: "mixes[2].flight_mode_mask", typed: { type: "opaque" } },
+    ],
+    signalGraph: { nodes: [...modes, mix, other, unverified], links: [
+      link(modes[1].id, mix.id, "activation", mask), link(modes[1].id, other.id, "activation", gate),
+    ], coverage: mixCount },
+  };
+  const visible = i => modeGraph(doc, modes[i].id).nodes.filter(n => n.kind === "mix").map(n => n.id);
+  assert.deepEqual(visible(0), [other.id, unverified.id]);
+  assert.deepEqual(visible(1), [mix.id, unverified.id]);
+  doc.signalGraph.links[1].status = "unresolved";
+  assert(visible(1).includes(other.id));
+  assert.equal(modeGraph(doc), doc.signalGraph);
+});
+
+test("verified endpoint routes preserve parallel assignments and exclude unknown paths", async () => {
+  const { between, inversion } = await import("../test-results/js/models/signal-model.js");
+  const parallel = link("mixed", "ch1", "destination", "mixes[0].channels[8].index");
+  const unknown = link("aileron", "ch1", "value", "unknown", "unresolved");
+  const index = signalIndex({ ...graph, links: [...graph.links, parallel, unknown] });
+  for (const [a,b] of [["aileron","ch1"], ["ch1","aileron"]]) {
+    const result = between(index, a, b);
+    assert(result.links.has(parallel));
+    assert(result.links.has(graph.links[2]));
+    assert(!result.links.has(unknown));
+    assert(result.context.has(graph.links[1]));
+  }
+  const fields = new Map([["mixes[0].inverted_outputs[1]", { typed: { type: "integer", stored: 1 } }]]);
+  assert.equal(inversion(parallel, fields), "Reversed assignment");
+  assert.equal(inversion(graph.links[2], fields), undefined);
+});

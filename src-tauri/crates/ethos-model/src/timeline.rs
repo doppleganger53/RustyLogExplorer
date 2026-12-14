@@ -72,7 +72,7 @@ impl BackupModel {
     }
 
     pub fn open(&self) -> Result<Model> {
-        open_model_source(&self.path, self.archive_member.as_deref())
+        open_model_source(&self.path, self.archive_member.as_deref()).map(Model::into_read_only)
     }
 
     pub fn label_under(&self, root: &Path) -> String {
@@ -875,6 +875,13 @@ mod tests {
         assert_eq!(snapshot.date, "2026-02-08");
         assert_eq!(snapshot.models.len(), 1);
         assert_eq!(snapshot.models[0].path.file_name().unwrap(), "airframe.BIN");
+        let archived = snapshot.models[0].open().unwrap();
+        assert!(!archived.supports_edits());
+        assert!(archived.fields().iter().all(|f| !f.editable));
+        assert!(archived.preview(&[]).is_err());
+        assert!(Model::open(&snapshot.models[0].path)
+            .unwrap()
+            .supports_edits());
         assert_eq!(history.warnings.len(), 1);
         assert!(history.warnings[0].contains("invalid.bin"));
     }

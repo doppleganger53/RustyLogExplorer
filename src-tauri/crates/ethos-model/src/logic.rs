@@ -59,24 +59,21 @@ pub(crate) fn switches(c: &mut Cursor<'_>, f: &mut Vec<Field>) -> Result<()> {
             Some(label),
         ));
         prefix::expected(c, 1)?;
-        for name in ["delay_on", "delay_off"] {
-            let p = c.pos;
-            let n = c.word()?;
-            f.push(Field::new(
-                SWITCHES,
-                format!("{root}.{name}"),
-                p..c.pos,
-                Value::FixedPoint {
-                    raw: n.into(),
-                    scale: 10,
-                },
-                format!("{} s", f64::from(n) / 10.),
-                false,
-            ));
+        let oldest = matches!(c.data.get(5..8), Some([0, 0, 51]));
+        if oldest && key != 15 {
+            return Err(c.unsupported("early logic switch variant"));
         }
-        for name in ["min_duration", "max_duration"] {
+        let early = oldest || matches!(c.data.get(5..8), Some([0, 1, 11 | 15..=17 | 19]));
+        for name in ["delay_on", "delay_off", "min_duration", "max_duration"] {
+            if oldest && name == "max_duration" {
+                continue;
+            }
             let p = c.pos;
-            let n = c.word()?;
+            let n = if early {
+                u16::from(c.byte()?)
+            } else {
+                c.word()?
+            };
             f.push(Field::new(
                 SWITCHES,
                 format!("{root}.{name}"),
@@ -156,6 +153,10 @@ pub(crate) fn switches(c: &mut Cursor<'_>, f: &mut Vec<Field>) -> Result<()> {
         prefix::source(c, f, SWITCHES, &format!("{root}.active_condition"))?;
         prefix::label(c, f, SWITCHES, &format!("{root}.name"), true)?;
         prefix::on_off(c, f, SWITCHES, &format!("{root}.negative"))?;
+        let old_flags = oldest || (early && c.data[7] < 19);
+        if old_flags && !matches!(key, 7 | 8) {
+            prefix::fixed(c, f, SWITCHES, &format!("{root}.legacy_options"), 1)?;
+        }
         if matches!(key, 7 | 8) {
             let p = c.pos;
             let n = c.byte()?;
@@ -171,8 +172,10 @@ pub(crate) fn switches(c: &mut Cursor<'_>, f: &mut Vec<Field>) -> Result<()> {
                 false,
             ));
         }
-        prefix::on_off(c, f, SWITCHES, &format!("{root}.confirm_on"))?;
-        prefix::on_off(c, f, SWITCHES, &format!("{root}.confirm_off"))?;
+        if !old_flags {
+            prefix::on_off(c, f, SWITCHES, &format!("{root}.confirm_on"))?;
+            prefix::on_off(c, f, SWITCHES, &format!("{root}.confirm_off"))?;
+        }
         prefix::label(c, f, SWITCHES, &format!("{root}.comment"), false)?;
         c.record(root, at);
     }

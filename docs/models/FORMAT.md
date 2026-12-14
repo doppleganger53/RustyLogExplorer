@@ -46,13 +46,13 @@ On all four additional categories the native Windows CLI repaired the selected `
 
 ## X20RS read-only comparison
 
-Format `0.1.37` X20RS models use board word `0x1581`. A stock ETHOS 1.6.8 X20RS FCC save verifies that internal RF module type 12 has three stored band records. The codec decodes verified fields and reports unsupported variants with their offsets, preserving the rest as opaque bytes. Older format versions are unsupported. Editing remains available for the previously verified X20 Pro AW models.
+Format `0.1.37` X20RS models use board word `0x1581`. A stock ETHOS 1.6.8 X20RS FCC save verifies that internal RF module type 12 has three stored band records. The codec decodes verified fields and reports unsupported variants with their offsets, preserving the rest as opaque bytes. Additional read-only profiles are listed in the [compatibility matrix](COMPATIBILITY.md). Editing remains available for the previously verified X20 Pro AW models.
 
 The separate controls corpus documents verified X20 Pro AW analog and switch identities and option handling. [Physical source evidence and replay](CONTROLS.md)
 
 ## External Multimodule
 
-Separate X20 Pro AW and X20RS FCC 1.6.8 saves place type `15` in the external slot. Turning the module off changes its selector to `FF` and preserves its slot settings. The verified protocols are Spektrum (`6`) and FlySky AFHDS 2A (`28`). Each registers six subprotocols (`0..=5`). Other protocols, subprotocols outside this range and type 15 in the internal slot stop decoding. X20RS remains read-only.
+Separate X20 Pro AW and X20RS FCC 1.6.8 saves place type `15` in the external slot. Turning the module off changes its selector to `FF` and preserves its slot settings. The original verified protocols are Spektrum (`6`) and FlySky AFHDS 2A (`28`). See the [X20RS protocol 21 extension](rf21.md). Each registers six subprotocols (`0..=5`). Other unverified protocols and subprotocols and type 15 in the internal slot stop decoding. X20RS remains read-only.
 
 | Slot-relative bytes | Evidence on both boards |
 | --- | --- |
@@ -109,7 +109,7 @@ The decoder attaches unlabelled bytes to the next decoded field as `.preceding_b
 | Trims | `trim`, `trim-range-*`, `extra-trim-*` | `step` (`0..=6`: `Exponential`..`Custom`), `mode` (`0..=3`: `Shared`/`Per flight mode`/`Custom`/`Off`), `play_audio` (`Off`/`On`) | Per-mode `default`/`lines`; extra trims add `name`, `trigger_up`, `trigger_down` | Custom line count before the first condition (`lines[0].condition.preceding_bytes` when present) |
 | RF system | `rf-*`, [Multimodule](#external-multimodule) | `rf.module_types` (`Off` or module name), `type`, `protocol`, `enabled` (`Off`/`On`), `failsafe_mode` (XJT D16 and FlySky AFHDS 2A `0..=4`), `bands[*].enabled`, `channel_range` | Module-specific band list (`[0]`, `[0,2]`, `[0,1,2]`), three receiver labels or Multimodule subprotocol and options | `rf.modules[i].flags` (4 bytes), `enabled.preceding_bytes` (1 byte), unresolved failsafe values |
 | Flight modes | `flight-mode` | `name`, `audio`, `active_condition`, `fade_in`, `fade_out` | Counted collection (`flight_modes.count`), cross-referenced by category `24` | `active_condition.preceding_bytes` (1 byte) |
-| Mixes | `free-mix`, `mix-action-*`, `category-*`, `mix-camber*`, `mix-rud-to-ail*`, `k23-*`, `k27-*`, `boundary/*`, `mix-followup/*`, `k16-*` | `key` (`1`, `4..=18`, `20..=23`, `26`, `27`, `29`, `31`, `32`), `operation` (`Add`/`Multiply`/`Replace`), Free actions (`Curve`/`Weight`/`Differential`/`Offset`/`Slow`/`Trim`), `cut.sticky` | Counted Free actions and rates, curve selectors, trim refs and the mix fields below | `name.preceding_bytes` (1 byte), `flight_mode_mask` (4 bytes), `parameters` on older non-free variants, upper seven bits of the Throttle Sticky byte |
+| Mixes | `free-mix`, `mix-action-*`, `category-*`, `mix-camber*`, `mix-rud-to-ail*`, `k23-*`, `k27-*`, `boundary/*`, `mix-followup/*`, `k16-*` | `key` (`1`, `4..=18`, `20..=23`, `26`, `27`, `29`, `31`, `32`), `operation` (`Add`/`Multiply`/`Replace`), Free actions (`Curve`/`Weight`/`Differential`/`Offset`/`Slow`/`Trim`), `cut.sticky` | Counted Free actions and rates, curve selectors, trim refs and the mix fields below | `name.preceding_bytes` (1 byte), `parameters` on older non-free variants, upper seven bits of the Throttle Sticky byte |
 | Curves | `curve`, `curve-*` | `type` (`None`/`Expo`/`Function`/`Custom`), `function` (`0..=6`), `easy_mode` (`Off`/`On`), `smooth` (`Off`/`On`), `points` | Easy mode (Y only) vs explicit X/Y (`2..=21` points), curve slot references (`2..=51`) | `name.preceding_bytes` (1 byte) |
 | Logic switches | `logic-*` | `key` (`1..=15`: `Around`..`Edge`), `negative`/`confirm_on`/`confirm_off` (`Off`/`On`), `delay_on`/`delay_off`/`min_duration`/`max_duration`, `check_interval` | `values` (`2..=9` inputs), trailing `check_interval` (`u8` tenths) on `Delta` (`7`) and `\|Delta\|` (`8`) | `delay_on.preceding_bytes` (1 byte) |
 | Variables | `variable`, `var-*` | `default`, `minimum`, `maximum`, `rates`, `actions` (`Assign`..`Repurpose`) | Counted `rates` (0–9) and `actions` (0–10); `Repurpose` adds `Trim` target + `step` | `name.preceding_bytes` (1 byte) |
@@ -133,7 +133,7 @@ node fixtures/models/verify-replay.cjs fixtures/models/complex "$replay" --parti
 
 | Stored order | Evidence |
 | --- | --- |
-| Common mix header | Little-endian `u32` key (`21` Camber or `26` Rud => Ail), tag `01`, byte-counted name, four-byte flight mode mask and packed activation source. Renaming Rud => Ail to `Rud => AilQ` leaves the key intact. Changing activation from Always on to FS1 changes `01 00 00 00` to `0C 00 00 00`. The flight mode mask stays opaque. |
+| Common mix header | Little-endian `u32` key (`21` Camber or `26` Rud => Ail), tag `01`, byte-counted name, four-byte flight mode mask and packed activation source. Renaming Rud => Ail to `Rud => AilQ` leaves the key intact. Changing activation from Always on to FS1 changes `01 00 00 00` to `0C 00 00 00`. Each set bit includes the corresponding zero-based flight-mode slot. Unused bits are preserved. |
 | Curve | Default selector followed by a little-endian `u16` count and that many `(selector, packed condition)` pairs. Selector `02` refers to `curves[0]` in the Bench curve captures. The conditional Rud => Ail capture adds `01 00 02 0C 00 00 00` after the default selector in place of an empty count. |
 | Destinations | A byte count followed by one byte per output. `00` means unassigned, `04` selects CH4 and `03` selects CH3. The Camber menu saved counts from 1 to 12 and Rud => Ail from 1 to 4. |
 | Camber input | One packed operand after the destinations. Unassigned is `00`. Assigning the first analog member saves `08 00 00 00`. Rud => Ail shows a fixed Rudder source in the native list and proceeds directly to the weights in the file. |
@@ -143,7 +143,7 @@ node fixtures/models/verify-replay.cjs fixtures/models/complex "$replay" --parti
 
 ### Ele => Camber and Rud => Ele
 
-On X20 Pro AW FCC 1.6.8, adding **Ele => Camber** saves key `23`. The menu allowed one to eight destinations. The packed input after the destinations changed from Elevator (`08 00 01 00`) to Rudder (`08 00 00 00`) in a separate save. **Rud => Ele** saves key `27` with one to four destinations. The native list shows Rudder, but the record goes directly from destinations to weights. Signal flow keeps these mixes partial and leaves implicit inputs unlinked.
+On X20 Pro AW FCC 1.6.8, adding **Ele => Camber** saves key `23`. The menu allowed one to eight destinations. The packed input after the destinations changed from Elevator (`08 00 01 00`) to Rudder (`08 00 00 00`) in a separate save. **Rud => Ele** saves key `27` with one to four destinations. The native list shows Rudder, but the record goes directly from destinations to weights. Signal flow links the fixed Rudder function through the saved mix key. Additional unverified settings keep these mixes partial.
 
 Both use the header, curve and weight encodings above. Independent saves changed activation to FS1, selected a conditional curve and reassigned outputs. In `k23-k27-k26-curves` the three records occupy byte ranges [284, 326), [326, 357) and [357, 391). The named curve follows. The telemetry pair retains four S.Port sensors. The [menu replay](../../fixtures/models/decoder/mix/generate.cjs) checks native resaves and the 26.2.0 converted settings against the [recorded expectations](../../fixtures/models/decoder/mix/manifest.json).
 

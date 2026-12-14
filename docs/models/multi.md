@@ -1,0 +1,33 @@
+# Fixed Multi and Heli inputs
+
+The [synthetic saves](../../fixtures/models/m4/multi) use ETHOS 1.6.8 FCC
+WebSimulator revision `a6b30b5e`, format 0.1.37. X20S (0581), X20RS (1581)
+and X20 Pro AW (1381) each ran their own default Multi and Heli wizards.
+Every reopen used a fresh in-memory radio with a matching board and revision.
+
+For each save, set simulator analog positions 0–3 to 12, 25, 37, 50, then
+in a separate run to −37, 25, −20, 14. Read the category, member and value
+via Lua `system.getSource` for categories 8 and 16. Category 8 members 0–3
+returned 123, 379, 256, 512 and then −379, −205, 256, 143. Each board gave
+these same results, with channel numbers below using one-based indexing.
+
+| Multi key | Heli key | Analog member | Output | First | Second |
+| --- | --- | --- | --- | --- | --- |
+| 12 | 8 | 3 | CH1 | 512 | 143 |
+| 13 | 9 | 1 | CH2 | 379 | −205 |
+| 14 | 10 | 0 | CH4 | 123 | −379 |
+
+For a separate comparison, keep the first stimulus, set trim defaults 0–3
+to 20, 40, 0, 80 and repair the CRC. With the three trim bytes at zero,
+CH1, CH2 and CH4 read 592, 419 and 143 respectively on both models.
+Change one trim byte at a time to 1 and reopen. Multi keys 12, 13 and 14
+each removed only the corresponding increment (80, 40 or 20). Heli key
+10 removed 20. The `-flag1` files are firmware resaves with all three
+bytes at 1 and the same nonzero trim defaults. The controlled resaves
+retained the input payload apart from runtime, without conversion.
+
+Heli keys 8 and 9 retained the trim contribution with either byte value.
+Keep these bytes raw. This test does not establish swash mixing, historical
+firmware behavior or a universal meaning for these bytes. Replacing the
+Airplane key 4 with key 17 or adding a separate key 17 after key 4 produced
+zero on the observed coupling output. Its input remains unverified.

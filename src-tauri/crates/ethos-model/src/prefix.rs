@@ -1,4 +1,5 @@
 //! Sequential X20 Pro AW 0.1.37 model sections. No field is located by searching for its text.
+
 use super::{legacy::Cursor, Field, Result, Value};
 use serde::Serialize;
 type Fields = Vec<Field>;
@@ -51,7 +52,7 @@ fn read_actions(c: &mut Cursor<'_>) -> Result<Vec<AudioAction>> {
     Ok(result)
 }
 
-fn default_channel_fields(f: &mut Fields, root: &str, at: usize) {
+pub(crate) fn default_channel_fields(f: &mut Fields, root: &str, at: usize) {
     let span = at..at + 1;
     f.push(
         Field::new(
@@ -163,19 +164,6 @@ pub(crate) fn expected(c: &mut Cursor<'_>, n: u8) -> Result<()> {
     }
     Ok(())
 }
-fn curve_reference(c: &mut Cursor<'_>) -> Result<()> {
-    let start = c.pos;
-    match c.byte()? {
-        0 => {}
-        selector @ 2..=51 => c.curve_reference(start, selector),
-        1 => {
-            c.source()?;
-        }
-        v => return Err(c.unsupported(&format!("curve reference tag {v}"))),
-    }
-    Ok(())
-}
-
 pub(super) fn decode(
     c: &mut Cursor<'_>,
     f: &mut Fields,
@@ -340,7 +328,7 @@ pub(crate) fn percent_source(
     }
     Ok(())
 }
-fn channels(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
+pub(crate) fn channels(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
     for i in 0..64 {
         let path = format!("channels[{i}]");
         c.path = path.clone();
@@ -378,8 +366,9 @@ fn channels(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
                 percent_source(c, f, "Outputs", &format!("{path}.center"))?;
                 let p = c.pos;
                 c.bytes(3)?;
-                curve_reference(c)?;
-                let n = c.byte()?;
+                super::curves::reference(c, f, &format!("{path}.curve"))?;
+                let no_delay_count = matches!(c.data.get(5..8), Some([0, 1, 17 | 19 | 22 | 23]));
+                let n = if no_delay_count { 0 } else { c.byte()? };
                 if n > 0 {
                     c.byte()?;
                     for _ in 0..n {
@@ -400,7 +389,7 @@ fn channels(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
     Ok(())
 }
 
-fn flight_modes(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
+pub(crate) fn flight_modes(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
     for i in 0..count(c, f, "Flight modes", "flight_modes", 20)? {
         let path = format!("flight_modes[{i}]");
         c.path = path.clone();
@@ -409,38 +398,42 @@ fn flight_modes(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
         source(c, f, "Flight modes", &format!("{path}.active_condition"))?;
         label(c, f, "Flight modes", &format!("{path}.name"), true)?;
         label(c, f, "Flight modes", &format!("{path}.audio"), false)?;
-        source(c, f, "Flight modes", &format!("{path}.fade_in"))?;
-        source(c, f, "Flight modes", &format!("{path}.fade_out"))?;
+        for name in ["fade_in", "fade_out"] {
+            let (range, typed, display) = c.source()?;
+            let (value, label) = match typed {
+                Value::Integer(raw) => (
+                    Value::FixedPoint { raw, scale: 10 },
+                    format!("{} s", raw as f64 / 10.),
+                ),
+                _ => (typed, display),
+            };
+            f.push(Field::new(
+                "Flight modes",
+                format!("{path}.{name}"),
+                range,
+                value,
+                label,
+                false,
+            ));
+        }
         c.record(path, start);
     }
     Ok(())
 }
 
-fn curve_parameters(c: &mut Cursor<'_>) -> Result<()> {
-    curve_reference(c)?;
-    let n = c.count(120)?;
-    for _ in 0..n {
-        curve_reference(c)?;
-        c.source()?;
-    }
-    Ok(())
-}
-
-fn operand_list(c: &mut Cursor<'_>) -> Result<()> {
-    let n = c.count(120)?;
-    for _ in 0..n {
-        c.source()?;
-        c.source()?;
-    }
-    Ok(())
-}
-fn mix_channels(c: &mut Cursor<'_>, f: &mut Fields, root: &str, key: u32) -> Result<usize> {
+pub(crate) fn mix_channels(
+    c: &mut Cursor<'_>,
+    f: &mut Fields,
+    root: &str,
+    key: u32,
+) -> Result<usize> {
     let n = byte(c, f, "Mixes", &format!("{root}.channels.count"))?;
     // Enforce only the ranges measured in the native Mixes editor.
     let supported = match key {
         18 | 22 | 27 | 29 => (1..=4).contains(&n),
         20 => (1..=12).contains(&n),
         23 => (1..=8).contains(&n),
+        24 => n == 1,
         31 | 32 => (1..=64).contains(&n),
         _ => true,
     };
@@ -468,7 +461,7 @@ fn mix_duration(c: &mut Cursor<'_>, f: &mut Fields, path: &str) -> Result<()> {
     ));
     Ok(())
 }
-fn mix_curve(c: &mut Cursor<'_>, f: &mut Fields, path: &str) -> Result<()> {
+pub(crate) fn mix_curve(c: &mut Cursor<'_>, f: &mut Fields, path: &str) -> Result<()> {
     super::curves::reference(c, f, &format!("{path}.default"))?;
     let n = count(c, f, "Mixes", &format!("{path}.rates"), 120)?;
     for i in 0..n {
@@ -478,8 +471,68 @@ fn mix_curve(c: &mut Cursor<'_>, f: &mut Fields, path: &str) -> Result<()> {
     }
     Ok(())
 }
-fn free_mix(c: &mut Cursor<'_>, f: &mut Fields, path: &str) -> Result<()> {
+// The 0.2.20 writer refuses to open a carried-over 24-way Free mix. Both
+// overlapping 16-way projections independently round-trip in native ETHOS.
+// Recognize only the verified record shape at the current cursor. Other
+// widths or contents must stop before any supposed channel is consumed.
+fn carried_free_mix(c: &Cursor<'_>, activation: Option<&Field>) -> bool {
+    if c.data.get(5..8) != Some(&[0, 2, 20])
+        || !matches!(
+            activation.map(|field| &field.typed),
+            Some(Value::Source {
+                category: 12,
+                options: 0,
+                member: 0..=5
+            })
+        )
+    {
+        return false;
+    }
+    let Some(body) = c.data.get(c.pos..c.pos + 43) else {
+        return false;
+    };
+    let (channels, tail) = body.split_at(24);
+    channels.iter().all(|ch| (1..=64).contains(ch))
+        && matches!(
+            tail,
+            [
+                8,
+                0,
+                0..=3,
+                0, // stick function
+                0,
+                _,
+                _,
+                _, // Add and three inversion flag bytes
+                1,
+                0,
+                1, // one Weight action
+                1,
+                0,
+                0,
+                0, // Always on
+                0x81,
+                _,
+                0,
+                0 // signed literal, no conditional rates
+            ]
+        )
+}
+
+pub(crate) fn free_mix(c: &mut Cursor<'_>, f: &mut Fields, path: &str) -> Result<()> {
+    let activation = f.len().checked_sub(1);
     let n = byte(c, f, "Mixes", &format!("{path}.channels.count"))?;
+    // The modern native editor accepts fewer destinations. Older profiles
+    // before the variable-width flags use their own decoder.
+    let limit = match c.data.get(5..8) {
+        Some([0, 2, 20 | 22]) => 16,
+        Some([0, 1, 22..=37]) => 24,
+        _ => 8,
+    };
+    if n == 0 || (n > limit && !(n == 24 && carried_free_mix(c, activation.and_then(|i| f.get(i)))))
+    {
+        return Err(c.unsupported("unverified Free mix destination count"));
+    }
     for j in 0..n {
         byte(c, f, "Mixes", &format!("{path}.channels[{j}].index"))?;
     }
@@ -499,6 +552,13 @@ fn free_mix(c: &mut Cursor<'_>, f: &mut Fields, path: &str) -> Result<()> {
         },
     ));
     byte(c, f, "Mixes", &format!("{path}.inverted_outputs"))?;
+    for j in 1..n.div_ceil(8) {
+        byte(c, f, "Mixes", &format!("{path}.inverted_outputs[{j}]"))?;
+    }
+    free_actions(c, f, path)
+}
+
+pub(crate) fn free_actions(c: &mut Cursor<'_>, f: &mut Fields, path: &str) -> Result<()> {
     let n = count(c, f, "Mixes", &format!("{path}.actions"), 120)?;
     for j in 0..n {
         let action = format!("{path}.actions[{j}]");
@@ -557,7 +617,58 @@ fn free_mix(c: &mut Cursor<'_>, f: &mut Fields, path: &str) -> Result<()> {
     }
     Ok(())
 }
-fn mixes(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
+/// ETHOS stores one inclusion bit per zero-based mode. Bits above the
+/// model's declared mode count are retained, but do not describe assignments.
+pub(crate) fn mode_mask(c: &mut Cursor<'_>, f: &mut Fields, path: &str) -> Result<()> {
+    let start = c.pos;
+    let bits = c.dword()?;
+    let count = f
+        .iter()
+        .find_map(|field| match field.typed {
+            Value::Integer(n) if field.path == "flight_modes.count" => Some(n),
+            _ => None,
+        })
+        .unwrap_or(0);
+    let excluded = (0..count.min(32))
+        .filter(|i| bits & (1 << i) == 0)
+        .map(|i| format!("FM{i}"))
+        .collect::<Vec<_>>();
+    let display = if count == 0 {
+        "No saved modes".to_owned()
+    } else if excluded.is_empty() {
+        "All saved modes".to_owned()
+    } else {
+        format!("Excluded from {}", excluded.join(", "))
+    };
+    f.push(Field::new(
+        "Mixes",
+        format!("{path}.flight_mode_mask"),
+        start..c.pos,
+        Value::Integer(bits.into()),
+        format!("{display} · 0x{bits:08X}"),
+        false,
+    ));
+    Ok(())
+}
+
+fn trim_switch(c: &mut Cursor<'_>, f: &mut Fields, path: &str) -> Result<()> {
+    let at = c.pos;
+    let trim = c.byte()?;
+    f.push(enumeration(
+        "Mixes",
+        format!("{path}.trim"),
+        at..c.pos,
+        trim.into(),
+        match trim {
+            0 => Some("On"),
+            1 => Some("Off"),
+            _ => None,
+        },
+    ));
+    Ok(())
+}
+
+pub(crate) fn mixes(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
     for i in 0..count(c, f, "Mixes", "mixes", 120)? {
         let path = format!("mixes[{i}]");
         c.path = path.clone();
@@ -585,9 +696,13 @@ fn mixes(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
             21 => Some("Camber"),
             22 => Some("Flaps to elevator"),
             23 => Some("Ele => Camber"),
+            24 if c.data[5..8] == [0, 1, 34] && c.data[12..14] == [0x81, 0x05] => {
+                Some("Helicopter gyro")
+            }
             26 => Some("Rud => Ail"),
             27 => Some("Rud => Ele"),
             29 => Some("Thr => Ele"),
+            30 if matches!(c.data.get(5..8), Some([0, 1, 11..=35])) => Some("Thr => Rud"),
             31 => Some("Test mix"),
             32 => Some("Offset"),
             _ => None,
@@ -601,21 +716,33 @@ fn mixes(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
         ));
         expected(c, 1)?;
         label(c, f, "Mixes", &format!("{path}.name"), true)?;
-        fixed(c, f, "Mixes", &format!("{path}.flight_mode_mask"), 4)?;
+        mode_mask(c, f, &path)?;
         source(c, f, "Mixes", &format!("{path}.active_condition"))?;
         let p = c.pos;
         match key {
+            1 | 7 | 22 | 27 if matches!(c.data.get(5..8), Some([0, 1, 11 | 15..=17])) => {
+                super::early::variant(c, f, &path, key)?;
+            }
+            30 if matches!(c.data.get(5..8), Some([0, 1, 11..=35])) => {
+                super::early::variant(c, f, &path, key)?;
+            }
             1 => free_mix(c, f, &path)?,
             4 | 5 | 6 | 17 => {
-                curve_parameters(c)?;
+                mix_curve(c, f, &format!("{path}.curve"))?;
+                c.path = path.clone();
                 mix_channels(c, f, &path, key)?;
-                c.source()?;
-                operand_list(c)?;
-                c.byte()?;
-                c.source()?;
+                source(c, f, "Mixes", &format!("{path}.weight"))?;
+                let rates = count(c, f, "Mixes", &format!("{path}.rates"), 120)?;
+                for j in 0..rates {
+                    source(c, f, "Mixes", &format!("{path}.rates[{j}].condition"))?;
+                    source(c, f, "Mixes", &format!("{path}.rates[{j}].value"))?;
+                }
+                trim_switch(c, f, &path)?;
+                source(c, f, "Mixes", &format!("{path}.differential"))?;
             }
             7 => {
-                curve_parameters(c)?;
+                mix_curve(c, f, &format!("{path}.curve"))?;
+                c.path = path.clone();
                 let n = mix_channels(c, f, &path, key)?;
                 for j in 0..n {
                     source(c, f, "Mixes", &format!("{path}.weights[{j}]"))?;
@@ -676,7 +803,8 @@ fn mixes(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
                 }
             }
             8 | 9 | 10 | 12 | 13 | 14 => {
-                curve_parameters(c)?;
+                mix_curve(c, f, &format!("{path}.curve"))?;
+                c.path = path.clone();
                 mix_channels(c, f, &path, key)?;
                 source(c, f, "Mixes", &format!("{path}.weight"))?;
                 let n = count(c, f, "Mixes", &format!("{path}.rates"), 120)?;
@@ -684,10 +812,15 @@ fn mixes(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
                     source(c, f, "Mixes", &format!("{path}.rates[{j}].condition"))?;
                     source(c, f, "Mixes", &format!("{path}.rates[{j}].value"))?;
                 }
-                byte(c, f, "Mixes", &format!("{path}.trim"))?;
+                if matches!(key, 10 | 12..=14) {
+                    trim_switch(c, f, &path)?;
+                } else {
+                    byte(c, f, "Mixes", &format!("{path}.trim"))?;
+                }
             }
-            11 | 15 => {
-                curve_parameters(c)?;
+            11 | 15 | 24 if kind.is_some() => {
+                mix_curve(c, f, &format!("{path}.curve"))?;
+                c.path = path.clone();
                 let n = mix_channels(c, f, &path, key)?;
                 for j in 0..n {
                     source(c, f, "Mixes", &format!("{path}.weights[{j}]"))?;
@@ -751,7 +884,23 @@ fn mixes(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
     }
     Ok(())
 }
-fn functions(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
+fn function_timing(c: &mut Cursor<'_>, f: &mut Fields, path: &str) -> Result<()> {
+    if matches!(c.data.get(5..8), Some([0, 2, 20 | 22])) {
+        byte(c, f, "Special functions", &format!("{path}.repeat"))?;
+        on_off(
+            c,
+            f,
+            "Special functions",
+            &format!("{path}.skip_on_model_load"),
+        )?;
+        fixed(c, f, "Special functions", &format!("{path}.timing"), 1)?;
+    } else {
+        fixed(c, f, "Special functions", &format!("{path}.timing"), 8)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn functions(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
     for i in 0..count(c, f, "Special functions", "functions", 100)? {
         let path = format!("functions[{i}]");
         c.path = path.clone();
@@ -878,13 +1027,13 @@ fn functions(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
                         _ => return Err(c.unsupported(&format!("function element {kind}"))),
                     }
                 }
-                fixed(c, f, "Special functions", &format!("{path}.timing"), 8)?;
+                function_timing(c, f, &path)?;
             }
             5 => {
                 byte(c, f, "Special functions", &format!("{path}.pattern"))?;
                 byte(c, f, "Special functions", &format!("{path}.strength"))?;
                 byte(c, f, "Special functions", &format!("{path}.select"))?;
-                fixed(c, f, "Special functions", &format!("{path}.timing"), 8)?;
+                function_timing(c, f, &path)?;
             }
             6 => {
                 on_off(
@@ -905,7 +1054,7 @@ fn functions(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
             }
             7 => {
                 label(c, f, "Special functions", &format!("{path}.text"), false)?;
-                fixed(c, f, "Special functions", &format!("{path}.timing"), 8)?;
+                function_timing(c, f, &path)?;
             }
             8 => {
                 byte(c, f, "Special functions", &format!("{path}.screen"))?;
@@ -934,7 +1083,7 @@ fn functions(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
     }
     Ok(())
 }
-fn timers(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
+pub(crate) fn timers(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
     for i in 0..count(c, f, "Timers", "timers", 8)? {
         let path = format!("timers[{i}]");
         c.path = path.clone();

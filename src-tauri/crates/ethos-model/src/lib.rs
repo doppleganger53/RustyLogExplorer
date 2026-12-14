@@ -1,15 +1,19 @@
 //! Same-format editing is enabled only for verified S.Port telemetry IDs and sensor management.
 mod compare;
+mod compatibility;
 mod controls;
 mod curves;
 mod dependencies;
 mod discovery;
+mod early;
 mod edit;
 pub mod fleet;
 mod graph;
 mod health;
+mod later;
 mod legacy;
 mod logic;
+mod modern;
 mod prefix;
 mod radio;
 mod sections_after;
@@ -215,7 +219,9 @@ impl Sensor {
 pub struct Model {
     bytes: Vec<u8>,
     board: u16,
+    editable_source: bool,
     sensors: Vec<Sensor>,
+    signal_sensor_fields: Vec<Field>,
     curve_ranges: Vec<Range<usize>>,
     records: Vec<dependencies::Record>,
     references: Vec<dependencies::Reference>,
@@ -325,12 +331,10 @@ impl Model {
                 header[4]
             )));
         }
-        if header[5..8] != [0, 1, 37] {
-            return Err(Error::Invalid(format!(
-                "header.format: unsupported {}.{}.{} (expected 0.1.37)",
-                header[5], header[6], header[7]
-            )));
-        }
+        let version = [header[5], header[6], header[7]];
+        let board = u16::from_le_bytes([header[12], header[13]]);
+        let (board_name, decode) = compatibility::profile(board, version)?;
+        let format = format!("{}.{}.{}", version[0], version[1], version[2]);
         let size = u32::from_le_bytes(header[8..12].try_into().unwrap());
         if size as usize != bytes.len() - 16 {
             return Err(Error::Invalid(format!(
@@ -338,16 +342,6 @@ impl Model {
                 bytes.len() - 16
             )));
         }
-        let board = u16::from_le_bytes([header[12], header[13]]);
-        let board_name = match board {
-            0x1381 => "X20 Pro AW",
-            0x1581 => "X20RS",
-            _ => {
-                return Err(Error::Invalid(format!(
-                    "header.board: unsupported {board:04X} (expected X20 Pro AW / 1381 or X20RS / 1581)"
-                )));
-            }
-        };
         let check = u16::from_le_bytes([header[14], header[15]]);
         let computed = crc16(&bytes[16..]);
         if check != computed {
@@ -358,7 +352,9 @@ impl Model {
         let mut model = Self {
             bytes,
             board,
+            editable_source: board == 0x1381 && version == [0, 1, 37],
             sensors: Vec::new(),
+            signal_sensor_fields: Vec::new(),
             curve_ranges: Vec::new(),
             records: Vec::new(),
             references: Vec::new(),
@@ -379,8 +375,8 @@ impl Model {
                     "File",
                     "header.format",
                     5..8,
-                    Value::Text("0.1.37".into()),
-                    "0.1.37",
+                    Value::Text(format.clone()),
+                    format,
                     false,
                 ),
                 Field::number("File", "header.payload_length", 8..12, size),
@@ -405,7 +401,7 @@ impl Model {
                 ),
             ],
         };
-        legacy::decode(&mut model)?;
+        decode(&mut model)?;
         if !model.supports_sensor_edits() {
             for field in &mut model.fields {
                 field.editable = false;
@@ -415,20 +411,42 @@ impl Model {
         Ok(model)
     }
 
+    fn into_read_only(mut self) -> Self {
+        self.editable_source = false;
+        for field in &mut self.fields {
+            field.editable = false;
+        }
+        self
+    }
+
     pub fn supports_edits(&self) -> bool {
-        self.board == 0x1381
+        self.editable_source
     }
 
     pub fn supports_sensor_edits(&self) -> bool {
-        self.supports_edits() && self.telemetry_coverage.is_complete()
+        self.supports_edits()
+            && self.telemetry_coverage.is_complete()
+            && !self.inspection_only_sensors()
+    }
+
+    // Newly framed records do not establish edit, copy or renumbering safety.
+    fn inspection_only_sensors(&self) -> bool {
+        self.sensors
+            .iter()
+            .any(|s| sport_catalog::is_inspection_only(s.application_id, s.sub_id))
+            || self.fields.iter().any(|f| {
+                f.path.starts_with("telemetry.sensors[")
+                    && f.path.ends_with(".variant")
+                    && matches!(f.typed, Value::Enum { raw: 6 | 7, .. })
+            })
     }
 
     fn require_edit_support(&self) -> Result<()> {
-        if self.supports_edits() {
+        if self.supports_edits() && !self.inspection_only_sensors() {
             Ok(())
         } else {
             Err(Error::Invalid(
-                "X20RS models are supported for read-only inspection and comparison".into(),
+                "This model is read-only for inspection and comparison".into(),
             ))
         }
     }
@@ -466,6 +484,11 @@ impl Model {
     pub fn fields(&self) -> Vec<Field> {
         self.fields.clone()
     }
+    /// Read-only settings for finished records in an incomplete sensor list.
+    /// Used only for signal paths and their inspectors.
+    pub fn signal_sensor_fields(&self) -> &[Field] {
+        &self.signal_sensor_fields
+    }
     pub fn sensors(&self) -> &[Sensor] {
         &self.sensors
     }
@@ -483,5 +506,30 @@ impl Model {
     }
     pub fn to_bytes(&self) -> Vec<u8> {
         self.bytes.clone()
+    }
+}
+
+#[cfg(test)]
+mod inspection_only_tests {
+    use super::{Model, Value};
+
+    #[test]
+    fn inspection_only_variant_blocks_operations_on_the_whole_collection() {
+        let bytes = include_bytes!("../../../../fixtures/models/throttle-before.bin");
+        for raw in [6, 7] {
+            let mut model = Model::parse(bytes).unwrap();
+            assert!(model.copy_sensor(0).is_ok());
+            // Exercise the guard independently of which variants have proven framing.
+            let variant = model
+                .fields
+                .iter_mut()
+                .find(|f| f.path == "telemetry.sensors[1].variant")
+                .unwrap();
+            variant.typed = Value::Enum { raw, label: None };
+            assert!(model.supports_edits());
+            assert!(!model.supports_sensor_edits());
+            assert!(model.copy_sensor(0).is_err());
+            assert!(model.preview_sensor_delete(&[0], false).is_err());
+        }
     }
 }

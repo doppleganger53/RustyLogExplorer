@@ -100,7 +100,10 @@ fn former_source_and_tag_bytes_belong_to_the_following_mix_name() {
             .partial_mixes
             .iter()
             .any(|m| m == "mixes[1]"));
-        assert!(field(&model, "mixes[1].flight_mode_mask").is_opaque());
+        assert_eq!(
+            field(&model, "mixes[1].flight_mode_mask").typed,
+            Value::Integer(u32::MAX.into())
+        );
         assert!(model
             .fields()
             .iter()

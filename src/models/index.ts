@@ -1,6 +1,12 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { describeError, icon, required } from "../ui";
-import { mountSignal } from "./signal";
+import { renderSignal } from "./signal";
+import { mountNavigation, tabs, type Page, type Visit } from "./navigation";
+import { newTrace, type ExplorerNav } from "./explorer";
+import { renderSummary, renderList, renderPicker, renderSearch } from "./overview";
+import { renderDetails } from "./details";
+import { renderAvailability } from "./availability";
+import { renderDiagnostics } from "./diagnostics";
 import { pickModel, sourceName, type ModelSource, type Snapshot } from "./api";
 import { mountDiscovery } from "./discovery";
 import { mountInspector, showHealth } from "./inspector";
@@ -9,16 +15,12 @@ import { mountSensors } from "./sensors";
 import { decoderStopSummary, telemetrySummary } from "./rows";
 import "./models.css";
 
-const tabs = {
-  settings: "Model settings", differences: "Differences", sensors: "Sensors",
-  dependencies: "Dependencies", signal: "Signal flow", health: "Health check", find: "Find models",
-};
-type Tab = keyof typeof tabs;
-
 export function mountModels(host: HTMLElement): void {
   host.innerHTML = `
     <div class="models-heading models-tools">
       <h1>Model Explorer</h1>
+      <input data-model-search type="search" placeholder="Search model…" aria-label="Search model" hidden>
+      <select data-model-mode aria-label="Flight mode" hidden></select>
       <button class="primary-button" data-model-open>${icon("folder")} Open model</button>
       <button data-model-compare disabled>Compare backup</button>
       <button data-model-clear hidden>Clear comparison</button>
@@ -30,12 +32,17 @@ export function mountModels(host: HTMLElement): void {
     <div class="models-tools models-tabs" aria-label="Model tools">
       ${Object.entries(tabs).map(([id, title]) => `<button data-model-tab="${id}">${title}</button>`).join("")}
     </div>
+    <div data-model-navigation hidden>
+      <button data-model-back type="button">← Back</button>
+      <nav data-model-crumbs aria-label="Model investigation"></nav>
+    </div>
     <div class="model-work">
+      <section data-model-browser hidden></section>
       <section data-model-intro>
         <h2>Inspect an ETHOS model</h2>
         <p>Open a .bin file or choose a model inside a ZIP. Compare two versions, follow references and review telemetry sensors.</p>
         <p>Choose <strong>Find models</strong> to search for an S.Port ID or trace a model through dated backups.</p>
-        <p class="models-muted">Format 0.1.37 · X20 Pro AW and X20RS. Sensor edits on supported loose files save to a new copy.</p>
+        <p class="models-muted">X20 Pro AW, X20RS and X20S · Coverage varies by format. Sensor edits are limited to eligible X20 Pro AW 0.1.37 files and always save to a new copy.</p>
       </section>
       <section data-model-inspector hidden></section>
       <section data-model-health hidden></section>
@@ -92,27 +99,74 @@ export function mountModels(host: HTMLElement): void {
   const sensors = get("[data-model-sensors]");
   const find = get("[data-model-find-panel]");
   let doc: Snapshot | undefined;
-  let active: Tab = "settings";
+  const browser = get("[data-model-browser]");
+  const search = required<HTMLInputElement>(host, "[data-model-search]");
+  const mode = required<HTMLSelectElement>(host, "[data-model-mode]");
+  let active: Page = "summary";
   let includeRuntime: boolean | undefined;
-  let returnToSignal: (() => void) | undefined;
   let busy = false;
 
-  const inspect = (path: string) => show("settings", path);
-  const display = mountInspector(inspector, inspect, slot => show("sensors", undefined, slot), path => show("dependencies", path));
+  const navigation = mountNavigation(host, show);
+  const visit = navigation.open;
+  const inspect = (path: string) => visit("settings", { path, title: path });
+  const name = (path: string) => doc?.signalGraph.nodes.find(node => node.id === path)?.label ?? path;
+  const actions: ExplorerNav = {
+    get mode() { return navigation.current()?.mode; },
+    changeMode(next) {
+      const { page, path, title, trace } = navigation.current();
+      visit(page, { path, title, mode: next, trace: { ...newTrace(), selected: trace.selected,
+        functions: trace.functions, target: trace.target } });
+    },
+    whole: () => {
+      const view = navigation.current();
+      if (view?.page === "signal" && !view.trace.selected && !view.trace.functions && !view.mode) return;
+      visit("signal", { mode: undefined });
+    },
+    summary: () => visit("summary"),
+    outputs: () => visit("outputs"),
+    controls: () => visit("controls"),
+    list: section => visit("list", { path: section, title: section ?? tabs.list }),
+    functions: () => visit("signal", { title: "Special functions", trace: { ...newTrace(), functions: true } }),
+    trace: id => visit("signal", { title: name(id), trace: { ...newTrace(), selected: id } }),
+    connect: (id, target) => visit("signal", {
+      title: name(id) + " ↔ " + name(target), trace: { ...newTrace(), selected: id, target },
+    }),
+    details: path => visit("details", { path, title: name(path) + " · Details" }),
+    health: () => visit("health"),
+    diagnostics: () => visit("diagnostics"),
+    availability: () => visit("availability"),
+    setting: inspect,
+    back: navigation.back,
+  };
+  const display = mountInspector(inspector, inspect, slot => visit("sensors", { slot }),
+    path => visit("dependencies", { path }), actions.trace);
   const backSignal = button("[data-back-signal]");
-  const signal = mountSignal(signalPanel, (path, restore) => {
-    returnToSignal = restore;
-    show("settings", path);
-  });
-  backSignal.onclick = () => show("signal");
+  backSignal.onclick = navigation.back;
   const back = button("[data-back-dependencies]");
   const graph = mountDependencies(dependencies, inspect);
-  back.onclick = () => {
-    show("dependencies");
-    const target = dependencies.querySelector<HTMLElement>("[data-dep-link][aria-pressed=true]")
-      ?? dependencies.querySelector<HTMLElement>("[data-dep-node][aria-current=true], [data-dep-scope]");
-    target?.focus();
+  back.onclick = navigation.back;
+
+  search.oninput = () => {
+    if (!doc) return;
+    if (active !== "search") visit("search", { path: search.value });
+    else {
+      navigation.current().path = search.value;
+      renderSearch(browser, doc, actions, search.value);
+    }
   };
+  search.onkeydown = event => {
+    if (event.key === "Escape" && active === "search") {
+      event.preventDefault();
+      navigation.back();
+    } else if (event.key === "ArrowDown" || event.key === "Enter") {
+      const first = browser.querySelector<HTMLButtonElement>("button");
+      if (active !== "search" || !first) return;
+      event.preventDefault();
+      if (event.key === "Enter") first.click();
+      else first.focus();
+    }
+  };
+  mode.onchange = () => actions.changeMode(mode.value || undefined);
   const editor = mountSensors(sensors, next => {
     if (doc && next.revision > doc.revision) update(next, active);
   }, inspect);
@@ -120,7 +174,9 @@ export function mountModels(host: HTMLElement): void {
     run(() => load(source, earlier, slot, readOnly, runtime)));
 
   function controls() {
-    open.disabled = busy;
+    mode.disabled = search.disabled = open.disabled = busy;
+    mode.hidden = search.hidden = !doc;
+    if (doc && mode.options.length <= 1) mode.hidden = true;
     compare.disabled = busy || !doc;
     clear.hidden = !doc?.earlier;
     clear.disabled = busy;
@@ -131,34 +187,57 @@ export function mountModels(host: HTMLElement): void {
     }
   }
 
-  function show(tab: Tab, path?: string, slot?: number) {
-    const restore = tab === "signal" ? returnToSignal : undefined;
-    if (tab !== "settings" || active !== "signal" || !path) returnToSignal = undefined;
-    backSignal.hidden = !returnToSignal;
-    back.hidden = active !== "dependencies" || tab !== "settings" || !path;
-    active = tab;
+  function show(view: Visit) {
+    const { page, path, slot, trace } = view;
+    const prior = navigation.previous()?.page;
+    backSignal.hidden = page !== "settings" || prior !== "signal";
+    back.hidden = page !== "settings" || prior !== "dependencies";
+    active = page;
+    mode.value = view.mode ?? "";
+    search.value = page === "search" ? path ?? "" : "";
     error.textContent = "";
     controls();
-    intro.hidden = !!doc || tab === "find";
-    inspector.hidden = !doc || (tab !== "settings" && tab !== "differences");
-    sensors.hidden = tab !== "sensors";
-    health.hidden = tab !== "health";
-    dependencies.hidden = tab !== "dependencies";
-    signalPanel.hidden = tab !== "signal";
-    find.hidden = tab !== "find";
+    intro.hidden = !!doc || page === "find";
+    inspector.hidden = !doc || (page !== "settings" && page !== "differences");
+    sensors.hidden = page !== "sensors";
+    health.hidden = page !== "health";
+    dependencies.hidden = page !== "dependencies";
+    signalPanel.hidden = page !== "signal";
+    find.hidden = page !== "find";
+    browser.hidden = !doc || !["summary", "list", "controls", "outputs", "search", "availability", "diagnostics", "details"].includes(page);
     if (!doc) return;
-    if (!inspector.hidden) display(doc, tab === "differences", includeRuntime, path);
+    // Only signal inspection can see verified slots preceding a sensor stop.
+    // Keep the incomplete collection out of ordinary search and comparison.
+    const prefix = doc.signalSensorFields;
+    const signalDoc = prefix?.length && (page === "signal" || page === "details" ||
+      page === "settings" && path && prefix.some(field => field.path === path))
+      ? { ...doc, settings: doc.settings.concat(prefix) } : doc;
+    if (!inspector.hidden) display(signalDoc, page === "differences", includeRuntime, path);
     if (!sensors.hidden) editor.show(doc, slot);
     if (!health.hidden) showHealth(health, doc, inspect);
     if (!dependencies.hidden) graph(doc, path);
-    if (!signalPanel.hidden) {
-      signal(doc);
-      restore?.();
+    if (!signalPanel.hidden) renderSignal(signalPanel, signalDoc, actions, trace);
+    if (!browser.hidden) {
+      browser.replaceChildren();
+      switch (page) {
+        case "summary": renderSummary(browser, doc, actions); break;
+        case "list": renderList(browser, doc, actions, path); break;
+        case "search": renderSearch(browser, doc, actions, path ?? ""); break;
+        case "controls": case "outputs": renderPicker(browser, doc, actions, page); break;
+        case "availability": renderAvailability(browser, doc, actions); break;
+        case "diagnostics": renderDiagnostics(browser, doc, actions); break;
+        case "details": if (path) renderDetails(browser, signalDoc, actions, path, true); break;
+      }
     }
   }
 
-  function update(next: Snapshot, tab: Tab, slot?: number) {
-    returnToSignal = undefined;
+  function update(next: Snapshot, tab: Page, slot?: number) {
+    mode.replaceChildren(new Option("All modes", ""));
+    for (const field of next.settings) {
+      const match = /^flight_modes\[(\d+)\]\.name$/.exec(field.path);
+      if (match) mode.add(new Option("FM" + Number(match[1]) + (field.value ? " · " + field.value : ""),
+        "flight_modes[" + match[1] + "]"));
+    }
     doc = next;
     const value = (path: string) => next.settings.find(s => s.path === path)?.value;
     const current = document.createElement("strong");
@@ -178,7 +257,7 @@ export function mountModels(host: HTMLElement): void {
     required(warnings, "summary").textContent = next.decodeStop
       ? decoderStopSummary(next.decodeStop) : `Decoder warnings (${next.warnings.length})`;
     required(warnings, "div").textContent = next.warnings.join("\n");
-    show(tab, undefined, slot);
+    visit(tab, { slot }, true);
   }
 
   async function run(task: () => Promise<void>) {
@@ -211,7 +290,7 @@ export function mountModels(host: HTMLElement): void {
     }
     const next = await invoke<Snapshot>("models_open", { source, earlier, readOnly, revision });
     includeRuntime = runtime;
-    update(next, earlier ? "differences" : slot === undefined ? "settings" : "sensors", slot);
+    update(next, earlier ? "differences" : slot === undefined ? "summary" : "sensors", slot);
   }
 
   async function compareWith(earlier: ModelSource | null) {
@@ -229,10 +308,14 @@ export function mountModels(host: HTMLElement): void {
     if (earlier) await compareWith(earlier);
   });
   clear.onclick = () => void run(() => compareWith(null));
-  for (const tab of nav) tab.onclick = () => show(tab.dataset.modelTab as Tab);
+  for (const tab of nav) tab.onclick = () => {
+    const page = tab.dataset.modelTab as Page;
+    if (page === "signal") actions.whole();
+    else if (page !== active || navigation.current()?.path) visit(page);
+  };
   controls();
   if (isTauri()) void run(async () => {
     const current = await invoke<Snapshot | null>("models_resume");
-    if (current) update(current, "settings");
+    if (current) update(current, "summary");
   });
 }

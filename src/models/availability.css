@@ -1,0 +1,49 @@
+[data-availability] {
+  max-width: 1440px;
+  margin-inline: auto;
+  padding: 6px;
+  overflow-wrap: anywhere;
+}
+[data-availability] :is(h2, h3, p) { margin: 0 0 6px; }
+[data-availability] section {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+  margin-top: 10px;
+}
+.availability-warning { color: #f4ca8e; }
+.availability-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: 8px 14px;
+}
+.availability-groups strong { display: block; }
+.availability-groups span { display: inline-block; margin: 4px 10px 0 0; color: #8ee3cc; }
+.availability-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-block: 8px;
+  border-top: 1px solid var(--border);
+}
+.availability-row > div:first-child { flex: 1 1 210px; }
+.availability-uses {
+  flex: 4 1 440px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.availability-uses button {
+  min-width: 0;
+  background: #192a32;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid #364f5a;
+}
+.availability-uses button:hover { background: #193732; border-color: #467a70; }

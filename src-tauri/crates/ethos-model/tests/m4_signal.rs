@@ -1,0 +1,432 @@
+use ethos_model::{crc16, Model, SignalDirection, SignalNodeKind, SignalRole, SignalStatus, Value};
+use std::{collections::BTreeSet, path::Path};
+
+fn fixture(name: &str) -> Model {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/models");
+    Model::open(&dir.join(format!("{name}.bin"))).unwrap()
+}
+
+fn trace_fixture() -> Model {
+    fixture("controls/controls-trace")
+}
+
+fn patch(model: &Model, edits: &[(&str, &[u8])]) -> Model {
+    let mut bytes = model.to_bytes();
+    let mut edits: Vec<_> = edits
+        .iter()
+        .map(|(path, bytes)| (model.field(path).unwrap().range.clone(), *bytes))
+        .collect();
+    edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
+    for (range, replacement) in edits {
+        bytes.splice(range, replacement.iter().copied());
+    }
+    let len = (bytes.len() - 16) as u32;
+    bytes[8..12].copy_from_slice(&len.to_le_bytes());
+    let crc = crc16(&bytes[16..]);
+    bytes[14..16].copy_from_slice(&crc.to_le_bytes());
+    Model::parse(&bytes).unwrap()
+}
+
+fn duplicate(model: &Model, count: &str, next: &str) -> Vec<u8> {
+    let record = model
+        .raw(model.field(count).unwrap().range.end..model.field(next).unwrap().range.start)
+        .unwrap();
+    assert_eq!(model.field(count).unwrap().range.len(), 2);
+    [&[2, 0][..], record, record].concat()
+}
+
+#[test]
+fn one_logic_chain_can_drive_two_functions_and_their_distinct_operands() {
+    let logic = duplicate(
+        &fixture("logic-and"),
+        "logic_switches.count",
+        "variables.count",
+    );
+    let actions = duplicate(&fixture("sf-play-vario"), "functions.count", "trainer.mode");
+    let model = patch(
+        &trace_fixture(),
+        &[
+            ("logic_switches.count", &logic),
+            ("functions.count", &actions),
+        ],
+    );
+    let model = patch(
+        &model,
+        &[
+            ("logic_switches[1].values[0]", &[13, 1, 0, 0]),
+            ("functions[0].active_condition", &[13, 0, 1, 0]),
+            ("functions[1].active_condition", &[13, 0, 1, 0]),
+            ("functions[0].source", &[16, 0, 0, 0]),
+            ("functions[1].source", &[16, 0, 1, 0]),
+        ],
+    );
+    let graph = model.signal_graph();
+    assert!(graph
+        .links
+        .iter()
+        .any(|l| l.field == "logic_switches[1].values[0]"
+            && l.status == SignalStatus::Resolved
+            && l.value
+                == Value::Source {
+                    category: 13,
+                    options: 1,
+                    member: 0
+                }));
+    let trace = graph
+        .trace("logic_switches[0]", SignalDirection::Forward)
+        .unwrap();
+    assert_eq!(
+        trace.fields,
+        BTreeSet::from([
+            "logic_switches[1].values[0]",
+            "functions[0].active_condition",
+            "functions[1].active_condition"
+        ])
+    );
+    for i in 0..2 {
+        let id = format!("functions[{i}]");
+        let upstream = graph.trace(&id, SignalDirection::Backward).unwrap();
+        assert!(upstream.nodes.contains(format!("mixes[{i}]").as_str()));
+        assert!(upstream.fields.contains("logic_switches[0].values[1]"));
+        assert!(graph.links.iter().any(|l| l.to == id
+            && l.role == SignalRole::Activation
+            && l.from == "logic_switches[1]"));
+        assert!(graph.links.iter().any(|l| l.to == id
+            && l.role == SignalRole::Value
+            && l.from == format!("channels[{i}]")));
+    }
+}
+
+#[test]
+fn repeated_curve_assignments_retain_exact_owner_role_and_condition() {
+    let model = patch(
+        &fixture("curve-mix-rate"),
+        &[
+            (
+                "channels[0].default",
+                &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0],
+            ),
+            ("mixes[0].channels[0].index", &[1]),
+        ],
+    );
+    let graph = model.signal_graph();
+    let uses: Vec<_> = graph
+        .links
+        .iter()
+        .filter(|l| l.from == "curves[0]")
+        .collect();
+    assert_eq!(
+        uses.iter().map(|l| l.field.as_str()).collect::<Vec<_>>(),
+        [
+            "channels[0].curve",
+            "mixes[0].actions[1].curve.default",
+            "mixes[0].actions[1].curve.rates[0].curve"
+        ]
+    );
+    assert!(uses
+        .iter()
+        .all(|l| l.role == SignalRole::Modifier && l.status == SignalStatus::Resolved));
+    assert_eq!(uses[0].to, "channels[0]");
+    assert_eq!(uses[1].to, uses[2].to);
+    let condition = "mixes[0].actions[1].curve.rates[0].condition";
+    assert!(graph
+        .links
+        .iter()
+        .any(|l| l.field == condition && l.role == SignalRole::Activation));
+    let absent = patch(&model, &[(condition, &[0])]);
+    assert_eq!(absent.field(condition).unwrap().typed, Value::Absent);
+    assert!(!absent
+        .signal_graph()
+        .links
+        .iter()
+        .any(|l| l.field == condition));
+    let unknown = patch(&model, &[(condition, &[11, 0, 1, 0])]);
+    assert!(unknown
+        .signal_graph()
+        .links
+        .iter()
+        .any(|l| l.field == condition && l.status == SignalStatus::Unresolved));
+}
+
+#[test]
+fn ordered_writes_to_virtual_channel_keep_feedback_and_modifiers() {
+    let model = patch(
+        &trace_fixture(),
+        &[
+            ("mixes[0].channels[0].index", &[64]),
+            ("mixes[1].channels[0].index", &[64]),
+            ("mixes[0].operation", &[1]),
+            ("mixes[1].operation", &[2]),
+            ("mixes[1].input", &[16, 0, 63, 0]),
+            ("mixes[0].actions[0].weight", &[17, 0, 5, 0]),
+        ],
+    );
+    let graph = model.signal_graph();
+    let writes: Vec<_> = graph
+        .links
+        .iter()
+        .filter(|l| l.to == "channels[63]")
+        .map(|l| l.from.as_str())
+        .collect();
+    assert_eq!(writes, ["mixes[0]", "mixes[1]"]);
+    assert_eq!(model.field("mixes[0].operation").unwrap().value, "Multiply");
+    assert_eq!(model.field("mixes[1].operation").unwrap().value, "Replace");
+    let trace = graph
+        .trace("channels[63]", SignalDirection::Backward)
+        .unwrap();
+    assert!(trace.fields.contains("mixes[1].input"));
+    assert!(graph.links.iter().any(|l| l.from == "variables[5]"
+        && l.role == SignalRole::Modifier
+        && l.status == SignalStatus::Missing));
+}
+
+#[test]
+fn trim_buttons_are_not_trim_slots_and_cross_trim_applies_only_when_enabled() {
+    let model = patch(
+        &fixture("category-glider"),
+        &[
+            ("cross_trims[3]", &[1]),
+            ("mixes[0].active_condition", &[15, 0, 7, 0]),
+        ],
+    );
+    assert!(!model
+        .dependencies()
+        .links
+        .iter()
+        .any(|l| l.field == "mixes[0].active_condition"));
+    let graph = model.signal_graph();
+    assert!(graph.links.iter().any(|l| l.from == "control:1381:trim:3"
+        && l.to == "mixes[0]"
+        && l.role == SignalRole::Activation));
+    assert!(graph
+        .links
+        .iter()
+        .any(|l| l.from == "trims[1]" && l.to == "mixes[0]" && l.field == "cross_trims[3]"));
+    let off = patch(&model, &[("mixes[0].trim", &[1])]);
+    assert!(!off
+        .signal_graph()
+        .links
+        .iter()
+        .any(|l| l.to == "mixes[0]" && l.field == "cross_trims[3]"));
+}
+
+#[test]
+fn channel_spans_and_other_effects_preserve_each_use() {
+    let graph = fixture("rf-external-ppm").signal_graph();
+    let channels: Vec<_> = graph
+        .links
+        .iter()
+        .filter(|l| l.to == "rf.modules[1]" && l.field == "rf.modules[1].channel_range")
+        .map(|l| l.from.clone())
+        .collect();
+    assert_eq!(
+        channels,
+        (0..8).map(|i| format!("channels[{i}]")).collect::<Vec<_>>()
+    );
+    let model = patch(
+        &fixture("special-function"),
+        &[("functions[0].target", &[21, 0, 0, 0])],
+    );
+    let graph = model.signal_graph();
+    let trace = graph
+        .trace("functions[0]", SignalDirection::Forward)
+        .unwrap();
+    assert!(trace.nodes.contains("timers[0]"));
+    assert!(trace.nodes.contains("screens[0].widgets[1]"));
+    let model = patch(
+        &fixture("calc-power"),
+        &[("telemetry.sensors[0].current_source", &[20, 0, 0, 0])],
+    );
+    let graph = model.signal_graph();
+    assert!(graph
+        .nodes
+        .iter()
+        .any(|n| n.kind == SignalNodeKind::Trainer && n.label == "Trainer1"));
+    assert!(graph
+        .links
+        .iter()
+        .any(|l| l.to == "telemetry.sensors[0]" && l.from == "control:1381:trainer:0"));
+}
+
+#[test]
+fn trainer_routes_keep_master_and_per_channel_conditions_separate() {
+    let model = patch(
+        &fixture("trainer-master-destination"),
+        &[
+            ("trainer.condition", &[10, 0, 0, 0]),
+            ("trainer.channels[0].active_condition", &[10, 0, 3, 0]),
+        ],
+    );
+    let graph = model.signal_graph();
+    let trace = graph
+        .trace("control:1381:analog:2", SignalDirection::Backward)
+        .unwrap();
+    for field in [
+        "trainer.condition",
+        "trainer.channels[0].mode",
+        "trainer.channels[0].active_condition",
+        "trainer.channels[0].destination",
+    ] {
+        assert!(trace.fields.contains(field));
+    }
+    assert!(!trace.fields.contains("trainer.channels[1].destination"));
+}
+
+#[test]
+fn modern_glasses_widget_and_connector_are_independent_effects() {
+    for version in ["26.1.0", "26.1.2"] {
+        let model = patch(
+            &fixture(&format!("m4/modern/{version}-stock")),
+            &[("sport_connector.power_condition", &[10, 0, 0, 0])],
+        );
+        let graph = model.signal_graph();
+        assert!(graph.links.iter().any(|l| l.from == "timers[0]"
+            && l.to == "glasses_screen.widgets[0]"
+            && l.role == SignalRole::Value));
+        assert!(graph
+            .links
+            .iter()
+            .any(|l| l.to == "sport_connector" && l.role == SignalRole::Activation));
+    }
+}
+#[test]
+fn modern_trainer_selection_has_distinct_channel_rows_with_raw_modes() {
+    for version in ["26.1.0", "26.1.2"] {
+        let graph = fixture(&format!("m4/modern/{version}-trainer")).signal_graph();
+        let trace = graph
+            .trace("trainer.links[0]", SignalDirection::Forward)
+            .unwrap();
+        assert!(trace.nodes.contains("trainer.bluetooth"));
+        assert!(trace
+            .fields
+            .contains("trainer.bluetooth.channels[0].destination"));
+        assert!(!trace.nodes.contains("trainer.cable"));
+        assert!(graph
+            .links
+            .iter()
+            .any(|l| l.field == "trainer.bluetooth.channels[1].mode"
+                && l.status == SignalStatus::Unresolved
+                && l.value == Value::Integer(1)));
+    }
+}
+
+#[test]
+fn verified_inverted_mode_keeps_its_saved_option_and_other_bits_stay_unknown() {
+    let model = patch(
+        &trace_fixture(),
+        &[
+            ("mixes[0].active_condition", &[24, 1, 0, 0]),
+            ("mixes[1].active_condition", &[24, 2, 0, 0]),
+        ],
+    );
+    let graph = model.signal_graph();
+    for (i, status) in [SignalStatus::Resolved, SignalStatus::Unresolved]
+        .iter()
+        .enumerate()
+    {
+        let field = format!("mixes[{i}].active_condition");
+        let link = graph.links.iter().find(|l| l.field == field).unwrap();
+        assert_eq!(link.from, "flight_modes[0]");
+        assert_eq!(link.status, *status);
+        assert_eq!(link.value, model.field(&field).unwrap().typed);
+    }
+}
+
+#[test]
+fn restricted_mask_offers_each_allowed_mode_as_an_alternative() {
+    let seed = fixture("m4/matrix/X20PROAW");
+    let count = seed.field("flight_modes.count").unwrap();
+    let rows = seed
+        .raw(count.range.end..seed.field("mixes.count").unwrap().range.start)
+        .unwrap();
+    let four = [&[4, 0][..], rows].concat();
+    let path = "mixes[0].flight_mode_mask";
+    for (bits, allowed) in [
+        (5u32, vec!["flight_modes[0]", "flight_modes[2]"]),
+        (15, vec![]),
+        (0, vec![]),
+    ] {
+        let model = patch(&seed, &[(&count.path, &four), (path, &bits.to_le_bytes())]);
+        assert_eq!(
+            model.field(path).unwrap().typed,
+            Value::Integer(bits.into())
+        );
+        let graph = model.signal_graph();
+        let modes: Vec<_> = graph
+            .links
+            .iter()
+            .filter(|l| l.field == path && l.role == SignalRole::Activation && l.to == "mixes[0]")
+            .map(|l| l.from.as_str())
+            .collect();
+        assert_eq!(modes, allowed);
+    }
+}
+
+#[test]
+fn source_options_keep_verified_identity_and_never_fill_a_missing_slot() {
+    let trace = trace_fixture();
+    for (cat, option, member, label) in [
+        (1, 1, 0, "Always off"),
+        (27, 1, 2, "Throttle active"),
+        (27, 0, 6, "Flight reset"),
+        (28, 0, 0, "Maximum"),
+    ] {
+        let model = patch(
+            &trace,
+            &[("mixes[0].active_condition", &[cat, option, member, 0])],
+        );
+        let graph = model.signal_graph();
+        let link = graph
+            .links
+            .iter()
+            .find(|l| l.field == "mixes[0].active_condition")
+            .unwrap();
+        assert_eq!(link.status, SignalStatus::Resolved);
+        assert!(graph
+            .nodes
+            .iter()
+            .any(|n| n.id == link.from && n.label == label));
+    }
+    let layout = fixture("layout-references");
+    for (option, slot, expected) in [
+        (2, 1, SignalStatus::Resolved),
+        (4, 1, SignalStatus::Resolved),
+        (10, 1, SignalStatus::Resolved),
+        (64, 1, SignalStatus::Unresolved),
+        (2, 200, SignalStatus::Missing),
+    ] {
+        let model = patch(
+            &layout,
+            &[("timers[0].start_condition", &[22, option, slot, 0])],
+        );
+        let graph = model.signal_graph();
+        let link = graph
+            .links
+            .iter()
+            .find(|l| l.field == "timers[0].start_condition")
+            .unwrap();
+        assert_eq!(link.from, format!("telemetry.sensors[{slot}]"));
+        assert_eq!(link.status, expected);
+    }
+}
+
+#[test]
+fn saved_fades_preserve_units_and_source_valued_settings() {
+    let model = patch(
+        &fixture("flight-mode"),
+        &[
+            ("flight_modes[1].fade_in", &[0x81, 15]),
+            ("flight_modes[1].fade_out", &[8, 0, 3, 0]),
+        ],
+    );
+    let fade = model.field("flight_modes[1].fade_in").unwrap();
+    assert_eq!(fade.typed, Value::FixedPoint { raw: 15, scale: 10 });
+    assert_eq!(fade.value, "1.5 s");
+    assert!(model
+        .signal_graph()
+        .links
+        .iter()
+        .any(|l| l.field == "flight_modes[1].fade_out"
+            && l.from == "control:1381:analog:3"
+            && l.role == SignalRole::Modifier));
+}

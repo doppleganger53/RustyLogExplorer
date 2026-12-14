@@ -25,6 +25,7 @@ export function mountInspector(
   inspect: (path: string) => void,
   openSensor: (slot: number) => void,
   openGraph: (path: string) => void,
+  trace: (id: string) => void,
 ) {
   host.innerHTML = `
     <div class="models-tools">
@@ -87,6 +88,9 @@ export function mountInspector(
       const link = append(tools, "button", "Dependencies");
       link.dataset.openDependencies = object;
       link.onclick = () => openGraph(object);
+    }
+    if (object && doc.signalGraph.nodes.some(node => node.id === object)) {
+      action(tools, "Trace", () => trace(object));
     }
     const sensor = /^telemetry\.sensors\[(\d+)\]/.exec(field.path);
     if (sensor) action(tools, `Sensor slot ${sensor[1]}`, () => openSensor(Number(sensor[1])));

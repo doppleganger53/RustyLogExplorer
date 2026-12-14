@@ -1,0 +1,109 @@
+.signal-diagram {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: 100%;
+  min-height: 228px;
+  min-width: 0;
+  background: #101920;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  font-size: 12px;
+}
+.diagram-bar, .diagram-legend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--panel);
+  padding: 5px 9px;
+  white-space: nowrap;
+  overflow: auto;
+}
+.diagram-bar button { flex: none; }
+.diagram-scale { min-width: 4ch; text-align: center; }
+.diagram-status {
+  min-width: 125px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+}
+.diagram-legend { gap: 16px; flex-wrap: wrap; }
+.diagram-legend span::before {
+  display: inline-block;
+  content: "";
+  width: 22px;
+  margin-right: 6px;
+  vertical-align: middle;
+  border-top: 2px solid var(--wire);
+}
+.signal-diagram [data-role=value] { --wire: #87c8fc; }
+.signal-diagram [data-role=activation] { --wire: #ffd07d; stroke-dasharray: 6 4; }
+.signal-diagram [data-role=modifier] { --wire: #d0a6fa; stroke-dasharray: 2 3; }
+.signal-diagram [data-role=destination] { --wire: #6be1bb; }
+.signal-diagram :is([data-status=missing], [data-status=unresolved], .diagram-unknown) {
+  --wire: #ff968e;
+  stroke-dasharray: 9 3 2 3;
+}
+.diagram-legend [data-role=activation]::before { border-top-style: dashed; }
+.diagram-legend [data-role=modifier]::before { border-top-style: dotted; }
+.diagram-pane {
+  min-width: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  touch-action: none;
+  cursor: grab;
+  outline-offset: -2px;
+  background: radial-gradient(#25353d .8px, transparent 1px) 0 0/16px 16px;
+}
+.diagram-pane:active { cursor: grabbing; }
+.diagram-frame { overflow: clip; margin-inline: auto; }
+.diagram-scene { position: relative; transform-origin: 0 0; user-select: none; }
+.diagram-scene path {
+  fill: none;
+  stroke: var(--wire);
+  stroke-width: 1.7;
+  opacity: .73;
+  stroke-linejoin: round;
+}
+.diagram-card, .diagram-fold {
+  position: absolute;
+  cursor: pointer;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  border: 1px solid #4c6472;
+  border-radius: 7px;
+  padding: 5px 10px;
+  background: #1b2b36;
+}
+.diagram-card { border-left: 4px solid #87c8fc; }
+.diagram-card[data-kind=mix] { border-left-color: #f3ce82; background: #302d26; }
+.diagram-card:is([data-kind=output], [data-kind=function]) { border-left-color: #6be1bb; background: #18352f; }
+.diagram-card:is([data-kind=curve], [data-kind=logic]) { border-left-color: #d0a6fa; background: #30273c; }
+.diagram-card.has-fold { padding-right: 32px; }
+.diagram-fold { padding: 2px 6px; font-size: 15px; }
+.diagram-card > * { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.diagram-card strong { font-size: 14px; }
+.diagram-card span { color: #c6d2da; }
+.diagram-card[aria-current] { box-shadow: 0 0 0 3px var(--accent); }
+.diagram-card[aria-pressed] { box-shadow: 0 0 0 4px #ffc872; }
+.diagram-card:is(:hover, :focus-visible), .diagram-fold:is(:hover, :focus-visible) {
+  outline: 2px solid white;
+  outline-offset: 5px;
+}
+.signal-diagram.is-previewing .diagram-card:not(.on-path, [aria-pressed]) { opacity: .38; }
+.signal-diagram.is-previewing path:not(.on-path) { opacity: .1; }
+.diagram-scene path.on-path { opacity: 1; stroke-width: 3; }
+.diagram-map {
+  flex: none;
+  width: 105px;
+  height: 38px;
+  background: #0b1419;
+  cursor: crosshair;
+  touch-action: none;
+  fill: #72909f;
+}
+.diagram-map .on-path { fill: #ffda86; }
+.diagram-window { fill: #71edd722; stroke: var(--accent); vector-effect: non-scaling-stroke; stroke-width: 2; }
+.diagram-scene > svg { display: block; width: 100%; height: 100%; }

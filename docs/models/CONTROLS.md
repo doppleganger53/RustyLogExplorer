@@ -1,20 +1,36 @@
-# Physical sources in X20 Pro AW models
+# Physical sources and stock control profiles
 
-Model Explorer resolves saved analog and switch sources for X20 Pro AW board `0x1381`, model format `0.1.37`. The catalog uses the English stock names observed on the X20 Pro AW FCC WebSimulator. The stick name is its function (for example Aileron). Identifying the transmitter's left or right stick axis requires the configured stick mode.
+The inventory describes English stock controls, including controls absent from the saved assignments. It cannot establish installed expansion hardware, the configured stick mode or a complete list of uses in a partially decoded file. A stick name identifies a function. The radio determines the corresponding physical axis.
 
-| Category | Verified stock members |
-| --- | --- |
-| `8` Analog | `0` Rudder, `1` Elevator, `2` Throttle, `3` Aileron, `4` Pot1, `5` Pot2, `8` Pot3, `9` Slider left, `10` Slider right |
-| `9` Switch value | `0`–`11` SA–SL |
-| `10` Switch position | `3 × switch member + position`, where `0` is up, `1` is middle, `2` is down. The stock picker offers middle for SA–SE and up/down for SA–SL. |
+| Stock control | X20S · 0581 | X20RS · 1581 | X20 Pro AW · 1381 |
+| --- | --- | --- | --- |
+| Analog members 0–5 | Rudder, Elevator, Throttle, Aileron, Pot1, Pot2 | Same | Same |
+| Pot3, Slider left, Slider right | 6, 7, 8 | 8, 9, 10 | 8, 9, 10 |
+| Switches | SA–SJ | SA–SJ | SA–SL |
+| Middle position offered | SA–SE and SG | SA–SE and SG | SA–SE |
+| Trim buttons 0–3 | LH, LV, RV, RH | Same | Same |
+| Additional trim buttons | None | T5, T6 horizontal | T5, T6 vertical |
+| Named only by firmware API, outside stock switch/analog inventory | — | Ext1/2, SK/SL | Ext1/2, SM/SN |
 
-Bit `0x01` of the options byte inverts analog and proportional switch values and negates switch position conditions. The Free mix's active condition opens an **Invert** option, and the firmware displays `-Aileron`, `-SA` and `!SA-` for the tested settings. The exposure of inversion describes the saved source option. The operating state and transmitter calibration are outside this model data.
+Category 8 identifies analog inputs. Category 9 is a proportional switch value. Category 10 uses three member numbers per switch, starting at SA member 0, in up, middle, down order. A middle assignment outside the picker retains its parent switch and carries radio configuration uncertainty. Expansion members also carry configuration uncertainty. Other unverified members keep the raw identity with unknown member status. Option bit 0 inverts each tested physical source, including negation for switch conditions. Bit 3 selects Edge for switch positions and trim buttons. Unverified options retain their original bits.
 
-The stock menu omits Ext1/2, SM/SN, and SF–SL middle even though the Lua API can name and save those numbers. These members or positions carry `radio_configuration` uncertainty. Members outside the observed ranges carry `unknown_member`. X20RS assignments retain their encoded values and carry `unsupported_board`. Function switches, logical switches, trim assignments and other model sources remain in their own categories. Additional option bits are retained as `unknownOptions`. In particular, `0x08` on a switch position saves and adds a marker to the firmware's source name. Its behavior is outside the verified mapping.
+- Category 12 identifies FS1–FS6. No group behavior or live button state is inferred.
+- Category 15 uses two members per trim button, left/right or down/up. Category 14 identifies trim function values by saved slot. The first four are Rudder, Elevator, Throttle, Aileron. A cross-trim row selects a trim slot for its stick function. Never derive the first four physical button identities from the function slots alone.
+- Categories 18 and 19 identify Gyro X/Y axes and Gyro Left/Right/Up/Down respectively. They remain separate inputs. Category 20 identifies external Trainer1–Trainer16. Trainer connection and signal availability are unknown. Trainer channels are excluded from stock control inventory.
+- Categories 17 and 29 use indexed variable and Lua source references. The model can name a Lua source without establishing script behavior. Missing variables and unresolved Lua references retain distinct dependency statuses.
+- Availability must consider assignment coverage and uncertainty separately. The five candidate groups are switches, pots, function switches, sticks and sliders.
+
+## Three-board evidence
+
+Each profile was exercised independently in ETHOS 1.6.8 FCC WebSimulator revision `a6b30b5e`, using a fresh in-memory radio for each capture and reopen. The [synthetic saves](../../fixtures/models/m4/controls) all matched their reopened versions after normalizing the runtime counter and CRC. Evidence here is for format 0.1.37. Other decoder paths must establish equivalent category, member and key semantics before applying these identities. These captures do not establish historical firmware coverage or completeness of the signal graph.
+
+- `plane` uses the default Airplane wizard. With simulator analog inputs 0–3 set to 12, 25, 37, 50, firmware reported Rudder, Elevator, Throttle, Aileron values 123, 379, 256, 512 and CH1–CH5 values 512, 379, 256, 123, −512 on every board. The Ailerons, Elevators and Rudders links use keys 4, 5 and 6 respectively. Throttle key 16 uses its saved input operand. Switching Trim from On to Off individually for those three implicit mixes changed one byte from 0 to 1 in each case, excluding CRC and runtime. Absolute offsets were 427, 461, 538 on X20S and 446, 480, 557 on X20RS and X20 Pro AW.
+- `cross` changes Stick Rudder to Trim Elevator in Trims → Cross trim. Rows 0 and 1 then both select trim slot 1.
+- `inputs` and `extra` use the [timer setter technique](../../fixtures/models/controls/cases.cjs), with option 1 on each assignment. In timer start/reset order the category/member pairs are `8/6 10/19 12/5 15/5 18/0 19/1` and `20/15 14/0 15/8 9/10 8/8 8/3`. X20S substitutes `15/6 9/9` for the two unavailable members in the latter sequence. The live API reported the saved identities and names. The native Free mix active-condition picker established the stock switch positions independently of API names.
 
 The decoder and desktop snapshot expose `physicalSources` by exact referring field path. Each entry carries its raw category, member and options and its stable source ID for that board. A resolved control has a second stable ID shared across repetitions, proportional and position references to a switch, and source options. The encoded source IDs still distinguish those assignments. The existing settings fields, dependencies and write checks retain their original data.
 
-## Firmware evidence
+## Earlier X20 Pro AW captures
 
 The stock analog, switch and switch-position pickers were inspected on the pinned X20 Pro AW FCC ETHOS 1.6.8 WebSimulator (`a6b30b5e`). Synthetic Lua experiments assigned known category, member and option combinations in timer slots and asserted the firmware's live names and raw identities. This uses the firmware setter to exercise packed source storage, including members hidden by the stock picker. Each fixture was reopened and resaved in a fresh 1.6.8 instance. The reread matched after normalizing the runtime counter and CRC. ETHOS 26.2.0 (`0a6b337c`) independently read the persisted source categories, members and options through its converted JSON. The binary layout and stock picker evidence are from 1.6.8. [Runtime pins and normalization](FORMAT.md) · [Control cases](../../fixtures/models/controls/cases.cjs) · [Capture manifest](../../fixtures/models/controls/manifest.json)
 
@@ -27,3 +43,17 @@ $replay = Join-Path $env:TEMP "ethos-controls-$([guid]::NewGuid())"
 node fixtures/models/controls/generate.cjs "$sim168" "$replay" "$sim2612" "$sim2620"
 node fixtures/models/verify-replay.cjs fixtures/models/controls "$replay"
 ```
+
+## Saved source options
+
+Native 1.6.8 menus exposed **Invert** and **Edge** independently for switch positions, trim buttons and logical-switch conditions. In an AND operation, selecting Edge changed the first operand from `0A 00 00 00` to `0A 08 00 00` and left the other operand intact. Edge conditions are excluded from level-based position contradictions. These checks did not measure edge timing.
+
+On the three 1.6.8 boards changing a logical switch activation from `0D 00 00 00` to `0D 01 00 00` reversed the receiving switch's state under both tested input states. With FM0 and FM1, category 24 returned +100 in the selected mode and −100 otherwise. Option 1 reversed both results. A negative mode value can still affect a comparison.
+
+On all three 1.6.8 boards, both 1.6.4 boards and X20RS 26.1.0/26.1.2, a driven CH64 read +1024 normally and −1024 with option 1. A variable fixed at +12% applied as the input or the active offset produced +123 and −123 at the destination. The Lua variable accessor returned the same value under both options, so check the output when repeating that experiment. Matching-board conversions preserved the tested historical category 16 and 17 assignments.
+
+For a numeric telemetry source, options 2 and 4 select the minimum and maximum. On 1.6.8, 8 retained the original name and 10 displayed the minimum in a widget, comparison and Play value. Preserve bit 3 without inferring a numeric Edge trigger. Live min/max accumulation is outside these checks.
+
+Category 14 extra trim members follow the board's stock trims. Named shared extra trims with distinct values appeared at members 4–7 on X20S and 6–9 on X20RS and X20 Pro AW. Members 4 and 5 on the latter boards remain T5 and T6.
+
+Timer starts can read the Throttle active event, category 27 member 2. A controlled inactive event kept the timer at zero. Inverting the start condition advanced the timer with an Always off reset, while an Always on reset held it at zero. Two 0.0.51 timer starts mapped to that event on conversion only. Right and Left in the tested direction conditions refer to the sign of the mix signal. A 50% Right action scaled the positive stimulus and left the negative one untouched, with the opposite result for Left.

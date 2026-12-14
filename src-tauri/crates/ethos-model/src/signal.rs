@@ -9,6 +9,18 @@ pub enum SignalNodeKind {
     Mix,
     Output,
     Source,
+    Logic,
+    Function,
+    Curve,
+    Variable,
+    Trim,
+    Mode,
+    Sensor,
+    Timer,
+    Widget,
+    Rf,
+    Trainer,
+    Lua,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -24,6 +36,7 @@ pub struct SignalNode {
 pub enum SignalRole {
     Value,
     Activation,
+    Modifier,
     Destination,
 }
 
@@ -40,7 +53,7 @@ pub struct SignalLink {
     pub from: String,
     pub to: String,
     pub role: SignalRole,
-    /// The exact saved setting that establishes the link, also its stable identity.
+    /// The exact saved setting that establishes the link. A channel range has several endpoints.
     pub field: String,
     pub status: SignalStatus,
     pub value: Value,
@@ -114,91 +127,255 @@ impl SignalGraph {
     }
 }
 
+pub(crate) fn completed_sensor_fields(
+    fields: &[Field],
+    coverage: super::TelemetryCoverage,
+) -> Vec<Field> {
+    let super::TelemetryCoverage::Partial {
+        decoded_records, ..
+    } = coverage
+    else {
+        return Vec::new();
+    };
+    // The failing record can have a decoded name and sources too.
+    fields
+        .iter()
+        .filter(|field| {
+            field
+                .path
+                .strip_prefix("telemetry.sensors[")
+                .and_then(|path| path.split_once(']'))
+                .and_then(|(slot, _)| slot.parse::<u16>().ok())
+                .is_some_and(|slot| slot < decoded_records)
+        })
+        .cloned()
+        .map(|mut field| {
+            field.editable = false;
+            field
+        })
+        .collect()
+}
+
 impl Model {
-    /// Static mix relations established by a saved operand or the mix type.
+    /// Preserve file order and individual uses. The dependency graph instead
+    /// points from each referring owner to its stored target, even for inputs.
     pub fn signal_graph(&self) -> SignalGraph {
-        let dependencies = self.dependencies();
-        let stored_links: BTreeMap<_, _> = dependencies
-            .links
-            .iter()
-            .map(|link| (link.field.as_str(), link))
-            .collect();
-        let mixes: Vec<_> = self
+        let fields = self.fields.iter().chain(&self.signal_sensor_fields);
+        let dependencies = self.dependencies_with_fields(fields.clone());
+        let mut stored = BTreeMap::<_, Vec<_>>::new();
+        for link in &dependencies.links {
+            stored.entry(link.field.as_str()).or_default().push(link);
+        }
+        let complete_mixes: BTreeSet<_> = self
             .records
             .iter()
             .filter(|record| record.path.starts_with("mixes["))
+            .map(|record| record.path.as_str())
             .collect();
-        let mut complete_mixes = BTreeSet::new();
+        let modes: Vec<_> = self
+            .records
+            .iter()
+            .filter(|r| r.path.starts_with("flight_modes["))
+            .collect();
         let mut nodes = BTreeMap::new();
+        let mut first_fields = BTreeMap::new();
+        let mut stick = None;
+        let mut cross_trims = BTreeMap::new();
         let mut links = Vec::new();
-        for record in &mixes {
-            let id = &record.path;
-            complete_mixes.insert(id.as_str());
-            nodes.insert(
-                id.clone(),
-                SignalNode {
-                    id: id.clone(),
-                    kind: SignalNodeKind::Mix,
-                    label: dependencies
-                        .names
-                        .get(id)
-                        .filter(|name| !name.is_empty())
-                        .cloned()
-                        .unwrap_or_else(|| id.clone()),
-                    setting: Some(format!("{id}.name")),
-                },
-            );
-        }
-
         let mut partial_mixes = Vec::new();
-        for field in self.fields.iter().filter(|field| field.section == "Mixes") {
-            let Some(end) = field.path.find(']') else {
-                continue;
-            };
-            let (mix, leaf) = field.path.split_at(end + 1);
-            if !complete_mixes.contains(mix) {
-                continue;
-            }
-            if leaf == ".key" && !matches!(field.typed, Value::Enum { raw: 1, .. }) {
-                partial_mixes.push(mix.to_owned());
-            }
-            let role = match leaf {
-                // Retain the real mix key as the setting for an implicit stick.
-                ".key" | ".input" => SignalRole::Value,
-                // Offset mixes store their value operand here. Test mix uses
-                // the same leaf for a numeric percentage, never a source.
-                ".offset" if matches!(field.typed, Value::Source { .. }) => SignalRole::Value,
-                ".active_condition" => SignalRole::Activation,
-                _ if leaf.starts_with(".channels[") && leaf.ends_with("].index") => {
-                    SignalRole::Destination
-                }
-                _ => continue,
-            };
-            let Some((node, status)) = signal_endpoint(
-                self.board,
-                field,
-                role,
-                &dependencies,
-                stored_links.get(field.path.as_str()).copied(),
-            ) else {
-                continue;
-            };
-            let (from, to) = if role == SignalRole::Destination {
-                (mix.to_owned(), node.id.clone())
-            } else {
-                (node.id.clone(), mix.to_owned())
-            };
-            nodes.entry(node.id.clone()).or_insert(node);
-            links.push(SignalLink {
-                from,
-                to,
-                role,
-                field: field.path.clone(),
-                status,
-                value: field.typed.clone(),
-            });
-        }
 
+        for field in fields {
+            if field.path.starts_with("cross_trims[") {
+                if let Some(target) = stored
+                    .get(field.path.as_str())
+                    .and_then(|uses| uses.first())
+                {
+                    cross_trims.insert(field.path.as_str(), (field, *target));
+                }
+                continue;
+            }
+            // A modern model has distinct cable and Bluetooth configurations.
+            let id = match field.path.rsplit_once('.') {
+                Some((parent @ ("trainer.cable" | "trainer.bluetooth"), _)) => parent.to_owned(),
+                _ if field.path == "trims.instant_trim"
+                    && matches!(field.typed, Value::Source { .. }) =>
+                {
+                    field.path.clone()
+                }
+                _ => self.dependency_object(&field.path),
+            };
+            let leaf = &field.path[id.len()..];
+            let Some(kind) = object_kind(&id) else {
+                continue;
+            };
+            first_fields.entry(id.clone()).or_insert(&field.path);
+            if kind == SignalNodeKind::Mix {
+                let complete = complete_mixes.contains(id.as_str());
+                if leaf == ".key"
+                    && (!complete || !matches!(field.typed, Value::Enum { raw: 1, .. }))
+                {
+                    partial_mixes.push(id.clone());
+                }
+                if complete
+                    && leaf == ".channels.count"
+                    && matches!(field.typed, Value::Integer(24))
+                    && self.bytes[5..8] == [0, 2, 20]
+                    && !partial_mixes.contains(&id)
+                {
+                    partial_mixes.push(id.clone());
+                }
+                if !complete {
+                    // A known header is discoverable even when the body stopped
+                    // early. Do not infer routes across that incomplete record.
+                    if leaf == ".key" {
+                        nodes.insert(id.clone(), object_node(&id, kind, &dependencies));
+                    }
+                    continue;
+                }
+            }
+            if kind == SignalNodeKind::Output {
+                // Default output projections do not configure an isolated channel.
+                let configured = (leaf == ".default"
+                    && matches!(field.typed, Value::Enum { raw: 0, .. }))
+                    || (leaf == ".name" && !field.value.is_empty())
+                    || matches!(field.typed, Value::Source { .. } | Value::Reference { .. });
+                if !configured && !stored.contains_key(field.path.as_str()) {
+                    continue;
+                }
+            }
+            nodes
+                .entry(id.clone())
+                .or_insert_with(|| object_node(&id, kind, &dependencies));
+            let uses = stored.get(field.path.as_str());
+            let role = if id == "trims.instant_trim" {
+                SignalRole::Activation
+            } else {
+                role(kind, leaf)
+            };
+            let mut connect = |node: SignalNode, status, role, field: &Field| {
+                let (from, to) = if role == SignalRole::Destination {
+                    (id.clone(), node.id.clone())
+                } else {
+                    (node.id.clone(), id.clone())
+                };
+                nodes.entry(node.id.clone()).or_insert(node);
+                links.push(SignalLink {
+                    from,
+                    to,
+                    role,
+                    field: field.path.clone(),
+                    status,
+                    value: field.typed.clone(),
+                });
+            };
+            if kind == SignalNodeKind::Mix {
+                match (leaf, &field.typed) {
+                    // One mask encodes alternatives. Uniform masks (all or
+                    // none) have no mode dependency; retain the exact setting.
+                    (".flight_mode_mask", Value::Integer(bits)) => {
+                        let enabled = |i: usize| bits & (1 << i) != 0;
+                        if (0..modes.len()).any(|i| !enabled(i)) {
+                            for (i, mode) in modes.iter().enumerate() {
+                                if enabled(i) {
+                                    connect(
+                                        object_node(
+                                            &mode.path,
+                                            SignalNodeKind::Mode,
+                                            &dependencies,
+                                        ),
+                                        SignalStatus::Resolved,
+                                        SignalRole::Activation,
+                                        field,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    (".key", Value::Enum { raw, .. }) => {
+                        stick = super::controls::mix_stick_index(*raw);
+                    }
+                    (
+                        ".input",
+                        Value::Source {
+                            category: 8,
+                            member: member @ 0..=3,
+                            ..
+                        },
+                    ) => stick = Some(*member),
+                    // The selected trim modifies this mix, not every consumer of its stick.
+                    // Heli cyclic mixes retained trim with both measured flag values.
+                    (".trim", Value::Integer(0 | 1))
+                    | (".trim", Value::Enum { raw: 0, .. })
+                    | (".input_trim", Value::Enum { raw: -1, .. }) => {
+                        if let Some(&(cross, target)) = stick.and_then(|index| {
+                            cross_trims.get(format!("cross_trims[{index}]").as_str())
+                        }) {
+                            connect(
+                                object_node(&target.target, SignalNodeKind::Trim, &dependencies),
+                                link_status(target.status),
+                                SignalRole::Modifier,
+                                cross,
+                            );
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if kind == SignalNodeKind::Trainer && leaf == ".mode" {
+                if let Some((parent, _)) = id.split_once(".channels[") {
+                    // The global master condition gates each slave channel.
+                    // Keep the saved mode (including Off) on the connection.
+                    connect(
+                        object_node(parent, kind, &dependencies),
+                        if matches!(field.typed, Value::Enum { label: Some(_), .. }) {
+                            SignalStatus::Resolved
+                        } else {
+                            SignalStatus::Unresolved
+                        },
+                        SignalRole::Activation,
+                        field,
+                    );
+                }
+            }
+            if field.path == "trainer.links[0]" && matches!(field.typed, Value::Enum { raw: 1, .. })
+            {
+                connect(
+                    object_node("trainer.bluetooth", kind, &dependencies),
+                    SignalStatus::Resolved,
+                    SignalRole::Destination,
+                    field,
+                );
+            }
+            if let Some(uses) = uses {
+                for saved in uses {
+                    let target_kind = object_kind(&saved.target).unwrap_or(SignalNodeKind::Source);
+                    let status = operand_status(&field.typed, saved.status, self.bytes[6] != 0);
+                    let node = object_node(&saved.target, target_kind, &dependencies);
+                    connect(node, status, role, field);
+                }
+            } else if kind == SignalNodeKind::Mix && leaf == ".key" {
+                if let Value::Enum { raw, .. } = field.typed {
+                    if let Some(stick) = super::controls::mix_stick(self.board, raw) {
+                        connect(
+                            control_node(stick),
+                            SignalStatus::Resolved,
+                            SignalRole::Value,
+                            field,
+                        );
+                    }
+                }
+            } else if matches!(field.typed, Value::Source { .. })
+                || kind == SignalNodeKind::Mix && leaf == ".input"
+            {
+                if let Some((node, status)) = signal_endpoint(self, field, role) {
+                    connect(node, status, role, field);
+                }
+            }
+        }
+        // The first use can precede the definition (e.g. a mix's curve).
+        for node in nodes.values_mut() {
+            node.setting = first_fields.get(&node.id).map(|path| (*path).clone());
+        }
         let declared_mixes = self
             .field("mixes.count")
             .and_then(|field| match field.typed {
@@ -222,32 +399,92 @@ impl Model {
     }
 }
 
+fn object_kind(id: &str) -> Option<SignalNodeKind> {
+    use SignalNodeKind::*;
+    if id == "trims.instant_trim" {
+        return Some(Trim);
+    }
+    if id.contains(".widgets[") {
+        return Some(Widget);
+    }
+    if id == "trainer" || id.starts_with("trainer.") {
+        return Some(Trainer);
+    }
+    if id == "sport_connector" {
+        return Some(Rf);
+    }
+    Some(match id.split_once('[')?.0 {
+        "channels" => Output,
+        "mixes" => Mix,
+        "logic_switches" => Logic,
+        "functions" => Function,
+        "curves" => Curve,
+        "variables" => Variable,
+        "trims" | "extra_trims" => Trim,
+        "flight_modes" => Mode,
+        "telemetry.sensors" => Sensor,
+        "timers" => Timer,
+        "rf.modules" => Rf,
+        "lua.sources" | "lua.tasks" => Lua,
+        _ => return None,
+    })
+}
+
+fn object_node(id: &str, kind: SignalNodeKind, dependencies: &Dependencies) -> SignalNode {
+    let name = dependencies.names.get(id).filter(|s| !s.is_empty());
+    let mut label = name.cloned().unwrap_or_else(|| id.to_owned());
+
+    if kind == SignalNodeKind::Output {
+        if let Some(slot) = id
+            .strip_prefix("channels[")
+            .and_then(|s| s.strip_suffix(']'))
+            .and_then(|s| s.parse::<usize>().ok())
+        {
+            label = format!("CH{}", slot + 1);
+            if let Some(name) = name {
+                label.push(' ');
+                label.push_str(name);
+            }
+        }
+    }
+    SignalNode {
+        id: id.to_owned(),
+        kind,
+        label,
+        setting: None,
+    }
+}
+
+fn role(kind: SignalNodeKind, leaf: &str) -> SignalRole {
+    use SignalNodeKind::*;
+    if leaf.ends_with("_condition")
+        || leaf.ends_with(".condition")
+        || matches!(leaf, ".trigger_up" | ".trigger_down" | ".reset_source")
+        || kind == Trim && leaf.ends_with("].value")
+    {
+        return SignalRole::Activation;
+    }
+    match kind {
+        Mix if leaf.starts_with(".channels[") && leaf.ends_with("].index") => {
+            SignalRole::Destination
+        }
+        Function if matches!(leaf, ".target" | ".module") => SignalRole::Destination,
+        Trainer if leaf == ".destination" => SignalRole::Destination,
+        Mix if !matches!(leaf, ".input" | ".offset" | ".key") => SignalRole::Modifier,
+        Output | Mode => SignalRole::Modifier,
+        Variable if matches!(leaf, ".minimum" | ".maximum") || leaf.ends_with(".step") => {
+            SignalRole::Modifier
+        }
+        _ => SignalRole::Value,
+    }
+}
+
 fn signal_endpoint(
-    board: u16,
+    model: &Model,
     field: &Field,
     role: SignalRole,
-    dependencies: &Dependencies,
-    stored: Option<&super::DependencyLink>,
 ) -> Option<(SignalNode, SignalStatus)> {
-    if role == SignalRole::Destination {
-        let stored = stored?;
-        let Value::Integer(channel) = field.typed else {
-            return None;
-        };
-        return Some((
-            output_node(&stored.target, channel),
-            link_status(stored.status),
-        ));
-    }
-
-    if field.path.ends_with(".key") {
-        let Value::Enum { raw, .. } = field.typed else {
-            return None;
-        };
-        let stick = super::controls::mix_stick(board, raw)?;
-        return Some((control_node(stick), SignalStatus::Resolved));
-    }
-
+    let board = model.board;
     if let Some(source) = PhysicalSource::resolve(board, &field.typed) {
         let status = if source.uncertainty.is_some() || source.unknown_options != 0 {
             SignalStatus::Unresolved
@@ -276,31 +513,90 @@ fn signal_endpoint(
             member,
             options,
         } => {
-            if let Some(stored) = stored {
-                let status = match stored.status {
-                    ReferenceStatus::Resolved if options != 0 => SignalStatus::Unresolved,
-                    status => link_status(status),
-                };
-                let node = if category == 16 {
-                    output_node(&stored.target, i64::from(member) + 1)
-                } else {
-                    source_node(stored.target.clone(), dependencies.label(&stored.target))
-                };
-                return Some((node, status));
-            }
-            let status = if (category, member, options) == (1, 0, 0) {
-                SignalStatus::Resolved
-            } else {
-                SignalStatus::Unresolved
+            let label = match (category, member, options) {
+                (1, 0, 0) => Some("Always on"),
+                (1, 0, 1) => Some("Always off"),
+                (2, 0, 0) => Some("Right signal direction"),
+                (2, 1, 0) => Some("Left signal direction"),
+                (3, 0, 0)
+                    if model.bytes[5..8] == [0, 0, 51]
+                        && field.path.ends_with(".start_condition")
+                        && field.path.starts_with("timers[") =>
+                {
+                    Some("Throttle active")
+                }
+                (5, 0, 0) if role == SignalRole::Destination => Some("Flight data"),
+                (6, 0, 0) if role == SignalRole::Destination => Some("All timers"),
+                (7, 0, 0) if role == SignalRole::Destination => Some("Whole telemetry"),
+                (26, 0, 0) => Some("Main voltage"),
+                (26, 1, 0) => Some("RTC voltage"),
+                (27, _, 0) | (27, 1 | 2, 1) if options == 0 || role == SignalRole::Activation => [
+                    "Throttle hold",
+                    "Throttle cut",
+                    "Throttle active",
+                    "Telemetry active",
+                    "RSSI low",
+                    "Trainer active",
+                    "Flight reset",
+                ]
+                .get(usize::from(member))
+                .copied(),
+                (28, 0, 0 | 1) => Some("Maximum"),
+                (28, 1, 0) => Some("Zero"),
+                (28, 2, 0) => Some("Minimum"),
+                _ => None,
             };
-            let id = format!("source:{board:04x}:{category:02x}:{member:04x}:{options:02x}");
-            Some((source_node(id, field.value.clone()), status))
+            let id = format!("source:{board:04x}:{category:02x}:{member:04x}");
+            if let Some(label) = label {
+                // Direction is local to the current mix, not a shared physical switch.
+                let id = if category == 2 {
+                    format!("{id}:{}", model.dependency_object(&field.path))
+                } else if category == 1 {
+                    format!("{id}:{options:02x}")
+                } else {
+                    id
+                };
+                Some((source_node(id, label.into()), SignalStatus::Resolved))
+            } else {
+                Some((
+                    source_node(format!("{id}:{options:02x}"), field.value.clone()),
+                    SignalStatus::Unresolved,
+                ))
+            }
         }
         Value::Integer(value) => Some((
             source_node(format!("constant:{value}"), field.value.clone()),
             SignalStatus::Resolved,
         )),
         _ => None,
+    }
+}
+
+// Options describe how a reference is read. A known option can never make
+// a missing or unread slot into a verified endpoint.
+fn operand_status(value: &Value, status: ReferenceStatus, packed_options: bool) -> SignalStatus {
+    if status != ReferenceStatus::Resolved {
+        return link_status(status);
+    }
+    match value {
+        Value::Source { options: 0, .. } => SignalStatus::Resolved,
+        Value::Source {
+            category: 13 | 16 | 17 | 24,
+            options: 1,
+            ..
+        }
+        | Value::Source {
+            category: 13,
+            options: 8 | 9,
+            ..
+        } if packed_options => SignalStatus::Resolved,
+        Value::Source {
+            category: 22,
+            options: 2 | 4 | 8 | 10,
+            ..
+        } => SignalStatus::Resolved,
+        Value::Source { .. } | Value::Opaque => SignalStatus::Unresolved,
+        _ => SignalStatus::Resolved,
     }
 }
 
@@ -315,7 +611,11 @@ fn link_status(status: ReferenceStatus) -> SignalStatus {
 fn control_node(control: super::PhysicalControl) -> SignalNode {
     SignalNode {
         id: control.id,
-        kind: SignalNodeKind::Control,
+        kind: if control.kind == super::ControlKind::Trainer {
+            SignalNodeKind::Trainer
+        } else {
+            SignalNodeKind::Control
+        },
         label: control.name.into(),
         setting: None,
     }
@@ -327,14 +627,5 @@ fn source_node(id: String, label: String) -> SignalNode {
         kind: SignalNodeKind::Source,
         label,
         setting: None,
-    }
-}
-
-fn output_node(id: &str, channel: i64) -> SignalNode {
-    SignalNode {
-        id: id.to_owned(),
-        kind: SignalNodeKind::Output,
-        label: format!("CH{channel}"),
-        setting: (1..=64).contains(&channel).then(|| format!("{id}.default")),
     }
 }

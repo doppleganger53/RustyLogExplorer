@@ -2,10 +2,21 @@ import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { required } from "../ui";
 import type { SensorRow } from "./sensors";
-import type { PhysicalSource, SignalGraph } from "./signal-model";
+import type { PhysicalControl, PhysicalSource, SignalGraph } from "./signal-model";
 
 export interface ModelSource { path: string; member?: string | null }
+export type StoredValue =
+  | { type: "integer"; stored: number }
+  | { type: "text"; stored: string }
+  | { type: "array"; stored: unknown[] }
+  | { type: "fixed_point"; stored: { raw: number; scale: number } }
+  | { type: "enum"; stored: { raw: number; label: string | null } }
+  | { type: "source"; stored: { category: number; member: number; options: number } }
+  | { type: "reference"; stored: { collection: string; slot: number } }
+  | { type: "absent" | "opaque" };
+
 export interface Setting {
+  typed: StoredValue;
   section: string;
   path: string;
   access: string;
@@ -44,6 +55,9 @@ export interface Snapshot {
   warnings: string[];
   defects: { description: string; fields: string[] }[];
   unused: string[];
+  coverageNotes: string[];
+  signalSensorFields: Setting[];
+  controlInventory: PhysicalControl[];
   physicalSources: Record<string, PhysicalSource>;
   signalGraph: SignalGraph;
   graph: {

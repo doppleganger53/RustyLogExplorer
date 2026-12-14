@@ -72,7 +72,7 @@ Packed source operands are used throughout timers, mixes, channels, logic switch
 | `12` (`0x0C`) | `Function switch` | — |
 | `13` (`0x0D`) | `Logic switch` | `logic_switches[member]` |
 | `14` (`0x0E`) | `Trim` | `trims[member]` |
-| `15` (`0x0F`) | `Trim position` | `trims[member]` |
+| `15` (`0x0F`) | `Trim position` | Physical trim button and direction |
 | `16` (`0x10`) | `Output channel` | `channels[member]` |
 | `17` (`0x11`) | `Variable` | `variables[member]` |
 | `18` (`0x12`) | `Gyro` | — |

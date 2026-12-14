@@ -77,11 +77,11 @@ fn x20rs_models_decode_the_internal_module_and_compare_telemetry_read_only() {
     assert!(!target.exists());
 
     let mut legacy = before.to_bytes();
-    legacy[7] = 35;
+    legacy[7] = 36;
     assert!(Model::parse(&legacy)
         .unwrap_err()
         .to_string()
-        .contains("header.format: unsupported 0.1.35"));
+        .contains("header.format: unsupported 0.1.36"));
 }
 
 #[test]

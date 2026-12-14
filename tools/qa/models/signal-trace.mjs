@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { copyFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { waitFor } from '../shared/packaged-session.mjs';
 
 const trace = '[data-model-signal]';
@@ -17,7 +17,7 @@ const enablingSwitch = node(switchId);
 const mix = node(mixId);
 const ch1 = node(ch1Id);
 const ch2 = node(ch2Id);
-const branch = `${trace} [data-signal-branch="channels[0]"]`;
+const back = '[data-model-back]';
 const condition = 'mixes[0].active_condition';
 const setting = `${trace} [data-signal-setting="${condition}"]`;
 const reverseNodes = [aileronId, switchId, mixId, ch1Id];
@@ -35,7 +35,7 @@ const reverse = {
   'mixes[0].channels[0].index': 'destination',
 };
 
-export async function checkSignalTrace(session, { click, choose, visible, sha256 }, fixtures, scratch, results) {
+export async function checkSignalTrace(session, { click, choose, visible, sha256, fill }, fixtures, scratch, results) {
   const { dom, cdp, screenshot } = session;
   const model = join(scratch, 'controls-trace.bin');
   const limited = join(scratch, 'category-multi.bin');
@@ -50,14 +50,14 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
     limited: '68edbe969498671d17922ab740781ccd09ab2d2a55d108996f272b8170f3fe15',
   }, 'Use the recorded ETHOS simulator fixtures');
 
-  async function activate(selector) {
+  async function activate(selector, modifiers = 0) {
     assert(await dom(selector => {
       const button = document.querySelector(selector);
       if (!button?.getClientRects().length || button.disabled) return false;
       button.focus();
       return document.activeElement === button;
     }, selector), 'Focusable action ' + selector);
-    const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 };
+    const enter = { modifiers, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 };
     // Include the character event so Enter activates a native button in WebView2.
     await cdp('Input.dispatchKeyEvent', { ...enter, type: 'keyDown', text: '\r', unmodifiedText: '\r' });
     await cdp('Input.dispatchKeyEvent', { ...enter, type: 'keyUp' });
@@ -86,191 +86,346 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
     }, trace, expectedView), `visible Signal flow ${expectedView}`);
   }
 
-  async function openModel(path, name) {
+  const drive = join(scratch, 'drive.bin');
+  const incomplete = join(scratch, 'incomplete.bin');
+  const readOnly = ['matrix/X20S', 'later/X20RS', 'modern/26.1.2-stock']
+    .map(name => join(fixtures, 'models/m4', name + '.bin'));
+  const extraHashes = async () => Object.fromEntries(await Promise.all([drive, incomplete, ...readOnly]
+    .map(async path => [basename(path), await sha256(path)])));
+  results.additionalInputs = await extraHashes();
+
+  async function openModel(path) {
     await choose('[data-model-open]', path);
-    await visible('[data-model-summary]', name);
-    await click('[data-model-tab=signal]');
-    await view('overview');
+    await visible('[data-model-summary]', basename(path));
+    await visible('.overview-line', 'ETHOS format');
   }
 
-  async function graph(label, expectedView, expectedNodes, expectedLinks, selected = null) {
-    await view(expectedView);
-    const rendered = await dom(trace => {
+  async function action(label, parent = '.signal-toolbar') {
+    await waitFor(() => dom((label, parent) => {
+      const button = [...document.querySelectorAll(parent + ' button')]
+        .find(b => b.innerText === label && b.getClientRects().length && !b.matches(':disabled'));
+      if (!button) return false;
+      button.click();
+      return true;
+    }, label, parent), label);
+  }
+
+  // Keep repeated links in the evidence. A map keyed by owner or field loses parallel uses.
+  async function graph(preview = false) {
+    const result = await dom((trace, preview) => {
       const panel = document.querySelector(trace);
-      const nodes = [...panel.querySelectorAll('[data-signal-node]')];
-      const links = [...panel.querySelectorAll('[data-signal-link]')];
+      const list = selector => [...panel.querySelectorAll(selector + (preview ? '.on-path' : ''))];
       return {
-        nodes: nodes.map(control => control.dataset.signalNode).sort(),
-        links: links.map(link => [link.dataset.signalLink, link.dataset.role]).sort(),
-        selected: nodes.filter(control => control.getAttribute('aria-pressed') === 'true')
-          .map(control => control.dataset.signalNode),
-        tones: [...new Set([...nodes, ...links].map(element => element.dataset.tone))],
-        visibleNodes: nodes.every(control => control.getClientRects().length > 0),
+        nodes: list('[data-signal-node]').map(n => n.dataset.signalNode).sort(),
+        links: list('[data-signal-link]').map(l => [l.dataset.signalLink, l.dataset.role]).sort(),
       };
-    }, trace);
-    assert.deepEqual(rendered, {
-      nodes: [...expectedNodes].sort(), links: Object.entries(expectedLinks).sort(),
-      selected: selected ? [selected] : [], tones: [expectedView === 'overview' ? 'overview' : 'path'],
-      visibleNodes: true,
-    }, label);
-    return { nodes: rendered.nodes, links: Object.fromEntries(rendered.links) };
+    }, trace, preview);
+    assert.equal(new Set(result.nodes).size, result.nodes.length, 'one box per object');
+    return result;
   }
 
-  async function outputCaption(label, control, channel, name) {
-    const caption = await dom(control => {
-      const button = document.querySelector(control);
-      return {
-        channel: button?.querySelector('strong')?.textContent,
-        name: button?.querySelector('small')?.textContent.trim() ?? '',
-      };
-    }, control);
-    assert.deepEqual(caption, { channel, name }, label);
-    return caption;
+  async function expectGraph(ids, fields) {
+    const actual = await graph();
+    assert.deepEqual(actual, { nodes: [...ids].sort(), links: Object.entries(fields).sort() });
+    return actual;
+  }
+
+  async function hoverTrace(selector) {
+    const point = await dom(selector => {
+      const button = document.querySelector(selector);
+      button.scrollIntoView({ block: 'center', inline: 'center' });
+      const box = button.getBoundingClientRect();
+      return { x: Math.floor(box.left + box.width / 2), y: Math.floor(box.top + box.height / 2) };
+    }, selector);
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+    await visible(selector + '.on-path:hover', '');
+    const highlighted = await graph(true);
+    await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', buttons: 1, clickCount: 1 });
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', buttons: 0, clickCount: 1 });
+    await view('trace');
+    // Mix-only curves are hidden on the overview and appear in the drill-down.
+    const full = await graph();
+    assert(highlighted.links.length, 'preview includes links');
+    assert.deepEqual(full.nodes.filter(id => id !== 'curves[0]'), highlighted.nodes);
+    assert.deepEqual(full.links.filter(([field]) => !/\.curve\.(default|rates\[\d+\]\.curve)$/.test(field)),
+      highlighted.links, 'default drill-down preserves every previewed route');
+    return highlighted;
   }
 
   async function capture(name) {
-    await dom(() => { document.querySelector('[data-models]').scrollTop = 0; });
     await screenshot(name);
     return name;
   }
 
-  for (const [size, width, height] of [['short', 1280, 650], ['wide', 1920, 980]]) {
-    const evidence = results[size] = { width, height };
-    await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
-    await waitFor(() => dom((width, height) => innerWidth === width && innerHeight === height, width, height),
-      `trace viewport ${width}×${height}`);
-    await openModel(model, 'controls-trace.bin');
-    evidence.static = await visible(`${trace} [data-signal-static]`, 'Saved configuration · Static view');
-    evidence.coverage = await visible(`${trace} [data-signal-coverage]`, '2 mix records decoded');
+  const summary = '[data-model-tab=summary]';
+  const whole = '[data-route=whole]';
+  const object = id => '.overview-cards [data-object="' + id + '"]';
+  const selected = selector => visible(selector + '[aria-current=true]', '');
+  const scale = () => dom(() => document.querySelector('.diagram-scale').innerText);
+
+  for (const [size, width, height, deviceScaleFactor] of [
+    ['short', 1280, 640, 1], ['720p', 1280, 720, 1], ['wide', 1920, 1080, 1], ['4k-150', 2560, 1440, 1.5],
+  ]) {
+    const evidence = results[size] = { width, height, deviceScaleFactor };
+    await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor, mobile: false });
+    await waitFor(async () => {
+      // Keep the raw reading even on timeout. As in Dependencies, WebView2
+      // can report 1.0000000149011612 for a requested scale of 1.
+      const actual = evidence.viewport = await dom(() => ({ innerWidth, innerHeight, devicePixelRatio }));
+      return actual.innerWidth === width && actual.innerHeight === height &&
+        Math.fround(actual.devicePixelRatio) === deviceScaleFactor;
+    }, 'trace viewport ' + size);
+    await openModel(model);
+    await activate('[data-route=controls]');
+    await activate(object(aileronId));
+    await expectGraph(wholeNodes, forward);
+    await click(summary);
+    await activate('[data-route=outputs]');
+    await activate(object(ch1Id));
+    await expectGraph(reverseNodes, reverse);
+    await click(summary);
+    await activate(whole);
+    await view('overview');
+    evidence.static = await visible(trace + ' [data-signal-static]', 'Saved configuration · Static view');
+    evidence.coverage = await visible(trace + ' [data-signal-coverage]', '2 mix records decoded');
     await visible(aileron, 'Aileron');
-    const wholeGraph = label => graph(size + ': ' + label, 'overview', wholeNodes, forward);
-    evidence.overviewGraph = await wholeGraph('full graph before selection');
-    evidence.unnamedOutputs = [
-      await outputCaption(size + ': unnamed CH1', ch1, 'CH1', ''),
-      await outputCaption(size + ': unnamed CH2', ch2, 'CH2', ''),
-    ];
-    assert.equal(await dom(trace => document.querySelector(trace).querySelectorAll(
-      '[data-signal-back], [data-signal-forward], [aria-label="Back in trace"], [aria-label="Forward in trace"]',
-    ).length, trace), 0, size + ': no trace-stepping controls');
-    await visible(overview, 'Whole model');
+    await visible(ch1 + ' strong', 'CH1');
+    await visible(ch2 + ' strong', 'CH2');
+    const original = evidence.overviewGraph = await graph();
+    for (const id of wholeNodes) assert(original.nodes.includes(id), id);
     evidence.columns = await dom(selectors => selectors.map(selector => document.querySelector(selector).getBoundingClientRect().left),
       [aileron, mix, ch1]);
-    assert(evidence.columns[0] < evidence.columns[1] && evidence.columns[1] < evidence.columns[2],
-      size + ': source, mix and destination appear left to right');
+    assert(evidence.columns[0] < evidence.columns[1] && evidence.columns[1] < evidence.columns[2]);
+    evidence.forwardGraph = await hoverTrace(aileron);
+    await expectGraph(wholeNodes, forward);
+    evidence.forwardScreenshot = await capture('model-signal-' + size + '-forward');
 
-    await activate(aileron);
-    await visible(`${aileron}[aria-pressed=true]`, 'Aileron');
-    evidence.forward = await visible(status, 'From Aileron · 2 destinations');
-    const forwardGraph = label => graph(size + ': ' + label, 'trace', wholeNodes, forward, aileronId);
-    evidence.forwardGraph = await forwardGraph('Aileron reaches both destinations');
-    evidence.forwardScreenshot = await capture(`model-signal-${size}-forward`);
+    await activate('[data-expand=direct]');
+    await expectGraph([aileronId, mixId, 'mixes[1]'], { 'mixes[0].input': 'value', 'mixes[1].input': 'value' });
+    await activate('[data-expand="mixes[0]"]');
+    await visible(ch1, 'CH1');
+    await activate('[data-expand=direct]');
+    await expectGraph(wholeNodes, forward);
+    await action('Trace to…');
+    await fill('.trace-picker input', ch1Id);
+    await activate('.trace-picker input');
+    await view('connections');
+    const pair = await graph();
+    assert.deepEqual(pair.nodes, [aileronId, ch1Id, mixId].sort());
+    await activate('[data-expand="' + condition + '"]');
+    await expectGraph(reverseNodes, reverse);
+    await activate(overview);
+    await view('overview');
+    await activate(aileron, 8);
+    await activate(ch1, 8);
+    await action('Show connections');
+    await view('connections');
+    assert.deepEqual(await graph(), pair, 'both endpoint methods select the same route');
 
-    await activate(branch);
-    evidence.branchGraph = await graph(size + ': focused branch contains only CH1 contributors',
-      'branch', reverseNodes, reverse, aileronId);
-    await activate(`${trace} [data-signal-exit]`);
-    await waitFor(() => dom(branch => document.activeElement.matches(branch), branch), 'focus on the original branch button');
-    await visible(status, 'From Aileron · 2 destinations');
-    await forwardGraph('branch exit restores the Aileron trace');
-
-    await activate(mix);
-    evidence.mixGraph = await graph(size + ': selected mix contains only its inputs and output',
-      'trace', reverseNodes, reverse, mixId);
-
-    await activate(ch1);
-    await visible(`${ch1}[aria-pressed=true]`, 'CH1');
-    evidence.reverse = await visible(status, 'Contributors to CH1');
-    await visible(`${aileron}[data-tone=path]`, 'Aileron');
-    await visible(`${enablingSwitch}[data-tone=path]`, 'middle');
+    await activate(overview);
+    evidence.reverseGraph = await hoverTrace(ch1);
+    await expectGraph(reverseNodes, reverse);
+    await visible(enablingSwitch, 'middle');
     await visible(trace, 'SA middle');
-    const reverseGraph = label => graph(size + ': ' + label, 'trace', reverseNodes, reverse, ch1Id);
-    evidence.reverseGraph = await reverseGraph('CH1 shows only its contributors');
-    assert(!await dom(trace => document.querySelector(trace).innerText.includes('Output channel'), trace),
-      size + ': unnamed output has no generic caption');
-    evidence.connectors = await waitFor(() => dom((trace, fields) => {
-      const connectors = fields.map(field => {
-        const link = document.querySelector(`${trace} [data-signal-link="${field}"]`);
-        const line = link?.querySelector('path[data-line]');
-        if (!line?.getAttribute('d')) return null;
-        return { dash: getComputedStyle(line).strokeDasharray,
-          terminal: link.querySelector('path[data-terminal]')?.dataset.terminal };
-      });
-      return connectors.every(Boolean) && connectors;
-    }, trace, ['mixes[0].input', condition]), 'rendered value and condition connectors');
-    const [value, activation] = evidence.connectors;
-    assert.deepEqual(value, { dash: 'none', terminal: 'arrow' }, size + ': solid value arrow');
-    assert(activation.dash && activation.dash !== 'none' && activation.terminal === 'diamond', size + ': dashed condition diamond');
-    evidence.reverseScreenshot = await capture(`model-signal-${size}-reverse`);
-
+    evidence.connectors = await dom(() => [...document.querySelectorAll('[data-signal-link]')].map(l =>
+      ({ role: l.dataset.role, dash: getComputedStyle(l).strokeDasharray, arrow: l.hasAttribute('marker-end'), length: l.getTotalLength() })));
+    assert(evidence.connectors.every(l => l.arrow && l.length > 0 && (l.dash !== 'none') === (l.role === 'activation')));
+    evidence.reverseScreenshot = await capture('model-signal-' + size + '-reverse');
+    await activate(trace + ' [aria-label="Zoom in"]');
+    const zoom = await scale();
     await activate(setting);
     evidence.field = await visible('[data-model-detail] h3', condition);
-    assert.equal(evidence.field, condition, size + ': exact condition setting');
+    assert.equal(evidence.field, condition);
     assert.equal(await dom(() => document.querySelector('[data-model-rows] tr.is-selected').cells[1].textContent), condition);
     evidence.settingBytes = await visible('[data-model-detail] pre', '0A 00 01 00');
-    assert.equal(evidence.settingBytes, '0A 00 01 00', size + ': saved SA middle bytes');
     await activate('[data-back-signal]');
-    await visible(`${ch1}[aria-pressed=true]`, 'CH1');
-    await visible(status, 'Contributors to CH1');
-    evidence.returnFocus = await waitFor(() => dom(setting => document.activeElement.matches(setting + ':focus-visible') &&
-      document.activeElement.dataset.signalSetting, setting),
-      'visible keyboard focus on the original condition setting');
-    evidence.returnedGraph = await reverseGraph('return from settings restores the CH1 trace');
-    evidence.returnScreenshot = await capture(`model-signal-${size}-returned`);
+    await selected(ch1);
+    evidence.returnFocus = await waitFor(() => dom(setting => document.activeElement.matches(setting + ':focus-visible'), setting),
+      'keyboard focus restored to exact setting');
+    assert.equal(await scale(), zoom);
+    evidence.returnedGraph = await expectGraph(reverseNodes, reverse);
+    evidence.returnScreenshot = await capture('model-signal-' + size + '-returned');
 
     await activate(overview);
-    await wholeGraph('Whole model returns directly to the full diagram');
-
     await activate(enablingSwitch);
-    evidence.switchGraph = await graph(size + ': selected switch shows only its activation path',
-      'trace', [switchId, mixId, ch1Id], {
-        [condition]: 'activation', 'mixes[0].channels[0].index': 'destination',
-      }, switchId);
+    await expectGraph([switchId, mixId, ch1Id], { [condition]: 'activation', 'mixes[0].channels[0].index': 'destination' });
     await activate(overview);
-    await wholeGraph('Whole model restores the full diagram from the switch');
-
-    // Select successive nodes so one Back must leave the trace, even when its anchor has changed.
-    const modelUrl = await dom(() => location.href);
-    const reset = async (label, back) => {
-      await activate(aileron);
-      await activate(mix);
-      await activate(ch1);
-      await reverseGraph('CH1 before ' + label);
-      await back();
-      await wholeGraph(label + ' returns directly to the full diagram');
-      assert.equal(await dom(() => location.href), modelUrl, label + ' stays on Model Explorer');
-      return label;
-    };
-    evidence.backReturns = [
-      await reset('Browser Back key', () => keyBack('BrowserBack', 0xa6)),
-      await reset('Alt+Left', () => keyBack('ArrowLeft', 37, 1)),
-      await reset('Mouse Back button', mouseBack),
-      await reset('Browser history Back', () => dom(() => history.back())),
-      await reset('Back after returning to Models', async () => {
-        await click('[data-nav=telemetry]');
-        await visible('[data-file-title]', 'midnight.csv');
-        await click('[data-nav=models]');
-        await view('trace');
-        await dom(() => history.back());
-      }),
-    ];
+    await activate(aileron);
+    await activate(mix);
+    await activate(ch1);
+    await keyBack('BrowserBack', 0xa6);
+    await selected(mix);
+    await keyBack('ArrowLeft', 37, 1);
+    await selected(aileron);
+    await mouseBack();
+    await view('overview');
+    assert.deepEqual(await graph(), original);
+    await activate(aileron);
+    await activate(mix);
+    await click('[data-nav=telemetry]');
+    await visible('[data-file-title]', 'midnight.csv');
+    await click('[data-nav=models]');
+    await selected(mix);
+    await dom(() => history.back());
+    await selected(aileron);
+    await activate(overview);
+    assert.deepEqual(await graph(), original);
+    await checkDrive(size, evidence);
   }
 
-  await openModel(limited, 'category-multi.bin');
-  results.limited = await visible(`${trace} [data-signal-coverage]`, '5 mix records decoded · Some mix links unavailable');
-  await click(`${trace} [data-signal-coverage] summary`);
-  results.limitedDetails = await visible(`${trace} [data-signal-coverage] p`, 'Only directly decoded links are shown for');
-  await visible(`${trace} [data-signal-static]`, 'Saved configuration · Static view');
+  async function checkDrive(size, evidence) {
+    await openModel(drive);
+    await activate('[data-route=mixes]');
+    const list = '[data-section=Mixes][open]';
+    await visible(list, 'Drive 18');
+    await activate(list + ' [data-object="mixes[0]"]');
+    await visible('[data-model-browser] .model-details', 'Mix 1 in saved order');
+    await activate(back);
+    await visible(list, 'Drive 01');
+    await fill('[data-model-search]', 'Drive 01');
+    await visible('.model-overview', 'Settings');
+    await activate(object(mixId));
+    await selected(mix);
+    await action('Full page', '.signal-detail .model-details');
+    await visible('[data-model-browser] .model-details', 'Mix 1 in saved order');
+    await activate('[data-model-crumbs] button:first-child');
+    await visible(whole, 'Whole model');
+    await activate(whole);
+    const all = evidence.dense = await graph();
+    assert(all.nodes.includes('curves[1]') && !all.nodes.includes('curves[0]'), 'only direct output curve in overview');
+    assert(all.links.some(([field, role]) => field === 'channels[0].curve' && role === 'modifier'));
+    await visible(ch1, 'Drive');
+    const ordered = await dom(() => [...document.querySelectorAll('.diagram-card[data-kind=mix]')]
+      .sort((a, b) => a.offsetTop - b.offsetTop).map(b => b.dataset.signalNode));
+    assert.deepEqual(ordered, Array.from({ length: 18 }, (_, i) => 'mixes[' + i + ']'));
+    assert(await dom(() => document.querySelector('.diagram-map').getBoundingClientRect().width > 0));
+    await activate(trace + ' [aria-label="Fit all"]');
+    await capture('model-drive-' + size);
+    await activate(trace + ' [aria-label="Fit width"]');
+    await hoverTrace(aileron);
+    await activate(overview);
+    await hoverTrace(ch1);
+    const upstream = await graph();
+    assert(upstream.nodes.includes('curves[0]'));
+    assert.equal(upstream.links.filter(([field, role]) =>
+      field.startsWith('mixes[0].actions[1].curve.') && role === 'modifier').length, 4);
+    const stack = '[data-stack="channels[0]"]';
+    assert.deepEqual(await dom(stack => [...document.querySelectorAll(stack + ' [data-mix]')].map(b => b.dataset.mix), stack),
+      ['mixes[0]', 'mixes[1]', 'mixes[2]']);
+    await activate(stack + ' summary');
+    assert.match(await visible(stack, 'Replace'), /Add[\s\S]*Multiply[\s\S]*Replace[\s\S]*Overrides/);
+    const curve = 'mixes[0].actions[1].curve.';
+    const rows = evidence.assignments = await dom(() => [...document.querySelectorAll('.signal-detail [data-assignment]')]
+      .map(el => [el.dataset.assignment, el.querySelector('summary').innerText]));
+    const repeated = rows.filter(([path]) => path.startsWith(curve));
+    assert.deepEqual(repeated.map(([path]) => path), ['default', 'rates[0].curve', 'rates[1].curve', 'rates[2].curve'].map(s => curve + s));
+    assert(repeated.every(([, text]) => text.includes('CV1')));
+    assert.match(repeated[1][1], /SA up/i);
+    assert.match(repeated[2][1], /SA middle/i);
+    assert.match(repeated[3][1], /Condition · Unset/);
+    assert(rows.some(([path, text]) => path === 'channels[0].curve' && text.includes('CV2')));
+    const inspected = '.signal-detail [data-assignment="' + repeated[2][0] + '"]';
+    await activate(inspected + ' summary');
+    await visible(inspected + ' .curve-settings', 'SA middle');
+    assert.equal(await dom(s => document.querySelectorAll(s + ' .curve-settings svg circle').length, inspected), 3);
+    await capture('model-curves-' + size);
+    const smooth = inspected + ' [data-setting="curves[0].smooth"]';
+    const scroll = await dom(selector => {
+      document.querySelector(selector).focus();
+      return document.querySelector('.signal-detail').scrollTop;
+    }, smooth);
+    await activate(smooth);
+    await visible('[data-model-detail] h3', 'curves[0].smooth');
+    await activate(back);
+    await visible(inspected + '[open] .curve-settings', 'SA middle');
+    assert.deepEqual(await graph(), upstream);
+    assert.equal(await dom(() => document.querySelector('.signal-detail').scrollTop), scroll);
+    await activate(overview);
+    await action('Special functions');
+    await view('functions');
+    await activate('.diagram-card[data-kind=logic][aria-expanded=false]');
+    const expanded = evidence.sharedLogic = await graph();
+    for (const slot of [0, 1]) {
+      const id = 'functions[' + slot + ']';
+      assert(expanded.links.some(([field]) => field === id + '.active_condition'));
+      await activate(node(id));
+      const branch = await graph();
+      assert(branch.nodes.includes('logic_switches[0]') && branch.nodes.includes('logic_switches[1]'));
+      assert(branch.nodes.includes(id) && !branch.nodes.includes('functions[' + (1 - slot) + ']'));
+      await activate(back);
+      await view('functions');
+      assert.deepEqual(await graph(), expanded, 'Back restores the expanded chain');
+    }
+    await activate(overview);
+    await fill('[data-model-mode]', 'flight_modes[1]');
+    const filtered = await graph();
+    assert(!filtered.nodes.includes('mixes[1]') && filtered.nodes.includes(mixId));
+    await action('Availability');
+    await visible('[data-group=global] [data-control]', '');
+    await visible('[data-group=partial] [data-control="' + switchId + '"]', 'Potential positions');
+    await visible('[data-group=mode] [data-control="control:1381:analog:2"]', 'mixes[1].input');
+    assert(!await dom(() => !!document.querySelector('[data-group=global] [data-control="control:1381:analog:2"]')));
+    await capture('model-availability-' + size);
+    await activate(back);
+    await view('overview');
+    await action('Diagnostics');
+    await visible('[data-finding=override]', 'Replace');
+    assert(!await dom(() => !!document.querySelector('[data-finding=unused] [data-trace^="logic_switches"]')),
+      'logic feeding enabled audio is used in every mode');
+    await capture('model-diagnostics-' + size);
+    await activate('[data-finding=override] summary');
+    await activate('[data-finding=override] [data-setting="mixes[2].operation"]');
+    await visible('[data-model-detail] h3', 'mixes[2].operation');
+    await activate(back);
+    await visible('[data-finding=override] details[open]', 'mixes[2].operation');
+    await activate(back);
+    await view('overview');
+    await activate(overview);
+    assert.deepEqual(await graph(), all);
+  }
+
+  // Reuse the reference graph case from Dependencies. The two sensor uses
+  // must survive the feedback cycle without duplicating either endpoint.
+  await openModel(join(scratch, 'branches.bin'));
+  await activate(whole);
+  const missing = '[data-signal-link="timers[1].start_condition"][data-status=missing]';
+  assert(await dom(selector => !!document.querySelector(selector), missing));
+  await activate(node('timers[0]'));
+  const feedback = results.feedback = await graph();
+  for (const field of ['timers[0].start_condition', 'timers[0].reset_condition', 'telemetry.sensors[1].reset_source']) {
+    assert.equal(feedback.links.filter(([path]) => path === field).length, 1, field);
+  }
+  assert(await dom(() => !!document.querySelector('[data-signal-link="timers[0].counting_source"][data-status=unresolved]')));
+
+  await openModel(incomplete);
+  await activate('[data-route=availability]');
+  await visible('[data-group=uncertain]', 'Availability unknown');
+  assert(!await dom(() => !!document.querySelector('[data-group=global] [data-control]')));
+  await click(summary);
+  await activate('[data-route=mixes]');
+  await activate('[data-section=Mixes] [data-object="mixes[0]"]');
+  await visible('[data-model-browser] [data-assignment="mixes[0].actions[1].curve.rates[2].curve"]', 'Condition · Unread');
+  for (const path of readOnly) {
+    await openModel(path);
+    await visible('.overview-line', 'Read only');
+    await click('[data-model-tab=sensors]');
+    assert(await dom(() => !document.querySelector('[data-sensor-tools]').getClientRects().length &&
+      !document.querySelector('[data-sensor-stage]').getClientRects().length && !document.querySelector('[data-sensor-slot] input')));
+  }
+
+  await openModel(limited);
+  await activate(whole);
+  results.limited = await visible(trace + ' [data-signal-coverage]', '5 mix records decoded · Some mix links unavailable');
+  await click(trace + ' [data-signal-coverage] summary');
+  results.limitedDetails = await visible(trace + ' [data-signal-coverage] p', 'Only directly decoded links are shown for');
+  await visible(ch1, 'CH1 Roll');
+  await visible(ch2, 'CH2 Pitch');
   await screenshot('model-signal-limited-coverage');
-  results.namedOutputs = [
-    await outputCaption('Multi wizard CH1 name', ch1, 'CH1', 'Roll'),
-    await outputCaption('Multi wizard CH2 name', ch2, 'CH2', 'Pitch'),
-  ];
   await activate(ch1);
-  await view('trace');
-  await outputCaption('Selected Multi wizard CH1 name', ch1, 'CH1', 'Roll');
-  await activate(overview);
-  await view('overview');
+  await selected(ch1);
+  await visible(ch1, 'CH1 Roll');
   results.after = await inputHashes();
-  assert.deepEqual(results.after, results.before, 'Both signal trace inputs remain unchanged');
+  assert.deepEqual(results.after, results.before);
+  assert.deepEqual(await extraHashes(), results.additionalInputs);
   await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false });
 }

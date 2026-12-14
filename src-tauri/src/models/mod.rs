@@ -3,8 +3,8 @@ pub mod discovery;
 pub mod sensors;
 
 use ethos_model::{
-    compare, open_zip_model, zip_model_members, Difference, GraphFormat, Model, PhysicalSource,
-    SignalGraph,
+    compare, open_zip_model, zip_model_members, Difference, GraphFormat, Model, PhysicalControl,
+    PhysicalSource, SignalGraph,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -103,6 +103,7 @@ struct Setting {
     section: String,
     path: String,
     value: String,
+    typed: ethos_model::Value,
     access: &'static str,
     offset: usize,
     length: usize,
@@ -133,10 +134,13 @@ pub(crate) struct Snapshot {
     editable: bool,
     warnings: Vec<String>,
     settings: Vec<Setting>,
+    signal_sensor_fields: Vec<Setting>,
     differences: Vec<ChangeRow>,
     defects: Vec<Finding>,
     unused: Vec<String>,
+    coverage_notes: Vec<String>,
     graph: serde_json::Value,
+    control_inventory: Vec<PhysicalControl>,
     physical_sources: BTreeMap<String, PhysicalSource>,
     signal_graph: SignalGraph,
     sensors: Vec<sensors::SensorRow>,
@@ -170,30 +174,34 @@ impl Workspace {
                 })
                 .collect();
         }
-        let settings = current
-            .fields()
-            .into_iter()
-            .map(|field| {
-                let access = if field.is_opaque() {
-                    "Opaque"
-                } else if field.is_unresolved_enum() {
-                    "Unresolved enum"
-                } else if field.editable && self.editable {
-                    "Edit in Sensors"
-                } else if field.defaulted {
-                    "Default"
-                } else {
-                    "Read only"
-                };
-                Setting {
-                    section: field.section,
-                    path: field.path,
-                    value: field.value,
-                    access,
-                    offset: field.range.start,
-                    length: field.range.len(),
-                }
-            })
+        let setting = |field: ethos_model::Field| {
+            let access = if field.is_opaque() {
+                "Opaque"
+            } else if field.is_unresolved_enum() {
+                "Unresolved enum"
+            } else if field.editable && self.editable {
+                "Edit in Sensors"
+            } else if field.defaulted {
+                "Default"
+            } else {
+                "Read only"
+            };
+            Setting {
+                section: field.section,
+                path: field.path,
+                value: field.value,
+                typed: field.typed,
+                access,
+                offset: field.range.start,
+                length: field.range.len(),
+            }
+        };
+        let settings = current.fields().into_iter().map(setting).collect();
+        let signal_sensor_fields = current
+            .signal_sensor_fields()
+            .iter()
+            .cloned()
+            .map(setting)
             .collect();
         let health = current.health();
         let mut graph = Vec::new();
@@ -208,6 +216,7 @@ impl Workspace {
             editable: self.editable,
             warnings,
             settings,
+            signal_sensor_fields,
             differences,
             defects: health
                 .defects
@@ -218,7 +227,9 @@ impl Workspace {
                 })
                 .collect(),
             unused: health.unused,
+            coverage_notes: health.coverage,
             graph: serde_json::from_slice(&graph).expect("decoder emits JSON"),
+            control_inventory: current.control_inventory(),
             physical_sources: current.physical_sources(),
             signal_graph: current.signal_graph(),
             sensors: sensors::rows(current),
@@ -286,7 +297,10 @@ pub(crate) fn models_bytes(
 ) -> Result<Vec<u8>, String> {
     let slot = state.get(revision)?;
     let model = &slot.as_ref().unwrap().current;
-    let field = model.field(&path).ok_or("Unknown model field.")?;
+    let field = model
+        .field(&path)
+        .or_else(|| model.signal_sensor_fields().iter().find(|f| f.path == path))
+        .ok_or("Unknown model field.")?;
     Ok(model.raw(field.range.clone()).unwrap_or_default().to_vec())
 }
 

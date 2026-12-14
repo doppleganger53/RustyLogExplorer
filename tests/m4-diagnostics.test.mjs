@@ -1,0 +1,156 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { diagnostics } from "../test-results/js/models/diagnostics-model.js";
+
+function fixture() {
+  const nodes = [], links = [], settings = [];
+  const doc = { settings, unused: [], coverageNotes: [], physicalSources: {}, telemetryCoverage: { state: "complete" },
+    graph: { edges: [] }, signalGraph: { nodes, links,
+      coverage: { declaredMixes: 0, decodedMixes: 0, partialMixes: [], stop: null } } };
+  function field(path, stored, type = "integer") {
+    const typed = { type, stored };
+    const existing = settings.find(f => f.path === path);
+    if (existing) existing.typed = typed;
+    else settings.push({ path, typed, value: JSON.stringify(stored) });
+  }
+  function node(kind, id) {
+    const setting = id + ".key";
+    field(setting, { raw: 1 }, "enum");
+    nodes.push({ id, kind, setting, label: id });
+  }
+  function link(from, to, role = "value", field = to + ".input") {
+    links.push({ from, to, role, field, status: "resolved" });
+  }
+  return { doc, node, link, field, findings: () => diagnostics(doc).findings };
+}
+
+test("whole chains and cycles lose unused status when any branch reaches an effect", () => {
+  const { node, link, field, findings } = fixture();
+  node("logic", "L"); node("variable", "V"); node("curve", "C");
+  link("C", "V", "modifier"); link("V", "L");
+  assert.equal(findings()[0].kind, "chain");
+  link("L", "V", "activation");
+  assert.equal(findings()[0].kind, "cycle");
+  assert.equal(findings()[0].links.length, 3);
+  node("function", "audio");
+  link("L", "audio", "activation");
+  field("audio.enabled", { raw: 0 }, "enum");
+  assert.deepEqual(findings().map(f => f.kind), ["disabled", "cycle"]);
+  field("audio.enabled", { raw: 1 }, "enum");
+  assert.deepEqual(findings(), []);
+  field("audio.enabled", { raw: 0 }, "enum");
+  node("timer", "T"); link("L", "T");
+  assert.deepEqual(findings().map(f => f.kind), ["disabled"]);
+});
+
+test("isolated records require full evidence, including stored uses and external code", () => {
+  const { node, link, doc, findings } = fixture();
+  node("curve", "C");
+  assert.equal(findings()[0].confirmed, false);
+  doc.unused.push("C");
+  assert.equal(findings()[0].confirmed, true);
+  doc.coverageNotes.push("Unknown external Lua code");
+  assert.equal(findings()[0].confirmed, false);
+  doc.coverageNotes = [];
+  doc.graph.edges.push({ from: "unknown", to: "C", field: "other", status: "resolved" });
+  assert.equal(findings()[0].confirmed, false);
+  doc.graph.edges = [];
+  doc.signalGraph.coverage.declaredMixes = null;
+  assert.equal(findings()[0].confirmed, false);
+  node("sensor", "sensor"); link("C", "sensor", "modifier");
+  assert.deepEqual(findings(), []);
+});
+
+test("only verified simultaneous AND positions conflict", () => {
+  const { doc, node, link, field, findings } = fixture();
+  node("logic", "L"); node("control", "S"); node("timer", "T"); link("L", "T");
+  field("L.key", { raw: 10 }, "enum");
+  for (const [i, position] of ["up", "down"].entries()) {
+    const path = "L.values[" + i + "]";
+    doc.physicalSources[path] = { position, inverted: false, unknownOptions: 0,
+      control: { kind: "switch", positions: ["up", "middle", "down"], name: "SA", id: "S" } };
+    link("S", "L", "value", path);
+    field(path, { category: 10, member: i * 2, options: 0 }, "source");
+  }
+  assert.equal(findings()[0].kind, "conflict");
+  assert.ok(findings()[0].fields.includes("L.values[1]"));
+  const second = doc.physicalSources["L.values[1]"];
+  second.inverted = true;
+  assert.deepEqual(findings(), []);
+  second.inverted = false;
+  second.unknownOptions = 4;
+  assert.deepEqual(findings(), []);
+  second.unknownOptions = 0;
+  field("L.key", { raw: 11 }, "enum");
+  assert.deepEqual(findings(), []);
+});
+
+const first = "mixes[2]", last = "mixes[10]";
+function stack() {
+  const f = fixture();
+  const { node, field, link, doc } = f;
+  const coverage = doc.signalGraph.coverage;
+  coverage.declaredMixes = coverage.decodedMixes = 2;
+  node("output", "CH1"); node("control", "stick"); node("variable", "V");
+  field("flight_modes.count", 2);
+  for (const id of [last, first]) {
+    node("mix", id);
+    field(id + ".flight_mode_mask", 3);
+    field(id + ".operation", { raw: id === last ? 2 : 0 }, "enum");
+    field(id + ".active_condition", { category: 1, member: 0, options: 0 }, "source");
+    field(id + ".channels[0].index", 1);
+    link(id, "CH1", "destination", id + ".channels[0].index");
+  }
+  link("stick", last); link("V", first);
+  return f;
+}
+
+test("numeric order, conditional overrides and partial or unread mode masks", () => {
+  const { field, findings, link } = stack();
+  assert.deepEqual(findings().map(f => [f.kind, f.confirmed]), [["override", true], ["chain", true]]);
+  field(last + ".flight_mode_mask", 1);
+  assert.deepEqual(findings(), []);
+  field(first + ".flight_mode_mask", 1);
+  assert.equal(findings()[0].confirmed, true);
+  field(last + ".flight_mode_mask", null, "opaque");
+  assert.equal(findings()[0].confirmed, false);
+  field(last + ".flight_mode_mask", 3);
+  field(last + ".active_condition", { category: 10, member: 0, options: 0 }, "source");
+  link("stick", last, "activation", last + ".active_condition");
+  assert.deepEqual(findings(), []);
+  field(first + ".flight_mode_mask", 0);
+  assert.deepEqual(findings().map(f => f.kind), ["mode", "chain"]);
+});
+
+test("other destinations, conditional modifiers and feedback", () => {
+  const { node, link, findings, doc } = stack();
+  node("output", "CH2"); link(first, "CH2", "destination", first + ".channels[1].index");
+  link("V", last, "activation", last + ".actions[0].active_condition");
+  assert.deepEqual(findings().map(f => f.kind), ["override"]);
+  link("CH1", last, "modifier");
+  assert.equal(findings()[0].confirmed, false);
+  doc.signalGraph.links.pop();
+  doc.signalGraph.links = doc.signalGraph.links.filter(l => l.field !== last + ".input");
+  assert.equal(findings()[0].confirmed, false);
+});
+
+test("enabled class-wide logging preserves logical switches even without per-slot references", () => {
+  const { node, field, doc, findings } = fixture();
+  node("logic", "L"); node("function", "log");
+  doc.unused.push("L");
+  field("log.enabled", { raw: 1 }, "enum");
+  field("log.key", { raw: 6 }, "enum");
+  field("log.write_logic_switches", { raw: 1 }, "enum");
+  assert.deepEqual(findings(), []);
+  field("log.enabled", { raw: 0 }, "enum");
+  assert.deepEqual(findings().map(f => f.kind), ["disabled", "unused"]);
+});
+
+test("unrepresented reads and missing inputs cannot prove replacement", () => {
+  const { doc, findings } = stack();
+  doc.graph.edges.push({ from: "elsewhere", to: "CH1", field: "other", status: "resolved" });
+  assert.equal(findings()[0].confirmed, false);
+  doc.graph.edges = [];
+  doc.signalGraph.links.find(l => l.from === "stick").status = "missing";
+  assert.equal(findings()[0].confirmed, false);
+});

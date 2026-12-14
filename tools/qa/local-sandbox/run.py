@@ -43,6 +43,9 @@ MODELS = ["tools/qa/models/signal-trace.mjs", "fixtures/models/category-multi.bi
 ]
 MODELS += ["tools/qa/models/coverage-fixtures.py", "tools/qa/models/coverage.mjs",
            "fixtures/models/default.bin", "fixtures/models/free-mix.bin"]
+MODELS += ["tools/qa/models/drive.py"] + ["fixtures/models/" + name + ".bin" for name in (
+    "category-other", "channel", "curve-mix-rate", "logic-and", "sf-play-audio", "flight-mode",
+    "m4/matrix/X20S", "m4/later/X20RS", "m4/modern/26.1.2-stock")]
 SUITE_FILES = {"smoke": [], "library": LIBRARY, "models": MODELS}
 MODEL_NOTICE_CHECKS = ("NOTICE.md", "licenses/zip.txt", "licenses/typed-path.txt")
 MODEL_DEPENDENCY_VIEWS = ("720p", "short", "1080p", "4k-150", "branches")

@@ -1,5 +1,8 @@
-export type SignalKind = "control" | "mix" | "output" | "source";
-export type SignalRole = "value" | "activation" | "destination";
+import type { Setting, Snapshot } from "./api";
+
+export type SignalKind = "control" | "mix" | "output" | "source" | "logic" | "function" | "curve"
+  | "variable" | "trim" | "mode" | "sensor" | "timer" | "widget" | "rf" | "trainer" | "lua";
+export type SignalRole = "value" | "activation" | "modifier" | "destination";
 export type SignalStatus = "resolved" | "missing" | "unresolved";
 
 export interface SignalNode {
@@ -28,20 +31,27 @@ export interface SignalGraph {
   };
 }
 
+export interface PhysicalControl {
+  id: string;
+  kind: "stick" | "pot" | "slider" | "switch" | "function_switch" | "gyro" | "trainer" | "trim";
+  name: string;
+  positions: ("up" | "middle" | "down" | "left" | "right")[];
+}
+
 export interface PhysicalSource {
   id: string;
   category: number;
   member: number;
   options: number;
-  control: { id: string; kind: "stick" | "pot" | "slider" | "switch"; name: string } | null;
-  position: "up" | "middle" | "down" | null;
+  control: PhysicalControl | null;
+  position: "up" | "middle" | "down" | "left" | "right" | null;
   inverted: boolean | null;
   unknownOptions: number;
   uncertainty: "unsupported_board" | "radio_configuration" | "unknown_member" | null;
 }
 
 export const roleLabel: Record<SignalRole, string> = {
-  value: "Value input", activation: "Activation condition", destination: "Destination",
+  value: "Value input", activation: "Activation condition", destination: "Destination", modifier: "Modifier",
 };
 
 const uncertaintyLabel: Record<NonNullable<PhysicalSource["uncertainty"]>, string> = {
@@ -53,7 +63,8 @@ const uncertaintyLabel: Record<NonNullable<PhysicalSource["uncertainty"]>, strin
 export function physicalLabel(source: PhysicalSource): string | undefined {
   if (!source.control) return;
   return [source.control.name, source.position].filter(Boolean).join(" ") +
-    (source.inverted ? " · inverted" : "");
+    (source.inverted ? " · inverted" : "") +
+    ([10, 15].includes(source.category) && source.options & 8 ? " · Edge" : "");
 }
 
 export function switchCaption(sources: readonly (PhysicalSource | undefined)[]): string {
@@ -78,6 +89,32 @@ export function physicalUncertainty(source: PhysicalSource): string | undefined 
   return details.join(" · ");
 }
 
+// Polarity belongs to an individual use. Keep shared object identities stable
+// even when two assignments read opposite values or reverse one destination.
+export function inversion(link: SignalLink, fields: ReadonlyMap<string, Setting>): string | undefined {
+  const operand = fields.get(link.field)?.typed;
+  if (link.status === "resolved" && operand?.type === "source" && operand.stored.options === 1 &&
+      [13, 16, 17, 24, 27, 28].includes(operand.stored.category)) return "Inverted";
+  if (operand?.type === "source") {
+    const { category, options } = operand.stored;
+    if (category === 13 && options === 8) return "Edge";
+    if (category === 13 && options === 9) return "Inverted · Edge";
+    if (category === 22) {
+      if (options === 2) return "Minimum";
+      if (options === 4) return "Maximum";
+      if (options === 8) return "Saved option 0x08";
+      if (options === 10) return "Minimum · saved option 0x08";
+    }
+  }
+  if (link.role !== "destination") return;
+  const match = /^(mixes\[\d+\])\.channels\[(\d+)\]\.index$/.exec(link.field);
+  if (!match) return;
+  const slot = Number(match[2]);
+  const prefix = match[1] + ".inverted_outputs";
+  const flags = fields.get(slot < 8 && fields.has(prefix) ? prefix : prefix + "[" + Math.floor(slot / 8) + "]")?.typed;
+  return flags?.type === "integer" && flags.stored & (1 << (slot % 8)) ? "Reversed assignment" : undefined;
+}
+
 export function signalIndex(graph: SignalGraph) {
   const nodes = new Map(graph.nodes.map(node => [node.id, node]));
   const mixNames = new Map<string, number>();
@@ -100,49 +137,135 @@ export function signalIndex(graph: SignalGraph) {
 
 export type SignalIndex = ReturnType<typeof signalIndex>;
 
-function follow(index: SignalIndex, start: string, direction: "forward" | "backward") {
+function follow(index: SignalIndex, start: string, direction: "forward" | "backward", verified = false) {
   const adjacent = direction === "forward" ? index.outgoing : index.incoming;
   const links = new Set<SignalLink>();
   const visited = new Set([start]);
-  const queue = [start];
-  for (const current of queue) {
+  for (const current of visited) {
     for (const link of adjacent.get(current) ?? []) {
+      if (verified && link.status !== "resolved") continue;
       links.add(link);
-      const next = direction === "forward" ? link.to : link.from;
-      if (!visited.has(next)) {
-        visited.add(next);
-        queue.push(next);
-      }
+      visited.add(direction === "forward" ? link.to : link.from);
     }
   }
   return links;
 }
 
-export function signalTrace(index: SignalIndex, start: string, branch?: string) {
-  const kind = index.nodes.get(start)?.kind;
-  const links = new Set<SignalLink>();
-  if (kind === "mix" || kind === "output") {
-    for (const link of follow(index, start, "backward")) links.add(link);
-  }
-  if (kind && kind !== "output") {
-    const forward = follow(index, start, "forward");
-    const routeToBranch = branch && follow(index, branch, "backward");
-    for (const link of forward) if (!routeToBranch || routeToBranch.has(link)) links.add(link);
-  }
-  // Show the conditions on the traversed route, without following other
-  // destinations of those conditions or of the selected output's contributors.
+function touched(links: Iterable<SignalLink>, start: string) {
   const nodes = new Set([start]);
   for (const { from, to } of links) { nodes.add(from); nodes.add(to); }
+  return nodes;
+}
+
+// Include entire prerequisites of an activation or modifier, but never follow
+// a side input forward into its other consumers.
+function prerequisites(index: SignalIndex, nodes: Set<string>, core: Set<SignalLink>) {
+  const extra = new Set<SignalLink>();
+  const pending = new Set<string>();
   for (const id of nodes) {
-    if (index.nodes.get(id)?.kind !== "mix") continue;
     for (const link of index.incoming.get(id) ?? []) {
-      if (link.role === "activation") {
-        links.add(link);
-        nodes.add(link.from);
-      }
+      if (core.has(link) || link.role !== "activation" && link.role !== "modifier") continue;
+      extra.add(link);
+      if (!nodes.has(link.from)) pending.add(link.from);
     }
   }
+  for (const id of pending) {
+    for (const link of index.incoming.get(id) ?? []) {
+      if (core.has(link)) continue;
+      extra.add(link);
+      if (!nodes.has(link.from)) pending.add(link.from);
+    }
+  }
+  return extra;
+}
+
+export function between(index: SignalIndex, a: string, b: string) {
+  const links = new Set<SignalLink>();
+  // Intersect edges, not nodes. Shared endpoints can represent multiple saved
+  // assignments. Both orders allow selecting the receiving channel first.
+  for (const [from, to] of [[a, b], [b, a]]) {
+    const before = follow(index, to, "backward", true);
+    for (const link of follow(index, from, "forward", true)) {
+      if (before.has(link)) links.add(link);
+    }
+  }
+  const nodes = touched(links, a);
+  nodes.add(b);
+  return { nodes, links, context: links.size ? prerequisites(index, nodes, links) : new Set<SignalLink>() };
+}
+
+export function signalTrace(index: SignalIndex, start: string, branch?: string) {
+  if (branch) {
+    const { nodes, links, context } = between(index, start, branch);
+    for (const link of context) { links.add(link); nodes.add(link.from); }
+    return { nodes, links };
+  }
+  const links = follow(index, start, "backward");
+  for (const link of follow(index, start, "forward")) links.add(link);
+  const nodes = touched(links, start);
+  for (const link of prerequisites(index, nodes, links)) {
+    links.add(link);
+    nodes.add(link.from);
+  }
   return { nodes, links };
+}
+
+// Only a verified exclusion is negative evidence. An opaque mask, missing
+// condition or unsupported option is deliberately kept in the visible graph.
+export function inactiveInMode(doc: Snapshot, mode: string) {
+  const slot = /^flight_modes\[(\d+)\]$/.exec(mode);
+  const inactive = new Set<string>();
+  if (!slot || Number(slot[1]) >= 32) return inactive;
+  for (const field of doc.settings) {
+    const action = /^(functions\[\d+\])\.enabled$/.exec(field.path)?.[1];
+    if (action && (field.typed?.type === "enum" && field.typed.stored.raw === 0 ||
+      field.typed?.type === "integer" && field.typed.stored === 0)) inactive.add(action);
+    const owner = /^(mixes\[\d+\])\.flight_mode_mask$/.exec(field.path)?.[1];
+    if (owner && field.typed?.type === "integer" && (field.typed.stored & (1 << Number(slot[1]))) === 0) {
+      inactive.add(owner);
+    }
+  }
+  // A resolved, direct activation selects one mode or its inverse. Never
+  // prune a whole object on an action, rate, modifier or nested condition.
+  const fields = new Map(doc.settings.map(field => [field.path, field.typed]));
+  for (const edge of doc.signalGraph.links) {
+    if (edge.status !== "resolved" || edge.role !== "activation" ||
+        edge.field !== edge.to + ".active_condition" ||
+        !/^(mixes|functions)\[\d+\]$/.test(edge.to)) continue;
+    const value = fields.get(edge.field);
+    if (value?.type !== "source" || value.stored.category !== 24 || value.stored.options > 1) continue;
+    if ((edge.from === mode) === (value.stored.options === 1)) inactive.add(edge.to);
+  }
+  return inactive;
+}
+
+export function modeGraph(doc: Snapshot, mode?: string): SignalGraph {
+  const graph = doc.signalGraph;
+  if (!mode || !graph.nodes.some(n => n.kind === "mode" && n.id === mode)) return graph;
+  const inactive = inactiveInMode(doc, mode);
+  // A mask's mode links are alternatives. A mode used as an operand is
+  // different: the inactive value can still satisfy a comparison.
+  const links = graph.links.filter(l => !inactive.has(l.from) && !inactive.has(l.to) &&
+    (!l.field.endsWith(".flight_mode_mask") || l.from === mode));
+  const visible = new Set<string>([mode]);
+  const index = signalIndex({ ...graph, links });
+  for (const node of graph.nodes) {
+    if (inactive.has(node.id)) continue;
+    if (node.kind === "mix" || node.kind === "function" || node.kind === "widget" ||
+        node.kind === "timer" || node.kind === "sensor" || node.kind === "rf" || node.kind === "trainer") {
+      visible.add(node.id);
+    }
+  }
+  for (const id of visible) {
+    for (const link of index.incoming.get(id) ?? []) visible.add(link.from);
+    for (const link of index.outgoing.get(id) ?? []) {
+      if (link.role === "destination") visible.add(link.to);
+    }
+  }
+  return {
+    ...graph, nodes: graph.nodes.filter(node => visible.has(node.id)),
+    links: links.filter(l => visible.has(l.from) && visible.has(l.to)),
+  };
 }
 
 export function signalCoverage(graph: SignalGraph) {

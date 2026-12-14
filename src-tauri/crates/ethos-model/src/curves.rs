@@ -5,6 +5,11 @@ use serde_json::{json, Value as Json};
 
 const SECTION: &str = "Curves";
 pub(crate) fn reference(c: &mut Cursor<'_>, fields: &mut Vec<Field>, path: &str) -> Result<()> {
+    let section = if path.starts_with("channels[") {
+        "Outputs"
+    } else {
+        "Mixes"
+    };
     let start = c.pos;
     let selector = c.byte()?;
     let (value, display) = match selector {
@@ -12,7 +17,7 @@ pub(crate) fn reference(c: &mut Cursor<'_>, fields: &mut Vec<Field>, path: &str)
         1 => {
             let (range, value, display) = c.source()?;
             fields.push(Field::new(
-                "Mixes",
+                section,
                 format!("{path}.exponent"),
                 range,
                 value,
@@ -40,7 +45,7 @@ pub(crate) fn reference(c: &mut Cursor<'_>, fields: &mut Vec<Field>, path: &str)
         }
         _ => return Err(c.unsupported(&format!("curve selector {selector}"))),
     };
-    fields.push(Field::new("Mixes", path, start..c.pos, value, display, false).projected());
+    fields.push(Field::new(section, path, start..c.pos, value, display, false).projected());
     Ok(())
 }
 
@@ -106,6 +111,9 @@ pub(crate) fn decode(
             Some(label),
         ));
         if kind == 0 {
+            if matches!(c.data.get(5..8), Some([0, 1, 11 | 15..=17])) {
+                prefix::expected(c, 0x80)?;
+            }
             ranges.push(start..c.pos);
             continue;
         }
@@ -168,7 +176,12 @@ fn read_points(c: &mut Cursor<'_>, f: &mut Vec<Field>, root: &str) -> Result<()>
         } else {
             None
         };
-        let y = coordinate(c, f, &format!("{path}.y"), 10)?;
+        let scale = if matches!(c.data.get(5..8), Some([0, 1, 11 | 15..=17 | 19 | 22 | 23])) {
+            1
+        } else {
+            10
+        };
+        let y = coordinate(c, f, &format!("{path}.y"), scale)?;
         points_json.push(if let Some(x) = x {
             json!({"x":x,"y":y})
         } else {
