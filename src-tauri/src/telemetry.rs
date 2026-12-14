@@ -1193,7 +1193,7 @@ mod tests {
                 (4, "Temp(°C)", Some("°C")),
                 (5, "Current(A)", Some("A")),
                 (6, "Current(A).2", Some("A")),
-                (7, "Current(A).1", None),
+                (7, "Current(A).1", Some("A")),
             ],
         );
         let plot = log.plot(&[6, 2, 5]).unwrap();
