@@ -20,9 +20,13 @@ async function until(check, message) {
 
 async function act(firmware, action) {
   const [kind, x, y] = action;
-  if (kind === 'tap') {
+  if (kind === 'tap' || kind === 'longPress') {
     firmware._onMouseDown(x, y);
     await delay(100);
+    if (kind === 'longPress') {
+      firmware._onMouseLongPress();
+      await delay(100);
+    }
     firmware._onMouseUp(x, y);
   } else if (kind === 'nextPage' || kind === 'scroll') {
     const horizontal = kind === 'nextPage';

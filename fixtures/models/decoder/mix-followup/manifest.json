@@ -1,0 +1,1774 @@
+{
+  "board": "X20 Pro AW FCC",
+  "release": "1.6.8",
+  "revision": "a6b30b5e",
+  "source": "https://github.com/FrSkyRC/ETHOS-Feedback-Community/releases/download/1.6.8/X20PROAW-FCC-WebSimulator.zip",
+  "archiveSha256": "efe70e0e2c529951772108d8fe4535059273464276e740640963ba8d6cd0ab12",
+  "jsSha256": "cbcc6a04ea0fbab56c7d19f8637d7f3fb95b0a99d25e9a2ffe5228ae9060e77d",
+  "wasmSha256": "a81ceb4de5c282a60da708986d6dd4c2afcf4871d848e75ac4f3eaa2562826ea",
+  "inputFormat": "0.1.37",
+  "outputFormat": "0.1.37",
+  "normalized": "Final four model runTime bytes zeroed and payload CRC recomputed after matching-firmware save.",
+  "fixtures": [
+    {
+      "file": "k29-default.bin",
+      "requested": "Add Thr => Ele.",
+      "accepted": [],
+      "bytes": 514,
+      "sha256": "2c1afe2b92ff26837deb52896c411d21c3cc727299949b549be6aab439c3e913",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes": [
+          {
+            "activeCondition": {
+              "category": "always_on",
+              "member": 0
+            },
+            "activeFlightModes": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19
+            ],
+            "channels": [
+              null
+            ],
+            "curve": {
+              "defaultCurve": null,
+              "multiCurves": []
+            },
+            "key": "thr_to_ele",
+            "name": "Thr => Ele",
+            "weights": [
+              10
+            ]
+          }
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "curve-custom.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          282,
+          284
+        ],
+        "afterPayloadSpan": [
+          282,
+          315
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k29-output.bin",
+      "requested": "Assign CH3.",
+      "accepted": [],
+      "bytes": 514,
+      "sha256": "72dc7861cf44f7117d18f09ad180e4520a43c7976ed904353eb2e3684b564ec7",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes": [
+          {
+            "activeCondition": {
+              "category": "always_on",
+              "member": 0
+            },
+            "activeFlightModes": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19
+            ],
+            "channels": [
+              3
+            ],
+            "curve": {
+              "defaultCurve": null,
+              "multiCurves": []
+            },
+            "key": "thr_to_ele",
+            "name": "Thr => Ele",
+            "weights": [
+              10
+            ]
+          }
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k29-default.bin",
+      "changes": {
+        "ranges": [
+          {
+            "start": 14,
+            "end": 16
+          },
+          {
+            "start": 312,
+            "end": 313
+          }
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k29-k26-curves.bin",
+      "requested": "Select Bench curve by default and on FS1, then append Rud => Ail.",
+      "accepted": [],
+      "bytes": 553,
+      "sha256": "45438b807d57a8e25e6c610d74e85645f805b72bd746ab2109c87ea48e0ae532",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes": [
+          {
+            "activeCondition": {
+              "category": "always_on",
+              "member": 0
+            },
+            "activeFlightModes": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19
+            ],
+            "channels": [
+              null
+            ],
+            "curve": {
+              "defaultCurve": {
+                "index": 0,
+                "type": "curve"
+              },
+              "multiCurves": [
+                {
+                  "activeCondition": {
+                    "category": "function_switch",
+                    "member": 0
+                  },
+                  "curve": {
+                    "index": 0,
+                    "type": "curve"
+                  }
+                }
+              ]
+            },
+            "key": "thr_to_ele",
+            "name": "Thr => Ele",
+            "weights": [
+              10
+            ]
+          },
+          {
+            "activeCondition": {
+              "category": "always_on",
+              "member": 0
+            },
+            "activeFlightModes": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19
+            ],
+            "channels": [
+              null,
+              null
+            ],
+            "curve": {
+              "defaultCurve": null,
+              "multiCurves": []
+            },
+            "key": "rud_to_ail",
+            "name": "Rud => Ail",
+            "weights": [
+              50,
+              50
+            ]
+          }
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k29-default.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 10
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          282,
+          315
+        ],
+        "afterPayloadSpan": [
+          282,
+          354
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k29-k26-activation-weight.bin",
+      "requested": "Set FS1 and −200 weight before Rud => Ail.",
+      "accepted": [],
+      "bytes": 549,
+      "sha256": "ce32ed82ffaf5b55d06b03265d7a31414ea90ab9e8ef863de816b4f5de4364e1",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes": [
+          {
+            "activeCondition": {
+              "category": "function_switch",
+              "member": 0
+            },
+            "activeFlightModes": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19
+            ],
+            "channels": [
+              null
+            ],
+            "curve": {
+              "defaultCurve": null,
+              "multiCurves": []
+            },
+            "key": "thr_to_ele",
+            "name": "Thr => Ele",
+            "weights": [
+              -200
+            ]
+          },
+          {
+            "activeCondition": {
+              "category": "always_on",
+              "member": 0
+            },
+            "activeFlightModes": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19
+            ],
+            "channels": [
+              null,
+              null
+            ],
+            "curve": {
+              "defaultCurve": null,
+              "multiCurves": []
+            },
+            "key": "rud_to_ail",
+            "name": "Rud => Ail",
+            "weights": [
+              50,
+              50
+            ]
+          }
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k29-default.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 10
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          282,
+          315
+        ],
+        "afterPayloadSpan": [
+          282,
+          350
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k31-default.bin",
+      "requested": "Add Test mix.",
+      "accepted": [],
+      "bytes": 515,
+      "sha256": "f10d04e45fcc4e279e26d87236b8f3c5cab9ea4d9d00bb0e4b747c8156a6d632",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes": [
+          {
+            "activeCondition": null,
+            "activeFlightModes": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19
+            ],
+            "channels": [
+              1,
+              2,
+              3,
+              4
+            ],
+            "key": "test",
+            "name": "Test mix",
+            "slowUp": 10,
+            "slowDown": 10,
+            "range": {
+              "min": 0,
+              "max": 0
+            },
+            "offset": 0,
+            "delayUp": 0,
+            "delayMid": 0,
+            "delayDown": 0
+          }
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "curve-custom.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          282,
+          282
+        ],
+        "afterPayloadSpan": [
+          282,
+          314
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k31-activation.bin",
+      "requested": "Activate Test mix on FS1.",
+      "accepted": [],
+      "bytes": 518,
+      "sha256": "6526639f5492d91705e3519e7c5d92b612215d609231cee619592c62c812d2e8",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes": [
+          {
+            "activeCondition": {
+              "category": "function_switch",
+              "member": 0
+            },
+            "activeFlightModes": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19
+            ],
+            "channels": [
+              1,
+              2,
+              3,
+              4
+            ],
+            "key": "test",
+            "name": "Test mix",
+            "slowUp": 10,
+            "slowDown": 10,
+            "range": {
+              "min": 0,
+              "max": 0
+            },
+            "offset": 0,
+            "delayUp": 0,
+            "delayMid": 0,
+            "delayDown": 0
+          }
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k31-default.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          302,
+          302
+        ],
+        "afterPayloadSpan": [
+          302,
+          305
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k31-k26-curve.bin",
+      "requested": "Append Rud => Ail after Test mix.",
+      "accepted": [],
+      "bytes": 552,
+      "sha256": "0386a74ed98bee3652553654a47050fd4751d685641a27d3f4dbe060407408b3",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes": [
+          {
+            "activeCondition": {
+              "category": "function_switch",
+              "member": 0
+            },
+            "activeFlightModes": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19
+            ],
+            "channels": [
+              1,
+              2,
+              3,
+              4
+            ],
+            "key": "test",
+            "name": "Test mix",
+            "slowUp": 10,
+            "slowDown": 10,
+            "range": {
+              "min": 0,
+              "max": 0
+            },
+            "offset": 0,
+            "delayUp": 0,
+            "delayMid": 0,
+            "delayDown": 0
+          },
+          {
+            "activeCondition": {
+              "category": "always_on",
+              "member": 0
+            },
+            "activeFlightModes": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19
+            ],
+            "channels": [
+              null,
+              null
+            ],
+            "curve": {
+              "defaultCurve": null,
+              "multiCurves": []
+            },
+            "key": "rud_to_ail",
+            "name": "Rud => Ail",
+            "weights": [
+              50,
+              50
+            ]
+          }
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k31-activation.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 10
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          282,
+          319
+        ],
+        "afterPayloadSpan": [
+          282,
+          353
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k31-offset.bin",
+      "requested": "Set Test mix minimum to −100% and offset to −2%.",
+      "accepted": [],
+      "bytes": 515,
+      "sha256": "dc60a5f4bc70f0a746de45653b0bdb6b1ba3555a6435987db1fdfbb61c15dc30",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes": [
+          {
+            "activeCondition": null,
+            "activeFlightModes": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19
+            ],
+            "channels": [
+              1,
+              2,
+              3,
+              4
+            ],
+            "key": "test",
+            "name": "Test mix",
+            "slowUp": 10,
+            "slowDown": 10,
+            "range": {
+              "min": -100,
+              "max": 0
+            },
+            "offset": -2,
+            "delayUp": 0,
+            "delayMid": 0,
+            "delayDown": 0
+          }
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k31-default.bin",
+      "changes": {
+        "ranges": [
+          {
+            "start": 14,
+            "end": 16
+          },
+          {
+            "start": 310,
+            "end": 311
+          },
+          {
+            "start": 312,
+            "end": 313
+          }
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k31-slow-up.bin",
+      "requested": "Set Test mix slow up to 25.0 seconds.",
+      "accepted": [],
+      "bytes": 515,
+      "sha256": "f582d3c47a0f7e4a3ad591a71fc7d8bfb0f193f83e09c0b13bc50046dcc1b418",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes": [
+          {
+            "activeCondition": null,
+            "activeFlightModes": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19
+            ],
+            "channels": [
+              1,
+              2,
+              3,
+              4
+            ],
+            "key": "test",
+            "name": "Test mix",
+            "slowUp": 250,
+            "slowDown": 10,
+            "range": {
+              "min": 0,
+              "max": 0
+            },
+            "offset": 0,
+            "delayUp": 0,
+            "delayMid": 0,
+            "delayDown": 0
+          }
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k31-default.bin",
+      "changes": {
+        "ranges": [
+          {
+            "start": 14,
+            "end": 16
+          },
+          {
+            "start": 308,
+            "end": 309
+          }
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k32-default.bin",
+      "requested": "Add Offset.",
+      "accepted": [],
+      "bytes": 507,
+      "sha256": "0b5962c3fe029f6fff7c453656ed9cb3a928b8d932cac9bf7862df44a2611e74",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes": [
+          {
+            "activeCondition": {
+              "category": "always_on",
+              "member": 0
+            },
+            "activeFlightModes": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19
+            ],
+            "channels": [
+              null
+            ],
+            "key": "offset",
+            "name": "Offset",
+            "offset": 0,
+            "reverse": 0
+          }
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "curve-custom.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          282,
+          283
+        ],
+        "afterPayloadSpan": [
+          282,
+          307
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k32-channel.bin",
+      "requested": "Use CH2 as the offset value and write to CH4.",
+      "accepted": [],
+      "bytes": 510,
+      "sha256": "febb7832da6e94e9427281da43ed6d0cbd194683a3bd6398454ed89defc40f2a",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes": [
+          {
+            "activeCondition": {
+              "category": "always_on",
+              "member": 0
+            },
+            "activeFlightModes": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19
+            ],
+            "channels": [
+              4
+            ],
+            "key": "offset",
+            "name": "Offset",
+            "offset": {
+              "category": "channel",
+              "member": 1
+            },
+            "reverse": 0
+          }
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k32-default.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          305,
+          307
+        ],
+        "afterPayloadSpan": [
+          305,
+          310
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k32-negative-channel.bin",
+      "requested": "Set negative CH2 as Offset, activate on FS1 and reverse CH4.",
+      "accepted": [],
+      "bytes": 510,
+      "sha256": "078a14dd95acb99cac0fd99bd763380349d8405b40160ac688d022b60f7f1896",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes": [
+          {
+            "activeCondition": {
+              "category": "function_switch",
+              "member": 0
+            },
+            "activeFlightModes": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19
+            ],
+            "channels": [
+              4
+            ],
+            "key": "offset",
+            "name": "Offset",
+            "offset": {
+              "category": "channel",
+              "member": 1,
+              "options": 1
+            },
+            "reverse": 1
+          }
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k32-channel.bin",
+      "changes": {
+        "ranges": [
+          {
+            "start": 14,
+            "end": 16
+          },
+          {
+            "start": 300,
+            "end": 301
+          },
+          {
+            "start": 307,
+            "end": 308
+          },
+          {
+            "start": 310,
+            "end": 311
+          }
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k32-count8.bin",
+      "requested": "Use eight Offset outputs.",
+      "accepted": [],
+      "bytes": 514,
+      "sha256": "b076a43645ddee3e5232d442d3369d5326fedfc53328ae46b47b9002863d2602",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes": [
+          {
+            "activeCondition": {
+              "category": "always_on",
+              "member": 0
+            },
+            "activeFlightModes": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19
+            ],
+            "channels": [
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null
+            ],
+            "key": "offset",
+            "name": "Offset",
+            "offset": 0,
+            "reverse": 0
+          }
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k32-default.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          304,
+          305
+        ],
+        "afterPayloadSpan": [
+          304,
+          312
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k32-count9.bin",
+      "requested": "Use nine Offset outputs and reverse the eighth and ninth.",
+      "accepted": [],
+      "bytes": 516,
+      "sha256": "5f4a058453fa8f7a19d6703f5385d1356b05a0efc080e8f73476ae99edddbbf4",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes": [
+          {
+            "activeCondition": {
+              "category": "always_on",
+              "member": 0
+            },
+            "activeFlightModes": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19
+            ],
+            "channels": [
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null
+            ],
+            "key": "offset",
+            "name": "Offset",
+            "offset": 0,
+            "reverse": 384
+          }
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k32-count8.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          304,
+          315
+        ],
+        "afterPayloadSpan": [
+          304,
+          317
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k18-default.bin",
+      "requested": "Add Ail => Rud.",
+      "accepted": [],
+      "bytes": 514,
+      "sha256": "edc8b677a65fbc101477c87315c8405c7921e3bd11670d4e110931afafd1ed7e",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes": [
+          {
+            "activeCondition": {
+              "category": "always_on",
+              "member": 0
+            },
+            "activeFlightModes": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19
+            ],
+            "channels": [
+              null
+            ],
+            "curve": {
+              "defaultCurve": null,
+              "multiCurves": []
+            },
+            "key": "ail_to_rud",
+            "name": "Ail => Rud",
+            "weights": [
+              20
+            ]
+          }
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "curve-custom.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          282,
+          284
+        ],
+        "afterPayloadSpan": [
+          282,
+          315
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k18-rates.bin",
+      "requested": "Select Bench curve by default and on FS1 with two Ail => Rud outputs.",
+      "accepted": [],
+      "bytes": 522,
+      "sha256": "298d7f006b7a072c9008f16f307de36bf747ec697af8be38bcfc2442e5fdeb57",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes": [
+          {
+            "activeCondition": {
+              "category": "function_switch",
+              "member": 0
+            },
+            "activeFlightModes": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19
+            ],
+            "channels": [
+              null,
+              null
+            ],
+            "curve": {
+              "defaultCurve": {
+                "index": 0,
+                "type": "curve"
+              },
+              "multiCurves": [
+                {
+                  "activeCondition": {
+                    "category": "function_switch",
+                    "member": 0
+                  },
+                  "curve": {
+                    "index": 0,
+                    "type": "curve"
+                  }
+                }
+              ]
+            },
+            "key": "ail_to_rud",
+            "name": "Ail => Rud",
+            "weights": [
+              20,
+              20
+            ]
+          }
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k18-default.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          304,
+          313
+        ],
+        "afterPayloadSpan": [
+          304,
+          321
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k32-k18-k26-curves.bin",
+      "requested": "Set FS1, +200 and CH4 reversed on Offset, then FS1, +200 and CH3 on Ail => Rud.",
+      "accepted": [],
+      "bytes": 575,
+      "sha256": "50df355350256d826f756c8ae8d55146808194e9f269d76fe79d610e821cd13e",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes": [
+          {
+            "activeCondition": {
+              "category": "function_switch",
+              "member": 0
+            },
+            "activeFlightModes": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19
+            ],
+            "channels": [
+              4
+            ],
+            "key": "offset",
+            "name": "Offset",
+            "offset": 200,
+            "reverse": 1
+          },
+          {
+            "activeCondition": {
+              "category": "function_switch",
+              "member": 0
+            },
+            "activeFlightModes": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19
+            ],
+            "channels": [
+              3
+            ],
+            "curve": {
+              "defaultCurve": null,
+              "multiCurves": []
+            },
+            "key": "ail_to_rud",
+            "name": "Ail => Rud",
+            "weights": [
+              200
+            ]
+          },
+          {
+            "activeCondition": {
+              "category": "always_on",
+              "member": 0
+            },
+            "activeFlightModes": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19
+            ],
+            "channels": [
+              null,
+              null
+            ],
+            "curve": {
+              "defaultCurve": null,
+              "multiCurves": []
+            },
+            "key": "rud_to_ail",
+            "name": "Rud => Ail",
+            "weights": [
+              50,
+              50
+            ]
+          }
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "curve-custom.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 10
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          282,
+          284
+        ],
+        "afterPayloadSpan": [
+          282,
+          376
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k32-k18-telemetry.bin",
+      "requested": "Add Offset and Ail => Rud before four S.Port sensors.",
+      "accepted": [],
+      "bytes": 666,
+      "sha256": "1d18276b8531b01e249604f9a50defcc211aee947255911ba5879265f3a4833b",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes": [
+          {
+            "activeCondition": {
+              "category": "always_on",
+              "member": 0
+            },
+            "activeFlightModes": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19
+            ],
+            "channels": [
+              null
+            ],
+            "key": "offset",
+            "name": "Offset",
+            "offset": 0,
+            "reverse": 0
+          },
+          {
+            "activeCondition": {
+              "category": "always_on",
+              "member": 0
+            },
+            "activeFlightModes": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19
+            ],
+            "channels": [
+              null
+            ],
+            "curve": {
+              "defaultCurve": null,
+              "multiCurves": []
+            },
+            "key": "ail_to_rud",
+            "name": "Ail => Rud",
+            "weights": [
+              20
+            ]
+          }
+        ],
+        "telemetry.sensors.length": 4
+      },
+      "compareWith": "throttle-before.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          287,
+          289
+        ],
+        "afterPayloadSpan": [
+          287,
+          344
+        ]
+      },
+      "seed": "throttle-before.bin",
+      "seedSha256": "566ff2b7cfc0face36a8bd0216e76d297c7355b2b16be7a416b7a914339824d2"
+    }
+  ]
+}

@@ -434,14 +434,36 @@ fn operand_list(c: &mut Cursor<'_>) -> Result<()> {
 }
 fn mix_channels(c: &mut Cursor<'_>, f: &mut Fields, root: &str, key: u32) -> Result<usize> {
     let n = byte(c, f, "Mixes", &format!("{root}.channels.count"))?;
-    // Only the native output ranges verified for these two variants are supported.
-    if (key == 23 && !(1..=8).contains(&n)) || (key == 27 && !(1..=4).contains(&n)) {
+    // Enforce only the ranges measured in the native Mixes editor.
+    let supported = match key {
+        18 | 27 | 29 => (1..=4).contains(&n),
+        23 => (1..=8).contains(&n),
+        31 | 32 => (1..=64).contains(&n),
+        _ => true,
+    };
+    if !supported {
         return Err(c.unsupported(&format!("mix key {key} output count {n}")));
     }
     for j in 0..n {
         byte(c, f, "Mixes", &format!("{root}.channels[{j}].index"))?;
     }
     Ok(usize::from(n))
+}
+fn mix_duration(c: &mut Cursor<'_>, f: &mut Fields, path: &str) -> Result<()> {
+    let start = c.pos;
+    let duration = c.byte()?;
+    f.push(Field::new(
+        "Mixes",
+        path,
+        start..c.pos,
+        Value::FixedPoint {
+            raw: duration.into(),
+            scale: 10,
+        },
+        format!("{} s", f64::from(duration) / 10.),
+        false,
+    ));
+    Ok(())
 }
 fn mix_curve(c: &mut Cursor<'_>, f: &mut Fields, path: &str) -> Result<()> {
     super::curves::reference(c, f, &format!("{path}.default"))?;
@@ -555,12 +577,16 @@ fn mixes(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
             15 => Some("Bank"),
             16 => Some("Throttle"),
             17 => Some("Ailerons to flaps"),
+            18 => Some("Ail => Rud"),
             20 => Some("Butterfly"),
             21 => Some("Camber"),
             22 => Some("Flaps to elevator"),
             23 => Some("Ele => Camber"),
             26 => Some("Rud => Ail"),
             27 => Some("Rud => Ele"),
+            29 => Some("Thr => Ele"),
+            31 => Some("Test mix"),
+            32 => Some("Offset"),
             _ => None,
         };
         f.push(enumeration(
@@ -608,7 +634,7 @@ fn mixes(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
                     c.source()?;
                 }
             }
-            21 | 23 | 26 | 27 => {
+            18 | 21 | 23 | 26 | 27 | 29 => {
                 mix_curve(c, f, &format!("{path}.curve"))?;
                 c.path = path.clone();
                 let n = mix_channels(c, f, &path, key)?;
@@ -617,6 +643,43 @@ fn mixes(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
                 }
                 for j in 0..n {
                     source(c, f, "Mixes", &format!("{path}.weights[{j}]"))?;
+                }
+            }
+            31 => {
+                mix_channels(c, f, &path, key)?;
+                for name in ["slow_up", "slow_down"] {
+                    mix_duration(c, f, &format!("{path}.{name}"))?;
+                }
+                // Whole percentages. The offset here is a single signed byte,
+                // unlike the packed operand in the Offset mix.
+                for name in ["range.min", "range.max", "offset"] {
+                    let start = c.pos;
+                    let stored = c.byte()?;
+                    let value = if name == "range.max" {
+                        i64::from(stored)
+                    } else {
+                        i64::from(stored as i8)
+                    };
+                    f.push(Field::new(
+                        "Mixes",
+                        format!("{path}.{name}"),
+                        start..c.pos,
+                        Value::Integer(value),
+                        format!("{value}%"),
+                        false,
+                    ));
+                }
+                for name in ["delay_up", "delay_mid", "delay_down"] {
+                    mix_duration(c, f, &format!("{path}.{name}"))?;
+                }
+            }
+            32 => {
+                let n = mix_channels(c, f, &path, key)?;
+                source(c, f, "Mixes", &format!("{path}.offset"))?;
+                // Bit zero reverses the first assignment. Keep each stored
+                // byte, including any unused bits in the last group.
+                for j in 0..n.div_ceil(8) {
+                    byte(c, f, "Mixes", &format!("{path}.inverted_outputs[{j}]"))?;
                 }
             }
             8 | 9 | 10 | 12 | 13 | 14 => {
@@ -669,7 +732,7 @@ fn mixes(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
             }
             _ => return Err(c.unsupported(&format!("mix key {key}"))),
         }
-        if !matches!(key, 1 | 21 | 23 | 26 | 27) {
+        if !matches!(key, 1 | 18 | 21 | 23 | 26 | 27 | 29 | 31 | 32) {
             f.push(Field::opaque(
                 "Mixes",
                 format!("{path}.parameters"),

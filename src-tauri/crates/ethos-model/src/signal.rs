@@ -164,6 +164,9 @@ impl Model {
             }
             let role = match leaf {
                 ".input" => SignalRole::Value,
+                // Offset mixes store their value operand here. Test mix uses
+                // the same leaf for a numeric percentage, never a source.
+                ".offset" if matches!(field.typed, Value::Source { .. }) => SignalRole::Value,
                 ".active_condition" => SignalRole::Activation,
                 _ if leaf.starts_with(".channels[") && leaf.ends_with("].index") => {
                     SignalRole::Destination
