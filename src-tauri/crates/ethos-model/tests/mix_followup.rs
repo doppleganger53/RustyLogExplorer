@@ -178,6 +178,33 @@ fn test_mix_distinguishes_signed_percentages_and_unsigned_time() {
 }
 
 #[test]
+fn isolated_test_mix_edits_identify_each_nonzero_scalar() {
+    let stock = open("k31-default").to_bytes();
+    for (name, leaf, at, raw, display) in [
+        ("k31-range-max", "range.max", 311, 100, "100%"),
+        ("k31-slow-down", "slow_down", 309, 9, "0.9 s"),
+        ("k31-delay-up", "delay_up", 313, 50, "5 s"),
+        ("k31-delay-mid", "delay_mid", 314, 3, "0.3 s"),
+        ("k31-delay-down", "delay_down", 315, 4, "0.4 s"),
+    ] {
+        let model = open(name);
+        let mut expected = stock.clone();
+        expected[at] = raw;
+        assert_eq!(model.to_bytes(), envelope(expected), "{name}");
+        let f = field(&model, &format!("mixes[0].{leaf}"));
+        assert_eq!(f.range, at..at + 1);
+        let raw = i64::from(raw);
+        let value = if leaf == "range.max" {
+            Value::Integer(raw)
+        } else {
+            Value::FixedPoint { raw, scale: 10 }
+        };
+        assert_eq!(f.typed, value);
+        assert_eq!(f.value, display);
+    }
+}
+
+#[test]
 fn offset_operand_and_destination_are_distinct_and_reversal_scales_by_slot_count() {
     let channel = open("k32-channel");
     let offset = field(&channel, "mixes[0].offset");

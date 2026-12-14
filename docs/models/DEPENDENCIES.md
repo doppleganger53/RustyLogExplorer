@@ -26,7 +26,7 @@ point to curve slots 0–49. Inline Expo may itself use a source.
 | Logic switches | Inputs and active condition | Logic switch sources, including references from other switches |
 | Variables | Default, limits, rates, action conditions and operands, including Repurpose trim targets | Variable sources |
 | Flight modes | Active condition and fade operands | Flight mode sources and per-mode trim rows. Mix mode masks stay opaque. |
-| Physical and extra trims | Custom conditions, per-mode rows and extra trim triggers | Trim sources and cross-trim assignments. Extra trim member numbering and the `65535` member found in stock throttle mixes are unresolved. |
+| Physical and extra trims | Custom conditions, per-mode rows and extra trim triggers | Trim sources and cross-trim assignments. Throttle input trim selectors `65535` (Default) and `65534` (None) do not link to a trim slot. Extra trim member numbering remains unresolved. |
 | Output channels | Offset, limit and center sources, framed curve and source operands | Channel sources, mix destinations, Channels widgets and verified RF or trainer spans |
 | Mixes | Active condition, inputs, actions, weights, rates, curve selectors and output assignments | No packed source identifies a mix directly. A destination link goes **from the mix to its output**. |
 | Sensors | Reset source on each variant, calculated inputs and arithmetic operands | Telemetry value and alive sources. S.Port, DIY and calculated sensors share the same slot sequence. |
@@ -47,7 +47,7 @@ The trace follows three directed relationships from saved mix settings.
 
 | Role | Direction | Referring setting |
 | --- | --- | --- |
-| Value | Source → mix | `mixes[i].input` |
+| Value | Source → mix | `mixes[i].input` or a source-valued `mixes[i].offset` on Offset mixes (key 32) |
 | Activation | Condition source → mix | `mixes[i].active_condition` |
 | Destination | Mix → output channel | `mixes[i].channels[j].index` |
 

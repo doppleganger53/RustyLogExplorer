@@ -1,6 +1,6 @@
 # Legacy mix replay
 
-The [manifest](manifest.json) covers 18 synthetic X20 Pro AW FCC (0x1381) saves in format 0.1.37. The generator uses the stock Mixes menu in pinned ETHOS 1.6.8 (a6b30b5e). A fresh native process reopens each model and must reproduce the complete save after normalizing the final runtime counter and checksum. ETHOS 26.1.2 checks the runtime and 26.2.0 (0a6b337c) checks the converted mix objects and following curve or sensor count. Each process uses an in-memory radio filesystem.
+The [manifest](manifest.json) covers 23 synthetic X20 Pro AW FCC (0x1381) saves in format 0.1.37. The generator uses the stock Mixes menu in pinned ETHOS 1.6.8 (a6b30b5e). A fresh native process reopens each model and must reproduce the complete save after normalizing the final runtime counter and checksum. ETHOS 26.1.2 checks the runtime and 26.2.0 (0a6b337c) checks the converted mix objects and following curve or sensor count. Each process uses an in-memory radio filesystem.
 
 Follow [runtime setup](../../../../docs/models/FORMAT.md#reproduce-the-corpus) and use a new output directory. Run from the repository root.
 

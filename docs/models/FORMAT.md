@@ -159,7 +159,7 @@ The X20 Pro AW FCC 1.6.8 saves below use the common header through activation. D
 | `18` Ail => Rud, `29` Thr => Ele | Curve, 1–4 destinations, one packed weight per destination. Both inputs are implicit. |
 | `20` Butterfly | Curve, 1–12 destinations, packed input, one packed weight per destination. |
 | `22` Flaps => Ele | Curve, 1–4 destinations, one packed weight per destination, then packed input. |
-| `31` Test mix | 1–64 destinations, then eight single bytes. Slow up/down and the final up/mid/down delays use tenths of a second. Between them are minimum, maximum and offset in whole percent (signed, unsigned, signed). |
+| `31` Test mix | 1–64 destinations, then eight single bytes. Slow up/down and the final up/mid/down delays use tenths of a second. Between them are minimum, maximum and offset in whole percent. Minimum and offset have signed values. The native menu saved maximum values from 0 to +100. |
 | `32` Offset | 1–64 destinations, packed offset, then one reversal bit per assignment starting at bit 0, rounded up to whole bytes. Reversing assignments 8 and 9 saves `80 01`. A negative source and a reversed assignment are separate settings. |
 
 The [boundary captures](../../fixtures/models/decoder/boundary/manifest.json) explain two earlier errors. Reading a fixed seven operands for Butterfly or three for Flaps => Ele consumed part of the next record. The apparent source `61` and tag `66` came from the next mix name. The [follow-up captures and replay](../../fixtures/models/decoder/mix-followup/README.md) check subsequent mixes, curves and telemetry. For keys 31 and 32, only native 1.6.8 resaves verified the 64-assignment cases. The 26.2.0 conversion did not confirm either maximum.
@@ -249,7 +249,7 @@ The [X20 Pro AW FCC captures](../../fixtures/models/decoder/sport-conditions/man
 | 7 | `0510/0` |
 | 10 | `0DEE/0`, `0DEE/1` |
 
-The existing two-byte `0DD0/1` entry stays separate. A complete list verifies slot identities while parameter coverage remains partial. The decoder preserves the suffixes as opaque `parameters`. Unknown pairs leave the list incomplete. These entries add no address edits or creation templates.
+The existing two-byte `0DD0/1` entry stays separate. A complete list verifies slot identities while parameter coverage remains partial. The decoder preserves the suffixes as opaque `parameters`. Unknown pairs leave the list incomplete. The existing X20 Pro AW Physical ID edit rules apply. These entries add no Application ID ranges or creation templates.
 
 ```powershell
 node fixtures/models/decoder/sport-conditions/replay.cjs "$simRoot"
