@@ -11,6 +11,7 @@
     "src/box-zoom.ts",
     "src/chart-extrema.ts",
     "src/log-comparison.ts",
+    "src/flight-api.ts",
     "src/flight-map-track.ts",
     "src/flight-map-units.ts",
     "src/library-model.ts",
@@ -20,6 +21,7 @@
     "src/telemetry-units.ts",
     "src/flight-log-units.ts",
     "src/models/rows.ts",
+    "src/models/signal-model.ts",
     "src/models/dependency-model.ts"
   ]
 }
