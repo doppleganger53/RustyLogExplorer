@@ -121,7 +121,7 @@ fn inventory(
             let group = groups
                 .entry(model.clone())
                 .or_insert_with(|| LibraryGroup::new(model));
-            group.files.push(LibraryFile {
+            group.add(LibraryFile {
                 path: file_path.to_owned(),
                 name: entry.file_name().to_string_lossy().into_owned(),
                 modified_ms: metadata.modified().ok().map(epoch_ms),
@@ -150,6 +150,10 @@ impl LibraryGroup {
             aircraft_archived: false,
             preview_metrics: None,
         }
+    }
+
+    fn add(&mut self, file: LibraryFile) {
+        self.files.push(file);
     }
 }
 

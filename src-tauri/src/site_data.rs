@@ -111,7 +111,9 @@ fn height_column(channels: &[(String, Vec<f64>)], gps: bool) -> Option<(&[f64], 
         }
         match AltitudeUnit::parse(unit) {
             Some(AltitudeUnit::Meters) => return Some((values, 1.0)),
-            Some(AltitudeUnit::Feet) => feet = Some((values.as_slice(), AltitudeUnit::Feet.meters())),
+            Some(AltitudeUnit::Feet) => {
+                feet = Some((values.as_slice(), AltitudeUnit::Feet.meters()))
+            }
             None => {}
         }
     }
@@ -162,7 +164,12 @@ mod tests {
             assert_eq!(flight.gps_alt_m[0], Some(100.0 * scale), "{name}");
             assert_eq!(flight.baro_alt_m[0], Some(7.0));
         }
-        for name in ["GPS Alt", "GPS Alt(custom)", "GPS Alt(m/s)", "GPS Distance ft"] {
+        for name in [
+            "GPS Alt",
+            "GPS Alt(custom)",
+            "GPS Alt(m/s)",
+            "GPS Distance ft",
+        ] {
             assert!(height_column(&[(name.into(), vec![1.0])], true).is_none());
         }
     }
