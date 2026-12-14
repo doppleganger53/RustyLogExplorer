@@ -26,7 +26,8 @@ pub(crate) fn sport_suffix(app: u16, sub: u8) -> Option<usize> {
         // Isolated and mixed saves in both orders (decoder/sport-conditions).
         (0x0110 | 0x0700 | 0x0710 | 0x0720 | 0x0dd0 | 0x0e68, 0)
         | (0x0730 | 0x0dbe, 0 | 1)
-        | (0x0d9e, 1) => Some(2),
+        | (0x0d9e | 0x0dc0, 1)
+        | (0x0200 | 0x0840, 0) => Some(2),
         (0x0510, 0) => Some(7),
         (0x0dee, 0 | 1) => Some(10),
         (0xf101, 1)

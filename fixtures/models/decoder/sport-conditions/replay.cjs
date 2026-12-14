@@ -39,6 +39,12 @@ group('aes', [
   [0x0dee, 1, 12, 'Probe DEE-1', 'AES ADC 2'],
 ]);
 
+group('additional', [
+  [0x0840, 0, 11, 'Sample 0840', 'GPS course'],
+  [0x0200, 0, 12, 'Sample 0200', 'Current'],
+  [0x0dc0, 1, 13, 'Sample 0DC0', 'AES temp. 3'],
+]);
+
 replayCases(__dirname, require('./manifest.json'), cases).catch(error => {
   console.error(error);
   process.exitCode = 1;

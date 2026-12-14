@@ -126,6 +126,31 @@
       "file": "aes-mixed-reverse.bin",
       "sha256": "9ca04d3fc743c9f45a25b7008337af76c2802bafab6b7db3a0e82854dd96eb65",
       "bytes": 748
+    },
+    {
+      "file": "0200-0-alone.bin",
+      "sha256": "4ee380ca3871c28cc59bfd5825d782699ea9a5c6977674e84a6740832ac0159b",
+      "bytes": 484
+    },
+    {
+      "file": "0840-0-alone.bin",
+      "sha256": "4d963487fb76f1239419888a1d12e13361a26c0e66da2daea773bea0aa950355",
+      "bytes": 484
+    },
+    {
+      "file": "0dc0-1-alone.bin",
+      "sha256": "9d6ade349759d54ff04d52466f9e391ae3d33ed549c44d5e27a91de5efb717c9",
+      "bytes": 484
+    },
+    {
+      "file": "additional-mixed-forward.bin",
+      "sha256": "c726c32f79e010662b77c4b9d8fa30aa3eef8a70d5a3fbd80d16445345835bef",
+      "bytes": 627
+    },
+    {
+      "file": "additional-mixed-reverse.bin",
+      "sha256": "06484386dd1232d5b55abf2d1ca3884aa7b9052fc733c7d601dad3bb808ccc60",
+      "bytes": 627
     }
   ]
 }
