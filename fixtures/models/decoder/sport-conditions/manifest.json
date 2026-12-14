@@ -1,0 +1,131 @@
+{
+  "board": "X20 Pro AW FCC (0x1381)",
+  "seed": {
+    "name": "checklist-throttle-min.bin",
+    "sha256": "14ec748ce1b5d261b88a2a5cbf991a3f0eb427cc57b3e48e35e8ddf4c2ce6000"
+  },
+  "native": {
+    "release": "1.6.8",
+    "revision": "a6b30b5e",
+    "outputFormat": "0.1.37",
+    "archive": "efe70e0e2c529951772108d8fe4535059273464276e740640963ba8d6cd0ab12",
+    "js": "cbcc6a04ea0fbab56c7d19f8637d7f3fb95b0a99d25e9a2ffe5228ae9060e77d",
+    "wasm": "a81ceb4de5c282a60da708986d6dd4c2afcf4871d848e75ac4f3eaa2562826ea"
+  },
+  "conversion": {
+    "release": "26.2.0",
+    "revision": "0a6b337c",
+    "outputFormat": "0.2.29",
+    "archive": "5df9c74f9267bccb121a7c145109d59ed89ae977a2deca5645c3be0a5528cbf9",
+    "js": "ea834f4464f90a8bc9976342a8a03b91a85e0bc5d6d9c029de403af1fc88126b",
+    "wasm": "aa10be07396b66e52f4c06096cfaedbabac9edd38698dfb9dcb84e746127f37d"
+  },
+  "normalization": "Zero the last four runtime bytes and refresh the payload CRC-16/XMODEM.",
+  "fixtures": [
+    {
+      "file": "0110-0-alone.bin",
+      "sha256": "8397c2accc7b1eb6c03018dced0d62089488f62e0298d7b455cb5c8284ad202e",
+      "bytes": 484
+    },
+    {
+      "file": "0700-0-alone.bin",
+      "sha256": "52cbe01b527c275f94f34c7dfa5498db257d8fe2cf20f136324d464903bb21d1",
+      "bytes": 484
+    },
+    {
+      "file": "0710-0-alone.bin",
+      "sha256": "e9e258548cfbeebe81ddcca79853630dfd8874491ea64859ce617db01b3d07e2",
+      "bytes": 484
+    },
+    {
+      "file": "0720-0-alone.bin",
+      "sha256": "d2918e1180132cff5a34d04bdc2653a49dce1aa0b8ef86158db38025dbf72571",
+      "bytes": 484
+    },
+    {
+      "file": "0730-0-alone.bin",
+      "sha256": "d827428e599c158afb9d94f9d80e3293eb40ce26cffc43bf00499305d0aae2d7",
+      "bytes": 486
+    },
+    {
+      "file": "0730-1-alone.bin",
+      "sha256": "27a066d426d6e00ba87cb72d99a6d6ff21a4c611d478dd78531ccefcc9eaf511",
+      "bytes": 486
+    },
+    {
+      "file": "motion-mixed-forward.bin",
+      "sha256": "3fe436b40f2bb6b9d76cafbadda82157f10ba2c656b8f4e2041f13d42374c5bf",
+      "bytes": 733
+    },
+    {
+      "file": "motion-mixed-reverse.bin",
+      "sha256": "ccb0f8974bc38288d56685fb328f763c6a4cfd5ef6bab138081c5be285421b53",
+      "bytes": 733
+    },
+    {
+      "file": "0510-0-alone.bin",
+      "sha256": "caa9d836b3b1a6c86005119d0739c5d89a2ce1442b998aa6f8e3b70d22663314",
+      "bytes": 489
+    },
+    {
+      "file": "0dd0-0-alone.bin",
+      "sha256": "3eab3d4e44161d28845da5813a9f8ea028f67dff50ab914dc75c7f053d98fb26",
+      "bytes": 484
+    },
+    {
+      "file": "rpm-mixed-forward.bin",
+      "sha256": "bff63ba9b551a742412e42d3b3a770d99f11bd3a6e989a4a8d7c53fdaf6880a0",
+      "bytes": 598
+    },
+    {
+      "file": "rpm-mixed-reverse.bin",
+      "sha256": "18920d3774cafaeed680204eedc1dc9616b0e772a9ae6fb37f092ac89995cc27",
+      "bytes": 598
+    },
+    {
+      "file": "0d9e-1-alone.bin",
+      "sha256": "7234872ac8a1ab343a4b1ed8ffc69aec475d59ddf4c439e9aae0dc684708cba1",
+      "bytes": 484
+    },
+    {
+      "file": "0dbe-0-alone.bin",
+      "sha256": "c3c578863db5774ac5c4f92534c5485dc16c0cb46e2fa3c642fb957bb7bf6a0c",
+      "bytes": 484
+    },
+    {
+      "file": "0dbe-1-alone.bin",
+      "sha256": "b8d2ab0f2ed99f8ef5b250af7080f9f224dd62403b124895684ed02eef6e412e",
+      "bytes": 484
+    },
+    {
+      "file": "0dee-0-alone.bin",
+      "sha256": "f2f6432cb273ad8ceb5abe0725dce4097326bd6fd218e795903fb2943c690eca",
+      "bytes": 492
+    },
+    {
+      "file": "0dee-1-alone.bin",
+      "sha256": "12bbd98d7e22d17edd11b5a6070744cd50c47acfc59b53808f163557d2987232",
+      "bytes": 492
+    },
+    {
+      "file": "0e68-0-alone.bin",
+      "sha256": "b29950e26b284b807dd43e8eea317a19a5d5c2374c7863062f29eba0e6e24db8",
+      "bytes": 484
+    },
+    {
+      "file": "aes-known-forward.bin",
+      "sha256": "f1deae5c114cf718eca84aacc8c554ed539edad904a2bbbd8293ad151f2e8b78",
+      "bytes": 528
+    },
+    {
+      "file": "aes-mixed-forward.bin",
+      "sha256": "8aad1dbcf1775d423b8f2727df335fc564cc83b2cfc09d1e7ef18d451c8e2531",
+      "bytes": 748
+    },
+    {
+      "file": "aes-mixed-reverse.bin",
+      "sha256": "9ca04d3fc743c9f45a25b7008337af76c2802bafab6b7db3a0e82854dd96eb65",
+      "bytes": 748
+    }
+  ]
+}
