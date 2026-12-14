@@ -27,3 +27,22 @@ Each workflow directory contains its check. Most keep their own fixture generato
 Check a changed expectation against the synthetic input. When investigating compatibility with SloppyLogExplorer, run both apps with the same inputs and starting state, then record both revisions and the observed difference. The [completed rewrite record](../../ROADMAP.md#like-for-like-milestone-acceptance) links the original comparisons.
 
 For a performance question, use the [benchmark guide](benchmarks/README.md) to select a workload and a verified package.
+
+## Model Explorer verification
+
+Run the decoder and validation crate tests from the standard test commands. From the repository root, verify the synthetic corpus and exercise the portable validation adapter with Node.js. [Standard test commands](../../README.md#test-and-package)
+
+```powershell
+node --test fixtures/models/simulator/runtime.test.cjs
+node fixtures/models/verify-replay.cjs fixtures/models fixtures/models
+```
+
+The tests check fixture inventory, lengths and SHA-256 hashes against the manifest and verify model headers and checksums. The replay checker also checks the wizard seed and repair pairs. Firmware cases use the extracted runtimes when their environment variables are set. [Manifest](../../fixtures/models/manifest.json) · [Selected-case replay](../../docs/models/FORMAT.md#reproduce-the-corpus) · [Firmware read-back and adapter layout](../../docs/models/FORMAT.md#optional-firmware-read-back)
+
+For optional migration parity, use Python 3.12 or newer. Set `$referenceRepo` to a local `sloppy-ethos` Git repository containing commit `8272e8129a6848305845c37584cde3f63ed8ac7e`. The script reads the pin with `git archive` and compares decoded fields, references, warnings, edit restrictions and verified copy bytes on identical synthetic inputs. Both libraries build in disposable work directories. [Comparison script](models/parity/compare.py)
+
+```powershell
+python -B tools/qa/models/parity/compare.py "$referenceRepo"
+```
+
+Run the [packaged Models check](models/check.mjs) on an isolated Windows desktop using a disposable extraction and synthetic data. It exercises ZIPs, comparison, dependency navigation and verified copy export alongside an open telemetry recording. Record the revision, CI run and attempt, installer and executable SHA-256 hashes, the checks run and any gaps. Record the firmware version and case IDs for replay runs.

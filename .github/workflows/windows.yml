@@ -61,9 +61,11 @@ jobs:
       - name: Install web dependencies
         run: npm ci
       - name: Verify Rust formatting
-        run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
-      - name: Test telemetry chart behavior
+        run: cargo fmt --all --manifest-path src-tauri/Cargo.toml -- --check
+      - name: Test frontend and portable model tooling
         run: npm test
+      - name: Test ETHOS model decoder and validation
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml -p ethos-model -p ethos-model-validation
       - name: Package Windows x64 application
         run: npm run tauri -- build --ci --bundles nsis -- --locked
       - name: Test Rust reader and desktop commands

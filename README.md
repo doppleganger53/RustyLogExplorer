@@ -82,7 +82,7 @@ Choose an output folder to generate local Windows speech with the default deskto
 
 ### Model Explorer
 
-**Models** keeps the open log and its comparison separate from the model you are inspecting. The first source build fetches the pinned [ETHOS model library](NOTICE.md) from GitHub. No second checkout or installed Inspector is needed.
+**Models** keeps the open log and its comparison separate from the model you are inspecting. Source builds use the [ETHOS decoder in this repository](src-tauri/crates/ethos-model/Cargo.toml). [Format evidence](docs/models/FORMAT.md) · [Decoder attribution](NOTICE.md)
 
 1. Choose **Open model** and select an ETHOS `.bin` file or a model inside a ZIP. Rusty reads format `0.1.37` for X20 Pro AW and X20RS. Other boards and formats report an error. The decoder flags opaque or unresolved settings.
 2. In **Model settings**, choose a section or filter by field or value. Select a row to see its byte offset and stored bytes. **Compare backup** shows the earlier value on the left and current value on the right. Try [throttle-after.bin](fixtures/models/throttle-after.bin) as current and [throttle-before.bin](fixtures/models/throttle-before.bin) as earlier. Filtering for `6803` shows four changes to `6802`.
@@ -90,12 +90,15 @@ Choose an output folder to generate local Windows speech with the default deskto
 4. **Find models** searches folders and ZIPs for a hexadecimal Physical ID or Application ID. **Backup history** traces adjacent dated backups from ZIPs and loose `radio/models/` trees. Confirm ambiguous matches before comparing. ZIP members, history comparisons and X20RS models are read only.
 5. For loose X20 Pro AW models, open **Sensors**. Check one slot or select a sensor name to select matching IDs. Stage ID changes, add or duplicate sensors, or review a deletion and its dependencies. **Preview edits** shows the proposed copy. **Save copy** requires a new `.bin` filename and verifies the result. Staged changes remain in memory until discarded or the app closes. Check the copy in ETHOS before use.
 
-Dependencies includes staged edits. Storage slots start at 0. Output channels, screens and widget positions start at 1. Stored settings can be disabled. The graph cannot establish live behavior or whether an object is safe to remove. Select the unresolved count to review unverified targets and **Coverage limits** for decoder gaps. **Health check** lists confirmed missing references and duplicate S.Port keys separately. Graph export remains available in the standalone ETHOS Model Inspector CLI.
+Dependencies includes staged edits. Storage slots start at 0. Output channels, screens and widget positions start at 1. Stored settings can be disabled. The graph cannot establish live behavior or whether an object is safe to remove. Select the unresolved count to review unverified targets and **Coverage limits** for decoder gaps. **Health check** lists confirmed missing references and duplicate S.Port keys separately. [Dependency coverage](docs/models/DEPENDENCIES.md)
+
+Use the standalone `ethos-model` CLI for terminal workflows such as full or per-object graph export in text or JSON, scripted copy repair and batch health checks with exit codes. [CLI commands](https://github.com/doppleganger53/sloppy-ethos/blob/8272e8129a6848305845c37584cde3f63ed8ac7e/model-inspector/README.md#command-line) · [Standalone Windows builds](https://github.com/doppleganger53/sloppy-ethos/actions/workflows/ethos-model-inspector.yml)
 
 ## Test and package
 
 ```powershell
-cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+cargo fmt --all --manifest-path src-tauri/Cargo.toml -- --check
+cargo test --locked --manifest-path src-tauri/Cargo.toml -p ethos-model -p ethos-model-validation
 npm test
 npm run tauri -- build --ci --bundles nsis -- --locked
 cargo test --release --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol
@@ -106,6 +109,8 @@ The NSIS installer is under `src-tauri/target/release/bundle/nsis/`. The same re
 ### Packaged acceptance checks
 
 Use the [packaged QA guide](tools/qa/README.md) to pick checks for the affected workflow. See the [Windows workflow](.github/workflows/windows.yml) for the CI jobs and the evidence they upload.
+
+The [Model Explorer checks](tools/qa/README.md#model-explorer-verification) cover fixture integrity, portable runtime tests, pinned decoder parity and optional firmware replay. The app build and portable tests use checked-in fixtures and run without the FrSky WebSimulator.
 
 For a local smoke test or the full Library check, you can [run the packaged app in Windows Sandbox](tools/qa/local-sandbox/README.md). This optional workflow uses synthetic data and keeps its working files outside the checkout.
 

@@ -865,12 +865,21 @@ dependencies = [
 [[package]]
 name = "ethos-model"
 version = "0.1.0"
-source = "git+https://github.com/doppleganger53/sloppy-ethos.git?rev=8272e8129a6848305845c37584cde3f63ed8ac7e#8272e8129a6848305845c37584cde3f63ed8ac7e"
 dependencies = [
  "serde",
  "serde_json",
  "tempfile",
  "zip",
+]
+
+[[package]]
+name = "ethos-model-validation"
+version = "0.1.0"
+dependencies = [
+ "ethos-model",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

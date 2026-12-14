@@ -50,10 +50,37 @@ class RoutingTests(unittest.TestCase):
                          {"documentation", "desktop", "packaged-flight-logs", "packaged-voice-pack"})
 
     def test_model_explorer_selects_its_packaged_check(self):
-        for path in ("src/models/index.ts", "src-tauri/src/models/mod.rs",
-                     "tools/qa/models/check.mjs", "fixtures/models/model.bin"):
+        for path in (
+            "src/models/index.ts",
+            "src-tauri/src/models/mod.rs",
+            "src-tauri/crates/ethos-model/src/lib.rs",
+            "src-tauri/crates/ethos-model/Cargo.toml",
+            "src-tauri/crates/ethos-model-validation/src/lib.rs",
+            "src-tauri/crates/ethos-model-validation/Cargo.toml",
+            "fixtures/models/model.bin",
+            "fixtures/models/manifest.json",
+            "fixtures/models/simulator/runtime.test.cjs",
+            "tools/qa/models/check.mjs",
+            "tools/qa/models/parity/compare.py",
+        ):
             with self.subTest(path=path):
                 self.assertEqual(self.route(path), {"desktop", "packaged-models"})
+
+    def test_model_explorer_combines_with_independent_routes(self):
+        self.assertEqual(
+            self.route("src-tauri/crates/ethos-model/src/lib.rs",
+                       "src-tauri/src/voice_synthesis/new_engine.rs",
+                       "docs/models/FORMAT.md"),
+            {"desktop", "packaged-models", "packaged-voice-pack", "documentation"},
+        )
+
+    def test_shared_workspace_inputs_and_unknown_crates_use_full_windows(self):
+        for path in ("src-tauri/Cargo.toml", "src-tauri/Cargo.lock",
+                     "src-tauri/crates/ethos-model-extra/src/lib.rs"):
+            with self.subTest(path=path):
+                self.assertEqual(self.route(path), self.full | {"release-preview"})
+                self.assertEqual(self.route("src-tauri/crates/ethos-model/src/lib.rs", path),
+                                 self.full | {"release-preview"})
 
     def test_site_frontend_directory_includes_replay_and_offline_maps(self):
         for path in ("src/sites/new_layer.ts", "src/sites/reception-cubes.ts"):
@@ -80,7 +107,9 @@ class RoutingTests(unittest.TestCase):
 
     def test_main_push_keeps_full_windows_suite(self):
         for paths in ([], ["src/sites/new_layer.ts"], ["tools/release/release_gate.py"],
-                      ["NOTICE.md"], ["src/new_module.ts"]):
+                      ["NOTICE.md"], ["src/new_module.ts"],
+                      ["src-tauri/crates/ethos-model-validation/src/lib.rs"],
+                      ["fixtures/models/simulator/runtime.test.cjs"]):
             with self.subTest(paths=paths):
                 self.assertEqual(set(choose_checks(self.policy, "push", paths)[0]), self.full)
         self.assertEqual(set(choose_checks(self.policy, "push", ["README.md", "src/main.ts"])[0]),
