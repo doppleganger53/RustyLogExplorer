@@ -112,7 +112,7 @@ Use the [packaged QA guide](tools/qa/README.md) to pick checks for the affected 
 
 The [Model Explorer checks](tools/qa/README.md#model-explorer-verification) cover fixture integrity, portable runtime tests, pinned decoder parity and optional firmware replay. The app build and portable tests use checked-in fixtures and run without the FrSky WebSimulator.
 
-For a local smoke test or the full Library check, you can [run the packaged app in Windows Sandbox](tools/qa/local-sandbox/README.md). This optional workflow uses synthetic data and keeps its working files outside the checkout.
+Run Smoke, Library or Models in Windows Sandbox with synthetic data and working files outside the checkout. [Optional local Sandbox checks](tools/qa/local-sandbox/README.md)
 
 ### CI check selection
 

@@ -14,7 +14,7 @@ Use the [Windows workflow](../../.github/workflows/windows.yml) to exercise the 
 
 ## Run and inspect a check
 
-For local development, the [optional Windows Sandbox launcher](local-sandbox/README.md) runs a short smoke test or the Library suite in a disposable guest. It uses the same native picker and WebView2 automation as the packaged checks. Local results supplement the required Windows checks.
+The optional Windows Sandbox launcher runs **smoke**, **Library** or **Models** in a disposable guest. Use a matching NSIS extraction for Models. Local results supplement the required Windows checks. [Setup, commands and evidence](local-sandbox/README.md)
 
 Open a PR to run the [checks selected for its changed files](../../README.md#ci-check-selection). The workflow contains the exact commands and arguments for each check. Run the native picker, map gesture and write checks on a disposable Windows desktop. Use the [release candidate workflow](../../README.md#release-a-windows-build) to verify a distributable installer.
 
