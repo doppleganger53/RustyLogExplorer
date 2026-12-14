@@ -225,7 +225,7 @@ impl Workspace {
                 .map(|(_, model)| model.telemetry_coverage()),
             decode_stop: health.decode_stop,
             comparison_limited,
-            staged: compare(&self.original, current),
+            staged: self.original.staged_differences(current),
             duplicate_warnings: current.sensor_key_warnings(&self.original),
         }
     }

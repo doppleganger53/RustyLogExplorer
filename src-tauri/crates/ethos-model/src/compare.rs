@@ -290,10 +290,10 @@ fn diff_fields(
     left: &BTreeMap<&str, &Field>,
     right: &BTreeMap<&str, &Field>,
     prefix: &str,
-    complete: (bool, bool),
+    confirm_absence: (bool, bool),
     out: &mut Vec<Difference>,
 ) {
-    let (earlier_complete, current_complete) = complete;
+    let (confirm_earlier_absence, confirm_current_absence) = confirm_absence;
     for leaf in left
         .keys()
         .chain(right.keys())
@@ -308,14 +308,14 @@ fn diff_fields(
                     out.push(diff);
                 }
             }
-            (Some(x), None) if current_complete => out.push(Difference::new(
+            (Some(x), None) if confirm_current_absence => out.push(Difference::new(
                 &x.section,
                 path,
                 DiffKind::Removed,
                 Some(x.value.clone()),
                 None,
             )),
-            (None, Some(y)) if earlier_complete => out.push(Difference::new(
+            (None, Some(y)) if confirm_earlier_absence => out.push(Difference::new(
                 &y.section,
                 path,
                 DiffKind::Added,
@@ -329,6 +329,24 @@ fn diff_fields(
 
 /// Compare stored values. Sensor identity matching is independent of the file offsets.
 pub fn compare(a: &Model, b: &Model) -> Vec<Difference> {
+    // A field can be absent simply because decoding never reached it.
+    compare_decoded(a, b, (a.decode_stop().is_none(), b.decode_stop().is_none()))
+}
+
+impl Model {
+    /// Compare this source with the result of staging verified edits to it.
+    pub fn staged_differences(&self, staged: &Self) -> Vec<Difference> {
+        // A preserved decode boundary makes additions and removals in the
+        // decoded settings visible even when both versions have a warning.
+        if self.verify_unverified_region(staged).is_ok() {
+            compare_decoded(self, staged, (true, true))
+        } else {
+            compare(self, staged)
+        }
+    }
+}
+
+fn compare_decoded(a: &Model, b: &Model, confirm_absence: (bool, bool)) -> Vec<Difference> {
     if a.bytes == b.bytes {
         return Vec::new();
     }
@@ -415,8 +433,7 @@ pub fn compare(a: &Model, b: &Model) -> Vec<Difference> {
         &left_fields.ordinary,
         &right_fields.ordinary,
         "",
-        // An ordinary field can be absent simply because decoding never reached it.
-        (a.decode_stop().is_none(), b.decode_stop().is_none()),
+        confirm_absence,
         &mut result,
     );
     pairs.sort_by_key(|(x, _)| x.slot);

@@ -162,6 +162,7 @@ try {
   await choose('[data-model-backups]', backups);
   await click('[data-model-trace]');
   await visible('[data-model-compare-pair]', 'Compare');
+  await visible('[data-model-history-results]', '4 decoded differences');
 
   phase = 'recover from a missing file in scrolled backup results';
   const held = join(scratch, 'held.bin');

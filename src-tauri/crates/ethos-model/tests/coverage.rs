@@ -257,6 +257,37 @@ fn stopped_comparison_compares_shared_fields_and_fully_decoded_sensors() {
 }
 
 #[test]
+fn staged_preview_lists_verified_cascade_removals_before_a_later_stop() {
+    let layout = include_bytes!("../../../../fixtures/models/layout-references.bin");
+    let original = Model::parse(&patch(layout, "screens[0].widgets[3].key", &[254])).unwrap();
+    assert_eq!(
+        original.decode_stop().unwrap().path,
+        "screens[0].widgets[3].key"
+    );
+    assert!(original.delete_sensors(&[1], true).is_err());
+    let staged = original
+        .delete_sensors_with_override(&[1], true, true)
+        .unwrap();
+    assert_eq!(
+        staged.decode_stop().unwrap().path,
+        original.decode_stop().unwrap().path
+    );
+    let preview = original.staged_differences(&staged);
+    let comparison = compare(&original, &staged);
+    for path in ["screens[0].widgets[1].source", "timers[2].name"] {
+        assert!(original.field(path).is_some(), "{path} was decoded");
+        assert!(staged.field(path).is_none(), "{path} was removed");
+        assert!(
+            preview
+                .iter()
+                .any(|diff| diff.path == path && diff.kind == DiffKind::Removed),
+            "staged preview dropped {path}"
+        );
+        assert!(comparison.iter().all(|diff| diff.path != path));
+    }
+}
+
+#[test]
 fn zip_members_report_the_same_coverage_and_preserve_the_archive() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("models.zip");
