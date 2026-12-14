@@ -116,7 +116,7 @@ def run_probe(workspace, inputs, output):
 def compare_reports(baseline, candidate, inputs, expected_cases):
     discrepancies = []
     cases = set()
-    accepted = warnings = fields = edges = 0
+    accepted = warned_models = fields = edges = 0
     with baseline.open(encoding="utf-8") as prior, candidate.open(encoding="utf-8") as after:
         for old, new in zip_longest(prior, after):
             if old is None or new is None:
@@ -136,7 +136,7 @@ def compare_reports(baseline, candidate, inputs, expected_cases):
                 if "error" in a:
                     raise ValueError(f"{name} did not decode: {a['error']}")
                 accepted += 1
-                warnings += bool(a["warnings"])
+                warned_models += bool(a["warnings"])
                 fields += len(a["fields"])
                 edges += len(a["graph"]["edges"])
     if cases != expected_cases | {"verified-copy"}:
@@ -146,7 +146,7 @@ def compare_reports(baseline, candidate, inputs, expected_cases):
         if (report.parent / "verified-copy.bin").read_bytes() != expected_bytes:
             discrepancies.append(f"{report.parent.name} copy differs from the firmware export")
     print(f"Compared {accepted} decoded models, {fields:,} fields, and {edges:,} reference edges. "
-          f"Warnings on {warnings} of those models matched.")
+          f"Baseline models with warnings: {warned_models}.")
     print(f"Compared {len(REJECTED)} rejected inputs, partial and X20RS edit denials, "
           f"and a {len(expected_bytes)}-byte verified copy with overwrite protection.")
     return discrepancies
