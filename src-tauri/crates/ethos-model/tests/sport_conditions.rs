@@ -95,6 +95,7 @@ fn both_orders_match_isolated_records_and_adjacent_controls() {
             assert_eq!((row.application_id, row.sub_id), (app, sub));
             expected.push(bytes[row.range.clone()].to_vec());
             let params = model.field("telemetry.sensors[0].parameters").unwrap();
+            assert!(params.is_opaque());
             let reset = model.field("telemetry.sensors[0].reset_source").unwrap();
             assert_eq!(params.range, reset.range.end..row.range.end);
             let suffix: &[u8] = match app {
@@ -123,6 +124,19 @@ fn both_orders_match_isolated_records_and_adjacent_controls() {
                     application_id: Some(app + 1)
                 }])
                 .is_err());
+            // Only the physical ID and checksum may change, including on opaque records.
+            let new_id = row.physical_id ^ 1;
+            let edited = model
+                .serialize(&[Edit {
+                    slot: 0,
+                    physical_id: Some(new_id),
+                    application_id: None,
+                }])
+                .unwrap();
+            let mut expected_bytes = bytes.to_vec();
+            expected_bytes[row.range.start + 5] = new_id;
+            repair_header(&mut expected_bytes);
+            assert_eq!(edited, expected_bytes);
             let draft = SensorDraft {
                 values: [
                     "New".into(),

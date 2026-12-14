@@ -89,6 +89,7 @@ fn native_insertions_preserve_both_neighbors_and_the_entire_tail() {
                     .unwrap()
             };
             let params = field("parameters");
+            assert!(params.is_opaque());
             assert_eq!(
                 params.range,
                 field("reset_source").range.end..target.range.end
@@ -98,6 +99,19 @@ fn native_insertions_preserve_both_neighbors_and_the_entire_tail() {
                 [0xe8, 3, 0, 0, 0, 0, 0, 0, 0x10, 0x27]
             );
             assert!(!params.editable && !field("application_id").editable);
+            // Only the physical ID and checksum may change, including on opaque records.
+            let new_id = phys ^ 1;
+            let edited = model
+                .serialize(&[Edit {
+                    slot,
+                    physical_id: Some(new_id),
+                    application_id: None,
+                }])
+                .unwrap();
+            let mut expected_bytes = bytes.to_vec();
+            expected_bytes[start + 5] = new_id;
+            repair_header(&mut expected_bytes);
+            assert_eq!(edited, expected_bytes);
             assert!(target.application_id_range().is_none());
             assert!(model
                 .copy_sensor(slot)

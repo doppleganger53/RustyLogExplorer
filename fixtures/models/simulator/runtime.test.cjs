@@ -42,7 +42,7 @@ test('extended controls captures match their separate manifest', () => {
 });
 
 test('decoder captures match their inventories, board, length, CRC and SHA-256', () => {
-  for (const group of ['rf', 'sport', 'mix']) {
+  for (const group of ['rf', 'sport', 'mix', 'mix-followup', 'sport-conditions', 'actions', 'boundary', 'throttle']) {
     const directory = path.join(fixtures, 'decoder', group);
     const entries = JSON.parse(fs.readFileSync(path.join(directory, 'manifest.json'), 'utf8')).fixtures;
     assert.ok(entries.length > 0, group);
@@ -52,7 +52,7 @@ test('decoder captures match their inventories, board, length, CRC and SHA-256',
       const bytes = fs.readFileSync(path.join(directory, item.file));
       assert.equal(bytes.length, item.bytes, item.file);
       assert.equal(digest(bytes), item.sha256, item.file);
-      if (group === 'rf') {
+      if (group === 'rf' || group === 'actions') {
         assert.equal(item.board, item.file.startsWith('rs-') ? 'X20RS' : 'X20PROAW');
       }
       if (item.board === 'X20RS') {
