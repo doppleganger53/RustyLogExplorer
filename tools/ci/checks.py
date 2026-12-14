@@ -10,7 +10,7 @@ from urllib.parse import unquote, urlsplit
 
 
 POLICY = Path(__file__).with_name("policy.json")
-CONTROL_JOBS = {"plan", "desktop", "documentation", "release-preview"}
+CONTROL_JOBS = {"plan", "desktop", "release-preview"}
 LINK = re.compile(r"\[[^\]\n]*\]\((?:<([^>\n]+)>|([^)\s]+))\)")
 HEADING = re.compile(r"^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$")
 FENCE = re.compile(r"^ {0,3}(\x60{3,}|~{3,})")
@@ -43,7 +43,7 @@ def choose_checks(policy, event, paths):
             jobs = set()
             reason = "repository metadata"
         elif documentation(path, policy):
-            jobs = {"documentation"}
+            jobs = set()
             reason = "documentation"
         elif matches(path, policy["release_only"]):
             jobs = {"desktop", "release-preview"} if event == "pull_request" else set(full)
@@ -140,15 +140,12 @@ def anchors(path):
     return seen
 
 
-def check_docs(policy, paths):
+def check_docs():
+    paths = git("ls-files", "-z", "--", "*.md").split(b"\0")
     root = Path.cwd()
     errors = []
-    for path in paths:
-        if not documentation(path, policy):
-            continue
+    for path in map(os.fsdecode, filter(None, paths)):
         source = root / PurePosixPath(path)
-        if not source.is_file():
-            continue
         for line in markdown_lines(source):
             for match in LINK.finditer(line):
                 link = match[1] or match[2]
@@ -173,10 +170,9 @@ def main():
     args = parser.parse_args()
     try:
         policy = json.loads(POLICY.read_text(encoding="utf-8"))
-        if args.operation in {"select", "docs"}:
+        if args.operation == "select":
             event = os.environ["GITHUB_EVENT_NAME"]
             paths = changed_paths(event, os.environ["GITHUB_SHA"], os.environ.get("PUSH_BEFORE", ""))
-        if args.operation == "select":
             selected, reasons = choose_checks(policy, event, paths)
             print(json.dumps({"selected": selected, "reasons": reasons}, indent=2))
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
@@ -185,7 +181,7 @@ def main():
             verify(policy, json.loads(os.environ["JOB_RESULTS"]))
             print("Every selected check passed.")
         else:
-            check_docs(policy, paths)
+            check_docs()
             print("Local documentation links and Markdown anchors resolve.")
     except (KeyError, OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"CI {args.operation} failed: {error}\n")

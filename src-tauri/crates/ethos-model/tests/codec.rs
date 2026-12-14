@@ -29,6 +29,31 @@ fn damaged(mut b: Vec<u8>) -> Vec<u8> {
     b
 }
 #[test]
+fn loose_model_size_limit_precedes_payload_allocation() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("large.bin");
+    let limit = 16 * 1024 * 1024;
+    let mut header = fixture("throttle-before");
+    header.truncate(16);
+    header[8..12].copy_from_slice(&((limit + 1 - 16) as u32).to_le_bytes());
+    fs::write(&path, header).unwrap();
+    let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.set_len(limit + 1).unwrap();
+    assert!(Model::open(&path)
+        .err()
+        .unwrap()
+        .to_string()
+        .contains("16 MiB"));
+    // Exactly at the limit, the ordinary length check still runs.
+    file.set_len(limit).unwrap();
+    assert!(Model::open(&path)
+        .err()
+        .unwrap()
+        .to_string()
+        .contains("header.payload_length"));
+}
+
+#[test]
 fn envelope_and_unmodified_bytes() {
     assert_eq!(crc16(b"123456789"), 0x31c3);
     for entry in

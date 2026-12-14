@@ -48,8 +48,11 @@ The trace follows three directed relationships from saved mix settings.
 | Role | Direction | Referring setting |
 | --- | --- | --- |
 | Value | Source → mix | `mixes[i].input` or a source-valued `mixes[i].offset` on Offset mixes (key 32) |
+| Value | Stick → stock mix | On the X20 Pro AW, `mixes[i].key` identifies the implicit stick function for Aileron (4), Elevator (5) and Rudder (6). |
 | Activation | Condition source → mix | `mixes[i].active_condition` |
 | Destination | Mix → output channel | `mixes[i].channels[j].index` |
+
+For these three stock mixes, following **Value input · From mix type** opens the saved mix key. The key identifies a function regardless of stick mode. Other boards do not inherit this mapping. [Glider fixture](../../fixtures/models/category-glider.bin)
 
 A single control can drive multiple mixes. A channel used as a source shares the same node as that channel when it is a destination. Traversal in either direction follows every reachable link, including cycle edges. Each link retains its exact referring path and stored value. Unknown controls and missing slots retain their links and their resolution status. Unassigned settings and always-enabled conditions add no controlling-source link. [Physical source identities](CONTROLS.md)
 

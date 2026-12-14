@@ -41,6 +41,9 @@ test("replay uses the selected source channel, including duplicate names, feet a
     [4, { label: "GPS Alt(ft).1", unit: "ft" }],
     [8, { label: "GPS Alt" }],
     [9, { label: "GPS Alt(custom)", unit: "custom" }],
+    [10, { label: "GPS Z(m)", unit: "m" }],
+    [11, { label: "GPS Alt ft", unit: "ft" }],
+    [12, { label: "Aux GPS Alt(m)", unit: "m" }],
   ]);
   const altitude = (column, metersPerUnit) =>
     replayAltitude({ externalAltitudeSource: { column, metersPerUnit } }, channels, 0, 30.48);
@@ -48,7 +51,10 @@ test("replay uses the selected source channel, including duplicate names, feet a
   assert.equal(altitude(4, 0.3048), "100 ft");
   assert.equal(altitude(8, 1), "30.48");
   assert.equal(altitude(9, 1), "30.48 custom");
+  assert.equal(altitude(10, 1), "100 ft");
+  assert.equal(altitude(12, 1), "100 ft");
   setDisplayUnits({ ...defaults, altitude: "m" });
+  assert.equal(altitude(11, 0.3048), "30.48 m");
   assert.equal(altitude(4, 0.3048), "30.48 m");
   setDisplayUnits({ ...defaults, altitude: "recorded" });
   assert.equal(altitude(1, 1), "30.48 m");

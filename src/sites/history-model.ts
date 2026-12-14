@@ -4,6 +4,7 @@
 // once per filter selection so playback never reloads a recording or recomputes a trend.
 import type { Coverage, Grid, HistoryDataset, HistoryVolume, Period, Range } from "./data";
 import { calendarDay } from "./data";
+import { headerUnit } from "../display-units.js";
 
 type HistoryLog = HistoryDataset["logs"][number];
 type LinkedRecord = HistoryLog & { names: string[]; link: string; day: number };
@@ -86,8 +87,7 @@ function channelNames(records: LinkedRecord[]) {
 }
 
 function channelInfo(name: string): ChannelInfo {
-  const unitMatch = name.match(/\(([^()]*)\)\s*(?:\.\d+)?$/);
-  const unit = unitMatch ? unitMatch[1].trim() : "";
+  const unit = headerUnit(name);
   const metric = metricPatterns.find(([pattern]) => pattern.test(name));
   const kind = metric ? metric[1] : name;
   return {

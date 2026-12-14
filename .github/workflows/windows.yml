@@ -21,25 +21,13 @@ jobs:
           persist-credentials: false
       - name: Test routing and verification
         run: python3 -B -m unittest discover -s tools/ci
+      - name: Check all tracked Markdown links
+        run: python3 -B tools/ci/checks.py docs
       - name: Select checks for this tree
         id: route
         env:
           PUSH_BEFORE: ${{ github.event.before }}
         run: python3 -B tools/ci/checks.py select
-
-  documentation:
-    name: Check documentation links
-    needs: plan
-    if: ${{ contains(fromJSON(needs.plan.outputs.selected || '[]'), 'documentation') }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - env:
-          PUSH_BEFORE: ${{ github.event.before }}
-        run: python3 -B tools/ci/checks.py docs
 
   desktop:
     needs: plan
@@ -58,6 +46,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Test offline Sandbox tooling
+        run: python -B -m unittest discover -s tools/qa/local-sandbox
       - name: Install web dependencies
         run: npm ci
       - name: Verify Rust formatting
@@ -381,7 +371,6 @@ jobs:
     if: ${{ always() }}
     needs:
       - plan
-      - documentation
       - desktop
       - packaged-chart
       - packaged-library

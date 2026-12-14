@@ -22,8 +22,12 @@ $zoomReference = Get-Content -LiteralPath $ZoomReferenceJson -Raw -Encoding UTF8
 $profile = Join-Path ([System.IO.Path]::GetTempPath()) ('rle-webview-' + [Guid]::NewGuid().ToString('N'))
 $previousProfile = $env:WEBVIEW2_USER_DATA_FOLDER
 $previousArguments = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
-$env:WEBVIEW2_USER_DATA_FOLDER = $profile
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--force-renderer-accessibility'
+$webViewSettings = @{
+    UserDataFolder = $profile
+    AdditionalBrowserArguments = '--force-renderer-accessibility'
+}
+$policyOwner = [IO.Path]::GetFileName($Executable)
+$ownedPolicies = @{}
 $script:app = $null
 $script:window = $null
 $script:picker = $null
@@ -531,6 +535,31 @@ function Save-Diagnostics {
 }
 
 try {
+    # Runtime 150+ ignores environment overrides in elevated processes.
+    # https://github.com/MicrosoftEdge/WebView2Feedback/issues/5645
+    $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+    if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        $machine = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry64')
+        try {
+            foreach ($name in $webViewSettings.Keys) {
+                $key = $machine.CreateSubKey("SOFTWARE\Policies\Microsoft\Edge\WebView2\$name")
+                try {
+                    if ($key.GetValueNames() -contains $policyOwner) {
+                        throw "WebView2 $name policy already exists for $policyOwner"
+                    }
+                    $key.SetValue($policyOwner, $webViewSettings[$name], 'String')
+                    $ownedPolicies[$name] = $key
+                } finally {
+                    if (!$ownedPolicies.ContainsKey($name)) { $key.Dispose() }
+                }
+            }
+        } finally {
+            $machine.Dispose()
+        }
+    } else {
+        $env:WEBVIEW2_USER_DATA_FOLDER = $webViewSettings.UserDataFolder
+        $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $webViewSettings.AdditionalBrowserArguments
+    }
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
     Add-Type -Name PickerWindow -Namespace WindowsQa -MemberDefinition @'
 [DllImport("user32.dll")]
@@ -744,4 +773,19 @@ public static string ReadEditText(IntPtr edit, int expectedLength)
     }
     $env:WEBVIEW2_USER_DATA_FOLDER = $previousProfile
     $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $previousArguments
+    $cleanupErrors = @()
+    foreach ($name in $ownedPolicies.Keys) {
+        $key = $ownedPolicies[$name]
+        try {
+            if ($key.GetValue($policyOwner) -cne $webViewSettings[$name]) {
+                throw "WebView2 $name policy changed during QA. Leaving it untouched."
+            }
+            $key.DeleteValue($policyOwner)
+        } catch {
+            $cleanupErrors += $_.Exception.Message
+        } finally {
+            $key.Dispose()
+        }
+    }
+    if ($cleanupErrors.Count) { throw ($cleanupErrors -join [Environment]::NewLine) }
 }

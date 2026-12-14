@@ -5,7 +5,7 @@ Use the [Windows workflow](../../.github/workflows/windows.yml) to exercise the 
 | Workflow | What the check exercises | Entry point |
 | --- | --- | --- |
 | Telemetry charts | Native file picker, channel grouping in Overlay and Tracks, pinned sample readings, zoom and reset, and stable geometry and scrolling at 150% scale | [Chart check](chart/check.ps1), [Overlay layout check](chart/overlay-layout.mjs) |
-| Library, comparison and Flight Map | Library layouts, search, filters and sort, flight preview and summary jumps, display units across recordings and restarts, archive moves and restore, comparison, GPS replay, altitude, measurement and legacy import | [Library check](library/check.mjs), [Preview](library/preview.mjs), [Display units](library/display-units.mjs), [Archive](library/archive.mjs) |
+| Library, comparison and Flight Map | Library layouts, search, filters and sort, flight preview and summary jumps, display units across recordings and restarts, archive moves and restore, comparison, GPS replay, altitude, measurement and legacy import | [Library check](library/check.mjs) |
 | Map tiles | Requests and attribution in Flight Map and Site maps, cache reuse, revalidation and offline behavior | [Map tile check](map-tiles/check.mjs) |
 | Site maps | Index refresh, ground cells and height bands, grid changes during generation, progress, cancellation, history and cache reuse | [Site map check](site-maps/check.mjs) |
 | Flight logs and archive | Review and cancel, append and rebuild, notes and CSV export, reopening sources, archive moves and junction exclusions | [Flight log check](flight-logs/check.mjs) |
@@ -38,11 +38,5 @@ node fixtures/models/verify-replay.cjs fixtures/models fixtures/models
 ```
 
 The tests check fixture inventory, lengths and SHA-256 hashes against the manifest and verify model headers and checksums. The replay checker also checks the wizard seed and repair pairs. Firmware cases use the extracted runtimes when their environment variables are set. [Manifest](../../fixtures/models/manifest.json) · [Selected-case replay](../../docs/models/FORMAT.md#reproduce-the-corpus) · [Firmware read-back and adapter layout](../../docs/models/FORMAT.md#optional-firmware-read-back)
-
-For optional migration parity, use Python 3.12 or newer. Set `$referenceRepo` to a local `sloppy-ethos` Git repository containing commit `8272e8129a6848305845c37584cde3f63ed8ac7e`. The script reads the pin with `git archive` and compares decoded fields, references, warnings, edit restrictions and verified copy bytes on identical synthetic inputs. Both libraries build in disposable work directories. [Comparison script](models/parity/compare.py)
-
-```powershell
-python -B tools/qa/models/parity/compare.py "$referenceRepo"
-```
 
 Run the [packaged Models check](models/check.mjs) on an isolated Windows desktop using a disposable extraction and synthetic data. It exercises ZIPs, comparison, dependency navigation and verified copy export alongside an open telemetry recording. Record the revision, CI run and attempt, installer and executable SHA-256 hashes, the checks run and any gaps. Record the firmware version and case IDs for replay runs.

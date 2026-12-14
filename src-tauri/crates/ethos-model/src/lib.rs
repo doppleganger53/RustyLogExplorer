@@ -282,7 +282,11 @@ impl Model {
     pub fn open(path: &Path) -> Result<Self> {
         let load = || -> Result<Self> {
             let mut file = fs::File::open(path)?;
-            let actual = file.metadata()?.len();
+            let metadata = file.metadata()?;
+            let actual = metadata.len();
+            if !metadata.is_file() || actual > discovery::MAX_MODEL_BYTES {
+                return Err(Error::Invalid("Choose a model file up to 16 MiB.".into()));
+            }
             let mut header = [0; 16];
             file.read_exact(&mut header)
                 .map_err(|e| Error::Invalid(format!("header: could not read 16 bytes: {e}")))?;

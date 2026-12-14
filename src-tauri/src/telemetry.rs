@@ -564,17 +564,35 @@ pub(crate) fn unique_labels(header: &StringRecord) -> Vec<String> {
         .collect()
 }
 
-pub(crate) fn header_unit(header: &str) -> Option<&str> {
+pub(crate) fn suffix_base(name: &str) -> Option<&str> {
+    let (base, suffix) = name.rsplit_once('.')?;
+    (!base.is_empty()
+        && !suffix.is_empty()
+        && !suffix.starts_with('0')
+        && suffix.bytes().all(|byte| byte.is_ascii_digit()))
+    .then_some(base)
+}
+
+pub(crate) fn header_parts(header: &str) -> Option<(&str, &str)> {
+    let header = header.trim_end();
+    let header = suffix_base(header).unwrap_or(header).trim_end();
     let (name, unit) = header
         .strip_suffix(')')
         .and_then(|header| header.rsplit_once('('))
+        .or_else(|| header.strip_suffix(']')?.rsplit_once('['))
         .or_else(|| {
-            header
-                .strip_suffix(']')
-                .and_then(|header| header.rsplit_once('['))
+            // Accept bare length units only on known height sensors.
+            let (name, unit) = header.rsplit_once(char::is_whitespace)?;
+            gps::AltitudeUnit::parse(unit)?;
+            gps::height_sensor(name)?;
+            Some((name, unit))
         })?;
     let unit = unit.trim();
-    (!name.trim().is_empty() && !unit.is_empty()).then_some(unit)
+    (!name.trim().is_empty() && !unit.is_empty()).then_some((name.trim(), unit))
+}
+
+pub(crate) fn header_unit(header: &str) -> Option<&str> {
+    header_parts(header).map(|(_, unit)| unit)
 }
 
 fn finite(value: f64) -> Option<f64> {
@@ -1175,7 +1193,7 @@ mod tests {
                 (4, "Temp(°C)", Some("°C")),
                 (5, "Current(A)", Some("A")),
                 (6, "Current(A).2", Some("A")),
-                (7, "Current(A).1", None),
+                (7, "Current(A).1", Some("A")),
             ],
         );
         let plot = log.plot(&[6, 2, 5]).unwrap();

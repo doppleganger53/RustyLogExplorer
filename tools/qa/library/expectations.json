@@ -2,10 +2,6 @@
   "revision": "ba1659f4bf4568e3ec1cee118451005618ed55dc",
   "tree": "ca34b48d7a48b1423240c1c5fac604c552d87852",
   "library": {
-    "initial_sort": [
-      "Latest",
-      "DescendingOrder"
-    ],
     "initial": [
       {
         "aircraft": "Beacon Trainer",

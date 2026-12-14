@@ -19,16 +19,9 @@ function scratch(t) {
   return directory;
 }
 
-test('fixture provenance, header, exact lengths, CRC and digests', () => {
+test('root fixture integrity, wizard seed and repair pairs', () => {
   assert.equal(crc16(Buffer.from('123456789')), 0x31c3);
-  assert.deepEqual(fs.readdirSync(fixtures).filter(name => name.endsWith('.bin')).sort(),
-    manifest.fixtures.map(item => item.file).sort());
-  for (const item of manifest.fixtures) {
-    const bytes = fs.readFileSync(path.join(fixtures, item.file));
-    assert.equal(bytes.length, item.bytes, item.file);
-    assert.equal(digest(bytes), item.sha256, item.file);
-    checkModel(bytes, '0.1.37');
-  }
+  assert.deepEqual(verifyReplay(fixtures, fixtures), { files: manifest.fixtures.length, variations: [] });
   const before = fs.readFileSync(path.join(fixtures, 'throttle-before.bin'));
   assert.deepEqual(changedRanges(before, fs.readFileSync(input)), [
     { start: 14, end: 16 }, { start: 366, end: 367 }, { start: 402, end: 403 },

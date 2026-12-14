@@ -28,6 +28,47 @@ fn patch(model: &Model, edits: &[(&str, &[u8])]) -> Model {
 }
 
 #[test]
+fn stock_stick_links_use_the_saved_mix_key_only_on_x20_pro_aw() {
+    let model = fixture("category-glider");
+    let graph = model.signal_graph();
+    let fields = model.fields();
+    for (key, label) in [(4, "Aileron"), (5, "Elevator"), (6, "Rudder")] {
+        let field = fields
+            .iter()
+            .find(|field| {
+                field.path.starts_with("mixes[")
+                    && field.path.ends_with("].key")
+                    && matches!(field.typed, Value::Enum { raw, .. } if raw == key)
+            })
+            .unwrap();
+        let mix = field.path.strip_suffix(".key").unwrap();
+        let link = graph
+            .links
+            .iter()
+            .find(|link| link.field == field.path)
+            .unwrap();
+        let stick = graph
+            .nodes
+            .iter()
+            .find(|node| node.id == link.from)
+            .unwrap();
+        assert_eq!(stick.kind, SignalNodeKind::Control);
+        assert_eq!(stick.label, label);
+        assert_eq!(link.to, mix);
+        assert_eq!(link.role, SignalRole::Value);
+        assert_eq!(link.status, SignalStatus::Resolved);
+        assert_eq!(link.value, field.typed);
+    }
+
+    // Keep the same mix records but change the board to the read-only X20RS.
+    let mut bytes = model.to_bytes();
+    bytes[12..14].copy_from_slice(&0x1581u16.to_le_bytes());
+    let other = Model::parse(&bytes).unwrap().signal_graph();
+    assert_eq!(other.coverage.decoded_mixes, graph.coverage.decoded_mixes);
+    assert!(!other.links.iter().any(|link| link.field.ends_with(".key")));
+}
+
+#[test]
 fn follows_shared_value_and_switch_roles_in_both_directions() {
     let model = trace_fixture();
     let graph = model.signal_graph();

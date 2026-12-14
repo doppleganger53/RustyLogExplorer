@@ -11,7 +11,7 @@ use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::site_data::{channel_aliases, suffix_base, SiteData};
+use crate::site_data::{channel_aliases, SiteData};
 use crate::site_index::{load_recording, IndexRecord, Site};
 use crate::telemetry::header_unit;
 
@@ -59,11 +59,6 @@ enum Normalization {
     DbPower { reference_db_offset: f64 },
 }
 
-fn power_correction_unit(channel: &str) -> &str {
-    let name = channel.trim_end();
-    header_unit(suffix_base(name).unwrap_or(name).trim_end()).unwrap_or_default()
-}
-
 fn normalization(query: &CombinedQuery) -> Result<Option<Normalization>, String> {
     if query.reference.as_deref() == Some(query.channel.as_str()) {
         return Err("Choose a different reference channel.".into());
@@ -85,9 +80,7 @@ fn normalization(query: &CombinedQuery) -> Result<Option<Normalization>, String>
         (Some(_), Some("difference")) => Ok(Some(Normalization::Difference)),
         (Some(reference), Some("db_power")) => {
             if !matches!(
-                power_correction_unit(&query.channel)
-                    .to_ascii_lowercase()
-                    .as_str(),
+                telemetry_unit(&query.channel).to_ascii_lowercase().as_str(),
                 "db" | "dbm"
             ) {
                 return Err(
@@ -95,7 +88,7 @@ fn normalization(query: &CombinedQuery) -> Result<Option<Normalization>, String>
                 );
             }
             // Express the reference power relative to 1 mW in either input unit.
-            let reference_db_offset = match power_correction_unit(reference) {
+            let reference_db_offset = match telemetry_unit(reference) {
                 "mW" => 0.0,
                 "W" => 30.0,
                 _ => {
@@ -700,7 +693,7 @@ fn normalization_label(
         (Some(reference), Some(Normalization::Ratio(_)), None) => format!("{source} ÷ {reference}"),
         (Some(reference), Some(Normalization::Difference), _) => format!("{source} − {reference}"),
         (Some(reference), Some(Normalization::DbPower { .. }), _) => {
-            if power_correction_unit(source).eq_ignore_ascii_case("dBm") {
+            if telemetry_unit(source).eq_ignore_ascii_case("dBm") {
                 format!("{source} − {reference} converted to dBm (gain in dB)")
             } else {
                 format!("{source} − 10·log10({reference} / 1 mW)")
@@ -711,10 +704,7 @@ fn normalization_label(
 }
 
 fn telemetry_unit(name: &str) -> &str {
-    name.trim_end()
-        .strip_suffix(')')
-        .and_then(|name| name.rsplit_once('('))
-        .map_or("", |(_, unit)| unit.trim())
+    header_unit(name).unwrap_or_default()
 }
 
 fn normalized_unit<'a>(

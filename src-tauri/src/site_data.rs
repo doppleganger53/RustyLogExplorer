@@ -4,16 +4,8 @@ use std::time::SystemTime;
 
 use chrono::{DateTime, Datelike, Utc};
 
-use crate::telemetry::Recording;
-
-pub(crate) fn suffix_base(name: &str) -> Option<&str> {
-    let (base, suffix) = name.rsplit_once('.')?;
-    (!base.is_empty()
-        && !suffix.is_empty()
-        && !suffix.starts_with('0')
-        && suffix.bytes().all(|byte| byte.is_ascii_digit()))
-    .then_some(base)
-}
+use crate::gps::AltitudeUnit;
+use crate::telemetry::{header_parts, suffix_base, Recording};
 
 pub(crate) fn channel_aliases<'a>(
     names: impl IntoIterator<Item = &'a str>,
@@ -111,24 +103,18 @@ impl SiteData {
 fn height_column(channels: &[(String, Vec<f64>)], gps: bool) -> Option<(&[f64], f64)> {
     let mut feet = None;
     for (name, values) in channels {
-        let compact = name
-            .split_whitespace()
-            .collect::<String>()
-            .to_ascii_lowercase();
-        let Some((sensor, unit)) = compact.split_once('(') else {
+        let Some((sensor, unit)) = header_parts(name) else {
             continue;
         };
-        let matches = if gps {
-            sensor == "gpsalt" || sensor == "gpsaltitude"
-        } else {
-            sensor == "altitude"
-        };
-        if matches {
-            match unit {
-                "m)" => return Some((values, 1.0)),
-                "ft)" => feet = Some((values.as_slice(), 0.3048)),
-                _ => {}
+        if crate::gps::height_sensor(sensor) != Some(gps) {
+            continue;
+        }
+        match AltitudeUnit::parse(unit) {
+            Some(AltitudeUnit::Meters) => return Some((values, 1.0)),
+            Some(AltitudeUnit::Feet) => {
+                feet = Some((values.as_slice(), AltitudeUnit::Feet.meters()))
             }
+            None => {}
         }
     }
     feet
@@ -162,6 +148,31 @@ fn recorded_date(timestamps: &[Option<String>], clock: &[Option<f64>]) -> Option
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolves_explicit_height_units_without_guessing_unknowns() {
+        for (name, scale) in [
+            ("GPS Alt[m]", 1.0),
+            ("GPS Z(m)", 1.0),
+            ("GPS Alt ft", 0.3048),
+            ("GPS Altitude[feet].1", 0.3048),
+        ] {
+            let text = format!(
+                "Time,GPS Lat,GPS Lon,{name},Altitude[metres]\n12:00:01,1.1,2.2,100,7\n12:00:02,1.2,2.2,101,8\n"
+            );
+            let flight = SiteData::parse(&text).unwrap();
+            assert_eq!(flight.gps_alt_m[0], Some(100.0 * scale), "{name}");
+            assert_eq!(flight.baro_alt_m[0], Some(7.0));
+        }
+        for name in [
+            "GPS Alt",
+            "GPS Alt(custom)",
+            "GPS Alt(m/s)",
+            "GPS Distance ft",
+        ] {
+            assert!(height_column(&[(name.into(), vec![1.0])], true).is_none());
+        }
+    }
 
     #[test]
     fn keeps_gps_and_pressure_heights_distinct_and_raw_readings_intact() {

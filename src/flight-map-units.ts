@@ -57,6 +57,6 @@ export function replayAltitude(
   // Undo only the normalization used for drawing. Missing unit metadata is
   // not permission to substitute the renderer's metre fallback for the log.
   const raw = meters / (source?.metersPerUnit ?? (packed === "ft" ? 0.3048 : 1));
-  const scale = channel ? channelScale(channel) : displayScale("altitude", packed ?? "");
+  const scale = displayScale("altitude", channel?.unit ?? packed ?? "");
   return `${mapReading(scale, raw)} ${scale.unit}`.trimEnd();
 }

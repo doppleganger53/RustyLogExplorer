@@ -1,10 +1,17 @@
 {
   "metadata_only_names": [".gitignore"],
   "metadata_only": [".github/ISSUE_TEMPLATE/"],
-  "docs": ["AGENTS.md", "README.md", "ROADMAP.md", "docs/", "tools/qa/"],
+  "docs": ["AGENTS.md", "README.md", "ROADMAP.md", "docs/", "tools/qa/", "fixtures/models/"],
   "packaged": {
     "packaged-chart": ["tools/qa/chart/"],
-    "packaged-library": ["src/sites/", "tools/qa/library/"],
+    "packaged-library": [
+      "src/sites/",
+      "tools/qa/library/",
+      "src-tauri/src/site_index/",
+      "src-tauri/src/flight_archive/",
+      "src-tauri/src/flight_detection/",
+      "src-tauri/src/logbook/"
+    ],
     "packaged-openstreetmap": ["src/sites/", "tools/qa/library/fixtures.py", "tools/qa/map-tiles/"],
     "packaged-site-maps": [
       "tools/qa/site-maps/",

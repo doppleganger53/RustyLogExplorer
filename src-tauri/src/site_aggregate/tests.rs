@@ -1,5 +1,18 @@
 use super::*;
 
+#[test]
+fn reception_units_survive_brackets_and_duplicate_suffixes() {
+    assert_eq!(normalized_unit("RSSI[dB]", None, None), "dB");
+    assert_eq!(
+        normalized_unit(
+            "RSSI(dB).1",
+            Some("RSSI[dB]"),
+            Some(Normalization::Difference)
+        ),
+        "dB"
+    );
+}
+
 const ORIGIN: [f64; 2] = [41.0, -75.0];
 fn north(meters: f64) -> [f64; 2] {
     [
@@ -215,6 +228,14 @@ fn db_power_correction_validates_units_at_the_query_boundary() {
     query.channel = "RSSI (dBm)".into();
     let result = combined(&site, &query, &|| false).unwrap();
     assert_eq!(result["telemetry_unit"], "dB");
+    for key in [
+        "value_min",
+        "value_max",
+        "reference_range_min",
+        "reference_range_max",
+    ] {
+        assert_eq!(result.get(key), Some(&Value::Null));
+    }
     assert!(result["telemetry_label"]
         .as_str()
         .unwrap()
