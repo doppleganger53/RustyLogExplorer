@@ -438,7 +438,8 @@ fn mix_channels(c: &mut Cursor<'_>, f: &mut Fields, root: &str, key: u32) -> Res
     let n = byte(c, f, "Mixes", &format!("{root}.channels.count"))?;
     // Enforce only the ranges measured in the native Mixes editor.
     let supported = match key {
-        18 | 27 | 29 => (1..=4).contains(&n),
+        18 | 22 | 27 | 29 => (1..=4).contains(&n),
+        20 => (1..=12).contains(&n),
         23 => (1..=8).contains(&n),
         31 | 32 => (1..=64).contains(&n),
         _ => true,
@@ -613,13 +614,6 @@ fn mixes(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
                 c.byte()?;
                 c.source()?;
             }
-            22 => {
-                curve_parameters(c)?;
-                mix_channels(c, f, &path, key)?;
-                for _ in 0..3 {
-                    c.source()?;
-                }
-            }
             7 => {
                 curve_parameters(c)?;
                 let n = mix_channels(c, f, &path, key)?;
@@ -629,22 +623,19 @@ fn mixes(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
                 source(c, f, "Mixes", &format!("{path}.input"))?;
                 c.bytes(2)?;
             }
-            20 => {
-                curve_parameters(c)?;
-                mix_channels(c, f, &path, key)?;
-                for _ in 0..7 {
-                    c.source()?;
-                }
-            }
-            18 | 21 | 23 | 26 | 27 | 29 => {
+            18 | 20..=23 | 26 | 27 | 29 => {
                 mix_curve(c, f, &format!("{path}.curve"))?;
                 c.path = path.clone();
                 let n = mix_channels(c, f, &path, key)?;
-                if matches!(key, 21 | 23) {
+                if matches!(key, 20 | 21 | 23) {
                     source(c, f, "Mixes", &format!("{path}.input"))?;
                 }
                 for j in 0..n {
                     source(c, f, "Mixes", &format!("{path}.weights[{j}]"))?;
+                }
+                // Flaps => Ele stores its input after the per-output weights.
+                if key == 22 {
+                    source(c, f, "Mixes", &format!("{path}.input"))?;
                 }
             }
             31 => {
@@ -704,12 +695,13 @@ fn mixes(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
                 source(c, f, "Mixes", &format!("{path}.input"))?;
             }
             16 => {
-                c.source()?;
-                curve_parameters(c)?;
+                source(c, f, "Mixes", &format!("{path}.input"))?;
+                mix_curve(c, f, &format!("{path}.curve"))?;
+                c.path = path.clone();
                 mix_channels(c, f, &path, key)?;
-                for _ in 0..3 {
-                    c.source()?;
-                }
+                source(c, f, "Mixes", &format!("{path}.cut.active_condition"))?;
+                source(c, f, "Mixes", &format!("{path}.cut.trigger_value"))?;
+                source(c, f, "Mixes", &format!("{path}.cut.idle_value"))?;
                 // The whole byte is persisted, but only its low bit describes the sticky option.
                 // Different fresh wizard saves can contain different high bits.
                 let p = c.pos;
@@ -724,17 +716,31 @@ fn mixes(c: &mut Cursor<'_>, f: &mut Fields) -> Result<()> {
                     )
                     .projected(),
                 );
-                c.source()?;
-                c.source()?;
-                let enable = c.byte()?;
-                if enable > 1 {
-                    return Err(c.unsupported("throttle hold flag"));
+                source(c, f, "Mixes", &format!("{path}.hold.active_condition"))?;
+                source(c, f, "Mixes", &format!("{path}.hold.value"))?;
+                if on_off(c, f, "Mixes", &format!("{path}.low_position_trim"))? > 1 {
+                    return Err(c.unsupported("throttle low-position trim flag"));
                 }
-                c.source()?;
+
+                // Only these two input-trim encodings are selectors, not trim slot references.
+                let trim = format!("{path}.input_trim");
+                let start = c.pos;
+                match c.data.get(start..start + 4) {
+                    Some([14, 0, member @ (0xff | 0xfe), 0xff]) => {
+                        let (raw, label) = if *member == 0xff {
+                            (-1, "Default")
+                        } else {
+                            (-2, "None")
+                        };
+                        c.bytes(4)?;
+                        f.push(enumeration("Mixes", trim, start..c.pos, raw, Some(label)));
+                    }
+                    _ => source(c, f, "Mixes", &trim)?,
+                }
             }
             _ => return Err(c.unsupported(&format!("mix key {key}"))),
         }
-        if !matches!(key, 1 | 18 | 21 | 23 | 26 | 27 | 29 | 31 | 32) {
+        if !matches!(key, 1 | 18 | 20..=23 | 26 | 27 | 29 | 31 | 32) {
             f.push(Field::opaque(
                 "Mixes",
                 format!("{path}.parameters"),

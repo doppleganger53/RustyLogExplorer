@@ -1,0 +1,1636 @@
+{
+  "board": "X20 Pro AW FCC",
+  "release": "1.6.8",
+  "revision": "a6b30b5e",
+  "source": "https://github.com/FrSkyRC/ETHOS-Feedback-Community/releases/download/1.6.8/X20PROAW-FCC-WebSimulator.zip",
+  "archiveSha256": "efe70e0e2c529951772108d8fe4535059273464276e740640963ba8d6cd0ab12",
+  "jsSha256": "cbcc6a04ea0fbab56c7d19f8637d7f3fb95b0a99d25e9a2ffe5228ae9060e77d",
+  "wasmSha256": "a81ceb4de5c282a60da708986d6dd4c2afcf4871d848e75ac4f3eaa2562826ea",
+  "inputFormat": "0.1.37",
+  "outputFormat": "0.1.37",
+  "normalized": "Final four model runTime bytes zeroed and payload CRC recomputed after matching-firmware save.",
+  "fixtures": [
+    {
+      "file": "k20-default.bin",
+      "requested": "Add Butterfly before a named curve.",
+      "accepted": [],
+      "bytes": 520,
+      "sha256": "f735bc0a038ff1b2af2f1a62907f7ff1cd1450db449b9595a7972bbb2924833a",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 1,
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.key": "butterfly",
+        "mixes.0.name": "Butterfly",
+        "mixes.0.input": null,
+        "mixes.0.channels": [
+          null,
+          null,
+          null
+        ],
+        "mixes.0.weights": [
+          10,
+          10,
+          10
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "curve-custom.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          282,
+          284
+        ],
+        "afterPayloadSpan": [
+          282,
+          321
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k20-min.bin",
+      "requested": "Choose minimum Butterfly count.",
+      "accepted": [],
+      "bytes": 514,
+      "sha256": "53777691208fda9e891c086f563bfef388f1b61361f7e3614ab3eb01150b623b",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 1,
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.key": "butterfly",
+        "mixes.0.name": "Butterfly",
+        "mixes.0.input": null,
+        "mixes.0.channels": [
+          null
+        ],
+        "mixes.0.weights": [
+          10
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k20-default.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          310,
+          319
+        ],
+        "afterPayloadSpan": [
+          310,
+          313
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k20-max.bin",
+      "requested": "Choose maximum Butterfly count.",
+      "accepted": [],
+      "bytes": 547,
+      "sha256": "088d52ca8b156b69e9de74870938d4869b8c43847e2b6891232d1deecc2f7051",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 1,
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.key": "butterfly",
+        "mixes.0.name": "Butterfly",
+        "mixes.0.input": null,
+        "mixes.0.channels": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "mixes.0.weights": [
+          10,
+          10,
+          10,
+          10,
+          10,
+          10,
+          10,
+          10,
+          10,
+          10,
+          10,
+          10
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k20-default.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 10
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          310,
+          315
+        ],
+        "afterPayloadSpan": [
+          310,
+          342
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k20-input.bin",
+      "requested": "Assign analog member 2 as input.",
+      "accepted": [],
+      "bytes": 523,
+      "sha256": "37686c6506ae9d146d2cbfd4137e961f49daba638ea2b20b28519b2188b5b443",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 1,
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.key": "butterfly",
+        "mixes.0.name": "Butterfly",
+        "mixes.0.input": {
+          "category": "analog",
+          "member": 2
+        },
+        "mixes.0.channels": [
+          null,
+          null,
+          null
+        ],
+        "mixes.0.weights": [
+          10,
+          10,
+          10
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k20-default.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          314,
+          314
+        ],
+        "afterPayloadSpan": [
+          314,
+          317
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k20-wide.bin",
+      "requested": "Change only first Butterfly weight to -200.",
+      "accepted": [],
+      "bytes": 524,
+      "sha256": "ee7ebb3de389b5b5d31283d800ce80994f71566bf1c8ad73b59926c642968d0e",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 1,
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.key": "butterfly",
+        "mixes.0.name": "Butterfly",
+        "mixes.0.input": {
+          "category": "analog",
+          "member": 2
+        },
+        "mixes.0.channels": [
+          null,
+          null,
+          null
+        ],
+        "mixes.0.weights": [
+          -200,
+          10,
+          10
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k20-input.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          318,
+          320
+        ],
+        "afterPayloadSpan": [
+          318,
+          321
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k20-curves.bin",
+      "requested": "Set default and conditional curves.",
+      "accepted": [],
+      "bytes": 525,
+      "sha256": "f7d64a99cb053e43a12a3f3fdc61fca1e6a4c2c86507070a65b1052642b37c59",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 1,
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": {
+            "index": 0,
+            "type": "curve"
+          },
+          "multiCurves": [
+            {
+              "activeCondition": {
+                "category": "function_switch",
+                "member": 0
+              },
+              "curve": {
+                "index": 0,
+                "type": "curve"
+              }
+            }
+          ]
+        },
+        "mixes.0.key": "butterfly",
+        "mixes.0.name": "Butterfly",
+        "mixes.0.input": null,
+        "mixes.0.channels": [
+          null,
+          null,
+          null
+        ],
+        "mixes.0.weights": [
+          10,
+          10,
+          10
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k20-default.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          307,
+          307
+        ],
+        "afterPayloadSpan": [
+          307,
+          312
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k22-elevator.bin",
+      "requested": "Create the required basic Elevators mix.",
+      "accepted": [],
+      "bytes": 544,
+      "sha256": "53460d4fdc0aa814047d451fbef148674cc3b1e83ab29d17da28ffe24f8fd6f1",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 1,
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.key": "elevators",
+        "mixes.0.name": "Elevators",
+        "mixes.0.channels": [
+          2
+        ],
+        "mixes.0.differential": 0,
+        "mixes.0.trim": true,
+        "mixes.0.weight": {
+          "defaultValue": 100,
+          "rates": []
+        },
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "curve-custom.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 10
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          102,
+          284
+        ],
+        "afterPayloadSpan": [
+          102,
+          345
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k22-default.bin",
+      "requested": "Append Flaps => Ele.",
+      "accepted": [],
+      "bytes": 578,
+      "sha256": "d9c2ebcac365c828ac4a95e4948e5246ace5fcbcb54d696d75ec8f84bcbbff7a",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 2,
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.key": "elevators",
+        "mixes.0.name": "Elevators",
+        "mixes.0.channels": [
+          2
+        ],
+        "mixes.0.differential": 0,
+        "mixes.0.trim": true,
+        "mixes.0.weight": {
+          "defaultValue": 100,
+          "rates": []
+        },
+        "mixes.1.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.1.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.1.key": "flaps_to_ele",
+        "mixes.1.name": "Flaps => Ele",
+        "mixes.1.input": null,
+        "mixes.1.channels": [
+          2
+        ],
+        "mixes.1.weights": [
+          10
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k22-elevator.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          309,
+          345
+        ],
+        "afterPayloadSpan": [
+          309,
+          379
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k20-ordered.bin",
+      "requested": "Assign CH1, CH4 and CH2 with analog 2 input.",
+      "accepted": [],
+      "bytes": 523,
+      "sha256": "f3a627fa8b4b055e07ee91bebb20e1e46f444bec91bccdbdf0ffbfd5a86b3579",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 1,
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.key": "butterfly",
+        "mixes.0.name": "Butterfly",
+        "mixes.0.input": {
+          "category": "analog",
+          "member": 2
+        },
+        "mixes.0.channels": [
+          1,
+          4,
+          2
+        ],
+        "mixes.0.weights": [
+          10,
+          10,
+          10
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k20-input.bin",
+      "changes": {
+        "ranges": [
+          {
+            "start": 14,
+            "end": 16
+          },
+          {
+            "start": 311,
+            "end": 314
+          }
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k20-middle.bin",
+      "requested": "Place Butterfly between Elevators and Flaps.",
+      "accepted": [],
+      "bytes": 659,
+      "sha256": "fd308d2cd7fcc03087416f571a31c3601e36c61be9573a93337ce4f0189fbc34",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 3,
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.key": "elevators",
+        "mixes.0.name": "Elevators",
+        "mixes.0.channels": [
+          2
+        ],
+        "mixes.0.differential": 0,
+        "mixes.0.trim": true,
+        "mixes.0.weight": {
+          "defaultValue": 100,
+          "rates": []
+        },
+        "mixes.1.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.1.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.1.key": "butterfly",
+        "mixes.1.name": "Butterfly",
+        "mixes.1.input": null,
+        "mixes.1.channels": [
+          2,
+          null,
+          null
+        ],
+        "mixes.1.weights": [
+          10,
+          10,
+          10
+        ],
+        "mixes.2.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.2.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.2.key": "flaps",
+        "mixes.2.name": "Flaps",
+        "mixes.2.channels": [
+          5,
+          6
+        ],
+        "mixes.2.input": null,
+        "mixes.2.weights": [
+          30,
+          30
+        ],
+        "mixes.2.slowUp": 0,
+        "mixes.2.slowDown": 0,
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k22-elevator.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          132,
+          345
+        ],
+        "afterPayloadSpan": [
+          132,
+          460
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k20-middle-input.bin",
+      "requested": "Change only Butterfly input.",
+      "accepted": [],
+      "bytes": 662,
+      "sha256": "971959f280e2030608d2fc0d961b1005c0f59e391e60200c496d697422ea2455",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 3,
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.key": "elevators",
+        "mixes.0.name": "Elevators",
+        "mixes.0.channels": [
+          2
+        ],
+        "mixes.0.differential": 0,
+        "mixes.0.trim": true,
+        "mixes.0.weight": {
+          "defaultValue": 100,
+          "rates": []
+        },
+        "mixes.1.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.1.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.1.key": "butterfly",
+        "mixes.1.name": "Butterfly",
+        "mixes.1.input": {
+          "category": "analog",
+          "member": 2
+        },
+        "mixes.1.channels": [
+          2,
+          null,
+          null
+        ],
+        "mixes.1.weights": [
+          10,
+          10,
+          10
+        ],
+        "mixes.2.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.2.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.2.key": "flaps",
+        "mixes.2.name": "Flaps",
+        "mixes.2.channels": [
+          5,
+          6
+        ],
+        "mixes.2.input": null,
+        "mixes.2.weights": [
+          30,
+          30
+        ],
+        "mixes.2.slowUp": 0,
+        "mixes.2.slowDown": 0,
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k20-middle.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          421,
+          421
+        ],
+        "afterPayloadSpan": [
+          421,
+          424
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k22-curves.bin",
+      "requested": "Select conditional and default curves.",
+      "accepted": [],
+      "bytes": 583,
+      "sha256": "a20aa6cf320baf5fd2743b276a934c0b9ca7b5f44e898dee7d7c7163038a5539",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 2,
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.key": "elevators",
+        "mixes.0.name": "Elevators",
+        "mixes.0.channels": [
+          2
+        ],
+        "mixes.0.differential": 0,
+        "mixes.0.trim": true,
+        "mixes.0.weight": {
+          "defaultValue": 100,
+          "rates": []
+        },
+        "mixes.1.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.1.curve": {
+          "defaultCurve": {
+            "index": 0,
+            "type": "curve"
+          },
+          "multiCurves": [
+            {
+              "activeCondition": {
+                "category": "function_switch",
+                "member": 0
+              },
+              "curve": {
+                "index": 0,
+                "type": "curve"
+              }
+            }
+          ]
+        },
+        "mixes.1.key": "flaps_to_ele",
+        "mixes.1.name": "Flaps => Ele",
+        "mixes.1.input": null,
+        "mixes.1.channels": [
+          2
+        ],
+        "mixes.1.weights": [
+          10
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k22-default.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          371,
+          371
+        ],
+        "afterPayloadSpan": [
+          371,
+          376
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k22-max.bin",
+      "requested": "Choose maximum Flaps => Ele count.",
+      "accepted": [],
+      "bytes": 587,
+      "sha256": "c8918f35a923543b358c16196ec2b9478f228b0a24612fde68be926da04ceaf6",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 2,
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.key": "elevators",
+        "mixes.0.name": "Elevators",
+        "mixes.0.channels": [
+          2
+        ],
+        "mixes.0.differential": 0,
+        "mixes.0.trim": true,
+        "mixes.0.weight": {
+          "defaultValue": 100,
+          "rates": []
+        },
+        "mixes.1.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.1.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.1.key": "flaps_to_ele",
+        "mixes.1.name": "Flaps => Ele",
+        "mixes.1.input": null,
+        "mixes.1.channels": [
+          2,
+          null,
+          null,
+          null
+        ],
+        "mixes.1.weights": [
+          10,
+          10,
+          10,
+          10
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k22-default.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          374,
+          376
+        ],
+        "afterPayloadSpan": [
+          374,
+          385
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k22-input.bin",
+      "requested": "Set input to CH5.",
+      "accepted": [],
+      "bytes": 581,
+      "sha256": "7066e67ed50edc949bdd59f6d3016448d2a24eec0cf3ba51c9184e399f65537b",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 2,
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.key": "elevators",
+        "mixes.0.name": "Elevators",
+        "mixes.0.channels": [
+          2
+        ],
+        "mixes.0.differential": 0,
+        "mixes.0.trim": true,
+        "mixes.0.weight": {
+          "defaultValue": 100,
+          "rates": []
+        },
+        "mixes.1.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.1.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.1.key": "flaps_to_ele",
+        "mixes.1.name": "Flaps => Ele",
+        "mixes.1.input": {
+          "category": "channel",
+          "member": 4
+        },
+        "mixes.1.channels": [
+          2
+        ],
+        "mixes.1.weights": [
+          10
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k22-default.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          378,
+          378
+        ],
+        "afterPayloadSpan": [
+          378,
+          381
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k22-curve.bin",
+      "requested": "Choose default curve.",
+      "accepted": [],
+      "bytes": 581,
+      "sha256": "f12cbef789902c5cdd4986cd55318c0de4a508f015db493d3559eb359948c18e",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 2,
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.key": "elevators",
+        "mixes.0.name": "Elevators",
+        "mixes.0.channels": [
+          2
+        ],
+        "mixes.0.differential": 0,
+        "mixes.0.trim": true,
+        "mixes.0.weight": {
+          "defaultValue": 100,
+          "rates": []
+        },
+        "mixes.1.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.1.curve": {
+          "defaultCurve": {
+            "index": 0,
+            "type": "curve"
+          },
+          "multiCurves": []
+        },
+        "mixes.1.key": "flaps_to_ele",
+        "mixes.1.name": "Flaps => Ele",
+        "mixes.1.input": {
+          "category": "channel",
+          "member": 4
+        },
+        "mixes.1.channels": [
+          2
+        ],
+        "mixes.1.weights": [
+          10
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k22-input.bin",
+      "changes": {
+        "ranges": [
+          {
+            "start": 14,
+            "end": 16
+          },
+          {
+            "start": 371,
+            "end": 372
+          }
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k22-wide.bin",
+      "requested": "Change the weight to +200.",
+      "accepted": [],
+      "bytes": 582,
+      "sha256": "5609533f6bac6df071cc4f2ef793c991f5413387dea342a13b031e5d17787143",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 2,
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.key": "elevators",
+        "mixes.0.name": "Elevators",
+        "mixes.0.channels": [
+          2
+        ],
+        "mixes.0.differential": 0,
+        "mixes.0.trim": true,
+        "mixes.0.weight": {
+          "defaultValue": 100,
+          "rates": []
+        },
+        "mixes.1.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.1.curve": {
+          "defaultCurve": {
+            "index": 0,
+            "type": "curve"
+          },
+          "multiCurves": []
+        },
+        "mixes.1.key": "flaps_to_ele",
+        "mixes.1.name": "Flaps => Ele",
+        "mixes.1.input": {
+          "category": "channel",
+          "member": 4
+        },
+        "mixes.1.channels": [
+          2
+        ],
+        "mixes.1.weights": [
+          200
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k22-curve.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          376,
+          378
+        ],
+        "afterPayloadSpan": [
+          376,
+          379
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k22-free.bin",
+      "requested": "Append Free with synthetic third character f.",
+      "accepted": [],
+      "bytes": 616,
+      "sha256": "d4a0905e70467daf3cdc1d86c252a3ff26f2a48fc8de47ed235856285b37c503",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 3,
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.key": "elevators",
+        "mixes.0.name": "Elevators",
+        "mixes.0.channels": [
+          2
+        ],
+        "mixes.0.differential": 0,
+        "mixes.0.trim": true,
+        "mixes.0.weight": {
+          "defaultValue": 100,
+          "rates": []
+        },
+        "mixes.1.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.1.curve": {
+          "defaultCurve": {
+            "index": 0,
+            "type": "curve"
+          },
+          "multiCurves": []
+        },
+        "mixes.1.key": "flaps_to_ele",
+        "mixes.1.name": "Flaps => Ele",
+        "mixes.1.input": {
+          "category": "channel",
+          "member": 4
+        },
+        "mixes.1.channels": [
+          2
+        ],
+        "mixes.1.weights": [
+          200
+        ],
+        "mixes.2.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.2.key": "free",
+        "mixes.2.name": "safe",
+        "mixes.2.channels": [
+          {
+            "index": null,
+            "invert": false
+          }
+        ],
+        "mixes.2.input": null,
+        "mixes.2.operation": 0,
+        "mixes.2.actions": [
+          {
+            "activeCondition": {
+              "category": "always_on",
+              "member": 0
+            },
+            "key": "weight",
+            "weight": {
+              "defaultValue": 100,
+              "rates": []
+            }
+          }
+        ],
+        "curves.0.name": "Bench curve"
+      },
+      "compareWith": "k22-wide.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          309,
+          382
+        ],
+        "afterPayloadSpan": [
+          309,
+          416
+        ]
+      },
+      "seed": "curve-custom.bin",
+      "seedSha256": "cceea8d8aa6877200399b3b7f0bea755d2e6a3a9d11d9192eacf296b05b620ad"
+    },
+    {
+      "file": "k22-var-input.bin",
+      "requested": "Set input to CH6 before choosing a variable weight.",
+      "accepted": [],
+      "bytes": 562,
+      "sha256": "6cddc2d52282e25d3f5709392d5ac25d62a2bc35ab06e07e6ff77a567a7fb904",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 2,
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.key": "elevators",
+        "mixes.0.name": "Elevators",
+        "mixes.0.channels": [
+          2
+        ],
+        "mixes.0.differential": 0,
+        "mixes.0.trim": true,
+        "mixes.0.weight": {
+          "defaultValue": 100,
+          "rates": []
+        },
+        "mixes.1.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.1.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.1.key": "flaps_to_ele",
+        "mixes.1.name": "Flaps => Ele",
+        "mixes.1.input": {
+          "category": "channel",
+          "member": 5
+        },
+        "mixes.1.channels": [
+          2
+        ],
+        "mixes.1.weights": [
+          10
+        ],
+        "vars.length": 1
+      },
+      "compareWith": "variable.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 10
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          102,
+          283
+        ],
+        "afterPayloadSpan": [
+          102,
+          381
+        ]
+      },
+      "seed": "variable.bin",
+      "seedSha256": "a532e7b79e8880a6dce042e2560cad0f35c092789ea9c800af4f4d2dd8bb7c7c"
+    },
+    {
+      "file": "k22-var-weight.bin",
+      "requested": "Choose Var1 as weight, retaining CH6 as input.",
+      "accepted": [],
+      "bytes": 564,
+      "sha256": "f98a08dba85013122c6fd696307fccd5bf0485a5718ca356f58e1f568319ffeb",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 2,
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.key": "elevators",
+        "mixes.0.name": "Elevators",
+        "mixes.0.channels": [
+          2
+        ],
+        "mixes.0.differential": 0,
+        "mixes.0.trim": true,
+        "mixes.0.weight": {
+          "defaultValue": 100,
+          "rates": []
+        },
+        "mixes.1.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.1.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.1.key": "flaps_to_ele",
+        "mixes.1.name": "Flaps => Ele",
+        "mixes.1.input": {
+          "category": "channel",
+          "member": 5
+        },
+        "mixes.1.channels": [
+          2
+        ],
+        "mixes.1.weights": [
+          {
+            "category": "var",
+            "member": 0
+          }
+        ],
+        "vars.length": 1
+      },
+      "compareWith": "k22-var-input.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          376,
+          378
+        ],
+        "afterPayloadSpan": [
+          376,
+          380
+        ]
+      },
+      "seed": "variable.bin",
+      "seedSha256": "a532e7b79e8880a6dce042e2560cad0f35c092789ea9c800af4f4d2dd8bb7c7c"
+    },
+    {
+      "file": "k22-var-free.bin",
+      "requested": "Append Free with Var1 weight and CH6 input on preceding record.",
+      "accepted": [],
+      "bytes": 598,
+      "sha256": "9b948ac6858955f490dc216f114f59dbc477bd0f06f818f490c607af2a35fc8f",
+      "format": "0.1.37",
+      "diagnostics": [
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e started!",
+        "ModelData::read('USER:/models/model00.bin')",
+        "ModelData::write('USER:/models/model00.bin')",
+        "X20PROAW Ethos 1.6.8 @ a6b30b5e stopped!"
+      ],
+      "nativeResave": true,
+      "expectedSettings": {
+        "mixes.length": 3,
+        "mixes.0.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.0.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.0.key": "elevators",
+        "mixes.0.name": "Elevators",
+        "mixes.0.channels": [
+          2
+        ],
+        "mixes.0.differential": 0,
+        "mixes.0.trim": true,
+        "mixes.0.weight": {
+          "defaultValue": 100,
+          "rates": []
+        },
+        "mixes.1.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.1.curve": {
+          "defaultCurve": null,
+          "multiCurves": []
+        },
+        "mixes.1.key": "flaps_to_ele",
+        "mixes.1.name": "Flaps => Ele",
+        "mixes.1.input": {
+          "category": "channel",
+          "member": 5
+        },
+        "mixes.1.channels": [
+          2
+        ],
+        "mixes.1.weights": [
+          {
+            "category": "var",
+            "member": 0
+          }
+        ],
+        "mixes.2.activeCondition": {
+          "category": "always_on",
+          "member": 0
+        },
+        "mixes.2.key": "free",
+        "mixes.2.name": "safe",
+        "mixes.2.channels": [
+          {
+            "index": null,
+            "invert": false
+          }
+        ],
+        "mixes.2.input": null,
+        "mixes.2.operation": 0,
+        "mixes.2.actions": [
+          {
+            "activeCondition": {
+              "category": "always_on",
+              "member": 0
+            },
+            "key": "weight",
+            "weight": {
+              "defaultValue": 100,
+              "rates": []
+            }
+          }
+        ],
+        "vars.length": 1
+      },
+      "compareWith": "k22-var-weight.bin",
+      "changes": {
+        "headerRanges": [
+          {
+            "start": 8,
+            "end": 9
+          },
+          {
+            "start": 14,
+            "end": 16
+          }
+        ],
+        "beforePayloadSpan": [
+          309,
+          383
+        ],
+        "afterPayloadSpan": [
+          309,
+          417
+        ]
+      },
+      "seed": "variable.bin",
+      "seedSha256": "a532e7b79e8880a6dce042e2560cad0f35c092789ea9c800af4f4d2dd8bb7c7c"
+    }
+  ]
+}
