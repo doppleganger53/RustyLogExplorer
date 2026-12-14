@@ -25,7 +25,7 @@ Smoke and Library default to `src-tauri/target/release/rusty-log-explorer.exe`. 
 
 ## Synthetic Models check
 
-Set `$appDir` to the NSIS extraction from a build of the matching QA checkout. Keep `rusty-log-explorer.exe` beside `NOTICE.md`, `LICENSE.txt` and the `licenses/` folder. Models requires an explicit executable path and checks the bundled files against the checkout.
+Set `$appDir` to the NSIS extraction from a build of the matching QA checkout. Keep `rusty-log-explorer.exe` beside `NOTICE.md`, `LICENSE` and the `licenses/` folder. Models requires an explicit executable path and checks the bundled files against the checkout.
 
 ```powershell
 python -B $qa models --exe "$appDir/rusty-log-explorer.exe"

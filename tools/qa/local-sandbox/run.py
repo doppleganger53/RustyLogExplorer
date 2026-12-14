@@ -129,7 +129,7 @@ def configuration(folder, manifest, trusted_sha256=None):
 
 
 def stage_model_resources(package, app_folder):
-    resources = {"NOTICE.md": ROOT / "NOTICE.md", "LICENSE.txt": ROOT / "LICENSE"}
+    resources = {"NOTICE.md": ROOT / "NOTICE.md", "LICENSE": ROOT / "LICENSE"}
     resources.update(
         (f"licenses/{source.name}", source) for source in sorted((ROOT / "licenses").glob("*.txt"))
     )

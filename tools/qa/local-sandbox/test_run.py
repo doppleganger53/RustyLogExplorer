@@ -74,7 +74,7 @@ class SandboxTests(unittest.TestCase):
             run.guest_module("upstream change", "fake")
 
     def test_models_stages_matching_nsis_notices_and_only_synthetic_inputs(self):
-        resources = {"NOTICE.md": run.ROOT / "NOTICE.md", "LICENSE.txt": run.ROOT / "LICENSE"}
+        resources = {"NOTICE.md": run.ROOT / "NOTICE.md", "LICENSE": run.ROOT / "LICENSE"}
         resources.update((f"licenses/{path.name}", path) for path in (run.ROOT / "licenses").glob("*.txt"))
         for name, source in resources.items():
             target = self.app.parent / name
@@ -88,14 +88,14 @@ class SandboxTests(unittest.TestCase):
             self.assertEqual(set(archive.namelist()),
                              {"app/" + run.APP, "node.exe", "python.zip", *run.SHARED, *run.MODELS,
                               *resources, *("app/" + name for name in resources)})
-            self.assertEqual(archive.read("app/LICENSE.txt"), archive.read("LICENSE.txt"))
+            self.assertEqual(archive.read("app/LICENSE"), archive.read("LICENSE"))
             source = archive.read("tools/qa/models/check.mjs").decode()
             self.assertIn(manifest["id"], source)
             self.assertNotIn(run.HOSTED, source)
-        (self.app.parent / "LICENSE.txt").write_bytes(b"wrong license")
+        (self.app.parent / "LICENSE").write_bytes(b"wrong license")
         with self.assertRaisesRegex(ValueError, "differs from this checkout"):
             run.prepare(self.home, self.app, "models")
-        (self.app.parent / "LICENSE.txt").unlink()
+        (self.app.parent / "LICENSE").unlink()
         with self.assertRaisesRegex(ValueError, "Missing packaged resource"):
             run.prepare(self.home, self.app, "models")
 
