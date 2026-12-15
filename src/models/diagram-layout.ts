@@ -47,17 +47,24 @@ function inputOrder(view: DiagramView) {
 }
 
 export function diagramLayout(view: DiagramView) {
-  const groups = logicGroups(view);
+  // Filter before grouping and ranking so hidden links cannot reserve a
+  // column, join two logic chains or influence the ordering of a neighbor.
+  const hidden = view.state.hiddenLines;
+  const links = view.links.filter(link => !hidden?.has(link.role) &&
+    (link.status === "resolved" || !hidden?.has("unknown")));
+  const connected = new Set(links.flatMap(link => [link.from, link.to]));
+  const groups = logicGroups({ ...view, links });
   const byId = new Map<string, Box>();
-  const resets = view.resetGroup;
+  const resets = view.resetGroup && new Set([...view.resetGroup].filter(id => connected.has(id)));
   if (resets && resets.size > 1) {
     const first = [...resets][0];
     for (const id of resets) groups.set(id, first);
   }
   const reverse = view.area === "functions";
-  const boxes: Box[] = [];
+  const candidates: Box[] = [];
   for (const node of view.nodes) {
     const { id } = node;
+    if (!connected.has(id)) continue;
     const group = groups.get(id);
     const folded = group && (view.overview ? !view.state.expanded.has(group) : view.state.collapsed.has(group));
     const representative = folded ? group : id;
@@ -65,20 +72,26 @@ export function diagramLayout(view: DiagramView) {
     if (!box) {
       box = { id: representative, members: [], group, x: 0, y: 0 };
       byId.set(representative, box);
-      boxes.push(box);
+      candidates.push(box);
     }
     box.members.push(node);
     byId.set(id, box);
   }
 
-  const neighbors = new Map(boxes.map(box => [box, new Set<Box>()]));
-  const edges = view.links.flatMap(link => {
+  const neighbors = new Map(candidates.map(box => [box, new Set<Box>()]));
+  const edges = links.flatMap(link => {
     const from = byId.get(link.from), to = byId.get(link.to);
     if (!from || !to || (from === to && from.members.length > 1)) return [];
     neighbors.get(from)!.add(to);
     neighbors.get(to)!.add(from);
     return [{ from, to, link }];
   });
+  // Internal edges of a folded chain are not visible connectors.
+  const boxes = candidates.filter(box => neighbors.get(box)!.size);
+  const selected = view.selected && byId.get(view.selected);
+  if (!boxes.length || (view.selected && (!selected || !boxes.includes(selected)))) {
+    return { boxes: [], routes: [], width: 0, height: 0 };
+  }
   // Keep physical inputs together. Reserve distinct columns for configured
   // modes and mixes, using only the remaining middle lanes for processing.
   const incoming = new Set(edges.map(e => e.to));

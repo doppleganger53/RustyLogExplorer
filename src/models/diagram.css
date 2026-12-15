@@ -45,7 +45,7 @@
 .diagram-legend button:hover { border-color: var(--border); }
 .diagram-legend button[aria-pressed=false] { color: var(--muted); text-decoration: line-through; }
 .diagram-legend button[aria-pressed=false]::before { opacity: .35; }
-.diagram-legend button::before {
+.diagram-legend button[data-role]::before {
   display: inline-block;
   content: "";
   width: 22px;
@@ -74,6 +74,8 @@
   background: radial-gradient(#25353d .8px, transparent 1px) 0 0/16px 16px;
 }
 .diagram-pane:active { cursor: grabbing; }
+.diagram-pane.diagram-empty { display: grid; place-items: center; cursor: default; }
+.diagram-legend button:last-child { margin-left: auto; border-color: var(--border); }
 .diagram-frame { overflow: clip; margin-inline: auto; }
 .diagram-scene { position: relative; transform-origin: 0 0; user-select: none; }
 .diagram-scene > svg path {

@@ -6,15 +6,16 @@ const node = (id, kind) => ({ id, kind, label: id, setting: null });
 const link = (from, to, field, status = "resolved") => ({ from, to, field, status, role: "value" });
 const state = () => ({ expanded: new Set(), collapsed: new Set() });
 
-test("Control preserves ETHOS order, shared uses, parallel fields and isolated objects", () => {
+test("Control preserves ETHOS order, shared uses, parallel fields and omits isolated objects", () => {
   const nodes = [node("input", "control"), node("mixes[15]", "mix"), node("mixes[2]", "mix"),
     node("mixes[6]", "mix"), node("unused", "control"), node("out", "output"), node("direct", "curve")];
   const links = [link("input", "mixes[2]", "rate1"), link("input", "mixes[2]", "rate2"),
     link("mixes[15]", "out", "destination1"), link("mixes[2]", "out", "destination2"), link("direct", "out", "curve")];
   const { boxes, routes } = diagramLayout({ nodes, links, overview: true, state: state() });
-  assert.equal(boxes.length, nodes.length);
+  assert.equal(boxes.length, nodes.length - 2);
+  assert(!boxes.some(b => b.id === "unused"));
   assert.deepEqual(boxes.filter(b => b.members[0].kind === "mix").sort((a,b) => a.y - b.y).map(b => b.id),
-    ["mixes[2]", "mixes[6]", "mixes[15]"]);
+    ["mixes[2]", "mixes[15]"]);
   assert.deepEqual(routes.map(r => r.link), links);
   assert.notEqual(routes[0].path, routes[1].path);
 });
@@ -72,7 +73,7 @@ test("Control anchors the selected column and separates configured modes from tr
   });
   const nodes = [...controls.map(c => node(c.id, "control")), node("fm", "mode"), node("trim", "trim"),
     node("mixes[4]", "mix"), node("mixes[0]", "mix"), node("channels[10]", "output"), node("channels[2]", "output")];
-  const links = [link("switch:SB", "fm", "condition"), link("fm", "trim", "active"),
+  const links = [...controls.map(c => link(c.id, "mixes[0]", c.id)), link("switch:SB", "fm", "condition"), link("fm", "trim", "active"),
     link("trim", "mixes[4]", "trim"), link("mixes[0]", "channels[10]", "target"),
     link("mixes[4]", "channels[2]", "target")];
   const layout = order => diagramLayout({ controls, nodes, links, overview: true, state: { ...state(), order } });
@@ -104,4 +105,29 @@ test("Collapsed resets share a trigger port and retain each field on expansion",
   const open = diagramLayout(view);
   assert.equal(open.boxes.length, 3);
   assert.deepEqual(open.routes.map(r => r.link), view.links);
+});
+
+test("filters recompute geometry from remaining links and recover the original layout", () => {
+  const nodes = [node("input", "control"), node("mix", "mix"), node("output", "output")];
+  const links = [link("input", "mix", "source"), { ...link("mix", "output", "write"), role: "destination" }];
+  const view = { nodes, links, overview: true, state: { ...state(), hiddenLines: new Set() } };
+  const all = diagramLayout(view);
+  view.state.hiddenLines.add("value");
+  const reduced = diagramLayout(view);
+  assert.deepEqual(reduced, diagramLayout({ ...view, nodes: nodes.slice(1), links: links.slice(1), state: state() }));
+  assert(reduced.width < all.width);
+  assert.equal(diagramLayout({ ...view, selected: "input" }).boxes.length, 0);
+  view.state.hiddenLines.add("destination");
+  assert.equal(diagramLayout(view).boxes.length, 0);
+  view.state.hiddenLines.clear();
+  assert.deepEqual(diagramLayout(view), all);
+});
+
+test("an isolated folded group disappears and visible self-loops survive", () => {
+  const nodes = [node("a", "logic"), node("b", "logic"), node("c", "output")];
+  const links = [link("a", "b", "internal"), link("b", "c", "unknown", "missing"), link("c", "c", "loop")];
+  const view = { nodes, links, overview: true, state: { ...state(), hiddenLines: new Set(["unknown"]) } };
+  const layout = diagramLayout(view);
+  assert.deepEqual(layout.boxes.map(b => b.id), ["c"]);
+  assert.equal(layout.routes.length, 1);
 });

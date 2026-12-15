@@ -11,7 +11,7 @@ Choose **Models → Open model**. The Summary separates the identity, editing st
 
 Use **Order by** in Control to align the diagram with saved **Mixes** order, group **Inputs** by type, or sort **Channels** by number. Changing the layout preserves the order of operations on each channel.
 
-Each diagram starts with all connector types visible. Select a legend entry to hide or restore its lines. Back restores the previous diagram's filters.
+Each diagram starts with all connector types visible. Select a legend entry to hide or restore its lines. The layout closes gaps and omits boxes without visible connections. **Show all** restores every connector type. If a filter disconnects the selected object, its details stay open. Back restores the previous diagram's filters.
 
 ## Focusing a trace
 

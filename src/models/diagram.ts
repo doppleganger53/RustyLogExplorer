@@ -55,7 +55,7 @@ export function renderDiagram(host: HTMLElement, view: DiagramView) {
   scene.style.width = width + "px";
   scene.style.height = height + "px";
   const lines = svg("svg", { width, height, "aria-hidden": "true" });
-  const map = svg("svg", { viewBox: `0 0 ${width} ${height}`, preserveAspectRatio: "none",
+  const map = svg("svg", { viewBox: `0 0 ${width || 1} ${height || 1}`, preserveAspectRatio: "none",
     class: "diagram-map", role: "img", "aria-label": "Diagram minimap" });
   const windowRect = svg("rect", { class: "diagram-window" });
   scene.append(lines);
@@ -217,20 +217,33 @@ export function renderDiagram(host: HTMLElement, view: DiagramView) {
     toolbar.append(label);
   }
 
-  // Hide connectors without relaying out the diagram. Keep routes, selection, and trace reachability intact.
   const hidden = state.hiddenLines ??= new Set();
-  function applyFilters() {
-    for (const { route, link } of wires) {
-      const hide = hidden.has(link.role) || (link.status !== "resolved" && hidden.has("unknown"));
-      route.style.display = hide ? "none" : "";
+  function reflow(focusRole?: string) {
+    // Keep a surviving object near the viewport center in the same place.
+    const bounds = pane.getBoundingClientRect();
+    const anchors = [...cards.values()].map(card => {
+      const r = card.getBoundingClientRect();
+      const x = r.left + r.width / 2 - bounds.left, y = r.top + r.height / 2 - bounds.top;
+      return { id: card.dataset.signalNode!, x, y, distance: Math.hypot(x - bounds.width / 2, y - bounds.height / 2) };
+    }).filter(a => a.x >= 0 && a.x <= bounds.width && a.y >= 0 && a.y <= bounds.height)
+      .sort((a, b) => a.distance - b.distance);
+    renderDiagram(host, view);
+    const next = host.querySelector<HTMLElement>(".diagram-pane")!;
+    for (const anchor of anchors) {
+      const card = next.querySelector<HTMLElement>('[data-signal-node="' + CSS.escape(anchor.id) + '"]');
+      if (!card) continue;
+      const r = card.getBoundingClientRect(), p = next.getBoundingClientRect();
+      next.scrollBy(r.left + r.width / 2 - p.left - anchor.x, r.top + r.height / 2 - p.top - anchor.y);
+      break;
     }
+    host.querySelector<HTMLButtonElement>('.diagram-legend [data-role="' + (focusRole ?? "value") + '"]')
+      ?.focus({ preventScroll: true });
   }
   const legend = element("div", "diagram-legend");
   function lineToggle(role: SignalRole | "unknown", title: string) {
     const item = control(title, title, () => {
       if (!hidden.delete(role)) hidden.add(role);
-      item.setAttribute("aria-pressed", String(!hidden.has(role)));
-      applyFilters();
+      reflow(role);
     });
     item.dataset.role = role;
     if (role === "unknown") item.className = "diagram-unknown";
@@ -239,8 +252,21 @@ export function renderDiagram(host: HTMLElement, view: DiagramView) {
   }
   for (const role of Object.keys(roleLabel) as SignalRole[]) lineToggle(role, roleLabel[role]);
   if (view.links.some(link => link.status !== "resolved")) lineToggle("unknown", "Missing or unresolved");
-  applyFilters();
+  const showAll = control("Show all", "Show all connectors", () => {
+    hidden.clear();
+    reflow();
+  });
+  showAll.disabled = !hidden.size;
+  legend.append(showAll);
   root.append(legend);
+
+  if (!boxes.length) {
+    // Leave the inspector, filters and saved viewport intact for recovery.
+    pane.replaceChildren(element("p", "models-muted", "No visible connections"));
+    pane.classList.add("diagram-empty");
+    toolbar.replaceChildren();
+    return;
+  }
 
   pane.onscroll = remember;
   pane.onpointerdown = event => {

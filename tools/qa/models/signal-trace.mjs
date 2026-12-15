@@ -379,14 +379,26 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
     const checkValues = async shown => assert(await dom((selector, shown) => {
       const lines = [...document.querySelectorAll('[data-signal-link]')];
       return document.querySelector(selector).getAttribute('aria-pressed') === String(shown) &&
-        lines.some(line => line.dataset.role === 'value') &&
-        lines.every(line => (line.style.display !== 'none') === (shown || line.dataset.role !== 'value'));
-    }, values, shown), 'only value lines toggle');
+        lines.some(line => line.dataset.role === 'value') === shown &&
+        !!document.querySelector('[data-signal-node="control:1381:analog:2"]') === shown &&
+        lines.some(line => line.dataset.role === 'destination');
+    }, values, shown), 'value links and their isolated input toggle together');
     await checkValues(true);
     await activate(values);
     await checkValues(false);
     await activate(ch1);
     await view('trace');
+    const beforeFilter = await graph();
+    const traceScale = await scale();
+    for (const role of ['value', 'activation', 'modifier', 'destination']) {
+      await activate('.diagram-legend button[data-role=' + role + ']');
+    }
+    await visible('.diagram-empty', 'No visible connections');
+    await visible('.signal-detail', 'Mix stack');
+    assert.deepEqual(await graph(), { nodes: [], links: [] });
+    await activate('.diagram-legend [aria-label="Show all connectors"]');
+    assert.deepEqual(await graph(), beforeFilter);
+    assert.equal(await scale(), traceScale);
     await activate(back);
     await view('overview');
     await checkValues(false);
