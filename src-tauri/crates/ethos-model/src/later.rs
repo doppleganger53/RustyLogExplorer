@@ -22,9 +22,13 @@ pub(crate) fn category(data: &[u8], cat: u8) -> u8 {
 pub(crate) fn sport_suffix(data: &[u8], app: u16, sub: u8, size: usize) -> usize {
     match (data.get(5..8), app, sub) {
         // Historical XACT temperature settings gain four bytes on upgrade.
-        // See docs/models/variants.md for the paired Sub-ID 2/3/4 controls.
-        (Some([0, 1, 19 | 22]), 0x6800..=0x680f, 2) if data.get(12..14) == Some(&[0x81, 0x05]) => 2,
-        (Some([0, 1, 22 | 23 | 28]), 0x6800..=0x680f, 2)
+        // See docs/models/variants.md for the profile-specific controls.
+        (Some([0, 1, 19 | 22 | 33]), 0x6800..=0x680f, 2)
+            if data.get(12..14) == Some(&[0x81, 0x05]) =>
+        {
+            2
+        }
+        (Some([0, 1, 22 | 23 | 28 | 33]), 0x6800..=0x680f, 2)
             if data.get(12..14) == Some(&[0x81, 0x15]) =>
         {
             2

@@ -84,6 +84,67 @@ fn historical(board: u16, version: u8) -> Vec<u8> {
 }
 
 #[test]
+fn xact_33_preserves_original_slots_and_two_byte_suffixes() {
+    let mut records: Vec<_> = (0..16)
+        .map(|id| {
+            let mut r = record([0, 0, 0, 0, 2, 3, id, 0x68], &format!("X{id:02x}2"), 2);
+            let at = r.len() - 2;
+            r[at..].copy_from_slice(&((102 + u16::from(id)) * 100).to_le_bytes());
+            r
+        })
+        .collect();
+    records.push(sentry());
+    for board in [0x0581, 0x1581] {
+        let base = historical(board, 33);
+        let forward: Vec<_> = records.iter().map(Vec::as_slice).collect();
+        let reverse = forward.iter().rev().copied().collect();
+        for rows in [vec![forward[10]], forward, reverse] {
+            let bytes = model(&base, &rows, false);
+            let m = Model::parse(&bytes).unwrap();
+            assert_eq!(m.to_bytes(), bytes);
+            assert!(m.telemetry_coverage().is_complete());
+            assert_eq!(m.sensors().len(), rows.len());
+            let mut start = m.field("telemetry.sensors.count").unwrap().range.end;
+            for (slot, row) in rows.iter().enumerate() {
+                let end = start + row.len();
+                let sensor = &m.sensors()[slot];
+                assert_eq!(sensor.slot, slot);
+                assert_eq!(sensor.range, start..end);
+                assert_eq!(sensor.name.as_bytes(), &row[9..9 + row[8] as usize]);
+                let params = m
+                    .field(&format!("telemetry.sensors[{slot}].parameters"))
+                    .unwrap();
+                assert!(params.is_opaque());
+                assert_eq!(params.range, end - 2..end);
+                assert_eq!(&bytes[params.range.clone()], &row[row.len() - 2..]);
+                assert!(m.copy_sensor(slot).is_err());
+                start = end;
+            }
+            assert_eq!(m.field("telemetry.competition").unwrap().range.start, start);
+        }
+        assert!(Model::parse(&model(&base, &[&records[10]], true)).is_err());
+    }
+}
+
+#[test]
+fn xact_33_stops_on_unverified_sub_id_before_sentry() {
+    let x = record([0, 0, 0, 0, 2, 3, 10, 0x68], "Known", 2);
+    let unknown = record([0, 0, 0, 0, 3, 3, 10, 0x68], "Unknown", 2);
+    for board in [0x0581, 0x1581] {
+        let base = historical(board, 33);
+        let bytes = model(&base, &[&x, &unknown, &sentry()], false);
+        let m = Model::parse(&bytes).unwrap();
+        assert_eq!(m.to_bytes(), bytes);
+        let stop = m.decode_stop().unwrap();
+        assert_eq!(stop.path, "telemetry.sensors[1]");
+        assert!(stop.reason.contains("680A, sub-ID 3"));
+        assert!(!m.telemetry_coverage().is_complete());
+        assert!(m.field("model.unverified").unwrap().is_opaque());
+        assert!(m.field("telemetry.sensors[2].name").is_none());
+    }
+}
+
+#[test]
 fn frsky_d_only_frames_the_measured_profiles() {
     let dir = tempfile::tempdir().unwrap();
     let archive = dir.path().join("models.zip");

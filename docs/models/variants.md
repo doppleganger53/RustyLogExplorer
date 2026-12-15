@@ -49,3 +49,9 @@ For the tested versions through 23, variant 7 uses a two-byte suffix. Version 28
 On X20S versions 19 and 22 and X20RS versions 22, 23 and 28, the six-byte modern S.Port sub-ID 2 suffix consumed the first four bytes of a following record. That exposed its sub-ID 3 as an apparent variant. No variant 3 decoder is needed.
 
 Paired trials on each profile used application IDs 6800 through 680F in sequence, with sub-IDs 2 and 4 in the control and 2, 3 and 4 in the second list, followed by the same sentry. All three input sub-IDs had two-byte suffixes. ETHOS added four bytes to each sub-ID 2 and discarded each sub-ID 3. Both lists produced identical saved sensor bytes, including the sentry, on all five profiles. Settings following each list matched the empty control through the byte before runtime. The original sub-ID 3 slots remain visible for inspection. Conversion can change slot numbering.
+
+### X20S and X20RS 0.1.33
+
+For application IDs 6800 through 680F, sub-ID 2 has a two-byte suffix on both boards. The decoder retains it as opaque data. Reading six bytes would consume the start of the next sensor or the following settings. Sub-ID 3 remains unverified on these profiles and stops the collection.
+
+Same-board upgrade probes used an empty control, 680A/2 alone, all 16 IDs before an 0110/0 sentry, the reverse order, and paired sub-IDs 2 and 4 before the sentry. ETHOS 26.2.0 (0a6b337c) retained the expected identities, names and warning delays in order. ETHOS 1.6.8 (a6b30b5e) inserted four zero bytes before each sub-ID 2 delay on conversion to 0.1.37. The settings after each collection matched the empty control up to runtime. These checks establish upgrade behavior only. The regression tests use synthetic streams and check the original byte ranges before conversion.

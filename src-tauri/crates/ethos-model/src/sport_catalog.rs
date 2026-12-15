@@ -31,7 +31,7 @@ fn inspection_suffix(app: u16, sub: u8) -> Option<usize> {
         | (0x0b30, 0 | 1)
         | (0x0d8e, 0 | 1)
         | (0x0f20, 2)
-        | (0x0600 | 0x0d90 | 0x0e6c, 0) => Some(2),
+        | (0x0600 | 0x0d90 | 0x0e60 | 0x0e6c | 0xf105, 0) => Some(2),
         (0x0401 | 0x0b70, 0) => Some(6),
         (0x0b60, 0) => Some(7),
         (0x0b50, 0)
@@ -45,18 +45,27 @@ fn inspection_suffix(app: u16, sub: u8) -> Option<usize> {
 }
 
 fn measured_profile(data: &[u8], app: u16, sub: u8) -> bool {
+    let Some(&[lo, hi]) = data.get(12..14) else {
+        return false;
+    };
+    let board = u16::from_le_bytes([lo, hi]);
+    if data.get(5..8) == Some(&[0, 0, 51]) {
+        return (board, app, sub) == (0x0581, 0xf105, 0);
+    }
     let Some([0, 1, version]) = data.get(5..8) else {
         return false;
     };
     if matches!((app, sub), (0x0df0 | 0x0e20, 1)) {
-        return *version == 37 && data.get(12..14) == Some(&[0x81, 0x13]);
+        return *version == 37 && board == 0x1381;
+    }
+    if *version == 37 && matches!((app, sub), (0x0e60 | 0xf105, 0)) {
+        return board == 0x1581;
     }
     // The native matrix covers all three boards. Older upgrade probes
     // establish only the observed board, format and pair combinations.
     if *version == 37 {
         return true;
     }
-    let board = u16::from_le_bytes([data[12], data[13]]);
     matches!(
         (board, *version, app, sub),
         (0x1581, 23 | 28 | 33 | 34, 0x0b50 | 0x0b60, 0 | 1)
@@ -74,11 +83,16 @@ fn measured_profile(data: &[u8], app: u16, sub: u8) -> bool {
             | (0x0581 | 0x1581, 34, 0x0def, 0)
             | (0x1581, 34 | 35, 0x0b30, 0 | 1)
             | (0x1581, 34, 0x0d8e, 0 | 1)
-            | (0x1581, 34, 0x0e6c, 0)
+            | (0x1581, 33 | 34, 0x0e6c, 0)
+            | (0x1581, 23 | 34, 0x0d90, 0)
+            | (0x1581, 34, 0x0600, 0)
+            | (0x1581, 28 | 33, 0x0e60, 0)
+            | (0x0581, 33, 0x0e60, 0)
             | (0x1581, 23 | 28 | 33 | 34 | 35, 0x0b70, 0)
             | (0x1581, 23 | 28 | 34, 0x0dcf, 0)
             | (0x0581, 34, 0x0dcf, 0)
-            | (0x1581, 34, 0x0f20, 0..=2)
+            | (0x1581, 23 | 28 | 34, 0x0f20, 0..=2)
+            | (0x0581, 34, 0x0f20, 0..=2)
             | (0x1581, 23 | 28 | 34, 0x0d9f, 1)
             | (0x1581, 22 | 23 | 28 | 34, 0x0e5f, 0 | 1)
             | (0x1581, 34 | 35, 0x0302, 255)
@@ -173,6 +187,51 @@ mod tests {
         header[5..8].copy_from_slice(&[0, 1, version]);
         header[12..14].copy_from_slice(&board.to_le_bytes());
         sport_suffix(&header, app, sub).map(|n| crate::later::sport_suffix(&header, app, sub, n))
+    }
+
+    #[test]
+    fn historical_0f20_chain_requires_a_measured_profile() {
+        for (sub, len) in [(0, 10), (1, 10), (2, 2)] {
+            assert!(super::is_inspection_only(0x0f20, sub));
+            for (board, version) in [(0x1581, 23), (0x1581, 28), (0x0581, 34)] {
+                assert_eq!(size(board, version, 0x0f20, sub), Some(len));
+                assert_eq!(size(board, version, 0x0f20, 3), None);
+                assert_eq!(size(0x1381, version, 0x0f20, sub), None);
+            }
+            for (board, version) in [(0x0581, 23), (0x0581, 28), (0x0581, 33), (0x1581, 33)] {
+                assert_eq!(size(board, version, 0x0f20, sub), None);
+            }
+        }
+    }
+
+    #[test]
+    fn upgrade_probes_are_scoped_to_the_measured_key_and_header() {
+        for (board, version, app, len) in [
+            (0x1581, 23, 0x0d90, 2),
+            (0x1581, 34, 0x0d90, 2),
+            (0x1581, 33, 0x0e6c, 2),
+            (0x1581, 34, 0x0600, 2),
+            (0x0581, 33, 0x0e60, 2),
+            (0x1581, 28, 0x0e60, 2),
+            (0x1581, 33, 0x0e60, 2),
+        ] {
+            assert_eq!(size(board, version, app, 0), Some(len));
+            assert_eq!(size(board, version, app, 2), None);
+            assert_eq!(size(0x1381, version, app, 0), None);
+            assert!(super::is_inspection_only(app, 0));
+        }
+        assert_eq!(size(0x1581, 28, 0x0d90, 0), None);
+        assert_eq!(size(0x0581, 28, 0x0e60, 0), None);
+        assert_eq!(size(0x1581, 34, 0x0e60, 0), None);
+        assert_eq!(size(0x0581, 51, 0xf105, 0), None);
+        let mut early = [0; 16];
+        early[7] = 51;
+        early[12..14].copy_from_slice(&0x0581u16.to_le_bytes());
+        assert_eq!(sport_suffix(&early, 0xf105, 0), Some(2));
+        assert_eq!(sport_suffix(&early, 0xf105, 1), None);
+        assert_eq!(sport_suffix(&early, 0x0e60, 0), None);
+        early[13] = 0x15;
+        assert_eq!(sport_suffix(&early, 0xf105, 0), None);
     }
 
     #[test]

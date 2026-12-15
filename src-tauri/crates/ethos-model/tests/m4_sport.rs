@@ -6,6 +6,7 @@ type Target = (u16, u8, usize);
 const GROUPS: &[(&str, &[Target])] = &[
     ("0df0-1", &[(0x0df0, 1, 2)]),
     ("0e20-1", &[(0x0e20, 1, 2)]),
+    ("controls", &[(0x0e60, 0, 2), (0xf105, 0, 2)]),
     (
         "mixed",
         &[
@@ -113,10 +114,10 @@ fn inspect(bytes: &[u8], count: u16) -> Model {
 #[test]
 fn native_saves_align_in_isolation_and_both_orders() {
     for &(group, targets) in GROUPS {
-        let boards: &[&str] = if matches!(group, "0df0-1" | "0e20-1") {
-            &["aw"]
-        } else {
-            &["aw", "rs", "s"]
+        let boards: &[&str] = match group {
+            "0df0-1" | "0e20-1" => &["aw"],
+            "controls" => &["rs"],
+            _ => &["aw", "rs", "s"],
         };
         for &board in boards {
             for order in ["forward", "reverse"] {
@@ -146,6 +147,7 @@ fn native_saves_align_in_isolation_and_both_orders() {
                     assert!(params.is_opaque());
                     assert_eq!(params.range, row.range.end - len..row.range.end);
                     let source = match (board, app, sub) {
+                        ("rs", 0x0e60 | 0xf105, 0) => "rs",
                         (_, 0x0f20, 2) | (_, 0x0b70, 0) => "rs",
                         (_, 0x0dcf, 0) => "s",
                         (_, 0x0b50 | 0x0f20 | 0x0e5f, 1) => "rs",
@@ -182,7 +184,8 @@ fn repair(bytes: &mut [u8]) {
 #[test]
 fn unknown_pairs_and_short_suffixes_do_not_consume_the_next_record() {
     for &(group, targets) in GROUPS {
-        let bytes = fixture(&format!("aw-{group}-forward"));
+        let board = if group == "controls" { "rs" } else { "aw" };
+        let bytes = fixture(&format!("{board}-{group}-forward"));
         let model = inspect(&bytes, targets.len() as u16 + 2);
         for (i, &(_, _, len)) in targets.iter().enumerate() {
             let slot = i + 1;
@@ -221,22 +224,29 @@ fn unknown_pairs_and_short_suffixes_do_not_consume_the_next_record() {
 }
 
 #[test]
-fn aw_probes_are_searchable_only_in_a_complete_collection() {
+fn probes_are_searchable_only_in_a_complete_collection() {
     for app in [0x0df0, 0x0e20] {
-        check_aw_probe(app);
+        check_probe(&format!("aw-{app:04x}-1-forward"), app, 1, 3);
     }
+    check_probe("rs-controls-forward", 0x0e60, 0, 4);
+    check_probe("rs-controls-reverse", 0xf105, 0, 4);
 }
 
-fn check_aw_probe(app: u16) {
+fn check_probe(name: &str, app: u16, sub: u8, count: u16) {
     let dir = tempfile::tempdir().unwrap();
-    let bytes = fixture(&format!("aw-{app:04x}-1-forward"));
+    let bytes = fixture(name);
     fs::write(dir.path().join("complete.bin"), &bytes).unwrap();
-    let model = inspect(&bytes, 3);
-    assert_eq!(model.sensors()[1].range, 389..424);
-    assert_eq!(&bytes[422..424], &[0x10, 0x27]);
+    let model = inspect(&bytes, count);
+    let end = if app == 0xf105 { 434 } else { 424 };
+    assert_eq!(model.sensors()[1].range, end - 35..end);
+    let delay = if app == 0xf105 { 0u16 } else { 10000 };
+    assert_eq!(bytes[end - 2..end], delay.to_le_bytes());
     assert!(model.copy_sensor(1).is_err());
 
-    for board in [0x05, 0x15] {
+    for board in [0x05, 0x13, 0x15] {
+        if board == bytes[13] {
+            continue;
+        }
         let mut other = bytes.clone();
         other[13] = board;
         let partial = Model::parse(&other).unwrap();
@@ -257,7 +267,7 @@ fn check_aw_probe(app: u16) {
         partial.telemetry_coverage(),
         TelemetryCoverage::Partial {
             decoded_records: 2,
-            declared_records: 3
+            declared_records: count
         }
     );
     assert!(!partial.supports_sensor_edits());
@@ -269,7 +279,7 @@ fn check_aw_probe(app: u16) {
     let report = index
         .find(&SportFilter {
             application_id: Some(app),
-            sub_id: Some(1),
+            sub_id: Some(sub),
             ..Default::default()
         })
         .unwrap();
