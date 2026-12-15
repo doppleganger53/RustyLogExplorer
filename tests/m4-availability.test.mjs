@@ -39,6 +39,16 @@ test("global inventory includes isolated controls, excludes implicit sticks and 
   assert.deepEqual(availability(doc, landing).inMode.map(row => row.control), [stick]);
 });
 
+test("a position that clears a throttle override is not offered for reuse", () => {
+  for (const name of ["cut", "hold"]) {
+    const doc = model();
+    assign(doc, sa, "mixes[0]." + name + ".active_condition", "down", true);
+    const result = availability(doc);
+    assert.equal(result.partial.length, 0);
+    assert.deepEqual(result.assigned.map(row => row.control), [sa]);
+  }
+});
+
 test("partial positions use stock detents and inversion, proportional assignment consumes all", () => {
   const doc = model();
   assign(doc, sa, "mixes[0].active_condition", "up", true);

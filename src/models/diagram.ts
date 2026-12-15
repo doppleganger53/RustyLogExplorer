@@ -229,7 +229,7 @@ export function renderDiagram(host: HTMLElement, view: DiagramView) {
   function initialize() {
     if (!root.isConnected || !pane.clientWidth || !pane.clientHeight) return;
     const { left, top } = state;
-    resize(state.zoom ?? Math.min(1, Math.max(.85, fitWidth())), true);
+    resize(state.zoom ?? Math.min(1, Math.max(view.selected ? .75 : .85, fitWidth())), true);
     if (left !== undefined || top !== undefined) pane.scrollTo(left ?? 0, top ?? 0);
     else if (view.selected) pane.scrollTo((current.x + boxWidth / 2) * zoom - pane.clientWidth / 2,
       (current.y + boxHeight / 2) * zoom - pane.clientHeight / 2);

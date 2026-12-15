@@ -22,6 +22,7 @@ export interface InputRow {
   potential: string[];
   otherModes: string[];
   reason?: string;
+  throttleOverride?: boolean;
 }
 
 // Limit the claim to saved signal assignments. Reserved bytes, display settings,
@@ -111,6 +112,7 @@ export function availability(doc: Snapshot, mode?: string) {
     if (!fields) continue;
     const uses = [...fields.values()];
     const row: InputRow = { control, uses, potential: [], otherModes: [] };
+    row.throttleOverride = control.kind === "switch" && uses.some(u => /\.(cut|hold)\.active_condition$/.test(u.field));
     for (const { source, link, uncertainty } of uses) {
       row.reason = uncertainty ?? (source && physicalUncertainty(source));
       if (row.reason) break;
@@ -143,7 +145,9 @@ export function availability(doc: Snapshot, mode?: string) {
         .map(m => m.label);
       if (row.otherModes.length) inMode.push(row);
     }
-    if (control.kind === "switch") {
+    // A position that clears cut or hold is itself a consequential use.
+    // Keep the whole switch assigned, including the inverse selector's detent.
+    if (control.kind === "switch" && !row.throttleOverride) {
       row.potential = control.positions.filter(position => !uses.some(({ source }) =>
         !source?.position || isEdge(source) || (source.inverted ? source.position !== position : source.position === position)));
     }

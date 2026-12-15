@@ -487,6 +487,16 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
   for (const path of readOnly) {
     await openModel(path);
     await visible('.overview-line', 'Read only');
+    if (basename(path) === '26.1.2-stock.bin') {
+      await activate('[data-route=mixes]');
+      const row = '[data-section=Mixes] tbody tr:first-child';
+      results.weightRates = await visible(row, 'Default 80%');
+      assert(results.weightRates.includes('FS4 → 55%'));
+      await fill('[data-model-search]', 'SA down');
+      await visible('[data-field="mixes[0].curve.rates[0].condition"]', 'SA down');
+      await activate('[data-field="mixes[0].curve.rates[0].condition"]');
+      await visible('[data-model-detail] h3', 'mixes[0].curve.rates[0].condition');
+    }
     await click('[data-model-tab=sensors]');
     assert(await dom(() => !document.querySelector('[data-sensor-tools]').getClientRects().length &&
       !document.querySelector('[data-sensor-stage]').getClientRects().length && !document.querySelector('[data-sensor-slot] input')));
@@ -494,11 +504,16 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
   }
 
   await openModel(stock);
+  await activate('[data-route=flight_modes]');
+  await visible('[data-section="Flight modes"] tbody tr:first-child', 'FM0');
+  await activate(back);
+  await visible(whole, 'Whole model');
   await activate(whole);
   results.stockCoverage = await visible(trace + ' [data-signal-coverage]', '5 mix records decoded');
   assert.equal(results.stockCoverage, '5 mix records decoded', 'stock wizard mixes have verified links');
   await visible(ch1, 'CH1 Roll');
   await visible(ch2, 'CH2 Pitch');
+  results.trimValue = await visible(node('trims[3]'), 'Aileron trim');
   await screenshot('model-signal-stock');
   await action('Availability');
   results.stockAvailable = await visible('[data-group=global] [data-control="' + switchId + '"]', 'SA');

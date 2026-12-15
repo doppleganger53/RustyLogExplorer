@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { diagnostics } from "../test-results/js/models/diagnostics-model.js";
+import { assignmentRole, modeGraph, signalLabel } from "../test-results/js/models/signal-model.js";
 
 function fixture() {
   const nodes = [], links = [], settings = [];
@@ -23,6 +24,35 @@ function fixture() {
   }
   return { doc, node, link, field, findings: () => diagnostics(doc).findings };
 }
+
+test("only a verified coupling with explicitly unset activation is marked inactive", () => {
+  const { doc, node, field, link, findings } = fixture();
+  const id = "mixes[0]";
+  node("mix", id);
+  node("control", "stick");
+  field(id + ".key", { raw: 17 }, "enum");
+  field(id + ".active_condition", null, "absent");
+  assert.deepEqual(findings(), []);
+  link("stick", id, "value", id + ".key");
+  assert.equal(findings()[0].kind, "disabled");
+  assert.equal(modeGraph(doc).links[0].disabled, true);
+  node("mode", "flight_modes[0]");
+  assert(!modeGraph(doc, "flight_modes[0]").nodes.some(n => n.id === id));
+  field(id + ".active_condition", null, "opaque");
+  assert.deepEqual(findings(), []);
+  field(id + ".active_condition", null, "absent");
+  field(id + ".key", { raw: 4 }, "enum");
+  assert.deepEqual(findings(), []);
+});
+
+test("different uses of a single switch and repeated actions have distinct captions", () => {
+  const caption = field => assignmentRole({ role: "activation", field: "mixes[2]." + field });
+  assert.equal(caption("curve.rates[0].condition"), "Curve rate 1");
+  assert.equal(caption("rates[0].condition"), "Weight rate 1");
+  assert.equal(caption("cut.active_condition"), "Throttle cut");
+  assert.equal(caption("hold.active_condition"), "Throttle hold");
+  assert.equal(signalLabel({ id: "functions[2]", kind: "function", label: "Play text" }), "SF3 · Play text");
+});
 
 test("whole chains and cycles lose unused status when any branch reaches an effect", () => {
   const { node, link, field, findings } = fixture();

@@ -1,6 +1,7 @@
 import type { Snapshot } from "./api";
 import type { ExplorerNav } from "./explorer";
 import { diagnostics, type Finding } from "./diagnostics-model";
+import { signalLabel } from "./signal-model";
 import "./diagnostics.css";
 
 const titles: Record<Finding["kind"], string> = {
@@ -18,15 +19,31 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
 export function renderDiagnostics(host: HTMLElement, doc: Snapshot, nav: ExplorerNav) {
   const { findings, gaps } = diagnostics(doc);
   const fields = new Map(doc.settings.map(f => [f.path, f.value]));
-  const names = new Map(doc.signalGraph.nodes.map(n => [n.id, n.label === n.id ? n.id : n.label + " · " + n.id]));
+  const names = new Map(doc.signalGraph.nodes.map(n => [n.id, n.label === n.id ? n.id : signalLabel(n) + " · " + n.id]));
   const page = el("div");
   page.dataset.diagnostics = "";
   page.append(el("h2", "Diagnostics · All modes"), el("p",
     "Checks the saved model across all modes. External uses and live radio state cannot be verified."));
   if (gaps.length) {
     const limits = el("details");
-    limits.append(el("summary", "Incomplete evidence · " + gaps.length));
-    for (const gap of gaps) limits.append(el("p", gap));
+    limits.append(el("summary", "Coverage limits and external references"));
+    const groups = new Map<string, string[]>();
+    for (const gap of gaps) {
+      const split = gap.indexOf(": ");
+      const reason = split < 0 ? gap : gap.slice(split + 2);
+      const rows = groups.get(reason) ?? [];
+      rows.push(gap);
+      groups.set(reason, rows);
+    }
+    for (const [reason, rows] of groups) {
+      if (rows.length === 1) limits.append(el("p", rows[0]));
+      else {
+        const group = el("details");
+        group.append(el("summary", reason + " · " + rows.length));
+        for (const row of rows) group.append(el("p", row));
+        limits.append(group);
+      }
+    }
     page.append(limits);
   }
   for (const confirmed of [true, false]) {

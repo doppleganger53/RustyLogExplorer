@@ -1,9 +1,9 @@
 import type { Setting, Snapshot } from "./api";
-import { physicalLabel, signalIndex, type SignalKind, type SignalNode } from "./signal-model.js";
+import { inversion, physicalLabel, signalIndex, type SignalKind, type SignalNode } from "./signal-model.js";
 
 export const collections = [
   { section: "Outputs", root: "channels", title: "Outputs", prefix: "CH", columns: ["Saved name", "Limits", "Direction", "Subtrim / center"] },
-  { section: "Mixes", root: "mixes", title: "Mixes", prefix: "M", columns: ["Input", "Destination", "Operation", "Weight", "Activation"] },
+  { section: "Mixes", root: "mixes", title: "Mixes", prefix: "M", columns: ["Input", "Destination", "Operation", "Weight / rates", "Activation"] },
   { section: "Flight modes", root: "flight_modes", title: "Flight modes", prefix: "FM", columns: ["Activation", "Fade in", "Fade out"] },
   { section: "Logic switches", root: "logic_switches", title: "Logical switches", prefix: "L", columns: ["Operator", "Operands", "Activation"] },
   { section: "Special functions", root: "functions", title: "Special functions", prefix: "SF", columns: ["Action", "Enabled", "Activation"] },
@@ -31,7 +31,8 @@ export function overview(doc: Snapshot) {
     const name = values.get(node.id + ".name");
     if (node.kind === "output" && name && !node.label.includes(name)) graph.labels.set(node.id, node.label + " · " + name);
   }
-  return { doc, values, records, ...graph };
+  const settings = new Map(doc.settings.map(f => [f.path, f]));
+  return { doc, values, records, settings, ...graph };
 }
 
 export function countCaption(view: Overview, root: string): string {
@@ -61,12 +62,22 @@ export function recordCells(view: Overview, collection: Collection, id: string, 
   const get = (leaf: string) => view.values.get(id + "." + leaf) ?? "";
   const all = (pattern: RegExp) => fields.filter(f => pattern.test(f.path)).map(f => f.value).join(" · ");
   const slot = Number(id.slice(id.indexOf("[") + 1, -1));
-  const title = collection.prefix + (collection.root === "telemetry.sensors" ? slot : slot + 1);
+  const title = collection.prefix + (["telemetry.sensors", "flight_modes"].includes(collection.root) ? slot : slot + 1);
   const name = get("name") || (collection.root === "mixes" ? get("key") : "");
   const label = [title, name].filter(Boolean).join(" · ");
-  const source = view.doc.physicalSources[id + ".active_condition"];
-  const assignment = source && physicalLabel(source);
-  const condition = assignment && !source.uncertainty && !source.unknownOptions ? assignment : get("active_condition");
+  function operand(path: string) {
+    const source = view.doc.physicalSources[path];
+    const assignment = source && physicalLabel(source);
+    if (assignment) return assignment + (source.uncertainty || source.unknownOptions ? " (verify)" : "");
+    const link = view.incoming.get(id)?.find(l => l.field === path && l.status === "resolved");
+    const typed = view.settings.get(path)?.typed;
+    if (link && typed?.type === "source" && view.labels.has(link.from)) {
+      const option = inversion(link, view.settings);
+      if (!typed.stored.options || option) return [view.labels.get(link.from), option].filter(Boolean).join(" · ");
+    }
+    return view.values.get(path) || "";
+  }
+  const condition = operand(id + ".active_condition");
   const mask = get("flight_mode_mask");
   const active = mask.startsWith("Excluded from ") ? [condition, mask.split(" · ")[0]].filter(Boolean).join(" · ") : condition;
   switch (collection.root) {
@@ -79,8 +90,14 @@ export function recordCells(view: Overview, collection: Collection, id: string, 
       const inputs = view.incoming.get(id)?.filter(l => l.role === "value") ?? [];
       const outputs = view.outgoing.get(id)?.filter(l => l.role === "destination") ?? [];
       const caption = (key: string, status: string) => (view.labels.get(key) ?? key) + (status === "resolved" ? "" : " · " + status);
+      const weights = fields.filter(f => /\.(weight|weights\[\d+\])$/.test(f.path)).map(f => operand(f.path));
+      const rates = fields.filter(f => /^mixes\[\d+\]\.rates\[\d+\]\.value$/.test(f.path));
+      const percent = (s: string) => /^-?\d+$/.test(s) ? s + "%" : s;
+      const weight = rates.length ? ["Default " + percent(weights[0] || "Unread"), ...rates.map(f =>
+        (operand(f.path.replace(/\.value$/, ".condition")) || "Unread") + " → " + percent(operand(f.path)))].join("\n")
+        : weights.join(" · ");
       return [label, inputs.map(l => caption(l.from, l.status)).join(", ") || get("input"),
-        outputs.map(l => caption(l.to, l.status)).join(", "), get("operation"), all(/\.(weight|weights\[\d+\])$/), active];
+        outputs.map(l => caption(l.to, l.status)).join(", "), get("operation"), weight, active];
     }
     case "flight_modes": return [label, active, get("fade_in"), get("fade_out")];
     case "logic_switches": return [label, get("key"), all(/\.values\[\d+\]$/), active];
@@ -128,8 +145,11 @@ export function searchGroups(view: Overview, query: string) {
     }
   }
   for (const f of view.doc.settings) {
-    if ([f.section, f.path, f.value].some(s => s.toLowerCase().includes(needle))) {
-      add("Settings · " + f.section, { field: f.path, label: f.value || "—" });
+    const source = view.doc.physicalSources[f.path];
+    const assignment = source && physicalLabel(source);
+    if ([f.section, f.path, f.value, assignment].some(s => s?.toLowerCase().includes(needle))) {
+      const label = assignment ? assignment + (source.uncertainty || source.unknownOptions ? " (verify)" : "") : f.value;
+      add("Settings · " + f.section, { field: f.path, label: label || "—" });
     }
   }
   return groups;

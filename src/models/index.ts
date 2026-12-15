@@ -1,6 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { describeError, icon, required } from "../ui";
 import { renderSignal } from "./signal";
+import { signalLabel } from "./signal-model";
 import { mountNavigation, tabs, type Page, type Visit } from "./navigation";
 import { newTrace, type ExplorerNav } from "./explorer";
 import { renderSummary, renderList, renderPicker, renderSearch } from "./overview";
@@ -109,7 +110,10 @@ export function mountModels(host: HTMLElement): void {
   const navigation = mountNavigation(host, show);
   const visit = navigation.open;
   const inspect = (path: string) => visit("settings", { path, title: path });
-  const name = (path: string) => doc?.signalGraph.nodes.find(node => node.id === path)?.label ?? path;
+  const name = (path: string) => {
+    const node = doc?.signalGraph.nodes.find(node => node.id === path);
+    return node ? signalLabel(node) : path;
+  };
   const actions: ExplorerNav = {
     get mode() { return navigation.current()?.mode; },
     changeMode(next) {

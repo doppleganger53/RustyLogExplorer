@@ -65,3 +65,13 @@ test("plots saved numeric coordinates only and preserves point order", () => {
   assert.equal(plot([custom[0], { x: 40, y: null }]), undefined);
   assert.equal(previewPoints(), undefined);
 });
+
+test("source-driven expo and curve references use pilot-facing channel and curve numbers", () => {
+  const path = mix + ".curve.default";
+  const exponent = field(path + ".exponent", "source", { category: 16, member: 3, options: 1 }, "Output channel 3");
+  const expo = field(path, "enum", { raw: 1, label: "Expo" }, "Expo Output channel 3");
+  const index = detailIndex({ ...sample, settings: [...sample.settings, expo, exponent],
+    signalGraph: { ...sample.signalGraph, links: [{ from: output, to: mix, role: "modifier", field: exponent.path, status: "resolved" }] } });
+  assert.equal(index.display(expo), "Expo CH4 · Inverted");
+  assert.equal(index.display(ref(output + ".curve")), "CV1 · Ramp");
+});

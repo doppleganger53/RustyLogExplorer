@@ -1,7 +1,7 @@
 import type { Snapshot } from "./api";
 import type { ExplorerNav } from "./explorer";
 import { availability, inputGroups, type InputRow } from "./availability-model";
-import { isEdge, roleLabel } from "./signal-model";
+import { assignmentRole, isEdge } from "./signal-model";
 import "./availability.css";
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = "", style = "") {
@@ -35,12 +35,15 @@ export function renderAvailability(host: HTMLElement, doc: Snapshot, nav: Explor
     name.append(element("strong", item.control.name));
     if (showModes) name.append(element("p", "Assigned in " + item.otherModes.join(", ")));
     if (item.reason) name.append(element("p", item.reason, "availability-warning"));
+    if (item.throttleOverride) {
+      name.append(element("p", "Changing position can engage or clear throttle cut or hold.", "availability-warning"));
+    }
     if (item.potential.length && !showModes) name.append(element("p", "Potential positions · " + item.potential.join(", ")));
     const uses = element("div", "", "availability-uses");
     for (const { field, link, source, logging } of item.uses) {
       const position = source?.category === 9 ? "Proportional · all positions" : source?.position;
       const caption = [logging && "Write logs", position, source?.inverted && "inverted",
-        isEdge(source) && "Edge", link && roleLabel[link.role],
+        isEdge(source) && "Edge", link && assignmentRole(link),
         link && result.labels.get(link.to), field].filter(Boolean).join(" · ");
       const button = element("button", caption);
       button.type = "button";

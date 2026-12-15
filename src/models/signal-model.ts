@@ -56,6 +56,18 @@ export const roleLabel: Record<SignalRole, string> = {
   value: "Value input", activation: "Activation condition", destination: "Destination", modifier: "Modifier",
 };
 
+export function assignmentRole(link: SignalLink) {
+  if (link.role === "value" && link.field.endsWith(".key")) return "Value input from mix type";
+  if (link.role !== "activation") return roleLabel[link.role];
+  if (link.field.endsWith(".cut.active_condition")) return "Throttle cut";
+  if (link.field.endsWith(".hold.active_condition")) return "Throttle hold";
+  const rate = /^(mixes\[\d+\](?:\.actions\[\d+\])?)(\.curve)?\.rates\[(\d+)\]\.condition$/.exec(link.field);
+  if (rate) return (rate[2] ? "Curve" : "Weight") + " rate " + (Number(rate[3]) + 1);
+  if (link.field.endsWith(".reset_condition")) return "Reset condition";
+  if (link.field.endsWith(".start_condition")) return "Start condition";
+  return roleLabel.activation;
+}
+
 const uncertaintyLabel: Record<NonNullable<PhysicalSource["uncertainty"]>, string> = {
   unsupported_board: "Physical controls are unverified on this radio",
   radio_configuration: "Requires the radio configuration",
@@ -122,6 +134,11 @@ export function inversion(link: SignalLink, fields: ReadonlyMap<string, Setting>
   return flags?.type === "integer" && flags.stored & (1 << (slot % 8)) ? "Reversed assignment" : undefined;
 }
 
+export function signalLabel(node: SignalNode) {
+  const action = node.kind === "function" && /^functions\[(\d+)\]$/.exec(node.id);
+  return action ? "SF" + (Number(action[1]) + 1) + " · " + node.label : node.label;
+}
+
 export function signalIndex(graph: SignalGraph) {
   const nodes = new Map(graph.nodes.map(node => [node.id, node]));
   const mixNames = new Map<string, number>();
@@ -131,7 +148,7 @@ export function signalIndex(graph: SignalGraph) {
   const labels = new Map(graph.nodes.map(node => {
     const slot = node.kind === "mix" && (mixNames.get(node.label) ?? 0) > 1
       ? /^mixes\[(\d+)\]$/.exec(node.id) : null;
-    return [node.id, slot ? node.label + " · Mix " + (Number(slot[1]) + 1) : node.label];
+    return [node.id, slot ? node.label + " · Mix " + (Number(slot[1]) + 1) : signalLabel(node)];
   }));
   const incoming = new Map(graph.nodes.map(node => [node.id, [] as SignalLink[]]));
   const outgoing = new Map(graph.nodes.map(node => [node.id, [] as SignalLink[]]));
@@ -233,6 +250,12 @@ export function inactiveInMode(doc: Snapshot, mode?: string) {
   const firstMatch = new Map<string, string>();
   const verified = new Set(doc.signalGraph.links.filter(e => e.status === "resolved" && e.role === "activation")
     .map(e => e.field));
+  // Only the verified Ailerons to flaps profile was driven with an unset
+  // activation. An unread field or another stock mix is not evidence of Off.
+  const implicit = new Set(doc.signalGraph.links.filter(l => l.role === "value" && l.status === "resolved" &&
+    l.field === l.to + ".key").map(l => l.to));
+  const couplings = new Set(doc.settings.filter(f => f.typed?.type === "enum" && f.typed.stored.raw === 17 &&
+    implicit.has(f.path.slice(0, -4)) && f.path.endsWith(".key")).map(f => f.path.slice(0, -4)));
   const count = doc.settings.find(f => f.path === "flight_modes.count")?.typed;
   const savedMask = count?.type === "integer" && count.stored > 0 && count.stored <= 20
     ? (1 << count.stored) - 1 : undefined;
@@ -253,6 +276,7 @@ export function inactiveInMode(doc: Snapshot, mode?: string) {
     const gate = /^((?:mixes|functions)\[\d+\](?:\.actions\[\d+\])?(?:(?:\.curve)?\.rates\[\d+\])?)\.(?:active_condition|condition)$/.exec(path);
     if (!gate) continue;
     const owner = gate[1];
+    if (couplings.has(owner) && typed?.type === "absent" && path.endsWith(".active_condition")) inactive.set(owner, path);
     const rateStart = owner.indexOf(".rates[");
     const base = rateStart < 0 ? undefined : owner.slice(0, rateStart);
     // Conditions are decoded in file order. Once a rate is known to match,

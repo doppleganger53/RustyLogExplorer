@@ -77,6 +77,7 @@
 .model-overview details details { margin: 8px; background: var(--surface); }
 .model-overview table { min-width: 580px; }
 .model-overview th { white-space: nowrap; }
+.model-overview [data-section="Mixes"] > table td:nth-child(5) { white-space: pre-line; }
 .model-overview td:first-child { width: 22%; }
 .model-overview td button { color: var(--accent); background: transparent; padding: 2px 4px; border-color: transparent; }
 .model-overview td button:hover { text-decoration: underline; }

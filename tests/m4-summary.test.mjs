@@ -84,3 +84,20 @@ test("Summary counts staged settings independently of the regenerated header", (
     "telemetry.sensors[2].application_id"].map(path => ({ path }));
   assert.equal(stagedSettingCount({ staged }), 2);
 });
+
+test("flight mode numbering matches the selector and rate conditions stay searchable in saved order", () => {
+  const mix = "mixes[0]";
+  const rates = mix + ".rates";
+  const settings = [field("flight_modes[0].name", "Cruise", "Flight modes"), field(mix + ".weight", "70"),
+    field(rates + "[0].condition", "Switch position 1"), field(rates + "[0].value", "35"),
+    field(rates + "[1].condition", "Switch position 4"), field(rates + "[1].value", "80")];
+  const view = overview({ ...model, settings, physicalSources: {
+    [rates + "[0].condition"]: { control: { name: "SA" }, position: "middle", inverted: true },
+    [rates + "[1].condition"]: { control: { name: "SB" }, position: "middle", uncertainty: "radio_configuration" },
+  } });
+  const row = (root, id) => recordCells(view, collections.find(c => c.root === root), id, view.records.get(root).get(id));
+  assert.equal(row("flight_modes", "flight_modes[0]")[0], "FM0 · Cruise");
+  assert.equal(row("mixes", mix)[4], "Default 70%\nSA middle · inverted → 35%\nSB middle (verify) → 80%");
+  assert.deepEqual(searchGroups(view, "sb middle").get("Settings · Mixes"),
+    [{ field: rates + "[1].condition", label: "SB middle (verify)" }]);
+});

@@ -9,8 +9,21 @@ export function detailIndex(doc: Snapshot) {
     if (!field) return "Unread";
     if (field.typed.type === "absent") return "Unset";
     if (field.typed.type === "opaque" || field.access === "Unresolved enum") return "Unresolved · " + field.value;
+    if (field.typed.type === "enum" && field.typed.stored.label === "Expo") {
+      const exponent = fields.get(field.path + ".exponent");
+      if (exponent) return "Expo " + display(exponent);
+    }
     const source = doc.physicalSources[field.path];
     const link = links.get(field.path);
+    if (field.typed.type === "reference" && field.typed.stored.collection === "curves") {
+      const slot = field.typed.stored.slot;
+      return ["CV" + (slot + 1), fields.get("curves[" + slot + "].name")?.value,
+        link && link.status !== "resolved" && link.status].filter(Boolean).join(" · ");
+    }
+    if (link?.status === "resolved" && field.typed.type === "source" && field.typed.stored.category === 16 &&
+        field.typed.stored.options <= 1 && graph.labels.has(link.from)) {
+      return [graph.labels.get(link.from), inversion(link, fields)].filter(Boolean).join(" · ");
+    }
     const label = source ? physicalLabel(source) : link && field.typed.type === "source" && graph.labels.get(link.from);
     const status = link && link.status !== "resolved" ? link.status : undefined;
     // A source name alone can hide saved options or duplicate slots.

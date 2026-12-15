@@ -1,7 +1,7 @@
 import type { Setting, Snapshot } from "./api";
 import type { ExplorerNav } from "./explorer";
 import { assignments, detailIndex, previewPoints, type DetailIndex } from "./details-model";
-import { inactiveField, inactiveInMode, mixIssue, roleLabel } from "./signal-model";
+import { assignmentRole, inactiveField, inactiveInMode, mixIssue, physicalLabel } from "./signal-model";
 import "./details.css";
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, text = "", style?: string) {
@@ -73,14 +73,12 @@ export function renderCurves(host: HTMLElement, doc: Snapshot, nav: ExplorerNav,
     if (!records.has(id)) records.set(id, []);
     records.get(id)!.push(field);
   }
-  for (const { owner, field, label, curve, slot, conditionPath, activation } of rows) {
+  for (const { owner, field, label, curve, conditionPath, activation } of rows) {
     const row = el("details");
     row.dataset.assignment = field.path;
     const summary = el("summary");
     const info = el("span");
-    const name = curve ? index.fields.get(curve + ".name")?.value : undefined;
-    const title = slot !== undefined ? ["CV" + (slot + 1), name].filter(Boolean).join(" · ")
-      : index.display(field);
+    const title = index.display(field);
     info.append(el("small", (index.labels.get(owner) ?? owner) + " · " + label), el("strong", title));
     const body = el("div", "", "curve-settings");
     body.append(jump(nav, field, label, title));
@@ -131,8 +129,15 @@ export function renderDetails(host: HTMLElement, doc: Snapshot, nav: ExplorerNav
   toolbar.append(button("Diagram", () => nav.trace(id)));
   panel.append(el("h3", index.labels.get(id)), el("small", id, "models-muted"), toolbar);
   const issue = mixIssue(doc.signalGraph, id);
-  if (issue) panel.append(el("p", issue, "models-error"));
-  else if (doc.decodeStop?.path === id || doc.decodeStop?.path.startsWith(id + "."))
+  if (issue) {
+    const checks = new Set<string>();
+    for (const link of index.incoming.get(id) ?? []) {
+      const source = doc.physicalSources[link.field];
+      if (source?.control && source.uncertainty === "radio_configuration") checks.add(physicalLabel(source)!);
+    }
+    const note = checks.size ? "Check the radio configuration for " + [...checks].join(", ") + ". " : "";
+    panel.append(el("p", note + issue, "models-error"));
+  } else if (doc.decodeStop?.path === id || doc.decodeStop?.path.startsWith(id + "."))
     panel.append(el("p", "Decoder stopped at " + doc.decodeStop.path + " · " + doc.decodeStop.reason, "models-error"));
   const fields = doc.settings.filter(f => f.path === id || f.path.startsWith(id + ".") || f.path === node.setting);
   if (fields.length) {
@@ -166,7 +171,7 @@ export function renderDetails(host: HTMLElement, doc: Snapshot, nav: ExplorerNav
     for (const link of links) {
       const target = link.from === id ? link.to : link.from;
       const line = el("div", "", "detail-link");
-      const label = roleLabel[link.role] + " · " + (index.labels.get(target) ?? target);
+      const label = assignmentRole(link) + " · " + (index.labels.get(target) ?? target);
       line.append(index.nodes.has(target) ? button(label, () => nav.trace(target)) : el("span", label));
       const field = index.fields.get(link.field);
       if (field) line.append(jump(nav, field, field.path, index.display(field)));

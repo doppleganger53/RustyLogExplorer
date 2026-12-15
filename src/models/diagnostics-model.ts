@@ -64,6 +64,7 @@ export function diagnostics(doc: Snapshot) {
   };
   const candidates = new Set<string>();
   const blocked = new Map<string, string>();
+  const exclusions = inactiveInMode(doc);
   for (const { id, kind, setting } of graph.nodes) {
     if (kind === "function") {
       const enabled = id + ".enabled";
@@ -75,6 +76,10 @@ export function diagnostics(doc: Snapshot) {
       }
     }
     const gate = id + ".active_condition";
+    if (kind === "mix" && exclusions.get(id) === gate && values.get(gate)?.type === "absent") {
+      blocked.set(id, gate);
+      add("disabled", true, "This mix has no activation condition selected. Its saved destinations remain visible in All modes.", [id], [gate]);
+    }
     if ((kind === "mix" || kind === "function") && !blocked.has(id) && alwaysOff(values.get(gate))) {
       blocked.set(id, gate);
       add("disabled", true, "The saved activation condition is Always off.", [id], [gate]);
@@ -150,7 +155,6 @@ export function diagnostics(doc: Snapshot) {
   // "Write logs" selects a whole class without individual references.
   const logsLogic = graph.nodes.some(n => n.kind === "function" && !blocked.has(n.id) &&
     number(n.id + ".key") === 6 && number(n.id + ".write_logic_switches") !== 0);
-  const exclusions = inactiveInMode(doc);
   const excluded = (link: SignalLink) => exclusions.get(link.to) ?? inactiveField(link.field, exclusions);
   const live = new Set<string>();
   for (const { id, kind } of graph.nodes) {

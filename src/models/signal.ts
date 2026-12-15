@@ -3,7 +3,7 @@ import { renderCurves, renderDetails } from "./details";
 import { renderDiagram } from "./diagram";
 import type { ExplorerNav, TraceState } from "./explorer";
 import {
-  inversion, mixIssue, modeGraph, physicalLabel, physicalUncertainty, roleLabel, signalCoverage, signalIndex, signalTrace,
+  assignmentRole, inactiveInMode, inversion, mixIssue, modeGraph, physicalLabel, physicalUncertainty, signalCoverage, signalIndex, signalTrace,
   switchCaption, type SignalIndex, type SignalLink, type SignalNode,
 } from "./signal-model";
 import { contextKey, mixStacks, traceView } from "./trace";
@@ -67,6 +67,7 @@ function findEndpoint(host: HTMLElement, index: SignalIndex, start: string, nav:
 
 export function renderSignal(host: HTMLElement, doc: Snapshot, nav: ExplorerNav, state: TraceState) {
   const graph = modeGraph(doc, nav.mode);
+  const inactive = inactiveInMode(doc, nav.mode);
   const index = signalIndex(graph);
   const fields = new Map(doc.settings.map(field => [field.path, field]));
   const value = (path: string) => fields.get(path)?.value;
@@ -77,6 +78,10 @@ export function renderSignal(host: HTMLElement, doc: Snapshot, nav: ExplorerNav,
   const visible = graph.nodes.filter(node => view.nodes.has(node.id));
   if (paired.some(id => !view.nodes.has(id))) paired.length = 0;
   for (const node of graph.nodes) {
+    if (node.kind === "function") {
+      const message = value(node.id + ".text") || value(node.id + ".elements[0].audio");
+      if (message) index.labels.set(node.id, label(node.id) + " · " + message);
+    }
     if (node.kind !== "output") continue;
     const name = value(node.id + ".name")?.trim();
     if (name && !node.label.includes(name)) index.labels.set(node.id, node.label + " · " + name);
@@ -84,6 +89,7 @@ export function renderSignal(host: HTMLElement, doc: Snapshot, nav: ExplorerNav,
 
   function cardLabel(node: SignalNode) {
     const name = label(node.id);
+    if (inactive.has(node.id) && (node.kind === "function" || node.kind === "mix")) return "Off · " + name;
     if (!selected || node.kind !== "control") return name;
     // One switch may be used in several positions. Show the position on the
     // same line only when every visible assignment agrees.
@@ -115,7 +121,7 @@ export function renderSignal(host: HTMLElement, doc: Snapshot, nav: ExplorerNav,
   function description(edge: SignalLink) {
     const physical = doc.physicalSources[edge.field];
     const from = physical && physicalLabel(physical) || label(edge.from);
-    const role = edge.field.endsWith(".key") && edge.role === "value" ? "Value input from mix type" : roleLabel[edge.role];
+    const role = assignmentRole(edge);
     const limit = physical && physicalUncertainty(physical);
     return [role, from + " → " + label(edge.to), inversion(edge, fields), edge.disabled && "Inactive", edge.status !== "resolved" && edge.status, limit].filter(Boolean).join(" · ");
   }
@@ -245,16 +251,19 @@ export function renderSignal(host: HTMLElement, doc: Snapshot, nav: ExplorerNav,
       for (const edge of stack) {
         const id = edge.from;
         const op = fields.get(id + ".operation")?.typed;
-        const operation = op?.type === "enum" && op.stored.label || "Operation unverified";
+        const key = fields.get(id + ".key")?.typed;
+        const stock = !op && key?.type === "enum" && key.stored.label && key.stored.raw !== 1;
+        const operation = stock ? "Stock mix" : op?.type === "enum" && op.stored.label || "Operation unverified";
         const mix = button(label(id), () => nav.trace(id));
         mix.dataset.mix = id;
+        if (edge.disabled) mix.append(document.createTextNode(" · inactive"));
         if (!view.links.has(edge)) {
           mix.title = "Other write to " + label(output);
           mix.append(document.createTextNode(" · other write"));
         }
         section.append(mix);
         const step = element("li");
-        step.append(button(operation + " · " + label(id), () => nav.trace(id)));
+        step.append(button(operation + " · " + label(id) + (edge.disabled ? " · inactive" : ""), () => nav.trace(id)));
         if (operation === "Replace") step.append(element("p", "Overrides the preceding result when active."));
         if (edge.status !== "resolved") step.append(element("p", edge.status, "signal-limit"));
         for (const input of index.incoming.get(id) ?? []) {
