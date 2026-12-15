@@ -96,6 +96,7 @@
   color: white;
   background: color-mix(in srgb, var(--tone) 44%, #111a22);
 }
+.object-icon > svg { width: 22px; height: 22px; }
 .model-details .object-icon { vertical-align: middle; margin-right: 8px; border-radius: 5px; }
 .object-key:not([hidden]) {
   display: grid;
