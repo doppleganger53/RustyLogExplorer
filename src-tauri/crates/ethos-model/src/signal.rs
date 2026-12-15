@@ -222,7 +222,14 @@ impl Model {
         let mut nodes = BTreeMap::new();
         let mut first_fields = BTreeMap::new();
         let mut stick = None;
-        let mut cross_trims = BTreeMap::new();
+        // Reversing cross-trim assignments left the four functional trim
+        // values consumed by the mixes unchanged on these profiles.
+        let functional_trims = matches!(
+            (self.board, &self.bytes[5..8]),
+            (0x0581 | 0x1581, [0, 1, 35])
+                | (0x0581 | 0x1381 | 0x1581, [0, 1, 37])
+                | (0x1581, [0, 2, 20 | 22])
+        );
         let mut links = Vec::new();
         let mut partial_mixes = Vec::new();
         let mut partial_mix_reasons = BTreeMap::<String, Vec<String>>::new();
@@ -238,12 +245,6 @@ impl Model {
 
         for field in fields {
             if field.path.starts_with("cross_trims[") {
-                if let Some(target) = stored
-                    .get(field.path.as_str())
-                    .and_then(|uses| uses.first())
-                {
-                    cross_trims.insert(field.path.as_str(), (field, *target));
-                }
                 continue;
             }
             // A modern model has distinct cable and Bluetooth configurations.
@@ -418,10 +419,22 @@ impl Model {
                     (".trim", Value::Integer(0 | 1))
                     | (".trim", Value::Enum { raw: 0, .. })
                     | (".input_trim", Value::Enum { raw: -1, .. }) => {
-                        // On 1.6.8 cross-trim changes the button assignment.
-                        // The mix still consumes the stick function's trim value.
-                        if let Some(index) = stick.filter(|_| self.bytes[5..8] == [0, 1, 37]) {
+                        if let Some(index) = stick {
                             let trim = format!("trims[{index}]");
+                            // On unmeasured profiles both interpretations must agree.
+                            if !functional_trims
+                                && !stored
+                                    .get(format!("cross_trims[{index}]").as_str())
+                                    .is_some_and(|uses| {
+                                        uses.iter().any(|link| {
+                                            link.target == trim
+                                                && link.status == ReferenceStatus::Resolved
+                                        })
+                                    })
+                            {
+                                gap(&id, "Stick trim mapping unverified");
+                                continue;
+                            }
                             if first_fields.contains_key(&trim) {
                                 connect(
                                     object_node(&trim, SignalNodeKind::Trim, &dependencies),
@@ -433,21 +446,51 @@ impl Model {
                                 gap(&id, "Stick trim value unavailable");
                                 continue;
                             }
-                        } else if let Some(&(cross, target)) = stick.and_then(|index| {
-                            cross_trims.get(format!("cross_trims[{index}]").as_str())
-                        }) {
-                            connect(
-                                object_node(&target.target, SignalNodeKind::Trim, &dependencies),
-                                link_status(target.status),
-                                SignalRole::Modifier,
-                                cross,
-                            );
-                        } else if stick.is_some() {
-                            gap(&id, "Stick trim mapping unavailable");
-                            continue;
                         }
                     }
                     _ => {}
+                }
+            }
+            // Only Write logs has these flags. Each selects a class, without
+            // storing an operand for any individual member. Function switches
+            // are unverified and channel logging depends on RF routing.
+            if kind == SignalNodeKind::Function
+                && matches!(
+                    leaf,
+                    ".write_sticks_and_pots" | ".write_switches" | ".write_logic_switches"
+                )
+                && matches!(field.typed, Value::Enum { raw: 1, .. })
+                && self
+                    .field(&format!("{id}.enabled"))
+                    .is_some_and(|enabled| matches!(enabled.typed, Value::Enum { raw: 1, .. }))
+            {
+                if leaf == ".write_logic_switches" {
+                    for record in &self.records {
+                        if record.path.starts_with("logic_switches[") {
+                            connect(
+                                object_node(&record.path, SignalNodeKind::Logic, &dependencies),
+                                SignalStatus::Resolved,
+                                SignalRole::Value,
+                                field,
+                            );
+                        }
+                    }
+                } else {
+                    use super::ControlKind::{Pot, Slider, Stick, Switch};
+                    for control in self.control_inventory() {
+                        if matches!(
+                            (leaf, &control.kind),
+                            (".write_switches", Switch)
+                                | (".write_sticks_and_pots", Stick | Pot | Slider)
+                        ) {
+                            connect(
+                                control_node(control),
+                                SignalStatus::Resolved,
+                                SignalRole::Value,
+                                field,
+                            );
+                        }
+                    }
                 }
             }
             if kind == SignalNodeKind::Trainer && leaf == ".mode" {

@@ -36,6 +36,125 @@ fn duplicate(model: &Model, count: &str, next: &str) -> Vec<u8> {
 }
 
 #[test]
+fn write_logs_traces_each_selected_class_to_its_own_flag() {
+    let logic = duplicate(
+        &fixture("logic-and"),
+        "logic_switches.count",
+        "variables.count",
+    );
+    let logs = duplicate(&fixture("sf-write-logs"), "functions.count", "trainer.mode");
+    let model = patch(
+        &trace_fixture(),
+        &[("logic_switches.count", &logic), ("functions.count", &logs)],
+    );
+    let model = patch(
+        &model,
+        &[
+            ("functions[0].enabled", &[1]),
+            ("functions[0].active_condition", &[13, 0, 0, 0]),
+            ("functions[1].enabled", &[1]),
+            ("functions[1].write_switches", &[0]),
+            ("functions[1].write_sticks_and_pots", &[2]),
+            ("functions[1].write_channels", &[1]),
+        ],
+    );
+    let graph = model.signal_graph();
+    let uses: Vec<_> = graph
+        .links
+        .iter()
+        .filter(|link| link.field.contains(".write_"))
+        .collect();
+    let mut expected = BTreeSet::new();
+    for i in [0, 1, 2, 3, 4, 5, 8, 9, 10] {
+        expected.insert((
+            format!("control:1381:analog:{i}"),
+            "functions[0].write_sticks_and_pots",
+        ));
+    }
+    for i in 0..12 {
+        expected.insert((
+            format!("control:1381:switch:{i}"),
+            "functions[0].write_switches",
+        ));
+    }
+    for i in 0..2 {
+        for flag in [
+            "functions[0].write_logic_switches",
+            "functions[1].write_logic_switches",
+        ] {
+            expected.insert((format!("logic_switches[{i}]"), flag));
+        }
+    }
+    assert_eq!(uses.len(), expected.len());
+    for link in uses {
+        assert!(
+            expected.remove(&(link.from.clone(), link.field.as_str())),
+            "{link:?}"
+        );
+        assert_eq!(link.to, link.field.split_once('.').unwrap().0);
+        assert_eq!(link.role, SignalRole::Value);
+        assert_eq!(link.status, SignalStatus::Resolved);
+        assert_eq!(link.value, model.field(&link.field).unwrap().typed);
+        let forward = graph.trace(&link.from, SignalDirection::Forward).unwrap();
+        let backward = graph.trace(&link.to, SignalDirection::Backward).unwrap();
+        assert!(
+            forward.nodes.contains(link.to.as_str())
+                && forward.fields.contains(link.field.as_str())
+        );
+        assert!(
+            backward.nodes.contains(link.from.as_str())
+                && backward.fields.contains(link.field.as_str())
+        );
+    }
+    assert!(graph.links.iter().any(|l| l.from == "logic_switches[0]"
+        && l.role == SignalRole::Activation
+        && l.field == "functions[0].active_condition"));
+    assert!(!model
+        .dependencies()
+        .links
+        .iter()
+        .any(|link| link.field.contains(".write_")));
+}
+
+#[test]
+fn write_logs_requires_enabled_action_and_known_on_flags() {
+    let logs = fixture("sf-write-logs");
+    for enabled in [0, 2] {
+        let model = patch(&logs, &[("functions[0].enabled", &[enabled])]);
+        assert!(!model
+            .signal_graph()
+            .links
+            .iter()
+            .any(|l| l.field.contains(".write_")));
+    }
+    for raw in [0, 2] {
+        let model = patch(
+            &logs,
+            &[
+                ("functions[0].enabled", &[1]),
+                ("functions[0].write_switches", &[raw]),
+                ("functions[0].write_sticks_and_pots", &[raw]),
+                ("functions[0].write_logic_switches", &[raw]),
+                (
+                    "logic_switches.count",
+                    &duplicate(
+                        &fixture("logic-and"),
+                        "logic_switches.count",
+                        "variables.count",
+                    ),
+                ),
+            ],
+        );
+        assert!(model.field("logic_switches[1].key").is_some());
+        assert!(!model
+            .signal_graph()
+            .links
+            .iter()
+            .any(|l| l.field.contains(".write_")));
+    }
+}
+
+#[test]
 fn one_logic_chain_can_drive_two_functions_and_their_distinct_operands() {
     let logic = duplicate(
         &fixture("logic-and"),
@@ -229,6 +348,73 @@ fn default_throttle_trim_follows_the_function_on_each_native_board() {
             .iter()
             .any(|l| l.from == "trims[1]" && l.to == "mixes[2]"));
     }
+}
+
+#[test]
+fn reversed_cross_trims_keep_functional_modifiers_and_saved_assignments_separate() {
+    for profile in ["X20S-1.6.4", "X20RS-1.6.4", "X20RS-26.1.0", "X20RS-26.1.2"] {
+        let model = fixture(&format!("m4/trims/{profile}-reversed"));
+        let graph = model.signal_graph();
+        let deps = model.dependencies();
+        for (mix, slot) in [3, 1, 2, 0].into_iter().enumerate() {
+            let id = format!("mixes[{mix}]");
+            let selector = if mix == 2 { "input_trim" } else { "trim" };
+            assert!(deps.incoming[&format!("trims[{}]", 3 - slot)]
+                .contains(&format!("cross_trims[{slot}]")));
+            let modifiers: Vec<_> = graph
+                .links
+                .iter()
+                .filter(|l| l.to == id && l.from.starts_with("trims["))
+                .collect();
+            assert_eq!(modifiers.len(), 1, "{profile} {id}");
+            let link = modifiers[0];
+            assert_eq!(link.from, format!("trims[{slot}]"), "{profile} {id}");
+            assert_eq!(link.field, format!("{id}.{selector}"));
+            assert_eq!(link.status, SignalStatus::Resolved);
+            assert_eq!(link.role, SignalRole::Modifier);
+        }
+        for (selector, expected) in [([14, 0, 254, 255], None), ([14, 0, 0, 0], Some("trims[0]"))] {
+            let altered = patch(
+                &model,
+                &[("mixes[2].input_trim", &selector), ("mixes[0].trim", &[1])],
+            );
+            let graph = altered.signal_graph();
+            assert!(!graph
+                .links
+                .iter()
+                .any(|l| l.to == "mixes[0]" && l.from.starts_with("trims[")));
+            let trims: Vec<_> = graph
+                .links
+                .iter()
+                .filter(|l| l.to == "mixes[2]" && l.from.starts_with("trims["))
+                .map(|l| l.from.as_str())
+                .collect();
+            assert_eq!(trims, expected.into_iter().collect::<Vec<_>>());
+        }
+    }
+}
+
+#[test]
+fn divergent_unmeasured_cross_trim_is_a_gap() {
+    // Synthetic 0.1.34 prefix using the same airplane mix layout.
+    let mut bytes = fixture("m4/trims/X20S-1.6.4-reversed").to_bytes();
+    bytes[7] = 34;
+    let model = Model::parse(&bytes).unwrap();
+    let graph = model.signal_graph();
+    assert!(graph
+        .coverage
+        .partial_mixes
+        .contains(&"mixes[0]".to_string()));
+    assert!(!graph
+        .links
+        .iter()
+        .any(|l| l.to == "mixes[0]" && l.from.starts_with("trims[")));
+    let identity = patch(&model, &[("cross_trims[3]", &[3])]);
+    assert!(identity
+        .signal_graph()
+        .links
+        .iter()
+        .any(|l| l.to == "mixes[0]" && l.from == "trims[3]" && l.field == "mixes[0].trim"));
 }
 
 #[test]
