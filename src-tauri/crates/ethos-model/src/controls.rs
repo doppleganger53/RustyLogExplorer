@@ -131,10 +131,10 @@ impl PhysicalSource {
         }
         source.inverted = Some(options & INVERT != 0);
         source.unknown_options &= !INVERT;
-        // Function switch Edge was measured on 1.6.8 variable action
-        // conditions. Keep the bit uninterpreted on other operands.
+        // On 1.6.4 only X20RS FS3 has a verified variable action capture.
         let variable_edge = category == 12
-            && model.bytes[5..8] == [0, 1, 37]
+            && (model.bytes[5..8] == [0, 1, 37]
+                || (board == X20RS && model.bytes[5..8] == [0, 1, 35] && member == 2))
             && field.path.starts_with("variables[")
             && field.path.contains(".actions[")
             && field.path.ends_with(".condition");

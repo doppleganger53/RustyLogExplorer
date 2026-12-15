@@ -1,4 +1,6 @@
-use ethos_model::{ControlKind, ControlUncertainty, Model, SignalDirection, SwitchPosition, Value};
+use ethos_model::{
+    ControlKind, ControlUncertainty, Model, SignalDirection, SignalStatus, SwitchPosition, Value,
+};
 use std::{collections::BTreeSet, path::Path};
 
 const BOARDS: [(&str, &str); 3] = [("x20s", "0581"), ("x20rs", "1581"), ("x20proaw", "1381")];
@@ -219,5 +221,69 @@ fn repeated_labels_cannot_supply_a_missing_or_reassigned_input() {
                 .iter()
                 .any(|l| l.field == path && l.target == target && l.status == status));
         }
+    }
+}
+
+#[test]
+fn x20rs_35_fs3_edge_survives_variable_action_resave() {
+    let path = "variables[0].actions[0].condition";
+    for (options, inverted) in [(8, false), (9, true)] {
+        for suffix in ["", "-reopen"] {
+            let model = fixture("x20rs", &format!("35-option{options}{suffix}"));
+            let sources = model.physical_sources();
+            let source = &sources[path];
+            assert_eq!(
+                (source.category, source.member, source.options),
+                (12, 2, options)
+            );
+            assert_eq!(source.inverted, Some(inverted));
+            assert_eq!(source.unknown_options, 0);
+            assert!(model
+                .signal_graph()
+                .links
+                .iter()
+                .any(|link| link.field == path
+                    && link.from == "control:1581:function_switch:2"
+                    && link.status == SignalStatus::Resolved));
+        }
+    }
+}
+
+#[test]
+fn x20rs_35_edge_stays_scoped_to_measured_variable_conditions() {
+    let model = fixture("x20rs", "35-option9");
+    let condition = "variables[0].actions[0].condition";
+    for (path, member, options, unknown) in [
+        (condition, 1, 9, 8),
+        (condition, 2, 0x49, 0x40),
+        ("timers[0].start_condition", 2, 9, 8),
+    ] {
+        let mut bytes = model.to_bytes();
+        bytes.splice(
+            model.field(path).unwrap().range.clone(),
+            [12, options, member, 0],
+        );
+        let length = (bytes.len() - 16) as u32;
+        bytes[8..12].copy_from_slice(&length.to_le_bytes());
+        let crc = ethos_model::crc16(&bytes[16..]);
+        bytes[14..16].copy_from_slice(&crc.to_le_bytes());
+        let altered = Model::parse(&bytes).unwrap();
+        let sources = altered.physical_sources();
+        assert_eq!(sources[path].unknown_options, unknown);
+        assert_eq!(sources[path].inverted, Some(true));
+        assert!(altered
+            .signal_graph()
+            .links
+            .iter()
+            .any(|link| link.field == path && link.status == SignalStatus::Unresolved));
+    }
+
+    // Header substitutions are negative controls only, not firmware captures.
+    for (board, version) in [(0x0581_u16, 35), (0x1581, 34)] {
+        let mut bytes = model.to_bytes();
+        bytes[12..14].copy_from_slice(&board.to_le_bytes());
+        bytes[7] = version;
+        let altered = Model::parse(&bytes).unwrap();
+        assert_eq!(altered.physical_sources()[condition].unknown_options, 8);
     }
 }

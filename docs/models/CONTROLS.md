@@ -64,7 +64,16 @@ node fixtures/models/verify-replay.cjs fixtures/models/controls "$replay"
 
 Native 1.6.8 menus exposed **Invert** and **Edge** independently for switch positions, trim buttons and logical-switch conditions. In an AND operation, selecting Edge changed the first operand from `0A 00 00 00` to `0A 08 00 00` and left the other operand intact. Edge conditions are excluded from level-based position contradictions.
 
-On X20 Pro AW, X20RS and X20S, the ETHOS 1.6.8 variable action editor retained category 12 member 2 (FS3) when selecting Edge and Invert. The option byte changed from 0 to 8 for Edge and 9 for Edge with Invert. A fresh reopen on each board preserved the assignment. With option 9 the action also changed the stored variable value, moving the condition one byte later. Compare by field path. Both selections refer to the same switch. The reader interprets bit 3 on function switches only for variable action conditions on the measured 0.1.37 profiles. These checks did not measure edge timing.
+On X20 Pro AW, X20RS and X20S, the ETHOS 1.6.8 variable action editor retained category 12 member 2 (FS3) when selecting Edge and Invert. The option byte changed from 0 to 8 for Edge and 9 for Edge with Invert. A fresh reopen on each board preserved the assignment. With option 9 the action also changed the stored variable value, moving the condition one byte later. Compare by field path. Both selections refer to the same switch. The reader interprets bit 3 on function switches for variable action conditions on these 0.1.37 profiles.
+
+On X20RS ETHOS 1.6.4 (WebSimulator revision `16a51301`, format 0.1.35), the synthetic `var-action-switch` case used FS3 as the condition for adding 3. The editor saved `0C 08 02 00` for Edge and `0C 09 02 00` for Edge with Invert. Each fresh instance showed the same selections and resaved the same source bytes. The inverted case changed the default from 0 to 3 and moved the condition from offset 304 to 305. This extends Edge support only to FS3 variable action conditions on this profile. Other option bits beyond Invert and Edge stay unknown. These checks establish neither edge timing nor behavior on 0.1.34.
+
+| [Synthetic capture](../../fixtures/models/m4/controls/) | SHA-256 |
+| --- | --- |
+| `x20rs-35-option8-reopen.bin` | `323d634a444c628af9d85731ebd625f2c9e288134ee668d35fc52b78148dd975` |
+| `x20rs-35-option8.bin` | `c061a9ca3de2a87f031454bd75f81617e9fe1bcbbcc5e9c8bb3b2ce2f8f1d15a` |
+| `x20rs-35-option9-reopen.bin` | `6653619b498d70cc9b1bc9b54d9623c8d9716427983125255434048f3122e6a4` |
+| `x20rs-35-option9.bin` | `48978d32c4aa2146a342aa16867fef24a86232cf85ecb319f8f4f23ab21686a0` |
 
 On the three 1.6.8 boards changing a logical switch activation from `0D 00 00 00` to `0D 01 00 00` reversed the receiving switch's state under both tested input states. With FM0 and FM1, category 24 returned +100 in the selected mode and −100 otherwise. Option 1 reversed both results. A negative mode value can still affect a comparison.
 
