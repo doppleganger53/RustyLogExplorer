@@ -4,7 +4,7 @@ These are inspection-only additions. Lengths start after the reset source, inclu
 
 ## Native saves
 
-[Fixtures and normalized SHA-256 hashes](../../fixtures/models/m4/sport) cover format 0.1.37 on X20 Pro AW (aw), X20RS (rs) and X20S (s). For each group, both orders on all three boards matched the isolated record bytes, including the key, name and reset source. There are 46 isolated saves and 24 mixed saves. The tests check the following telemetry flags, checklist throttle of −100, read-only sensor behavior, lossless bytes, unknown discriminators and every short suffix.
+[Fixtures and normalized SHA-256 hashes](../../fixtures/models/m4/sport) cover format 0.1.37 on X20 Pro AW (aw), X20RS (rs) and X20S (s). For the four groups below, both orders on all three boards matched the isolated record bytes, including the key, name and reset source. Those groups account for 46 isolated saves and 24 mixed saves. The tests check the following telemetry flags, checklist throttle of −100, read-only sensor behavior, lossless bytes, unknown discriminators and every short suffix.
 
 | Group | Application ID / decimal sub-ID in forward order | Corresponding suffix lengths in bytes |
 | --- | --- | --- |
@@ -19,6 +19,12 @@ Each save used a fresh in-memory FCC WebSimulator. [ETHOS 1.6.8](https://github.
 1. Start from checklist-throttle-min.bin. For RS and S, set the synthetic seed board word to 1581 or 0581 hex and let that board save its own baseline first.
 2. Use Lua model.createSensor with SENSOR_TYPE_SPORT, module 0, band 1 and physical IDs starting at 7 for the three tabulated groups. For chain use consecutive IDs from 1, skipping 3 and 6. Name each sensor `Probe aaaa-s` with four lowercase hex digits and the decimal sub-ID. Keep its physical ID in isolation and in reverse order. Bracket with 0900/0 (physical 3, Bracket ADC) and 6803/1 (physical 6, Bracket Servo). Reverse the complete list for reverse saves.
 3. Verify each slot using system.getSource with CATEGORY_TELEMETRY_SENSOR. Zero the final four runtime bytes and recalculate the payload CRC16. Every normalized native resave matched the captured file. The complete tail after the sensor list matched that board's baseline.
+
+## X20 Pro AW 0.1.37 sensor pairs 0DF0/1 and 0E20/1
+
+Three additional saves per pair use the same FCC runtimes and procedure above with physical ID 7. ETHOS 1.6.8 created and reopened `Probe 0df0-1` (application 3568) and `Probe 0e20-1` (application 3616), each with sub-ID 1, module 0 and band 1. Each normalized resave matched its [recorded hash](../../fixtures/models/m4/sport/sha256.json). ETHOS 26.2.0 conversion reported 10000 ms lost-sensor delay and −100 checklist throttle.
+
+Each 35-byte record occupies [355, 390) alone, [389, 424) before Bracket Servo and [399, 434) before Bracket ADC in reverse order. The keys are `00 00 01 00 01 07 f0 0d` and `00 00 01 00 01 07 20 0e` respectively. The two bytes `10 27` after the unset reset source remain opaque. The following telemetry flags begin at byte 390 alone or 468 in both orders. Only board 1381 hex and format 0.1.37 are covered. Fleet search reports the original slot in a complete collection and excludes partial collections from both matches and confirmed absences.
 
 ## Historical boundaries
 

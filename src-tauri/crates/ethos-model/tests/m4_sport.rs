@@ -1,8 +1,11 @@
+use ethos_model::fleet::{FleetIndex, SportFilter};
 use ethos_model::{crc16, Edit, Model, TelemetryCoverage, Value};
 use std::{fs, path::Path};
 
 type Target = (u16, u8, usize);
 const GROUPS: &[(&str, &[Target])] = &[
+    ("0df0-1", &[(0x0df0, 1, 2)]),
+    ("0e20-1", &[(0x0e20, 1, 2)]),
     (
         "mixed",
         &[
@@ -110,7 +113,12 @@ fn inspect(bytes: &[u8], count: u16) -> Model {
 #[test]
 fn native_saves_align_in_isolation_and_both_orders() {
     for &(group, targets) in GROUPS {
-        for board in ["aw", "rs", "s"] {
+        let boards: &[&str] = if matches!(group, "0df0-1" | "0e20-1") {
+            &["aw"]
+        } else {
+            &["aw", "rs", "s"]
+        };
+        for &board in boards {
             for order in ["forward", "reverse"] {
                 let bytes = fixture(&format!("{board}-{group}-{order}"));
                 let mixed = inspect(&bytes, targets.len() as u16 + 2);
@@ -210,4 +218,65 @@ fn unknown_pairs_and_short_suffixes_do_not_consume_the_next_record() {
             }
         }
     }
+}
+
+#[test]
+fn aw_probes_are_searchable_only_in_a_complete_collection() {
+    for app in [0x0df0, 0x0e20] {
+        check_aw_probe(app);
+    }
+}
+
+fn check_aw_probe(app: u16) {
+    let dir = tempfile::tempdir().unwrap();
+    let bytes = fixture(&format!("aw-{app:04x}-1-forward"));
+    fs::write(dir.path().join("complete.bin"), &bytes).unwrap();
+    let model = inspect(&bytes, 3);
+    assert_eq!(model.sensors()[1].range, 389..424);
+    assert_eq!(&bytes[422..424], &[0x10, 0x27]);
+    assert!(model.copy_sensor(1).is_err());
+
+    for board in [0x05, 0x15] {
+        let mut other = bytes.clone();
+        other[13] = board;
+        let partial = Model::parse(&other).unwrap();
+        assert_eq!(partial.decode_stop().unwrap().path, "telemetry.sensors[1]");
+        assert_eq!(partial.to_bytes(), other);
+    }
+
+    // Even a verified key must not yield a fleet match if the following record stops.
+    let mut unknown = bytes;
+    unknown[model.sensors()[2].range.start + 7] = 0xfe;
+    repair(&mut unknown);
+    let partial = Model::parse(&unknown).unwrap();
+    assert_eq!(
+        partial.signal_graph().coverage.stop.unwrap().path,
+        "telemetry.sensors[2]"
+    );
+    assert_eq!(
+        partial.telemetry_coverage(),
+        TelemetryCoverage::Partial {
+            decoded_records: 2,
+            declared_records: 3
+        }
+    );
+    assert!(!partial.supports_sensor_edits());
+    assert!(partial.copy_sensor(1).is_err());
+    assert_eq!(partial.to_bytes(), unknown);
+    fs::write(dir.path().join("partial.bin"), unknown).unwrap();
+
+    let index = FleetIndex::scan(dir.path()).unwrap();
+    let report = index
+        .find(&SportFilter {
+            application_id: Some(app),
+            sub_id: Some(1),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(report.matched_slot_count(), 1);
+    assert_eq!(report.matched[0].matches[0].slot, 1);
+    assert!(!report.matched[0].model.editable);
+    assert_eq!(report.unreadable.len(), 1);
+    assert!(report.unreadable[0].reason.contains("Telemetry incomplete"));
+    assert!(report.unaffected.is_empty());
 }

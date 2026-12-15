@@ -21,7 +21,8 @@ pub(crate) fn is_inspection_only(app: u16, sub: u8) -> bool {
 // docs/models/sport.md for native captures and historical upgrade probes.
 fn inspection_suffix(app: u16, sub: u8) -> Option<usize> {
     match (app, sub) {
-        (0x0d9e, 0)
+        (0x0df0 | 0x0e20, 1)
+        | (0x0d9e, 0)
         | (0x0dae | 0x0dbf | 0x0dce | 0x0dde, 0 | 1)
         | (0x0f80, 0..=3)
         | (0x0f00, 1 | 3)
@@ -47,6 +48,9 @@ fn measured_profile(data: &[u8], app: u16, sub: u8) -> bool {
     let Some([0, 1, version]) = data.get(5..8) else {
         return false;
     };
+    if matches!((app, sub), (0x0df0 | 0x0e20, 1)) {
+        return *version == 37 && data.get(12..14) == Some(&[0x81, 0x13]);
+    }
     // The native matrix covers all three boards. Older upgrade probes
     // establish only the observed board, format and pair combinations.
     if *version == 37 {
@@ -173,6 +177,9 @@ mod tests {
 
     #[test]
     fn historical_profiles_keep_only_measured_boundaries() {
+        for app in [0x0df0, 0x0e20] {
+            assert_eq!(size(0x1381, 34, app, 1), None);
+        }
         for id in 0x6800..=0x680f {
             assert_eq!(size(0x0581, 19, id, 3), Some(2));
             assert_eq!(size(0x1581, 28, id, 3), Some(2));
