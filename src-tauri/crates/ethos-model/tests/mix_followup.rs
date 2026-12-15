@@ -39,7 +39,7 @@ fn envelope(mut bytes: Vec<u8>) -> Vec<u8> {
 }
 
 #[test]
-fn compound_records_reach_known_mix_then_named_curve_and_keep_partial_coverage() {
+fn compound_records_reach_known_mix_then_named_curve_and_verify_links() {
     for (name, starts, end) in [
         ("k29-k26-curves", &[284, 320][..], 354),
         ("k29-k26-activation-weight", &[284, 316], 350),
@@ -49,15 +49,25 @@ fn compound_records_reach_known_mix_then_named_curve_and_keep_partial_coverage()
         let model = open(name);
         let graph = model.signal_graph();
         assert_eq!(graph.coverage.decoded_mixes, starts.len());
+        assert!(graph.coverage.partial_mixes.is_empty());
         for (i, start) in starts.iter().enumerate() {
             let root = format!("mixes[{i}]");
             assert_eq!(field(&model, &format!("{root}.key")).range.start, *start);
-            assert!(field(&model, &format!("{root}.flight_mode_mask")).is_opaque());
-            assert!(graph.coverage.partial_mixes.contains(&root));
-            assert!(!graph
+            assert_eq!(
+                field(&model, &format!("{root}.flight_mode_mask")).typed,
+                Value::Integer(u32::MAX.into())
+            );
+            let input = graph
                 .links
                 .iter()
-                .any(|l| l.to == root && l.role == SignalRole::Value));
+                .find(|l| l.to == root && l.role == SignalRole::Value);
+            let expected = match field(&model, &format!("{root}.key")).typed {
+                Value::Enum { raw: 18, .. } => Some("control:1381:analog:3"),
+                Value::Enum { raw: 26, .. } => Some("control:1381:analog:0"),
+                Value::Enum { raw: 29, .. } => Some("control:1381:analog:2"),
+                _ => None,
+            };
+            assert_eq!(input.map(|l| l.from.as_str()), expected);
         }
         let last = starts.len() - 1;
         assert_eq!(
@@ -266,15 +276,15 @@ fn only_source_valued_offsets_feed_the_mix_without_implying_complete_coverage() 
             .signal_graph()
             .links
             .iter()
-            .any(|l| l.role == SignalRole::Value));
+            .any(|l| l.to == "mixes[0]" && l.role == SignalRole::Value));
     }
     for (name, options, status) in [
         ("k32-channel", 0, SignalStatus::Resolved),
-        ("k32-negative-channel", 1, SignalStatus::Unresolved),
+        ("k32-negative-channel", 1, SignalStatus::Resolved),
     ] {
         let model = open(name);
         let graph = model.signal_graph();
-        assert_eq!(graph.coverage.partial_mixes, ["mixes[0]"]);
+        assert!(graph.coverage.partial_mixes.is_empty());
         let value = graph
             .links
             .iter()

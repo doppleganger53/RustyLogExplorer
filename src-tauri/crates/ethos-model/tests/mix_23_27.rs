@@ -101,11 +101,24 @@ fn explicit_input_activation_and_ordered_destinations_keep_their_setting_paths()
     assert_eq!(field(&model, "curves[0].name").value, "Bench curve");
     assert!(model.field("mixes[1].input").is_none());
     let graph = model.signal_graph();
+    assert!(graph.coverage.partial_mixes.is_empty());
     assert_eq!(
-        graph.coverage.partial_mixes,
-        ["mixes[0]", "mixes[1]", "mixes[2]"]
+        graph
+            .links
+            .iter()
+            .filter(|l| l.field.starts_with("mixes["))
+            .count(),
+        7
     );
-    assert_eq!(graph.links.len(), 5);
+    for i in [1, 2] {
+        assert!(graph
+            .links
+            .iter()
+            .any(|l| l.field == format!("mixes[{i}].key")
+                && l.from == "control:1381:analog:0"
+                && l.role == SignalRole::Value
+                && l.to == format!("mixes[{i}]")));
+    }
     for (path, role, status, target) in [
         (
             "mixes[0].input",
@@ -116,13 +129,13 @@ fn explicit_input_activation_and_ordered_destinations_keep_their_setting_paths()
         (
             "mixes[0].active_condition",
             SignalRole::Activation,
-            SignalStatus::Unresolved,
+            SignalStatus::Resolved,
             "mixes[0]",
         ),
         (
             "mixes[1].active_condition",
             SignalRole::Activation,
-            SignalStatus::Unresolved,
+            SignalStatus::Resolved,
             "mixes[1]",
         ),
         (
@@ -201,11 +214,13 @@ fn conditional_selectors_reference_the_following_curve_without_claiming_a_value_
             }
         );
         assert_eq!(field(&model, "curves.count").range.start, end);
-        assert!(!model
+        assert!(model
             .signal_graph()
             .links
             .iter()
-            .any(|l| l.field == condition.path));
+            .any(|l| l.field == condition.path
+                && l.role == SignalRole::Activation
+                && l.status == SignalStatus::Resolved));
         let bytes = model.to_bytes();
         for cut in 284..end {
             let mut truncated = bytes[..cut].to_vec();
@@ -226,7 +241,7 @@ const EDIT: Edit = Edit {
 };
 
 #[test]
-fn guarded_sensor_edit_preserves_opaque_masks_and_mix_records() {
+fn guarded_sensor_edit_preserves_saved_masks_and_mix_records() {
     let model = open("k23-k27-telemetry");
     assert_eq!(model.sensors().len(), 4);
     assert!(model
@@ -236,7 +251,7 @@ fn guarded_sensor_edit_preserves_opaque_masks_and_mix_records() {
         .all(|f| !f.editable));
     for i in 0..2 {
         let mask = field(&model, &format!("mixes[{i}].flight_mode_mask"));
-        assert!(mask.is_opaque());
+        assert_eq!(mask.typed, Value::Integer(u32::MAX.into()));
         assert_eq!(model.raw(mask.range.clone()), Some(&[0xff; 4][..]));
     }
     let copy = Model::parse(&model.serialize(&[EDIT]).unwrap()).unwrap();

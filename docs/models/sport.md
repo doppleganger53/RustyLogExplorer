@@ -1,0 +1,32 @@
+# S.Port records on referenced telemetry paths
+
+These are inspection-only additions. Lengths start after the reset source, include the lost-sensor delay and leave the entire suffix opaque. No new application-ID range, defaults, edits or sensor copies are enabled. Unmeasured combinations still stop at the record.
+
+## Native saves
+
+[Fixtures and normalized SHA-256 hashes](../../fixtures/models/m4/sport) cover format 0.1.37 on X20 Pro AW (aw), X20RS (rs) and X20S (s). For each group, both orders on all three boards matched the isolated record bytes, including the key, name and reset source. There are 46 isolated saves and 24 mixed saves. The tests check the following telemetry flags, checklist throttle of −100, read-only sensor behavior, lossless bytes, unknown discriminators and every short suffix.
+
+| Group | Application ID / decimal sub-ID in forward order | Corresponding suffix lengths in bytes |
+| --- | --- | --- |
+| mixed | 0B60/1, 0F20/0, 0E5F/0, 0302/255, 0401/0, 0B30/0, 0303/255, 0E6C/0 | 2, 10, 10, 10, 6, 2, 10, 2 |
+| additional | 0B50/1, 0F20/1, 0E5F/1, 0D9F/1, 0600/0, 0B30/1, 0D8E/0, 0D90/0 | 2, 10, 2, 2, 2, 2, 2, 2 |
+| following | 0B70/0, 0F20/2, 0DCF/0, 0D8E/1 | 6, 2, 2, 2 |
+
+The larger **chain** group follows the order in [m4_sport.rs](../../src-tauri/crates/ethos-model/tests/m4_sport.rs). Its ten-byte records are 0B50/0, 0F00/0 and /2, and 0DEF/0 and /1. The 0B60/0 record has seven suffix bytes. The other 17 have two each.
+
+Each save used a fresh in-memory FCC WebSimulator. [ETHOS 1.6.8](https://github.com/FrSkyRC/ETHOS-Feedback-Community/releases/tag/1.6.8) revision a6b30b5e wrote and reopened each file. [ETHOS 26.2.0](https://github.com/FrSkyRC/ETHOS-Feedback-Community/releases/tag/26.2.0) revision 0a6b337c independently reported the keys, delay and following throttle on conversion. Native Lua reported 255 on creation and reopen for 0302 and 0303. Converted JSON omitted the sub-ID in those cases. See the [AW and RS pins](../../fixtures/models/decoder/rf/manifest.json). The X20S FCC WASM SHA-256 hashes were 1c8131ca7561418664dc43c731c0c8cfe7511b9c2fafaaa479d6457f8be6d926 and d8f261eb9e8648b098ef98a3fd8e6fda9ecb19d50c9b33f8ce993dcbc0e5de79 respectively.
+
+1. Start from checklist-throttle-min.bin. For RS and S, set the synthetic seed board word to 1581 or 0581 hex and let that board save its own baseline first.
+2. Use Lua model.createSensor with SENSOR_TYPE_SPORT, module 0, band 1 and physical IDs starting at 7 for the three tabulated groups. For chain use consecutive IDs from 1, skipping 3 and 6. Name each sensor `Probe aaaa-s` with four lowercase hex digits and the decimal sub-ID. Keep its physical ID in isolation and in reverse order. Bracket with 0900/0 (physical 3, Bracket ADC) and 6803/1 (physical 6, Bracket Servo). Reverse the complete list for reverse saves.
+3. Verify each slot using system.getSource with CATEGORY_TELEMETRY_SENSOR. Zero the final four runtime bytes and recalculate the payload CRC16. Every normalized native resave matched the captured file. The complete tail after the sensor list matched that board's baseline.
+
+## Historical boundaries
+
+The [catalog](../../src-tauri/crates/ethos-model/src/sport_catalog.rs) restricts historical support by board, format and exact pair. For the first three groups, in 53 historical combinations and 16 native-format combinations, a matching-board 26.2.0 upgrade probe on an in-memory copy read the expected application at the same slot and a deliberately changed 7300 ms delay. For chain, 63 further historical combinations and 10 native-format combinations returned distinct slot-specific delays set in memory. These were reader checks. No historical writer or physical radio was involved.
+
+- For 0E5F/0 on X20S 0.1.19 and 0.1.22 and X20RS 0.1.22 and 0.1.23, the delay comes first. Setting the next two little-endian words to 1234 and 123 returned those exact ratio and offset values. The total is still ten bytes. For 0E5F/1 the suffix is only two bytes.
+- On X20RS 0.1.23 and 0.1.34, 0B70/0 included a four-byte offset of 10000 followed by zero delay in the checked records. Separate offset and delay changes to 1234 and 7300 confirmed their positions.
+- In three X20S 0.1.19 inputs the new records exposed an older 0100/0 altitude layout. Changing its two-byte delay to 7300 and the first letter of the immediately following F101/0 name to Q returned both changes in slots 12 and 13. That board and format use the shorter altitude suffix already measured for 0.1.22 and 0.1.23.
+- X20RS 0.1.23 also placed the delay first for 0B50/0, 0B60/0, 0DEF/0 and /1, and 0F00/0 and /2. The ten-byte records returned the separately varied ratio and offset. The seven-byte 0B60/0 boundary was checked by independently varying the delay and the first character of the next sensor while retaining its key.
+
+Historical XACT sub-ID 3 is handled separately. See [the variant probes](variants.md) for the upgrade behavior on X20S 0.1.19 and 0.1.22 and X20RS 0.1.22, 0.1.23 and 0.1.28. The native XACT edit matrix remains unchanged.

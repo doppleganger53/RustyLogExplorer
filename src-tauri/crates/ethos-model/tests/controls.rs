@@ -135,9 +135,16 @@ fn shares_switch_control_identity_while_retaining_positions_and_options() {
     assert_eq!(unknown.control, down.control);
     let combined = &options["timers[1].reset_condition"];
     assert_eq!(combined.options, 9);
-    assert_eq!(combined.unknown_options, 8);
+    assert_eq!(combined.unknown_options, 0); // Invert and Edge
     assert_eq!(combined.inverted, Some(true));
-    assert!(!options.contains_key("timers[2].start_condition"));
+    assert_eq!(
+        options["timers[2].start_condition"]
+            .control
+            .as_ref()
+            .unwrap()
+            .name,
+        "FS1"
+    );
 }
 
 #[test]
@@ -163,14 +170,15 @@ fn retains_raw_values_for_unknown_members_and_read_only_boards() {
     let read_only = Model::parse(&bytes).unwrap();
     assert!(!read_only.supports_edits());
     let other_board = read_only.physical_sources();
-    for source in other_board.values() {
-        assert_eq!(
-            source.uncertainty,
-            Some(ControlUncertainty::UnsupportedBoard)
-        );
-        assert!(source.control.is_none());
-        assert!(source.inverted.is_none());
-    }
+    assert_eq!(
+        other_board[input].uncertainty,
+        Some(ControlUncertainty::UnknownMember)
+    );
+    assert!(other_board[input].control.is_none());
+    assert_eq!(
+        other_board["mixes[1].input"].control.as_ref().unwrap().name,
+        "Aileron"
+    );
     assert_ne!(other_board[input].id, mapped[input].id);
     assert_eq!(other_board[input].member, mapped[input].member);
     assert_eq!(other_board[input].options, mapped[input].options);

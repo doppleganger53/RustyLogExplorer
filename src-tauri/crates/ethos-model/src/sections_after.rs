@@ -178,7 +178,7 @@ fn stored_key(bytes: &[u8]) -> Option<&str> {
         .filter(|key| key.chars().all(|ch| !ch.is_control()))
 }
 
-fn read_widget(c: &mut Cursor<'_>, fields: &mut Vec<Field>, path: &str) -> Result<()> {
+pub(crate) fn read_widget(c: &mut Cursor<'_>, fields: &mut Vec<Field>, path: &str) -> Result<()> {
     let key_path = format!("{path}.key");
     c.path = key_path.clone();
     let start = c.pos;
@@ -345,7 +345,7 @@ fn read_widget(c: &mut Cursor<'_>, fields: &mut Vec<Field>, path: &str) -> Resul
     Ok(())
 }
 
-fn screens(c: &mut Cursor<'_>, fields: &mut Vec<Field>) -> Result<()> {
+pub(crate) fn screens(c: &mut Cursor<'_>, fields: &mut Vec<Field>) -> Result<()> {
     for index in 0..collection_count(c, fields, "Screens", "screens")? {
         let path = format!("screens[{index}]");
         c.path = format!("{path}.layout");
@@ -381,7 +381,7 @@ fn screens(c: &mut Cursor<'_>, fields: &mut Vec<Field>) -> Result<()> {
     Ok(())
 }
 
-fn checklist(c: &mut Cursor<'_>, fields: &mut Vec<Field>) -> Result<()> {
+pub(crate) fn checklist(c: &mut Cursor<'_>, fields: &mut Vec<Field>) -> Result<()> {
     c.path = "checklist.switches".into();
     let start = c.pos;
     let switches = c.dword()?;
@@ -475,13 +475,15 @@ pub(crate) fn decode(c: &mut Cursor<'_>, fields: &mut Vec<Field>) -> Result<()> 
         "telemetry.bluetooth",
         &["None", "Telemetry"],
     )?;
-    let start = c.pos;
-    c.byte()?;
-    fields.push(Field::opaque(
-        "Telemetry",
-        "telemetry.additional_flags",
-        start..c.pos,
-    ));
+    if !matches!(c.data.get(5..8), Some([0, 1, 22 | 23 | 28 | 31])) {
+        let start = c.pos;
+        c.byte()?;
+        fields.push(Field::opaque(
+            "Telemetry",
+            "telemetry.additional_flags",
+            start..c.pos,
+        ));
+    }
     screens(c, fields)?;
     let start = c.pos;
     c.byte()?;

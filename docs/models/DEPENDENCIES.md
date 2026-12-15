@@ -1,6 +1,6 @@
 # Model dependencies and health checks
 
-This matrix covers the offline ETHOS 1.6.8 decoder for model format `0.1.37`.
+The tables below describe the saved-reference and signal views. See [format coverage](COMPATIBILITY.md) for the supported profiles.
 **Uses** follows the settings stored on the selected object.
 **Used by** follows those same links in reverse. Each link identifies
 the referring field. Slots in square brackets start at zero. Names and
@@ -14,7 +14,7 @@ settings back. [Fixture](../../fixtures/models/layout-references.bin)
 
 ## Relationship coverage
 
-Packed sources can refer to logic switches (category 13), trims (14, 15),
+Packed sources can refer to logic switches (category 13), trim values (14),
 output channels (16), variables (17), timers (21), telemetry slots (22, 23),
 flight modes (24) and Lua source registrations (29). Curve selectors 2–51
 point to curve slots 0–49. Inline Expo may itself use a source.
@@ -25,8 +25,8 @@ point to curve slots 0–49. Inline Expo may itself use a source.
 | Curves | Source-valued offsets, Expo operands and point coordinates | Default and conditional mix selectors, custom output selectors |
 | Logic switches | Inputs and active condition | Logic switch sources, including references from other switches |
 | Variables | Default, limits, rates, action conditions and operands, including Repurpose trim targets | Variable sources |
-| Flight modes | Active condition and fade operands | Flight mode sources and per-mode trim rows. Mix mode masks stay opaque. |
-| Physical and extra trims | Custom conditions, per-mode rows and extra trim triggers | Trim sources and cross-trim assignments. Throttle input trim selectors `65535` (Default) and `65534` (None) do not link to a trim slot. Extra trim member numbering remains unresolved. |
+| Flight modes | Active condition and fade operands | Flight mode sources and per-mode trim rows. The separate signal graph uses the saved mode mask. |
+| Physical and extra trims | Custom conditions, per-mode rows and extra trim triggers | Trim sources and cross-trim assignments. Throttle input trim selectors `65535` (Default) and `65534` (None) do not link to a trim slot. Extra trim members start at 4 on X20S and 6 on X20RS and X20 Pro AW. |
 | Output channels | Offset, limit and center sources, framed curve and source operands | Channel sources, mix destinations, Channels widgets and verified RF or trainer spans |
 | Mixes | Active condition, inputs, actions, weights, rates, curve selectors and output assignments | No packed source identifies a mix directly. A destination link goes **from the mix to its output**. |
 | Sensors | Reset source on each variant, calculated inputs and arithmetic operands | Telemetry value and alive sources. S.Port, DIY and calculated sensors share the same slot sequence. |
@@ -43,20 +43,20 @@ whether a condition ever fires or an output is used in flight.
 
 ## Static mix signal links
 
-The trace follows three directed relationships from saved mix settings.
+[Diagrams](TRACE.md) follow the effect of a saved assignment. For example, the value from a timer can feed a widget. Dependencies shows the widget storing a reference to the timer. Keeping these directions separate protects comparison and editing.
 
-| Role | Direction | Referring setting |
+| Role | Example | Evidence |
 | --- | --- | --- |
-| Value | Source → mix | `mixes[i].input` or a source-valued `mixes[i].offset` on Offset mixes (key 32) |
-| Value | Stick → stock mix | On the X20 Pro AW, `mixes[i].key` identifies the implicit stick function for Aileron (4), Elevator (5) and Rudder (6). |
-| Activation | Condition source → mix | `mixes[i].active_condition` |
-| Destination | Mix → output channel | `mixes[i].channels[j].index` |
+| Value | Stick → mix | The saved key for a stock Ailerons, Elevators or Rudders mix, the input operand for Throttle and Free mixes, or the source-valued offset for Offset mixes |
+| Activation | Switch → logical switch → action | Each input, operator and active condition remains inspectable, even when several consumers share the same chain |
+| Modifier | Curve or variable → mix | Each assignment keeps its setting, including repeated uses of a curve. A conditional rate has its own condition |
+| Destination | Mix → channel | Each saved channel entry in its original order. A channel can also supply other mixes |
 
-For these three stock mixes, following **Value input · From mix type** opens the saved mix key. The key identifies a function regardless of stick mode. Other boards do not inherit this mapping. [Glider fixture](../../fixtures/models/category-glider.bin)
+A source has one identity per board and control. A use carries its position, options, inversion and field. Category 15 identifies a physical trim button and direction. Category 14 reads a trim value. The default trim of a stock stick follows the cross-trim assignment. See [control evidence](CONTROLS.md).
 
-A single control can drive multiple mixes. A channel used as a source shares the same node as that channel when it is a destination. Traversal in either direction follows every reachable link, including cycle edges. Each link retains its exact referring path and stored value. Unknown controls and missing slots retain their links and their resolution status. Unassigned settings and always-enabled conditions add no controlling-source link. [Physical source identities](CONTROLS.md)
+The mix mask has one inclusion bit per saved flight mode, starting at FM0. Multiple enabled modes are alternatives. Selecting a mode removes known exclusions and retains unknowns. A flight-mode value in a comparison can matter even when that mode is inactive. An always-enabled condition has no controlling switch. An unset condition and an unread condition are different states.
 
-The trace includes direct decoded fields on completed mix records. Non-Free mix records can have additional implicit inputs and unmodeled parameters. Mix actions, weights, curves and flight-mode masks are outside this initial view. The declared count, completed record count, partial mix paths and decoder stop are reported so unavailable records are visible. The stored references still drive Health and edit safeguards. [Switched mix fixture](../../fixtures/models/controls/controls-trace.bin)
+A [repurposed trim](https://ethos-doc.frsky-rc.com/model-setup/variables-vars/#repurposed-trim) adjusts the variable under its saved condition. A saved object can be inspected even when its body is incomplete. A partial mix header alone supplies no routes. Completed sensor slots preceding an unsupported record may supply read-only signal details. The incomplete collection remains unavailable for comparison, sensor editing and fleet searches. Unknown identities and unresolved options stay visible.
 
 ## Interpreting findings
 

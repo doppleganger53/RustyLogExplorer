@@ -46,7 +46,9 @@ pub(crate) fn decode(c: &mut Cursor<'_>, f: &mut Vec<Field>) -> Result<()> {
         let record_start = c.pos;
         prefix::expected(c, 0)?;
         prefix::label(c, f, SECTION, &format!("{root}.name"), true)?;
-        prefix::label(c, f, SECTION, &format!("{root}.comment"), false)?;
+        if !matches!(c.data.get(5..8), Some([0, 1, 11 | 15..=17 | 19])) {
+            prefix::label(c, f, SECTION, &format!("{root}.comment"), false)?;
+        }
         number(c, f, format!("{root}.default"))?;
         let rates = format!("{root}.rates");
         let start = c.pos;

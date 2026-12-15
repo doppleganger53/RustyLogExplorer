@@ -58,7 +58,8 @@ impl<'a> Cursor<'a> {
     }
     pub fn source(&mut self) -> Result<(Range<usize>, Value, String)> {
         let p = self.pos;
-        let cat = self.byte()?;
+        let stored = self.byte()?;
+        let cat = super::later::category(self.data, stored);
         let (v, s) = match cat {
             0 => (Value::Absent, "None".into()),
             0x80 => (Value::Integer(0), "0".into()),
@@ -116,7 +117,7 @@ impl<'a> Cursor<'a> {
                     s,
                 )
             }
-            _ => return Err(self.unsupported(&format!("source encoding {cat:02X}"))),
+            _ => return Err(self.unsupported(&format!("source encoding {stored:02X}"))),
         };
         if let Value::Source {
             category, member, ..
@@ -198,6 +199,8 @@ fn display_unit_label(unit: u8) -> Option<&'static str> {
     })
 }
 
+mod variants;
+
 fn read_telemetry(
     cur: &mut Cursor<'_>,
     fields: &mut Vec<Field>,
@@ -236,9 +239,11 @@ fn read_telemetry(
                 _ => None,
             },
         ));
-        if tag > 2 {
-            return Err(cur.unsupported(&format!("unknown sensor variant {tag}")));
-        }
+        let opaque_suffix = match tag {
+            0..=2 => 0, // Known variants read their own settings below.
+            _ => variants::suffix(cur.data, key)
+                .ok_or_else(|| cur.unsupported(&format!("unknown sensor variant {tag}")))?,
+        };
         let (name_range, name) = cur.limited_text(15)?;
         fields.push(Field::new(
             "Telemetry",
@@ -295,12 +300,14 @@ fn read_telemetry(
         match (tag, subtype) {
             (0, module) => {
                 let app = u16::from_le_bytes([key[6], key[7]]);
-                let n = super::sport_catalog::sport_suffix(app, key[4]).ok_or_else(|| {
-                    cur.unsupported(&format!(
-                        "S.Port Application ID {app:04X}, sub-ID {}",
-                        key[4]
-                    ))
-                })?;
+                let n =
+                    super::sport_catalog::sport_suffix(cur.data, app, key[4]).ok_or_else(|| {
+                        cur.unsupported(&format!(
+                            "S.Port Application ID {app:04X}, sub-ID {}",
+                            key[4]
+                        ))
+                    })?;
+                let n = super::later::sport_suffix(cur.data, app, key[4], n);
                 cur.bytes(n)?;
                 for (i, label) in ["module", "band", "routing", "sub_id"]
                     .into_iter()
@@ -552,7 +559,20 @@ fn read_telemetry(
                     rest_at..cur.pos,
                 ));
             }
-            _ => unreachable!(),
+            _ => {
+                // Identity beyond the tag and the kind-specific settings stay opaque.
+                fields.push(Field::opaque(
+                    "Telemetry",
+                    format!("{root}.key"),
+                    start + 1..start + 8,
+                ));
+                cur.bytes(opaque_suffix)?;
+                fields.push(Field::opaque(
+                    "Telemetry",
+                    format!("{root}.parameters"),
+                    suffix_start..cur.pos,
+                ));
+            }
         }
         cur.record(root, start);
         *coverage = TelemetryCoverage::Partial {
@@ -607,11 +627,19 @@ fn stopped_record(fields: &[Field], path: &str) -> (Option<String>, Option<Strin
 }
 
 pub(crate) fn decode(model: &mut Model) -> Result<()> {
-    // The firmware writes the model runtime last, outside every variable-length collection.
+    decode_with(model, super::prefix::decode)
+}
+
+type PrefixDecoder = fn(&mut Cursor<'_>, &mut Vec<Field>, &mut Vec<Range<usize>>) -> Result<()>;
+
+/// The four-byte trailing counter appears in the observed formats from
+/// 0.1.23 onward. It is outside the bounds of all variable-length records.
+pub(crate) fn decode_with(model: &mut Model, prefix: PrefixDecoder) -> Result<()> {
+    let runtime = model.bytes[5..8] >= [0, 1, 23][..];
     let end = model
         .bytes
         .len()
-        .checked_sub(4)
+        .checked_sub(if runtime { 4 } else { 0 })
         .filter(|&n| n >= 19)
         .ok_or_else(|| Error::Invalid("model: missing model settings or runtime counter".into()))?;
     let mut cur = Cursor {
@@ -623,7 +651,7 @@ pub(crate) fn decode(model: &mut Model) -> Result<()> {
     };
     let mut fields = Vec::new();
     let mut sensors = Vec::new();
-    let result = super::prefix::decode(&mut cur, &mut fields, &mut model.curve_ranges)
+    let result = prefix(&mut cur, &mut fields, &mut model.curve_ranges)
         .and_then(|()| {
             read_telemetry(
                 &mut cur,
@@ -632,7 +660,15 @@ pub(crate) fn decode(model: &mut Model) -> Result<()> {
                 &mut model.telemetry_coverage,
             )
         })
-        .and_then(|()| super::sections_after::decode(&mut cur, &mut fields));
+        .and_then(|()| {
+            if matches!(cur.data.get(5..8), Some([0, 0, 51] | [0, 1, 11..=19])) {
+                return super::early::after::decode(&mut cur, &mut fields);
+            }
+            if matches!(cur.data.get(5..8), Some([0, 2, 20 | 22])) {
+                return super::modern::after_telemetry(&mut cur, &mut fields);
+            }
+            super::sections_after::decode(&mut cur, &mut fields)
+        });
     let mut stop = match result {
         Ok(()) => None,
         Err(issue) => {
@@ -662,6 +698,8 @@ pub(crate) fn decode(model: &mut Model) -> Result<()> {
         "model.after_telemetry"
     } else {
         // Keep the stop metadata and progress without certifying slots or key conflicts.
+        model.signal_sensor_fields =
+            super::signal::completed_sensor_fields(&fields, model.telemetry_coverage);
         fields.retain(|f| f.section != "Telemetry");
         cur.records
             .retain(|record| !record.path.starts_with("telemetry.sensors["));
@@ -675,13 +713,15 @@ pub(crate) fn decode(model: &mut Model) -> Result<()> {
         stop.bytes = through..end;
     }
     model.unverified = stop;
-    let runtime = u32::from_le_bytes(model.bytes[end..end + 4].try_into().unwrap());
-    fields.push(Field::number(
-        "Model",
-        "model.runtime",
-        end..end + 4,
-        runtime,
-    ));
+    if runtime {
+        let runtime = u32::from_le_bytes(model.bytes[end..end + 4].try_into().unwrap());
+        fields.push(Field::number(
+            "Model",
+            "model.runtime",
+            end..end + 4,
+            runtime,
+        ));
+    }
     model.references = cur.references;
     model.records = cur.records;
     model.fields.extend(fields);

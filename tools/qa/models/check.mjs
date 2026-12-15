@@ -142,7 +142,8 @@ try {
   phase = 'trace saved controls, mix conditions and destinations';
   await click('[data-nav=models]');
   evidence.signalTrace = {};
-  await checkSignalTrace(session, { click, choose, visible, sha256 }, fixtures, scratch, evidence.signalTrace);
+  await promisify(execFile)('python', [fileURLToPath(new URL('./drive.py', import.meta.url)), join(fixtures, 'models'), scratch]);
+  await checkSignalTrace(session, { click, choose, visible, sha256, fill }, fixtures, scratch, evidence.signalTrace);
 
   phase = 'inspect references and recover from a broken file';
   await choose('[data-model-open]', layout);
@@ -271,6 +272,12 @@ try {
   await visible('[data-sensor-count]', '4 selected');
   await fill('[data-sensor-application]', '6803');
   await click('[data-sensor-stage]');
+  await visible('[data-model-summary]', 'Staged changes');
+  await click('[data-model-tab=summary]');
+  evidence.staged = await visible('.overview-line', '4 staged');
+  await click('[data-route=whole]');
+  await visible('[data-model-signal][data-view=overview]', 'Control');
+  await click('[data-model-tab=sensors]');
   await click('[data-sensor-preview]');
   evidence.preview = await dom(() => [...document.querySelectorAll('[data-sensor-panel] tbody tr')]
     .map(row => [...row.cells].map(cell => cell.textContent)).filter(([field]) => field.endsWith('.application_id')));

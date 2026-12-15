@@ -200,18 +200,42 @@ class SandboxTests(unittest.TestCase):
         references = {view: {"connectors": 2, "clipping": [], "controls": []}
                       for view in run.MODEL_DEPENDENCY_VIEWS}
         references["inspected"] = "timers[0].start_condition"
-        trace_inputs = dict(trace=sha, limited=sha)
-        trace = dict(before=trace_inputs, after=trace_inputs, limited="Limited", limitedDetails="Decoded links only")
+        trace_inputs = dict(trace=sha, stock=sha)
+        trace = dict(before=trace_inputs, after=trace_inputs, stockCoverage="5 mix records decoded",
+                     stockAvailable="SA", limited="0 of 18 mix records decoded · 1 mix needs review", candidates="12 to verify",
+                     limitedDetails="Mix record incomplete. Decoder stopped at mixes[0].actions[1].curve.rates")
+        trace.update(additionalInputs=run.MODEL_TRACE_HASHES, additionalAfter=run.MODEL_TRACE_HASHES,
+                     readOnly=["X20S.bin", "X20RS.bin", "26.1.2-stock.bin"], unread="Condition · Unread")
+        trace["feedback"] = dict(links=[[field, "activation"] for field in
+                                      ("timers[0].start_condition", "timers[0].reset_condition", "telemetry.sensors[1].reset_source")])
         coverage_inputs = dict.fromkeys(["empty.bin", "unread.bin", "partial.bin", "later-warning.bin",
                                          "telemetry-coverage.zip"], sha)
         coverage = dict(before=coverage_inputs, after=coverage_inputs)
-        screenshots = ["model-signal-limited-coverage"]
-        for size, source in (("short", "loose"), ("wide", "zip")):
-            trace[size] = dict(field="mixes[0].active_condition",
+        screenshots = ["model-signal-limited-coverage", "model-signal-stock"]
+        mixes = [f"mixes[{i}]" for i in range(18)]
+        curve = "mixes[0].actions[1].curve."
+        rows = [["channels[0].curve", "CV2"], [curve + "default", "CV1"],
+                *[[curve + f"rates[{i}].curve", label] for i, label in enumerate(("SA up", "SA middle", "Unset"))]]
+        logic = [["logic_switches[1].values[0]", "value"], ["functions[0].active_condition", "activation"],
+                 ["functions[1].active_condition", "activation"]]
+        for size, (width, height, scale) in run.MODEL_TRACE_VIEWS.items():
+            trace[size] = dict(field="mixes[0].active_condition", returnFocus=True,
+                               viewport=dict(innerWidth=width, innerHeight=height, devicePixelRatio=scale + 1e-8),
+                               cards=dict(heights=[32], singleLine=True), modeFunctions=[],
+                               actionTrace=["functions[0]", "functions[1]"],
+                               mixOrder=mixes, dense=dict(nodes=mixes, links=[["channels[0].curve", "modifier"]]),
+                               sharedLogic=dict(links=logic),
+                               assignments=rows, modeMixes=sorted(mixes[:1] + mixes[2:]),
+                               modeAvailable="mixes[1].input", override="Replace",
                                forwardScreenshot=f"model-signal-{size}-forward",
                                reverseScreenshot=f"model-signal-{size}-reverse",
                                returnScreenshot=f"model-signal-{size}-returned")
             screenshots.extend(value for key, value in trace[size].items() if key.endswith("Screenshot"))
+            screenshots.extend(f"model-{case}-{size}" for case in ("drive", "curves", "availability", "diagnostics"))
+        trace["short"].update(focusedOutput="channels[0]", paired=["channels[0]", "control:1381:analog:3"],
+                              overviewZoom="125%", restoredZoom="125%",
+                              restoredSelection=dict(filter="mixes[1].", field="mixes[1].name"))
+        for size, source in (("short", "loose"), ("wide", "zip")):
             coverage[source] = {}
             for case in ("empty", "unread", "partial", "later-warning"):
                 stem = f"model-coverage-{case}-{size}"
@@ -221,7 +245,7 @@ class SandboxTests(unittest.TestCase):
             coverage[source]["partial"]["healthScreenshot"] = f"model-coverage-health-{size}"
             screenshots.append(f"model-coverage-health-{size}")
         report = dict(revision="local-revision", executable=sha, webviewExceptions=[], before=inputs, after=inputs,
-                      signalTrace=trace, coverage=coverage,
+                      signalTrace=trace, coverage=coverage, staged="4 staged",
                       comparison=comparison, preview=preview, notices=notices, refusal="already exists",
                       saved="Saved and verified", export=sha, references=references,
                       inspected="telemetry.sensors[1].name", pinned="23:59:59 · 0 s elapsed",
@@ -242,7 +266,28 @@ class SandboxTests(unittest.TestCase):
                 run.verify(self.home, manifest)
             image.write_bytes(PNG)
         cases = [
+            ({"signalTrace": trace | {"stockCoverage": "5 mix records decoded · Some mix links unavailable"}},
+             "stock mix"),
+            ({"signalTrace": trace | {"candidates": None}}, "limited signal"),
+            ({"signalTrace": trace | {"limitedDetails": ""}}, "limited signal"),
+            ({"signalTrace": trace | {"short": trace["short"] | {"cards": dict(heights=[54], singleLine=False)}}},
+             "compact diagram"),
+            ({"signalTrace": trace | {"wide": trace["wide"] | {"modeFunctions": ["functions[1]"]}}},
+             "special function"),
+            ({"signalTrace": trace | {"720p": trace["720p"] | {"actionTrace": []}}}, "special function"),
             ({"signalTrace": None}, "signalTrace input hashes"),
+            ({"signalTrace": trace | {"additionalAfter": {}}}, "whole-model fixture hashes"),
+            ({"signalTrace": trace | {"additionalInputs": run.MODEL_TRACE_HASHES | {"drive.bin": sha}}},
+             "whole-model fixture hashes"),
+            ({"signalTrace": trace | {"readOnly": []}}, "read-only"),
+            ({"signalTrace": trace | {"feedback": None}}, "feedback cycle"),
+            ({"signalTrace": trace | {"short": trace["short"] | {"sharedLogic": {}}}}, "whole-model evidence"),
+            ({"signalTrace": trace | {"wide": trace["wide"] | {"modeMixes": mixes}}}, "whole-model evidence"),
+            ({"staged": None}, "staged model"),
+            ({"signalTrace": trace | {"short": trace["short"] | {"paired": []}}}, "navigation evidence"),
+            ({"signalTrace": trace | {"4k-150": trace["4k-150"] | {"viewport": trace["wide"]["viewport"]}}},
+             "measured viewport"),
+            ({"signalTrace": trace | {"720p": trace["720p"] | {"assignments": rows[:-1]}}}, "whole-model evidence"),
             ({"signalTrace": trace | {"wide": {}}}, "signal trace at wide"),
             ({"signalTrace": trace | {"after": {}}}, "signalTrace input hashes"),
             ({"coverage": {}}, "coverage input hashes"),

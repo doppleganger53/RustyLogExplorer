@@ -150,7 +150,7 @@ fn saved_settings_resolve_curve_and_destination_fields_at_exact_boundaries() {
     }
     for slot in 0..2 {
         let mask = field(&model, &format!("mixes[{slot}].flight_mode_mask"));
-        assert!(mask.is_opaque());
+        assert_eq!(mask.typed, Value::Integer(u32::MAX.into()));
         assert_eq!(model.raw(mask.range.clone()), Some(&[0xff; 4][..]));
     }
     assert!(model

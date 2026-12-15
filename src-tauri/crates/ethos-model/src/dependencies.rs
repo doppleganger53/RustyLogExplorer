@@ -22,7 +22,7 @@ impl Reference {
     pub(crate) fn source(offset: usize, category: u8, member: u16) -> Option<Self> {
         let collection = match category {
             13 => "logic_switches",
-            14 | 15 => "trims",
+            14 => "trims", // Category 15 identifies physical button positions.
             16 => "channels",
             17 => "variables",
             21 => "timers",
@@ -109,7 +109,7 @@ impl Dependencies {
         let owner = object_path(field).to_owned();
         let target = format!("{collection}[{slot}]");
         // A slot absent from the table of decoded names alone proves nothing.
-        // Lua implementations are external. Extra trim member numbering is unverified.
+        // Lua implementations are external. A missing extra-trim collection cannot establish a dangling reference.
         let status = if self.names.contains_key(&target) {
             ReferenceStatus::Resolved
         } else if counts.get(collection).is_some_and(|&n| slot >= n)
@@ -269,13 +269,20 @@ impl Model {
     }
 
     pub fn dependencies(&self) -> Dependencies {
+        self.dependencies_with_fields(self.fields.iter())
+    }
+
+    pub(crate) fn dependencies_with_fields<'a>(
+        &self,
+        fields: impl Iterator<Item = &'a Field>,
+    ) -> Dependencies {
         let mut graph = Dependencies {
             notes: self.opaque_dependency_notes(),
             ..Dependencies::default()
         };
         let mut counts = BTreeMap::from([("channels", 64)]);
         let mut operands: BTreeMap<usize, &Field> = BTreeMap::new();
-        for field in &self.fields {
+        for field in fields {
             let path = field.path.as_str();
             let root = object_path(path);
             let name = graph.names.entry(root.to_owned()).or_default();
@@ -316,7 +323,22 @@ impl Model {
             // collection. Never attribute its operands to model.unverified.
             if let Some(field) = operands.get(&reference.offset) {
                 if seen.insert((&field.path, reference.collection, reference.slot)) {
-                    graph.link(&field.path, reference.collection, reference.slot, &counts);
+                    // These are source members, not contiguous indices into the
+                    // saved trims list. Leave the reference bytes untouched.
+                    let first_extra = if self.board == 0x0581 { 4 } else { 6 };
+                    if reference.category == 14
+                        && (first_extra..first_extra + 5).contains(&reference.slot)
+                        && counts.contains_key("extra_trims")
+                    {
+                        graph.link(
+                            &field.path,
+                            "extra_trims",
+                            reference.slot - first_extra,
+                            &counts,
+                        );
+                    } else {
+                        graph.link(&field.path, reference.collection, reference.slot, &counts);
+                    }
                 }
             }
         }

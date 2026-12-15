@@ -177,12 +177,18 @@ fn unverified_keys_stop_at_the_affected_slot_and_withhold_all_sensor_edits() {
         for (index, &(app, sub)) in pairs.iter().enumerate() {
             let slot = index + 1;
             let offset = model.sensors()[slot].range.start;
-            let other = if matches!(app, 0x0730 | 0x0dc0 | 0x0dd0 | 0x0dbe | 0x0dee) {
+            let other = if matches!(app, 0x0730 | 0x0d9e | 0x0dc0 | 0x0dd0 | 0x0dbe | 0x0dee) {
                 2
             } else {
                 1 - sub
             };
-            for (unknown, id) in [(app, other), (app + 1, sub)] {
+            // Adjacent AES IDs now have measured layouts on 0.1.37.
+            let unknown_app = if matches!(app, 0x0d9e | 0x0dbe | 0x0dee) {
+                app + 3
+            } else {
+                app + 1
+            };
+            for (unknown, id) in [(app, other), (unknown_app, sub)] {
                 let mut bad = bytes.clone();
                 bad[offset + 4] = id;
                 bad[offset + 6..offset + 8].copy_from_slice(&unknown.to_le_bytes());

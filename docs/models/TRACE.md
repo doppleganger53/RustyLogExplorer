@@ -1,34 +1,46 @@
-# First two-way trace
+# Navigate a saved ETHOS model
 
-## Prototype decision
+Choose **Models → Open model**. The Summary separates the identity, editing status and decoder coverage from the health of settings that could be checked. Counts open a section. An unread count means the reader did not establish how many records are present.
 
-The first prototype used a synthetic aircraft with Aileron feeding CH1 and CH2, a switch enabling the CH1 mix, and an independent Elevator path. Starting at either end preserved the left-to-right arrangement. Focusing the CH1 branch kept its sibling visible. The setting action opened the saved field, and returning restored both the selected route and keyboard focus.
+| Starting point | Next step |
+| --- | --- |
+| **Control** | Follow the arrows from the inputs on the left to the destinations. Pan, zoom or use the minimap to move across a large model. Use **Fit width** to read a dense overview and **Fit all** to locate a component. |
+| **List** | Expand an ETHOS section to review its records and individual settings. Search the model by name, path or value. |
+| **Sensors** | Follow sensors through calculations and conditions to their uses. The diagram hides sensors with no detected use. Expand the reset-only group to trace its members. Use **Manage sensors** for edits. |
+| **Special functions** | Start with the actions on the left and follow their incoming arrows back to the triggers. Numbers count entries in this model only. ETHOS can list global functions first, shifting its SF numbers. Full traces still show the actions that use a selected control. Expand a group of connected logical switches to inspect its operators and shared branches. |
 
-Two separate headless Edge sessions exercised the prototype at 1280 × 650 and 1920 × 980 CSS pixels. At both sizes the diagram and details fit together. The short view left 920 × 396 pixels for the graph and 282 × 396 for details. A grayscale check distinguished the solid value arrows from the dashed activation lines and diamond ends. Keyboard checks included branch focus, Escape, and returning to the originating control from a setting.
+Use **Order by** in Control to align the diagram with saved **Mixes** order, group **Inputs** by type, or sort **Channels** by number. Changing the layout preserves the order of operations on each channel.
 
-We chose HTML controls with SVG connectors after these checks. Fixed columns keep nodes in place while the pilot switches direction, and native buttons provide keyboard focus. For this scope, adding a graph layout dependency would still leave the application responsible for field navigation, branch context and the textual descriptions of conditions.
-
-These observations came from automated and agent walkthroughs. They establish no human usability or screen-reader results. The prototype tested one contributing mix per output. Longer lists of contributors and navigation by assistive technology remain questions for a future review.
+Each diagram starts with all connector types visible. Select a legend entry to hide or restore its lines. The layout closes gaps and omits boxes without visible connections. **Show all** restores every connector type. If a filter disconnects the selected object, its details stay open. Back restores the previous diagram's filters.
 
 ## Focusing a trace
 
-Select an input, mix or destination to show only the nodes and links in its trace. The three columns close up around the remaining cards. Selecting another card traces from that card. **Whole model** and the Windows Back action (including the mouse Back button and Alt+Left) return directly to the full diagram. There is no step-by-step trace history.
+In **Diagrams → Control**, select an input to follow its branches or a channel to review its incoming mixes in ETHOS order. Expand **Operation chain** for individual writes and overrides. Check **Control availability** on Summary before repurposing an input.
 
-Output cards show the channel number and the name saved in ETHOS Outputs. An unnamed channel shows only its number. **Back to signal flow** from an exact setting still returns to the same selection.
+The overview uses a single line per box. A focused trace includes the switch position on that line when all visible uses agree. Hover or focus a box for its full label and role. Hover previews the paths through one object. Click or press Enter on an object to open the full trace. **Direct connections** limits it to one step. Expand individual neighbors there or return to **Full trace**. An output that also feeds another mix remains part of the graph.
 
-## Interpreting a trace
+Choose **Trace to…** to search for the other endpoint. Alternatively select two objects with Ctrl or Shift and choose **Show connections**. Either order works. The result follows verified links between the two endpoints. Expand a side condition or modifier for its other inputs. A missing route can reflect incomplete decoding.
 
-Read the arrows as relationships in the saved configuration. A mix can read a stick value, depend on a switch condition and write to one or more channels. Following a channel back to the switch explains when the mix can be enabled. It does not establish a switch's current position or a live channel value. Use the [stored references](DEPENDENCIES.md) for dependency and edit checks.
+Open a mix in the side panel or choose **Full page**. A setting opens its exact field and saved bytes. Each default or conditional curve assignment stays in saved order, even when the curve is reused. A preview joins the saved points. ETHOS smoothing and live interpolation are outside the preview. Curves used only by mixes appear in the drill-down. A curve on an output also appears in the overview.
+
+**Back**, Alt+Left and the mouse Back button return one step. Use the breadcrumbs to revisit an earlier step or **Control** or the originating graph tab to jump to its overview. Staging an ID edit refreshes the model while keeping the investigation. A different model or a structural change that can renumber objects clears previous selections.
+
+## Coverage and modes
+
+Arrows distinguish values, activation conditions, modifiers and destinations. A selected flight mode hides verified exclusions. Conditional and unknown paths can remain. The model cannot establish a switch's current state, a Lua script's behavior or a live output. [Dependencies](DEPENDENCIES.md) follows stored references for inspection and edit checks.
+
+Availability treats a proportional assignment as a use of the whole control. A negated position includes the other known positions. Moving a switch can pass through an assigned position. A potentially available position is a reason to inspect existing uses. Controls with no saved use appear first, under **Available inputs**. When a record or script could hide uses, the heading says **to verify** and the view explains the gap. Known assignments remain listed separately. [Write logs](https://ethos-doc.frsky-rc.com/model-setup/special-functions/#action-write-logs) can use an entire group of switches or analog controls through a single setting.
+
+**Diagnostics** evaluates the full saved graph, even from a filtered view. Inspect the evidence and exact fields for a finding, including any other destinations, timers or audio effects. Incomplete coverage can make an apparently unused chain uncertain. Findings do not authorize removal.
 
 ## Repeat the packaged walkthrough
 
-Use the [synthetic trace model](../../fixtures/models/controls/controls-trace.bin) from the [firmware captures](CONTROLS.md). This save uses **SA middle**. The earlier mock-up used SA up.
+Open the [two-branch synthetic model](../../fixtures/models/controls/controls-trace.bin). Start at Aileron, then CH1. Open the SA middle condition on the first mix and check `mixes[0].active_condition` and `0A 00 01 00`. Return one step and check focus. Choose **Control** to recover both destinations. The [automated walkthrough](../../tools/qa/models/signal-trace.mjs) adds shared logic, repeated curves, a direct output curve, incomplete records and mode-specific assignments using [generated fixtures](../../tools/qa/models/drive.py).
 
-1. Open the file in **Models** and select **Signal flow**. Choose **Aileron**. Two Free mixes write to CH1 and CH2. The dashed line with a diamond identifies the SA condition on the first mix.
-2. Focus the CH1 branch. The CH2 branch disappears. Exit branch focus and check that the original branch control regains keyboard focus.
-3. Select **CH1**. Confirm its incoming mix has Aileron as the value and SA middle as the activation condition. CH2 and its mix should be absent.
-4. Open the condition's **Setting**. Check `mixes[0].active_condition` and the saved bytes `0A 00 01 00`. Choose **Back to signal flow**. The CH1 selection and keyboard focus on the same setting action should return.
-5. Use Back to restore both branches. Select the first mix, then CH1. Choose **Whole model** to restore both branches again.
-6. Open the [synthetic Multi model](../../fixtures/models/category-multi.bin) to see how the view identifies partial coverage. Confirm that CH1 shows Roll and CH2 shows Pitch. Five decoded mixes do not imply all their relationships are known.
+See [control evidence](CONTROLS.md), the [board and format matrix](COMPATIBILITY.md) and [packaged QA instructions](../../tools/qa/README.md).
 
-[Packaged checks](../../tools/qa/models/signal-trace.mjs) use keyboard activation in the extracted application. The [signal link contract](DEPENDENCIES.md#static-mix-signal-links) explains which fields are in scope.
+## Conditional settings
+
+A Free mix can have multiple actions. Each action has its own activation. In the X20RS 1.6.8, 26.1.0 and 26.1.2 checks, a zero input and an Offset action with +30% active and −20% inactive produced +307 and −205 as its gate changed. Disabling the whole mix removed both contributions.
+
+[Weight and curve actions](https://ethos-doc.frsky-rc.com/model-setup/mixes/#weight-action) select the first matching rate in saved order. With a 20% default, FM0 at 45% and Always on at 75%, the two modes gave 461 and 768 at full input. Swapping the rows gave 768 in both. The default applies when no alternative matches. An unset curve condition selects no rate. A matching row with its curve set to None bypasses the default curve. Unread conditions stay uncertain. All modes retains each saved assignment for inspection.

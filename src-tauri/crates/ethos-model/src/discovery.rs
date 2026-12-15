@@ -72,7 +72,7 @@ pub(crate) fn read_zip_model<R: Read>(entry: ZipFile<'_, R>) -> Result<Model> {
             "model entry size differs from ZIP directory".into(),
         ));
     }
-    Model::parse_owned(bytes)
+    Model::parse_owned(bytes).map(Model::into_read_only)
 }
 
 /// Read a selected model member without extracting it to disk.
@@ -197,10 +197,14 @@ mod tests {
                 "top-level.BIN"
             ]
         );
-        assert_eq!(
-            open_zip_model(&path, "top-level.BIN").unwrap().to_bytes(),
-            model
-        );
+        let archived = open_zip_model(&path, "top-level.BIN").unwrap();
+        assert_eq!(archived.to_bytes(), model);
+        assert!(!archived.supports_edits());
+        assert!(archived.fields().iter().all(|f| !f.editable));
+        let copy = dir.path().join("copy.bin");
+        assert!(archived.save_decoded_copy(&copy).is_err());
+        assert!(archived.preview(&[]).is_err());
+        assert!(!copy.exists());
         let err = open_zip_model(&path, "radio/models/unsupported.bin").unwrap_err();
         assert!(err.to_string().contains("radio/models/unsupported.bin"));
         assert_eq!(std::fs::read(&path).unwrap(), original_archive);

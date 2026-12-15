@@ -1,0 +1,48 @@
+.model-details, .model-curves {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+  max-width: 1080px;
+  margin-inline: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.model-details h3, .model-curves h3 { margin-top: 5px; }
+.model-details summary { color: var(--accent); padding-block: 4px; }
+.detail-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 1px 12px; }
+.detail-jump {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  width: 100%;
+  gap: 6px;
+  align-items: center;
+  text-align: left;
+  font: inherit;
+  line-height: 1.35;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  padding: 6px 4px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.detail-jump span::first-letter { text-transform: uppercase; }
+.detail-jump strong { text-align: right; font-weight: 550; color: var(--ink); }
+.detail-jump:hover, .model-curves summary:hover { background: #193732; color: var(--accent); }
+.detail-link { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.detail-link .detail-jump { flex: 1 1 300px; }
+.model-curves details { border: 1px solid var(--border); border-radius: 7px; background: var(--surface); }
+.model-curves summary { display: flex; align-items: center; gap: 9px; padding: 8px; }
+.model-curves summary::before { content: "+"; color: var(--accent); }
+.model-curves details[open] summary::before { content: "−"; }
+.model-curves summary > span { display: grid; min-width: 0; }
+.model-curves small, .model-curves p { font-size: 12px; color: var(--muted); }
+.model-curves summary strong { color: var(--accent); }
+.model-curves svg { background: #101b20; border-radius: 4px; width: 62px; flex: none; }
+.model-curves path { stroke: #47606c; stroke-width: 3; }
+.model-curves polyline { stroke: var(--accent); stroke-width: 4; fill: none; }
+.model-curves circle { fill: var(--ink); }
+.curve-settings { padding: 8px; border-top: 1px solid var(--border); }
+.curve-settings svg { display: block; width: min(100%, 220px); margin: 8px auto; }
+.curve-settings button:not([class]) { margin-top: 6px; }

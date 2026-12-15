@@ -28,7 +28,7 @@ fn patch(model: &Model, edits: &[(&str, &[u8])]) -> Model {
 }
 
 #[test]
-fn stock_stick_links_use_the_saved_mix_key_only_on_x20_pro_aw() {
+fn stock_stick_links_use_the_saved_mix_key_on_supported_boards() {
     let model = fixture("category-glider");
     let graph = model.signal_graph();
     let fields = model.fields();
@@ -65,7 +65,14 @@ fn stock_stick_links_use_the_saved_mix_key_only_on_x20_pro_aw() {
     bytes[12..14].copy_from_slice(&0x1581u16.to_le_bytes());
     let other = Model::parse(&bytes).unwrap().signal_graph();
     assert_eq!(other.coverage.decoded_mixes, graph.coverage.decoded_mixes);
-    assert!(!other.links.iter().any(|link| link.field.ends_with(".key")));
+    assert_eq!(
+        other
+            .links
+            .iter()
+            .filter(|link| link.field.ends_with(".key"))
+            .count(),
+        3
+    );
 }
 
 #[test]
@@ -83,7 +90,14 @@ fn follows_shared_value_and_switch_roles_in_both_directions() {
     assert_eq!(graph.coverage.decoded_mixes, 2);
     assert!(graph.coverage.partial_mixes.is_empty());
     assert!(graph.coverage.stop.is_none());
-    assert_eq!(graph.links.len(), 5);
+    assert_eq!(
+        graph
+            .links
+            .iter()
+            .filter(|l| l.field.starts_with("mixes["))
+            .count(),
+        5
+    );
     for (from, to, role, field) in [
         (
             aileron.id.as_str(),
@@ -194,6 +208,11 @@ fn keeps_each_destination_and_missing_channel_field() {
     assert_eq!(missing.role, SignalRole::Destination);
     assert_eq!(missing.field, "mixes[0].channels[2].index");
     assert_eq!(missing.status, SignalStatus::Missing);
+    assert_eq!(graph.coverage.partial_mixes, ["mixes[0]"]);
+    assert_eq!(
+        graph.coverage.partial_mix_reasons["mixes[0]"],
+        ["Destination missing (mixes[0].channels[2].index)"]
+    );
     assert_eq!(missing.value, Value::Integer(65));
     assert!(graph
         .nodes
@@ -246,6 +265,14 @@ fn retains_unresolved_operands_and_distinguishes_absence_and_constants() {
         ],
     );
     let graph = model.signal_graph();
+    assert_eq!(graph.coverage.partial_mixes, ["mixes[0]"]);
+    assert_eq!(
+        graph.coverage.partial_mix_reasons["mixes[0]"],
+        [
+            "Condition unresolved (mixes[0].active_condition)",
+            "Input unresolved (mixes[0].input)",
+        ]
+    );
     for (field, from, category, options, member) in [
         ("mixes[0].input", "source:1381:08:12ad:40", 8, 0x40, 0x12ad),
         (
@@ -318,7 +345,7 @@ fn resolves_a_logical_activation_to_its_model_slot() {
         .iter()
         .find(|node| node.id == activation.from)
         .unwrap();
-    assert_eq!(node.kind, SignalNodeKind::Source);
+    assert_eq!(node.kind, SignalNodeKind::Logic);
     assert!(!model.physical_sources().contains_key(&activation.field));
     assert!(model.dependencies().outgoing["mixes[0]"].contains("logic_switches[0]"));
 }
@@ -331,6 +358,11 @@ fn keeps_verified_records_before_a_stop_and_marks_unmodeled_relationships() {
     let stop = partial.coverage.stop.unwrap();
     assert_eq!(stop.path, "mixes[1]");
     assert_eq!(stop.reason, "mix key 255");
+    assert!(partial
+        .nodes
+        .iter()
+        .any(|n| n.id == "mixes[1]" && n.setting.as_deref() == Some("mixes[1].key")));
+    assert_eq!(partial.coverage.partial_mixes, ["mixes[1]"]);
     assert_eq!(partial.links.len(), 3);
     assert!(partial
         .links
@@ -351,14 +383,22 @@ fn keeps_verified_records_before_a_stop_and_marks_unmodeled_relationships() {
         .to_vec();
     unknown[0] = 0xfe;
     let late = patch(&trace, &[(widget_key, &unknown)]).signal_graph();
-    assert_eq!(late.links, trace.signal_graph().links);
+    assert_eq!(
+        late.links,
+        trace
+            .signal_graph()
+            .links
+            .into_iter()
+            .filter(|l| !l.field.starts_with("screens["))
+            .collect::<Vec<_>>()
+    );
     assert_eq!(late.coverage.decoded_mixes, 2);
     assert!(late.coverage.stop.unwrap().reason.contains("widget"));
 
     let stock = fixture("category-multi").signal_graph();
     assert_eq!(stock.coverage.declared_mixes, Some(5));
     assert_eq!(stock.coverage.decoded_mixes, 5);
-    assert_eq!(stock.coverage.partial_mixes.len(), 5);
+    assert!(stock.coverage.partial_mixes.is_empty());
     assert!(stock.coverage.stop.is_none());
     assert!(stock
         .links
