@@ -252,8 +252,8 @@ export function inactiveInMode(doc: Snapshot, mode?: string) {
   // Point each exclusion to the exact field that established it.
   const inactive = new Map<string, string>();
   const firstMatch = new Map<string, string>();
-  const verified = new Set(doc.signalGraph.links.filter(e => e.status === "resolved" && e.role === "activation")
-    .map(e => e.field));
+  const verified = new Map(doc.signalGraph.links.filter(e => e.status === "resolved" && e.role === "activation")
+    .map(e => [e.field, e]));
   // Only the verified Ailerons to flaps profile was driven with an unset
   // activation. An unread field or another stock mix is not evidence of Off.
   const implicit = new Set(doc.signalGraph.links.filter(l => l.role === "value" && l.status === "resolved" &&
@@ -263,6 +263,13 @@ export function inactiveInMode(doc: Snapshot, mode?: string) {
   const count = doc.settings.find(f => f.path === "flight_modes.count")?.typed;
   const savedMask = count?.type === "integer" && count.stored > 0 && count.stored <= 20
     ? (1 << count.stored) - 1 : undefined;
+  const masks = new Map<string, number>();
+  // Activation may precede the mask in the saved record.
+  if (number === undefined && savedMask !== undefined) {
+    for (const { path, typed } of doc.settings) {
+      if (path.endsWith(".flight_mode_mask") && typed?.type === "integer") masks.set(path, typed.stored & savedMask);
+    }
+  }
   for (const { path, typed } of doc.settings) {
     const profile = /^(trainer(?:\.(?:bluetooth|cable))?)\.mode$/.exec(path)?.[1];
     if (profile && typed?.type === "enum" && typed.stored.raw === 0) inactive.set(profile, path);
@@ -297,7 +304,17 @@ export function inactiveInMode(doc: Snapshot, mode?: string) {
     if (options > 1) continue;
     let active: boolean;
     if (category === 1 && member === 0) active = options === 0;
-    else if (category === 24 && number !== undefined && verified.has(path) && member < 32) {
+    else if (category === 24 && member < 32 && verified.get(path)?.from === "flight_modes[" + member + "]") {
+      if (number === undefined) {
+        // A direct mix gate and its mask must overlap in at least one saved mode.
+        const mask = masks.get(owner + ".flight_mode_mask");
+        const bit = 1 << member;
+        if (mask && savedMask && (savedMask & bit) && verified.get(path)?.to === owner &&
+            /^mixes\[\d+\]\.active_condition$/.test(path) && !(mask & (options === 1 ? ~bit : bit))) {
+          inactive.set(owner, path);
+        }
+        continue;
+      }
       active = (member === number) !== (options === 1);
     } else continue;
 

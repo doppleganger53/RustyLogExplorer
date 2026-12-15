@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { signalIndex, signalTrace } from "../test-results/js/models/signal-model.js";
+import { modeGraph, signalIndex, signalTrace } from "../test-results/js/models/signal-model.js";
 import { contextKey, mixStacks, traceView } from "../test-results/js/models/trace.js";
 
 function synthetic() {
@@ -37,6 +37,51 @@ function synthetic() {
 }
 
 const state = (selected, extra = {}) => ({ selected, expanded: new Set(), ...extra });
+
+test("All modes keeps incompatible saved assignments but excludes both endpoint directions", () => {
+  const mix = "mixes[0]", fm0 = "flight_modes[0]", fm1 = "flight_modes[1]";
+  const gate = mix + ".active_condition", mask = mix + ".flight_mode_mask";
+  const source = { category: 24, member: 0, options: 0 };
+  const settings = [
+    { path: gate, typed: { type: "source", stored: source } },
+    { path: "flight_modes.count", typed: { type: "integer", stored: 2 } },
+    { path: mask, typed: { type: "integer", stored: 2 } },
+  ];
+  const nodes = Object.entries({ stick: "control", [fm0]: "mode", [fm1]: "mode", [mix]: "mix", CH1: "output" })
+    .map(([id, kind]) => ({ id, kind, label: id }));
+  const links = [
+    { from: fm0, to: mix, field: gate, role: "activation" },
+    { from: fm1, to: mix, field: mask, role: "activation" },
+    { from: "stick", to: mix, field: mix + ".input", role: "value" },
+    { from: mix, to: "CH1", field: mix + ".channels[0].index", role: "destination" },
+  ].map(l => ({ ...l, status: "resolved" }));
+  const doc = { settings, signalGraph: { nodes, links } };
+  const check = effective => {
+    const graph = modeGraph(doc);
+    assert.equal(graph.links.length, links.length);
+    assert(graph.links.every(l => !!l.disabled === !effective));
+    for (const [start, target] of [["stick", "CH1"], ["CH1", "stick"]]) {
+      assert.equal(traceView(signalIndex(graph), state(start, { target })).links.size, effective ? 2 : 0);
+    }
+  };
+  check(false);
+  for (const mode of [fm0, fm1]) assert(!modeGraph(doc, mode).nodes.some(n => n.id === mix));
+  assert(links.every(l => !l.disabled));
+  source.options = 1;
+  check(true);
+  assert(modeGraph(doc, fm1).nodes.some(n => n.id === mix));
+  source.member = 1;
+  links[0].from = fm1;
+  check(false);
+  source.options = 8;
+  check(true);
+  source.options = 1;
+  links[0].status = "unresolved";
+  check(true);
+  links[0].status = "resolved";
+  settings[2].typed = { type: "opaque" };
+  check(true);
+});
 
 test("Control excludes isolated objects and keeps direct output curves, full traces retain every preview edge", () => {
   const { index, first, second } = synthetic();
