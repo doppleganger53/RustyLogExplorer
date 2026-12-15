@@ -404,6 +404,43 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
     await activate(back);
     await view('overview');
     await checkValues(false);
+    if (size === 'short') {
+      const context = () => dom(() => {
+        const pane = document.querySelector('.diagram-pane');
+        return {
+          mode: document.querySelector('[data-model-mode]').value,
+          order: document.querySelector('.diagram-order select').value,
+          zoom: document.querySelector('.diagram-scale').innerText,
+          focus: document.activeElement.dataset.signalNode,
+          left: pane.scrollLeft, top: pane.scrollTop,
+        };
+      });
+      await fill(order, 'channels');
+      await activate(trace + ' [aria-label="Fit width"]');
+      await activate(trace + ' [aria-label="Zoom in"]');
+      await dom(selector => {
+        document.querySelector(selector).focus();
+        document.querySelector('.diagram-pane').scrollTo(80, 110);
+      }, ch1);
+      const origin = await context();
+      assert(origin.left || origin.top, 'exercise a scrolled overview');
+      assert.equal(origin.focus, ch1Id);
+      await activate(ch1);
+      await view('trace');
+      await fill('[data-model-mode]', 'flight_modes[1]');
+      await activate(overview);
+      await view('overview');
+      evidence.modeReturn = await context();
+      assert.deepEqual(evidence.modeReturn, origin, 'Control restores the originating overview across mode changes');
+      await checkValues(false);
+      await dom(() => history.back());
+      await view('trace');
+      await selected(ch1);
+      assert.equal(await dom(() => document.querySelector('[data-model-mode]').value), 'flight_modes[1]');
+      await dom(() => history.forward());
+      await view('overview');
+      assert.deepEqual(await context(), origin, 'Forward recovers the returned overview');
+    }
     await activate(values);
     await checkValues(true);
     await openModel(join(scratch, 'branches.bin'));
@@ -464,7 +501,12 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
     await view('trace');
     evidence.actionTrace = (await graph()).nodes.filter(id => id.startsWith('functions['));
     assert.deepEqual(evidence.actionTrace, ['functions[0]', 'functions[1]']);
-    await activate(back);
+    if (size === 'short') {
+      await fill('[data-model-mode]', 'flight_modes[1]');
+      await action('Special functions');
+      assert.equal(await dom(() => document.querySelector('[data-model-mode]').value), '');
+      assert.deepEqual(await graph(), expanded, 'Special functions restores the expanded chain across mode changes');
+    } else await activate(back);
     await view('functions');
     for (const slot of [0, 1]) {
       const id = 'functions[' + slot + ']';
