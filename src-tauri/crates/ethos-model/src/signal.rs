@@ -535,7 +535,7 @@ impl Model {
                     {
                         SignalStatus::Unresolved
                     } else {
-                        operand_status(&field.typed, saved.status, self.bytes[6] != 0)
+                        operand_status(self, field, saved.status)
                     };
                     let node = object_node(&saved.target, target_kind, &dependencies);
                     connect(node, status, role, field);
@@ -680,6 +680,28 @@ fn role(kind: SignalNodeKind, leaf: &str) -> SignalRole {
     }
 }
 
+// ETHOS reads the Boolean state for AND. The numeric value of the same
+// source did not change with option 1 in a Greater comparison.
+fn and_operand(model: &Model, path: &str) -> bool {
+    let Some((root, _)) = path.split_once(".values[") else {
+        return false;
+    };
+    root.starts_with("logic_switches[")
+        && model
+            .field(&format!("{root}.key"))
+            .is_some_and(|key| matches!(key.typed, Value::Enum { raw: 10, .. }))
+}
+
+fn chart_pause(model: &Model, path: &str) -> bool {
+    let Some(root) = path.strip_suffix(".pause_condition") else {
+        return false;
+    };
+    root.contains(".widgets[")
+        && model
+            .field(&format!("{root}.key"))
+            .is_some_and(|key| matches!(key.typed, Value::Enum { raw: 7, .. }))
+}
+
 fn signal_endpoint(
     model: &Model,
     field: &Field,
@@ -738,17 +760,26 @@ fn signal_endpoint(
                 (7, 0, 0) if role == SignalRole::Destination => Some("Whole telemetry"),
                 (26, 0, 0) => Some("Main voltage"),
                 (26, 1, 0) => Some("RTC voltage"),
-                (27, _, 0) | (27, 1 | 2, 1) if options == 0 || role == SignalRole::Activation => [
-                    "Throttle hold",
-                    "Throttle cut",
-                    "Throttle active",
-                    "Telemetry active",
-                    "RSSI low",
-                    "Trainer active",
-                    "Flight reset",
-                ]
-                .get(usize::from(member))
-                .copied(),
+                (27, _, 0) | (27, 1 | 2, 1)
+                    if options == 0
+                        || role == SignalRole::Activation
+                        || matches!(
+                            (board, &model.bytes[5..8]),
+                            (0x1381, [0, 1, 37]) | (0x1581, [0, 1, 35 | 37] | [0, 2, 20])
+                        ) && and_operand(model, &field.path) =>
+                {
+                    [
+                        "Throttle hold",
+                        "Throttle cut",
+                        "Throttle active",
+                        "Telemetry active",
+                        "RSSI low",
+                        "Trainer active",
+                        "Flight reset",
+                    ]
+                    .get(usize::from(member))
+                    .copied()
+                }
                 (28, 0, 0 | 1) => Some("Maximum"),
                 (28, 1, 0) => Some("Zero"),
                 (28, 2, 0) => Some("Minimum"),
@@ -782,11 +813,11 @@ fn signal_endpoint(
 
 // Options describe how a reference is read. A known option can never make
 // a missing or unread slot into a verified endpoint.
-fn operand_status(value: &Value, status: ReferenceStatus, packed_options: bool) -> SignalStatus {
+fn operand_status(model: &Model, field: &Field, status: ReferenceStatus) -> SignalStatus {
     if status != ReferenceStatus::Resolved {
         return link_status(status);
     }
-    match value {
+    match &field.typed {
         Value::Source { options: 0, .. } => SignalStatus::Resolved,
         Value::Source {
             category: 13 | 16 | 17 | 24,
@@ -797,7 +828,17 @@ fn operand_status(value: &Value, status: ReferenceStatus, packed_options: bool) 
             category: 13,
             options: 8 | 9,
             ..
-        } if packed_options => SignalStatus::Resolved,
+        } if model.bytes[6] != 0 => SignalStatus::Resolved,
+        Value::Source {
+            category: 23,
+            options: 1,
+            ..
+        } if model.board == 0x1381
+            && model.bytes[5..8] == [0, 1, 37]
+            && (and_operand(model, &field.path) || chart_pause(model, &field.path)) =>
+        {
+            SignalStatus::Resolved
+        }
         Value::Source {
             category: 22,
             options: 2 | 4 | 8 | 10,

@@ -43,6 +43,10 @@ See [control evidence](CONTROLS.md), the [board and format matrix](COMPATIBILITY
 
 ## Conditional settings
 
+**Inverted** describes one use of a source. In AND (key 10), option 1 inverts Throttle cut or Throttle active (category 27, members 1 and 2) on X20 Pro AW 0.1.37 and X20RS 0.1.35, 0.1.37 and 0.2.20. Matching WebSimulator checks placed the event in the second and fourth inputs. With the event inactive, inversion made AND true only when all other inputs were true. The numeric value remained −100 with either option, so this evidence does not establish inversion in numeric comparisons.
+
+On X20 Pro AW 0.1.37, **Telemetry active** (category 23) refers to the named sensor's activity. With an inactive sensor and the other AND input true, option 1 changed the result from false to true in either input position. In Line chart → Pause, **Invert** changed the saved option from 0 to 1 and persisted after reopening. These checks establish the saved condition only. They did not measure a live sensor transition or chart timing. A missing sensor remains missing.
+
 A Free mix can have multiple actions. Each action has its own activation. In the X20RS 1.6.8, 26.1.0 and 26.1.2 checks, a zero input and an Offset action with +30% active and −20% inactive produced +307 and −205 as its gate changed. Disabling the whole mix removed both contributions.
 
 [Weight and curve actions](https://ethos-doc.frsky-rc.com/model-setup/mixes/#weight-action) select the first matching rate in saved order. With a 20% default, FM0 at 45% and Always on at 75%, the two modes gave 461 and 768 at full input. Swapping the rows gave 768 in both. The default applies when no alternative matches. An unset curve condition selects no rate. A matching row with its curve set to None bypasses the default curve. Unread conditions stay uncertain. All modes retains each saved assignment for inspection.

@@ -116,10 +116,13 @@ export function physicalUncertainty(source: PhysicalSource): string | undefined 
 // even when two assignments read opposite values or reverse one destination.
 export function inversion(link: SignalLink, fields: ReadonlyMap<string, Setting>): string | undefined {
   const operand = fields.get(link.field)?.typed;
-  if (link.status === "resolved" && operand?.type === "source" && operand.stored.options === 1 &&
-      [13, 16, 17, 24, 27, 28].includes(operand.stored.category)) return "Inverted";
   if (operand?.type === "source") {
     const { category, options } = operand.stored;
+    if (link.status === "resolved" && category === 23 && options === 0) return "Telemetry active";
+    if (link.status === "resolved" && options === 1) {
+      if (category === 23) return "Telemetry active · Inverted";
+      if ([13, 16, 17, 24, 27, 28].includes(category)) return "Inverted";
+    }
     if (category === 13 && options === 8) return "Edge";
     if (category === 13 && options === 9) return "Inverted · Edge";
     if (category === 22) {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  physicalLabel, physicalUncertainty, signalCoverage, signalIndex, signalTrace, switchCaption,
+  inversion, physicalLabel, physicalUncertainty, signalCoverage, signalIndex, signalTrace, switchCaption,
 } from "../test-results/js/models/signal-model.js";
 
 const node = (id, kind, label = id) => ({ id, kind, label, setting: null });
@@ -84,6 +84,23 @@ test("coverage distinguishes an unread count, a known zero, and partly represent
   assert.match(partial.details[0], /mixed/);
 });
 
+test("only verified Boolean uses show inverted throttle events and sensor activity", () => {
+  const path = "logic_switches[0].values[1]";
+  const edge = link("source", "logic_switches[0]", "value", path);
+  const active = new Map([[path, { typed: { type: "source", stored: { category: 23, member: 1, options: 0 } } }]]);
+  assert.equal(inversion(edge, active), "Telemetry active");
+  assert.equal(inversion({ ...edge, status: "missing" }, active), undefined);
+  for (const [category, text] of [[27, "Inverted"], [23, "Telemetry active · Inverted"]]) {
+    const fields = new Map([[path, { typed: { type: "source", stored: { category, member: 1, options: 1 } } }]]);
+    assert.equal(inversion(edge, fields), text);
+    for (const status of ["missing", "unresolved"]) {
+      assert.equal(inversion({ ...edge, status }, fields), undefined);
+    }
+  }
+  const numeric = new Map([[path, { typed: { type: "source", stored: { category: 22, member: 1, options: 1 } } }]]);
+  assert.equal(inversion(edge, numeric), undefined);
+});
+
 test("saved physical positions and inversion are separate from uncertainty and raw options", () => {
   const source = {
     control: { name: "SA" }, position: "middle", inverted: true, unknownOptions: 64,
@@ -136,7 +153,7 @@ test("mode choices remove only excluded writes and explicit mode gates", async (
 });
 
 test("verified endpoint routes preserve parallel assignments and exclude unknown paths", async () => {
-  const { between, inversion } = await import("../test-results/js/models/signal-model.js");
+  const { between } = await import("../test-results/js/models/signal-model.js");
   const parallel = link("mixed", "ch1", "destination", "mixes[0].channels[8].index");
   const unknown = link("aileron", "ch1", "value", "unknown", "unresolved");
   const index = signalIndex({ ...graph, links: [...graph.links, parallel, unknown] });

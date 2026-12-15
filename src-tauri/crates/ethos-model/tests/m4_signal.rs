@@ -640,6 +640,131 @@ fn restricted_mask_offers_each_allowed_mode_as_an_alternative() {
 }
 
 #[test]
+fn throttle_inversion_is_scoped_to_measured_and_operands() {
+    let logic = duplicate(
+        &fixture("logic-and"),
+        "logic_switches.count",
+        "variables.count",
+    );
+    let path = "logic_switches[0].values[1]";
+    for (profile, expected) in [
+        ("default", SignalStatus::Resolved),
+        ("m4/trims/X20RS-1.6.4-reversed", SignalStatus::Resolved),
+        ("m4/controls/x20rs-plane", SignalStatus::Resolved),
+        ("m4/modern/26.1.0-stock", SignalStatus::Resolved),
+        ("m4/modern/26.1.2-stock", SignalStatus::Unresolved),
+        ("m4/trims/X20S-1.6.4-reversed", SignalStatus::Unresolved),
+        ("m4/controls/x20s-plane", SignalStatus::Unresolved),
+    ] {
+        let seed = patch(&fixture(profile), &[("logic_switches.count", &logic)]);
+        for (member, label) in [(1, "Throttle cut"), (2, "Throttle active")] {
+            let model = patch(&seed, &[(path, &[27, 1, member, 0])]);
+            let graph = model.signal_graph();
+            let link = graph.links.iter().find(|l| l.field == path).unwrap();
+            assert_eq!(link.status, expected, "{profile}");
+            assert_eq!(link.role, SignalRole::Value);
+            assert_eq!(link.value, model.field(path).unwrap().typed);
+            if expected == SignalStatus::Resolved {
+                assert!(graph
+                    .nodes
+                    .iter()
+                    .any(|n| n.id == link.from && n.label == label));
+            }
+        }
+    }
+    let first = "logic_switches[0].values[0]";
+    for (seed, raw) in [
+        ("logic-gt", [27, 1, 1, 0]),
+        ("logic-or", [27, 1, 2, 0]),
+        ("logic-and", [27, 1, 3, 0]),
+        ("logic-and", [27, 3, 1, 0]),
+    ] {
+        let model = patch(&fixture(seed), &[(first, &raw)]);
+        assert!(model
+            .signal_graph()
+            .links
+            .iter()
+            .any(|l| l.field == first && l.status == SignalStatus::Unresolved));
+    }
+}
+
+#[test]
+fn telemetry_alive_inversion_requires_a_known_sensor_and_boolean_use() {
+    let sensors = fixture("throttle-before");
+    let records = sensors
+        .raw(
+            sensors
+                .field("telemetry.sensors.count")
+                .unwrap()
+                .range
+                .start..sensors.field("telemetry.competition").unwrap().range.start,
+        )
+        .unwrap();
+    let operand = "logic_switches[0].values[1]";
+    let pause = "screens[1].widgets[0].pause_condition";
+    for (seed, path, role) in [
+        ("logic-and", operand, SignalRole::Value),
+        ("chart-widget", pause, SignalRole::Activation),
+    ] {
+        let seed = patch(&fixture(seed), &[("telemetry.sensors.count", records)]);
+        for (raw, expected) in [
+            ([23, 0, 1, 0], SignalStatus::Resolved),
+            ([23, 1, 1, 0], SignalStatus::Resolved),
+            ([23, 1, 200, 0], SignalStatus::Missing),
+            ([23, 3, 1, 0], SignalStatus::Unresolved),
+            ([22, 1, 1, 0], SignalStatus::Unresolved),
+        ] {
+            let model = patch(&seed, &[(path, &raw)]);
+            let graph = model.signal_graph();
+            let link = graph.links.iter().find(|l| l.field == path).unwrap();
+            assert_eq!(link.role, role);
+            assert_eq!(link.status, expected);
+            assert_eq!(link.from, format!("telemetry.sensors[{}]", raw[2]));
+            assert_eq!(link.value, model.field(path).unwrap().typed);
+            if expected == SignalStatus::Resolved {
+                assert!(graph
+                    .nodes
+                    .iter()
+                    .any(|n| n.id == link.from && n.label == "Throttle volts"));
+            }
+        }
+    }
+    let logic = duplicate(
+        &fixture("logic-and"),
+        "logic_switches.count",
+        "variables.count",
+    );
+    let rs = patch(
+        &fixture("m4/controls/x20rs-plane"),
+        &[
+            ("logic_switches.count", &logic),
+            ("telemetry.sensors.count", records),
+        ],
+    );
+    let rs = patch(&rs, &[(operand, &[23, 1, 1, 0])]);
+    assert!(rs
+        .signal_graph()
+        .links
+        .iter()
+        .any(|l| l.field == operand && l.status == SignalStatus::Unresolved));
+    for (seed, path) in [
+        ("logic-gt", "logic_switches[0].values[0]"),
+        ("chart-widget", "screens[1].widgets[0].source"),
+        ("logic-and", "logic_switches[0].active_condition"),
+    ] {
+        let model = patch(
+            &fixture(seed),
+            &[("telemetry.sensors.count", records), (path, &[23, 1, 1, 0])],
+        );
+        assert!(model
+            .signal_graph()
+            .links
+            .iter()
+            .any(|l| l.field == path && l.status == SignalStatus::Unresolved));
+    }
+}
+
+#[test]
 fn source_options_keep_verified_identity_and_never_fill_a_missing_slot() {
     let trace = trace_fixture();
     for (cat, option, member, label) in [
