@@ -194,11 +194,8 @@ impl Model {
                 }
                 // Keep the recorded targets inspectable, even when firmware
                 // rejects the entire write or the operation is unknown.
-                if self.board == 0x1581
-                    && self.bytes[5..8] == [0, 2, 20]
-                    && matches!(field.typed, Value::Integer(24))
-                {
-                    return field.path.strip_suffix(".channels.count");
+                if let Some((id, _)) = super::modern::unverified_destinations(self, field) {
+                    return Some(id);
                 }
                 field
                     .path
@@ -290,8 +287,13 @@ impl Model {
                     (".operation", _) if field.is_unresolved_enum() => {
                         gap(&id, "Unknown mix operation")
                     }
-                    (".channels.count", Value::Integer(24)) if self.bytes[5..8] == [0, 2, 20] => {
-                        gap(&id, "24 destinations unverified on this firmware")
+                    (".channels.count", Value::Integer(n))
+                        if super::modern::unverified_destinations(self, field).is_some() =>
+                    {
+                        gap(
+                            &id,
+                            &format!("{n} destinations unverified on this firmware"),
+                        )
                     }
                     (".trim", Value::Integer(0 | 1)) => {}
                     (".trim", Value::Integer(_)) => gap(&id, "Unknown trim setting"),

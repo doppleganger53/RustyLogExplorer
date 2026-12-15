@@ -434,6 +434,8 @@ pub(crate) fn mix_channels(
         20 => (1..=12).contains(&n),
         23 => (1..=8).contains(&n),
         24 => n == 1,
+        // Storage bound. X20RS 26.1.x execution has a narrower verified
+        // range (see modern::unverified_destinations).
         31 | 32 => (1..=64).contains(&n),
         _ => true,
     };

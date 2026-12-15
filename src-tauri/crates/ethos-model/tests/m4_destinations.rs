@@ -124,3 +124,109 @@ fn carried_over_assignments_are_read_only_with_a_firmware_warning() {
         assert!(stopped.field("mixes[15].channels[0].index").is_none());
     }
 }
+
+#[test]
+fn test_and_offset_keep_stored_assignments_but_limit_modern_routes() {
+    for (key, template) in [
+        (
+            31,
+            include_bytes!("../../../../fixtures/models/decoder/mix-followup/k31-default.bin")
+                .as_slice(),
+        ),
+        (
+            32,
+            include_bytes!("../../../../fixtures/models/decoder/mix-followup/k32-default.bin")
+                .as_slice(),
+        ),
+    ] {
+        let stock = Model::parse(template).unwrap();
+        let header = &template[stock.field("mixes[0].key").unwrap().range.start
+            ..stock.field("mixes[0].channels.count").unwrap().range.start];
+        for base in [
+            template,
+            include_bytes!("../../../../fixtures/models/m4/modern/26.1.0-16.bin"),
+            include_bytes!("../../../../fixtures/models/m4/modern/26.1.2-16.bin"),
+        ] {
+            let modern = base[6] == 2;
+            let original = Model::parse(base).unwrap();
+            let start = original.field("mixes.count").unwrap().range.start;
+            let end = original.field("curves.count").unwrap().range.start;
+            for n in [0u8, 1, 16, 17, 23, 24, 25, 32, 65] {
+                let mut bytes = base[..start].to_vec();
+                bytes.extend([1, 0]);
+                bytes.extend(header);
+                bytes.push(n);
+                let after_count = bytes.len();
+                bytes.extend(1..=n);
+                if key == 31 {
+                    bytes.extend([5, 5, 20, 80, 0, 10, 0, 10]);
+                } else {
+                    bytes.extend([0x81, 0x50]);
+                    let mut mask = vec![0; usize::from(n.div_ceil(8))];
+                    for slot in [8, 9, 24, 25] {
+                        if slot <= usize::from(n) {
+                            mask[(slot - 1) / 8] |= 1 << ((slot - 1) % 8);
+                        }
+                    }
+                    bytes.extend(mask);
+                }
+                bytes.extend(&base[end..]);
+                let len = (bytes.len() - 16) as u32;
+                bytes[8..12].copy_from_slice(&len.to_le_bytes());
+                let check = ethos_model::crc16(&bytes[16..]);
+                bytes[14..16].copy_from_slice(&check.to_le_bytes());
+                let saved = Model::parse(&bytes).unwrap();
+                assert_eq!(saved.to_bytes(), bytes);
+                if n == 0 || n > 64 {
+                    assert_eq!(saved.decode_stop().unwrap().offset, after_count);
+                    assert!(saved.field("mixes[0].channels[0].index").is_none());
+                    assert!(saved.field("curves.count").is_none());
+                    continue;
+                }
+                assert!(
+                    saved.decode_stop().is_none(),
+                    "{key}/{n}: {:?}",
+                    saved.warnings()
+                );
+                assert_eq!(
+                    saved.field("curves.count").unwrap().range.start,
+                    bytes.len() - (base.len() - end)
+                );
+                let uncertain = modern && n > 16;
+                assert_eq!(
+                    saved
+                        .warnings()
+                        .iter()
+                        .any(|warning| warning.contains("More than 16 destinations")),
+                    uncertain
+                );
+                let graph = saved.signal_graph();
+                let links: Vec<_> = graph
+                    .links
+                    .iter()
+                    .filter(|link| link.from == "mixes[0]" && link.role == SignalRole::Destination)
+                    .collect();
+                assert_eq!(links.len(), usize::from(n));
+                let status = if uncertain {
+                    SignalStatus::Unresolved
+                } else {
+                    SignalStatus::Resolved
+                };
+                assert!(
+                    links.iter().all(|link| link.status == status),
+                    "{key}/{n}: {:?}",
+                    links
+                );
+                assert_eq!(
+                    graph
+                        .coverage
+                        .partial_mix_reasons
+                        .get("mixes[0]")
+                        .is_some_and(|reasons| reasons
+                            .contains(&format!("{n} destinations unverified on this firmware"))),
+                    uncertain
+                );
+            }
+        }
+    }
+}
