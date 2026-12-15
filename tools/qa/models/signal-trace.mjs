@@ -112,6 +112,13 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
     }, label, parent), label);
   }
 
+  async function retraceFromDetails(area) {
+    await action('Full page', '.signal-detail .model-details');
+    await action('Diagram', '[data-model-browser] .model-details');
+    await view('trace');
+    assert.equal(await dom(() => document.querySelector('.signal-toolbar [aria-pressed=true]').innerText), area);
+  }
+
   // Keep repeated links in the evidence. A map keyed by owner or field loses parallel uses.
   async function graph(preview = false) {
     const result = await dom((trace, preview) => {
@@ -252,6 +259,15 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
       evidence.restoredZoom = await scale();
       assert.equal(evidence.restoredZoom, evidence.overviewZoom);
       assert(!await dom(() => !!document.querySelector('.diagram-card[aria-pressed=true]')));
+      await activate(back);
+      await view('connections');
+      await activate(back);
+      await view('overview');
+      assert.deepEqual(await dom(() => [...document.querySelectorAll('.diagram-card[aria-pressed=true]')]
+        .map(card => card.dataset.signalNode).sort()), evidence.paired, 'Back restores the selected pair');
+      await action('Show connections');
+      await activate(overview);
+      await view('overview');
     }
     evidence.reverseGraph = await hoverTrace(ch1);
     await expectGraph(reverseNodes, reverse);
@@ -428,6 +444,7 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
       await activate(ch1);
       await view('trace');
       await fill('[data-model-mode]', 'flight_modes[1]');
+      await retraceFromDetails('Control');
       await activate(overview);
       await view('overview');
       evidence.modeReturn = await context();
@@ -450,6 +467,12 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
     await visible('.object-key', 'Function switch');
     await capture('model-sensors-' + size);
     await action('Icon key');
+    if (size === 'short') {
+      await activate('.diagram-card[data-kind=sensor]:not([aria-expanded=false])');
+      await retraceFromDetails('Sensors');
+      await action('Sensors');
+      await view('sensors');
+    }
     await openModel(drive);
     await activate(whole);
     await view('overview');
@@ -503,6 +526,7 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
     assert.deepEqual(evidence.actionTrace, ['functions[0]', 'functions[1]']);
     if (size === 'short') {
       await fill('[data-model-mode]', 'flight_modes[1]');
+      await retraceFromDetails('Special functions');
       await action('Special functions');
       assert.equal(await dom(() => document.querySelector('[data-model-mode]').value), '');
       assert.deepEqual(await graph(), expanded, 'Special functions restores the expanded chain across mode changes');

@@ -133,9 +133,9 @@ Packed source operands are used throughout timers, mixes, channels, logic switch
 | `15` | `Bank` | Same as `11` |
 | `16` | `Throttle` | Curve refs, `channels`, projected `cut.sticky` (`Off`/`On`), throttle cut/hold sources, opaque `parameters` |
 | `17` | `Ailerons to flaps` | Same as `4` |
-| `20` | `Butterfly` | Curve refs, `channels`, 7 source operands, opaque `parameters` |
+| `20` | `Butterfly` | Curve refs, `channels`, `input`, one `weights[*]` entry per destination |
 | `21` | `Camber` | `curve.default`, `curve.rates`, `channels`, `input`, `weights[*]` |
-| `22` | `Flaps to elevator` | Curve refs, `channels`, 3 source operands, opaque `parameters` |
+| `22` | `Flaps to elevator` | Curve refs, `channels`, one `weights[*]` entry per destination, then `input` |
 | `26` | `Rud => Ail` | `curve.default`, `curve.rates`, `channels`, `weights[*]` |
 
 ### Free Mix Operation (`mixes[i].operation`)
