@@ -22,6 +22,7 @@ export interface InputRow {
   potential: string[];
   otherModes: string[];
   reason?: string;
+  related?: { field: string; label: string }[];
   throttleOverride?: boolean;
 }
 
@@ -107,6 +108,15 @@ export function availability(doc: Snapshot, mode?: string) {
     uses?.set(field, { ...uses.get(field), field, source });
   }
 
+  // ETHOS Edit model > Function switches. The two triples' membership
+  // isn't verified. Only 6 x 2-Pos and Momentary guarantee independence.
+  const configPath = "model.function_switches.config";
+  const config = raw(configPath);
+  const switchUses = config === 3 || config === 4 ? [] : doc.controlInventory
+    .filter(c => c.kind === "function_switch")
+    .flatMap(c => [...usesById.get(c.id)!.values()].filter(u => !u.logging)
+      .map(u => ({ id: c.id, field: u.field, label: c.name })));
+
   for (const control of doc.controlInventory) {
     const fields = usesById.get(control.id);
     if (!fields) continue;
@@ -120,6 +130,20 @@ export function availability(doc: Snapshot, mode?: string) {
           source?.position && !control.positions.includes(source.position)) {
         row.reason = "Position or assignment is unverified.";
         break;
+      }
+    }
+    if (control.kind === "function_switch") {
+      const peers = switchUses.filter(u => u.id !== control.id);
+      if (peers.length) {
+        const warning = config === 0 || config === 1
+          ? "Pressing this switch can clear another assigned function switch."
+          : (config === 2 ? "The two groups of three have unverified membership." : "Function switch grouping is unknown.") +
+            " Pressing this switch may clear an assigned switch.";
+        row.reason = [row.reason, warning].filter(Boolean).join(" ");
+        row.related = peers;
+        if (fieldsByPath.has(configPath)) row.related.unshift({ field: configPath, label: "Function switch configuration" });
+        uncertain.push(row);
+        continue;
       }
     }
     if (!uses.length) {
