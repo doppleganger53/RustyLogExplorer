@@ -45,7 +45,9 @@ Historical XACT sub-ID 3 is handled separately. See [the variant probes](variant
 
 ### Further historical conversion checks
 
-For the 11 combinations below, ETHOS 26.2.0 read the expected key and slot from an in-memory copy. In separate copies, changing the delay to 7300 ms left the following sensor intact, and changing the first letter of the next name at the predicted boundary left the original sensor intact. Both checks passed on 26 of 27 payloads. One X20RS 0.1.23 input containing 0D90/0 failed to open. Three others with that same combination passed. These checks establish record boundaries for inspection. They provide no native historical writer or signal-path verification.
+For the 11 combinations below, ETHOS 26.2.0 read the expected key and slot from an in-memory copy. In separate copies, changing the delay to 7300 ms left the following sensor intact, and changing the first letter of the next name at the predicted boundary left the original sensor intact. Both checks passed on 26 of 27 payloads.
+
+The remaining X20RS 0.1.23 input containing 0D90/0 failed to reach preflight in 26.2.0, with or without the Multi module registry. ETHOS 1.6.8 on X20RS converted it to 0.1.37. Compared with the converted control, the two probes changed only the two delay bytes and the single following name byte respectively, excluding CRC and runtime. These checks establish record boundaries for inspection. Historical native behavior remains unverified.
 
 | Application / sub-ID | X20RS formats | X20S formats | Suffix bytes |
 | --- | --- | --- | --- |
