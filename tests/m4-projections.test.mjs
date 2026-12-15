@@ -124,3 +124,22 @@ test("only a proven lone default mode disappears from overviews, never from full
   gate.typed.type = "opaque";
   assert(traceView(index, {}, doc).nodes.has(mode));
 });
+
+test("a direct output curve survives mode filtering independently of its channel's mixes", () => {
+  const doc = model();
+  const channel = "channels[7]", curve = "curves[3]", mix = "mixes[0]";
+  doc.signalGraph.nodes.push({ id: channel, kind: "output", label: "CH8" },
+    { id: curve, kind: "curve", label: "CV4" }, { id: "flight_modes[1]", kind: "mode", label: "FM1" });
+  const direct = { from: curve, to: channel, field: channel + ".curve", role: "modifier", status: "resolved" };
+  const write = { from: mix, to: channel, field: mix + ".channels[1].index", role: "destination", status: "resolved" };
+  doc.signalGraph.links.push(direct, write);
+  for (const mode of [undefined, "flight_modes[0]", "flight_modes[1]"]) {
+    const index = signalIndex(modeGraph(doc, mode));
+    const view = traceView(index, {}, doc);
+    assert(view.nodes.has(channel) && view.nodes.has(curve) && view.links.has(direct), mode ?? "All modes");
+    assert.equal(view.links.has(write), mode !== "flight_modes[0]");
+    for (const [selected, target] of [[channel, curve], [curve, channel]]) {
+      assert(traceView(index, { selected, target }, doc).links.has(direct));
+    }
+  }
+});

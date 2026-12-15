@@ -354,6 +354,10 @@ export function modeGraph(doc: Snapshot, mode?: string): SignalGraph {
   const index = signalIndex({ ...graph, links });
   for (const node of graph.nodes) {
     if (inactive.has(node.id)) continue;
+    // A direct output modifier applies even when this mode excludes every mix writing the channel.
+    if (node.kind === "output" && index.incoming.get(node.id)?.some(link => link.role === "modifier")) {
+      visible.add(node.id);
+    }
     if (node.kind === "mix" || node.kind === "function" || node.kind === "widget" ||
         node.kind === "timer" || node.kind === "sensor" || node.kind === "rf" || node.kind === "trainer") {
       visible.add(node.id);

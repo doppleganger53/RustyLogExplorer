@@ -1,4 +1,4 @@
-use ethos_model::{Model, Value};
+use ethos_model::{Model, SignalRole, SignalStatus, Value};
 
 #[test]
 fn free_mix_flag_bytes_follow_the_number_of_assignments() {
@@ -68,8 +68,28 @@ fn carried_over_assignments_are_read_only_with_a_firmware_warning() {
         .warnings()
         .iter()
         .any(|message| message.contains("ETHOS 26.1.0 rejected")));
-    assert!(saved
+    let graph = saved.signal_graph();
+    let destinations: Vec<_> = graph
+        .links
+        .iter()
+        .filter(|link| link.from == "mixes[15]" && link.role == SignalRole::Destination)
+        .collect();
+    assert_eq!(destinations.len(), 24);
+    assert!(destinations
+        .iter()
+        .all(|link| link.status == SignalStatus::Unresolved));
+    assert!(graph
+        .links
+        .iter()
+        .any(|link| link.to == "mixes[15]" && link.status == SignalStatus::Resolved));
+    assert!(model
         .signal_graph()
+        .links
+        .iter()
+        .any(|link| link.from == "mixes[15]"
+            && link.role == SignalRole::Destination
+            && link.status == SignalStatus::Resolved));
+    assert!(graph
         .coverage
         .partial_mixes
         .iter()

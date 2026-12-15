@@ -46,7 +46,7 @@ MODELS += ["tools/qa/models/coverage-fixtures.py", "tools/qa/models/coverage.mjs
            "fixtures/models/default.bin", "fixtures/models/free-mix.bin"]
 MODELS += ["tools/qa/models/drive.py"] + ["fixtures/models/" + name + ".bin" for name in (
     "category-other", "channel", "curve-mix-rate", "logic-and", "sf-play-audio", "flight-mode",
-    "m4/matrix/X20S", "m4/later/X20RS", "m4/modern/26.1.2-stock")]
+    "m4/matrix/X20S", "m4/later/X20RS", "m4/modern/26.1.2-stock", "m4/modern/26.1.0-16")]
 SUITE_FILES = {"smoke": [], "library": LIBRARY, "models": MODELS}
 MODEL_NOTICE_CHECKS = ("NOTICE.md", "licenses/zip.txt", "licenses/typed-path.txt")
 MODEL_DEPENDENCY_VIEWS = ("720p", "short", "1080p", "4k-150", "branches")
@@ -54,6 +54,8 @@ MODEL_TRACE_VIEWS = {"short": (1280, 640, 1), "720p": (1280, 720, 1),
                      "wide": (1920, 1080, 1), "4k-150": (2560, 1440, 1.5)}
 # Pinned synthetic drive.py outputs and the three read-only profiles.
 MODEL_TRACE_HASHES = {
+    "direct-only.bin": "b8e8628c0e3494ac5dead552fba01646ae229167a31018dc88cd68307376f7fa",
+    "rejected.bin": "32cf3b06296623f8ee5392b1de3a05ef98b1324185e27e4ecc426d049c5d3e7c",
     "drive.bin": "bf54ae432d045041dc43482d8cf8505ba8a3df9dc91431aa03a68226322b2a58",
     "incomplete.bin": "9735d55d56c6f24a8dfd7355ea19328a1c7988a745ebd9dc0571955c2d9b5554",
     "X20S.bin": "f3137d649253a37e0b647bdec1585677d4b58f27f76817e5ab368f82d5e4f0e5",

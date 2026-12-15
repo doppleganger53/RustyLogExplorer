@@ -185,12 +185,25 @@ impl Model {
                         .strip_suffix(".key")
                         .is_some_and(|id| complete_mixes.contains(id))
             });
-        let unknown_operations: BTreeSet<_> = self
+        let unverified_writes: BTreeSet<_> = self
             .fields
             .iter()
             .filter_map(|field| {
-                let id = field.path.strip_suffix(".operation")?;
-                (id.starts_with("mixes[") && field.is_unresolved_enum()).then_some(id)
+                if !field.path.starts_with("mixes[") {
+                    return None;
+                }
+                // Keep the recorded targets inspectable, even when firmware
+                // rejects the entire write or the operation is unknown.
+                if self.board == 0x1581
+                    && self.bytes[5..8] == [0, 2, 20]
+                    && matches!(field.typed, Value::Integer(24))
+                {
+                    return field.path.strip_suffix(".channels.count");
+                }
+                field
+                    .path
+                    .strip_suffix(".operation")
+                    .filter(|_| field.is_unresolved_enum())
             })
             .collect();
         let modes: Vec<_> = self
@@ -341,7 +354,7 @@ impl Model {
                     && status != SignalStatus::Resolved
                     && !(role == SignalRole::Destination
                         && status == SignalStatus::Unresolved
-                        && unknown_operations.contains(id.as_str()))
+                        && unverified_writes.contains(id.as_str()))
                 {
                     let relationship = match role {
                         SignalRole::Value => "Input",
@@ -472,7 +485,7 @@ impl Model {
                 for saved in uses {
                     let target_kind = object_kind(&saved.target).unwrap_or(SignalNodeKind::Source);
                     let status = if role == SignalRole::Destination
-                        && unknown_operations.contains(id.as_str())
+                        && unverified_writes.contains(id.as_str())
                         && saved.status == ReferenceStatus::Resolved
                     {
                         SignalStatus::Unresolved

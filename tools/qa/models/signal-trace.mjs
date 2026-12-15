@@ -88,9 +88,11 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
 
   const drive = join(scratch, 'drive.bin');
   const incomplete = join(scratch, 'incomplete.bin');
+  const directOnly = join(scratch, 'direct-only.bin');
+  const rejected = join(scratch, 'rejected.bin');
   const readOnly = ['matrix/X20S', 'later/X20RS', 'modern/26.1.2-stock']
     .map(name => join(fixtures, 'models/m4', name + '.bin'));
-  const extraHashes = async () => Object.fromEntries(await Promise.all([drive, incomplete, ...readOnly]
+  const extraHashes = async () => Object.fromEntries(await Promise.all([drive, incomplete, directOnly, rejected, ...readOnly]
     .map(async path => [basename(path), await sha256(path)])));
   results.additionalInputs = await extraHashes();
 
@@ -504,6 +506,34 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
     await view('overview');
     await activate(overview);
     assert.deepEqual(await graph(), all);
+  }
+
+  await openModel(directOnly);
+  await activate(whole);
+  const directGraph = results.directOnly = await graph();
+  assert.deepEqual(directGraph.nodes, [ch1Id, 'curves[1]']);
+  assert.deepEqual(directGraph.links, [['channels[0].curve', 'modifier']]);
+  for (const mode of ['flight_modes[0]', 'flight_modes[1]']) {
+    await fill('[data-model-mode]', mode);
+    assert.deepEqual(await graph(), directGraph, 'direct output curve survives ' + mode);
+  }
+
+  await openModel(rejected);
+  await activate(whole);
+  const rejectedMix = node('mixes[15]');
+  const lastTarget = node('channels[23]');
+  results.unverifiedWrites = await dom(() => document.querySelectorAll(
+    'path[data-signal-link^="mixes[15].channels["][data-role=destination][data-status=unresolved]').length);
+  assert.equal(results.unverifiedWrites, 24);
+  for (const [start, end] of [[rejectedMix, lastTarget], [lastTarget, rejectedMix]]) {
+    await activate(start, 8);
+    await activate(end, 8);
+    await action('Show connections');
+    await view('connections');
+    await visible('.signal-detail', 'No verified path between these objects.');
+    assert.deepEqual((await graph()).links, []);
+    await activate(overview);
+    await view('overview');
   }
 
   // Reuse the reference graph case from Dependencies. The two sensor uses

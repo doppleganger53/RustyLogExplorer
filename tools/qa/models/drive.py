@@ -61,3 +61,14 @@ tail = chain + base[283:285] + bytes([2, 0]) + action * 2 + base[287:]
 save("drive", prefix + b"".join(map(mix, range(18))) + curves + tail)
 # An unknown source tag at the last condition stops decoding instead of reporting Unset.
 save("incomplete", prefix + mix(0)[:-1] + bytes([255]) + curves + tail)
+
+# Keep the direct CH1 curve and two flight modes, without any mix writes.
+save("direct-only", prefix[:-2] + bytes(2) + curves + tail)
+
+# Match the carried-over X20RS case in m4_destinations.rs. Expand only the
+# final mix of the pinned 16-destination sample, including its third flags byte.
+rejected = bytearray(fixture("m4/modern/26.1.0-16", "1df02e2b7b490a3f4d1e14ab09f6ab85445bc36949d974ec4b92edac340d24f9"))
+rejected[953] = 24
+rejected.insert(977, 0x81)
+rejected[970:970] = bytes(range(17, 25))
+save("rejected", rejected)
