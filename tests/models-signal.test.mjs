@@ -92,6 +92,9 @@ test("saved physical positions and inversion are separate from uncertainty and r
   assert.equal(physicalLabel(source), "SA middle · inverted");
   assert.equal(physicalUncertainty(source), "Requires the radio configuration · Unknown options 0x40 · Raw source 0x0A / 0x0001 / 0x41");
   assert.equal(physicalLabel({ ...source, control: null }), undefined);
+  const sg = { ...source, control: { name: "SG", id: "control:1381:switch:6" }, member: 19, options: 0,
+    unknownOptions: 0, inverted: false };
+  assert.match(physicalUncertainty(sg), /Verify SG is set to 3-POS/);
   assert.equal(physicalUncertainty({ ...source, uncertainty: null, unknownOptions: 0 }), undefined);
 });
 

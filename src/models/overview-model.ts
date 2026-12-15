@@ -6,7 +6,7 @@ export const collections = [
   { section: "Mixes", root: "mixes", title: "Mixes", prefix: "M", columns: ["Input", "Destination", "Operation", "Weight / rates", "Activation"] },
   { section: "Flight modes", root: "flight_modes", title: "Flight modes", prefix: "FM", columns: ["Activation", "Fade in", "Fade out"] },
   { section: "Logic switches", root: "logic_switches", title: "Logical switches", prefix: "L", columns: ["Operator", "Operands", "Activation"] },
-  { section: "Special functions", root: "functions", title: "Special functions", prefix: "SF", columns: ["Action", "Enabled", "Activation"] },
+  { section: "Special functions", root: "functions", title: "Special functions", prefix: "#", columns: ["Action", "Enabled", "Activation"] },
   { section: "Telemetry", root: "telemetry.sensors", title: "Sensors", prefix: "Slot ", columns: ["Physical ID", "Application ID", "Variant"] },
 ];
 

@@ -232,6 +232,30 @@ fn default_throttle_trim_follows_the_function_on_each_native_board() {
 }
 
 #[test]
+fn sg_middle_identifies_a_saved_trigger_without_promising_a_physical_detent() {
+    let path = "mixes[0].active_condition";
+    let seed = fixture("category-glider");
+    for (member, options, expected) in [
+        (19, 0, SignalStatus::Resolved),
+        (19, 64, SignalStatus::Unresolved),
+        (16, 0, SignalStatus::Unresolved),
+    ] {
+        let model = patch(&seed, &[(path, &[10, options, member, 0])]);
+        let sources = model.physical_sources();
+        let use_site = &sources[path];
+        assert!(use_site.uncertainty.is_some());
+        assert_eq!(use_site.control.as_ref().unwrap().positions.len(), 2);
+        let graph = model.signal_graph();
+        let link = graph.links.iter().find(|l| l.field == path).unwrap();
+        assert_eq!(link.status, expected);
+        if expected == SignalStatus::Resolved {
+            assert_eq!(link.from, "control:1381:switch:6");
+            assert!(graph.coverage.partial_mixes.is_empty());
+        }
+    }
+}
+
+#[test]
 fn native_aw_aileron_to_flaps_has_an_implicit_input_and_optional_trim() {
     let seed = fixture("category-glider-flaps");
     let model = patch(

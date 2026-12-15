@@ -118,6 +118,8 @@ export function renderList(host: HTMLElement, doc: Snapshot, nav: ExplorerNav, s
     block.append(title);
     body.append(block);
     const objects = c && view.records.get(c.root);
+    if (c?.root === "functions") block.append(element("p",
+      "Numbered within this model. ETHOS may list global functions first.", "models-muted"));
     if (c && objects && !(key === "Telemetry" && doc.telemetryCoverage.state !== "complete")) {
       const rows = table([c.title, ...c.columns, "Inspect"]);
       for (const [id, record] of objects) {

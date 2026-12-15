@@ -17,7 +17,7 @@ export function renderAvailability(host: HTMLElement, doc: Snapshot, nav: Explor
   root.dataset.availability = "";
   host.replaceChildren(root);
   root.append(element("h2", "Control availability"),
-    element("p", "Saved signal assignments on stock controls. Check radio configuration and startup checks separately. Stick names identify functions.", "models-muted"));
+    element("p", "Model assignments on stock controls. Check global functions, radio settings and startup checks separately. Stick names identify functions.", "models-muted"));
 
   function group(id: string, title: string, count: number | string, note?: string) {
     const section = element("section");

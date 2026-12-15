@@ -100,7 +100,11 @@ const hex = (value: number, length: number) => "0x" + value.toString(16).toUpper
 
 export function physicalUncertainty(source: PhysicalSource): string | undefined {
   const details: string[] = [];
-  if (source.uncertainty) details.push(uncertaintyLabel[source.uncertainty]);
+  if (source.uncertainty) {
+    const sg = source.uncertainty === "radio_configuration" && source.position === "middle" &&
+      source.control?.id === "control:1381:switch:6";
+    details.push(sg ? "Verify SG is set to 3-POS on the radio" : uncertaintyLabel[source.uncertainty]);
+  }
   if (source.unknownOptions) details.push("Unknown options " + hex(source.unknownOptions, 2));
   if (!details.length) return;
   details.push("Raw source " + hex(source.category, 2) + " / " + hex(source.member, 4) +
@@ -136,7 +140,7 @@ export function inversion(link: SignalLink, fields: ReadonlyMap<string, Setting>
 
 export function signalLabel(node: SignalNode) {
   const action = node.kind === "function" && /^functions\[(\d+)\]$/.exec(node.id);
-  return action ? "SF" + (Number(action[1]) + 1) + " · " + node.label : node.label;
+  return action ? "#" + (Number(action[1]) + 1) + " · " + node.label : node.label;
 }
 
 export function signalIndex(graph: SignalGraph) {

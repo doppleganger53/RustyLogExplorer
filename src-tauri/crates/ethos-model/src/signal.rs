@@ -629,11 +629,18 @@ fn signal_endpoint(
 ) -> Option<(SignalNode, SignalStatus)> {
     let board = model.board;
     if let Some(source) = PhysicalSource::resolve(model, field) {
-        let status = if source.uncertainty.is_some() || source.unknown_options != 0 {
-            SignalStatus::Unresolved
-        } else {
-            SignalStatus::Resolved
-        };
+        // A saved SG middle trigger is identifiable even though it needs a
+        // three-position radio configuration. Keep that caveat on PhysicalSource.
+        let configured_sg = board == 0x1381
+            && model.bytes[5..8] == [0, 1, 37]
+            && role == SignalRole::Activation
+            && (source.category, source.member, source.options) == (10, 19, 0);
+        let status =
+            if (source.uncertainty.is_some() && !configured_sg) || source.unknown_options != 0 {
+                SignalStatus::Unresolved
+            } else {
+                SignalStatus::Resolved
+            };
         let node = if let Some(control) = source.control {
             control_node(control)
         } else {

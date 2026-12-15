@@ -8,7 +8,7 @@ Choose **Models → Open model**. The Summary separates the identity, editing st
 | **Outputs** | Pick a channel by number and saved name. Review its incoming mixes in ETHOS order. Expand **Operation chain** for individual writes and overrides. |
 | **Controls** | Select a control to see all affected branches. Open **Control availability** to check existing assignments before repurposing an input. |
 | **List** | Expand an ETHOS section to review its records and individual settings. Search the model by name, path or value. |
-| **Special functions** | Whole model omits these actions. Open Special functions to follow triggers and inputs toward the actions. Full traces still show the actions that use a selected control. Expand a group of connected logical switches to inspect its operators and shared branches. |
+| **Special functions** | Whole model omits these actions. Open Special functions to follow triggers and inputs toward the actions. Numbers count entries in this model only. ETHOS can list global functions first, shifting its SF numbers. Full traces still show the actions that use a selected control. Expand a group of connected logical switches to inspect its operators and shared branches. |
 
 ## Focusing a trace
 

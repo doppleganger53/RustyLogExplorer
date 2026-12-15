@@ -51,7 +51,7 @@ test("different uses of a single switch and repeated actions have distinct capti
   assert.equal(caption("rates[0].condition"), "Weight rate 1");
   assert.equal(caption("cut.active_condition"), "Throttle cut");
   assert.equal(caption("hold.active_condition"), "Throttle hold");
-  assert.equal(signalLabel({ id: "functions[2]", kind: "function", label: "Play text" }), "SF3 · Play text");
+  assert.equal(signalLabel({ id: "functions[2]", kind: "function", label: "Play text" }), "#3 · Play text");
 });
 
 test("whole chains and cycles lose unused status when any branch reaches an effect", () => {

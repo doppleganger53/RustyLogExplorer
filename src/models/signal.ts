@@ -201,7 +201,8 @@ export function renderSignal(host: HTMLElement, doc: Snapshot, nav: ExplorerNav,
   if (info.details.length) coverage.append(element("summary", info.label), element("p", info.details.join(" ")));
   else coverage.textContent = info.label;
   if (info.incomplete || doc.decodeStop) coverage.className = "signal-limit";
-  const saved = element("span", "Saved configuration · Static view");
+  const saved = element("span", state.functions || visible.some(n => n.kind === "function")
+    ? "Model order · Global functions excluded" : "Saved configuration · Static view");
   saved.dataset.signalStatic = "";
   footer.append(coverage, saved);
   host.dataset.view = selected && !stale ? target ? "connections" : "trace" : state.functions ? "functions" : "overview";
