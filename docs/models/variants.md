@@ -1,6 +1,20 @@
-# Saved telemetry variants 6 and 7
+# Saved telemetry variants 5, 6 and 7
 
-The reader supports specific eight-byte keys for inspection. After the discriminator it preserves seven opaque key bytes, reads the shared name, display fields, limits and reset source, then preserves the entire measured suffix. The key table in [variants.rs](../../src-tauri/crates/ethos-model/src/legacy/variants.rs) matches the board, format, discriminator, second byte, ID, index and all four reserved bytes. A different key stops the collection. A short field fails decoding. Neither variant contributes a physical S.Port identity or enables sensor editing.
+The reader supports specific eight-byte keys for inspection. After the discriminator it preserves seven opaque key bytes, reads the shared name, display fields, limits and reset source, then preserves the entire measured suffix. The key table in [variants.rs](../../src-tauri/crates/ethos-model/src/legacy/variants.rs) matches the board, format, discriminator, second byte, ID, index and all four reserved bytes. A different key stops the collection. A short field fails decoding. None of these variants contributes a physical S.Port identity or enables sensor editing.
+
+## Historical FrSky D boundary for #127
+
+The ETHOS 26.2.0 upgrade reader identified the exact key `05 01 F1 00 00 00 00 00` as FrSky D, module 1, ID 241. Six separate input probes located a ten-byte suffix after the reset source. The application preserves all ten bytes as opaque data. Offsets below are relative to the start of that suffix.
+
+| Board | Saved format | Delay offset | Independent check immediately after the suffix |
+| --- | --- | ---: | --- |
+| X20S | 0.1.11, 0.1.15, 0.1.16, 0.1.19 | 0 | Next eight-byte key followed by the next sensor's length and name |
+| X20RS | 0.1.33 | 8 | Next eight-byte key followed by the next sensor's length and name |
+| X20S | 0.1.34 | 8 | Competition flag after the final sensor |
+
+For each input, changing the little-endian delay from 10,000 to 7,300 ms and refreshing the CRC changed only that sensor's delay in the returned sensor list. A separate mutation changed only the following name in that list, or toggled competition with the list unchanged. On X20S 0.1.34 removing the sensor from the converted save reduced its length by three more bytes than the original record occupied. The flag probe establishes the original boundary independently of converted size.
+
+The [synthetic parser tests](../../src-tauri/crates/ethos-model/tests/m4_variants.rs) exercise the isolated key and both orders with an S.Port sentry. Historical native firmware read-back remains unverified. These observations establish no other FrSky D key or board and format pairing.
 
 ## Controlled evidence for #120 and #124
 

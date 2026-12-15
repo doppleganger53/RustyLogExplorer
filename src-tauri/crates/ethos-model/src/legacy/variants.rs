@@ -4,6 +4,14 @@ pub(super) fn suffix(data: &[u8], key: &[u8]) -> Option<usize> {
         return None;
     };
     let board = u16::from_le_bytes([data[12], data[13]]);
+    if tag == 5 {
+        return match (board, &data[5..8], id, index) {
+            (0x0581, [0, 1, 11 | 15 | 16 | 19 | 34], 0xf1, 0) | (0x1581, [0, 1, 33], 0xf1, 0) => {
+                Some(10)
+            }
+            _ => None,
+        };
+    }
     let legacy_keys = match (board, &data[5..8]) {
         (0x0581, [0, 1, 11 | 15..=17 | 19]) | (0x0581 | 0x1581, [0, 1, 22 | 23 | 28]) => true,
         (0x0581, [0, 1, 31]) | (0x0581 | 0x1581, [0, 1, 33..=35 | 37]) | (0x1381, [0, 1, 37]) => {

@@ -3,6 +3,7 @@ use ethos_model::{
     fleet::{FleetIndex, SportFilter},
     Model, TelemetryCoverage,
 };
+use std::io::Write;
 
 const RS: &[u8] = include_bytes!("../../../../fixtures/models/m4/matrix/X20RS.bin");
 const AW: &[u8] = include_bytes!("../../../../fixtures/models/m4/matrix/X20PROAW.bin");
@@ -32,10 +33,16 @@ fn model(base: &[u8], records: &[&[u8]], cut: bool) -> Vec<u8> {
     }
     if cut {
         b.pop();
-        b.extend([0; 4]);
+        if base[7] >= 23 {
+            b.extend([0; 4]);
+        }
     } else {
         b.extend(&base[count.range.end..]);
     }
+    seal(b)
+}
+
+fn seal(mut b: Vec<u8>) -> Vec<u8> {
     let len = (b.len() - 16) as u32;
     b[8..12].copy_from_slice(&len.to_le_bytes());
     let crc = crc16(&b[16..]);
@@ -45,6 +52,151 @@ fn model(base: &[u8], records: &[&[u8]], cut: bool) -> Vec<u8> {
 
 fn sentry() -> Vec<u8> {
     record([0, 0, 0, 0, 0, 1, 0x10, 1], "SENTRY", 2)
+}
+
+const FR_SKY_D: [u8; 8] = [5, 1, 0xf1, 0, 0, 0, 0, 0];
+
+// Synthetic streams only. The early prefixes end at an empty sensor count.
+// The later cases reuse the shared sections of the 0.1.35 saves.
+fn historical(board: u16, version: u8) -> Vec<u8> {
+    let mut b = if version < 23 {
+        let mut prefix = std::fs::read(format!(
+            "{}/../../../fixtures/models/m4/tail/{board:04x}-{version}.prefix",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        prefix.extend([1, 0, 0, 0, 0]);
+        prefix.extend([
+            0, 86, 85, 85, 85, 0, 3, 0, 0, 0, 5, 5, 0, 0, 0, 0, 176, 5, 1,
+        ]);
+        prefix.extend([0xaa, 0xbb, 0xcc, 0xdd]);
+        prefix
+    } else {
+        let radio = if board == 0x0581 { "X20S" } else { "X20RS" };
+        std::fs::read(format!(
+            "{}/../../../fixtures/models/m4/later/{radio}.bin",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap()
+    };
+    b[7] = version;
+    seal(b)
+}
+
+#[test]
+fn frsky_d_only_frames_the_measured_profiles() {
+    let dir = tempfile::tempdir().unwrap();
+    let archive = dir.path().join("models.zip");
+    let s = sentry();
+    for (board, v) in [
+        (0x0581, 11),
+        (0x0581, 15),
+        (0x0581, 16),
+        (0x0581, 19),
+        (0x0581, 34),
+        (0x1581, 33),
+    ] {
+        let base = historical(board, v);
+        let mut x = record(FR_SKY_D, "Probe", 10);
+        if v < 23 {
+            // The early delay precedes the other eight suffix bytes.
+            let at = x.len() - 10;
+            x[at..].rotate_right(2);
+        }
+        for (rs, slot) in [
+            (vec![x.as_slice()], 0),
+            (vec![&x, &s], 0),
+            (vec![&s, &x], 1),
+        ] {
+            let bytes = model(&base, &rs, false);
+            let m = Model::parse(&bytes).unwrap();
+            assert_eq!(m.to_bytes(), bytes);
+            assert!(m.telemetry_coverage().is_complete(), "{:?}", m.warnings());
+            let start = m.field("telemetry.sensors.count").unwrap().range.end;
+            let path = format!("telemetry.sensors[{slot}]");
+            let key = m.field(&format!("{path}.key")).unwrap();
+            let params = m.field(&format!("{path}.parameters")).unwrap();
+            assert!(key.is_opaque() && params.is_opaque());
+            assert_eq!(&bytes[key.range.clone()], &FR_SKY_D[1..]);
+            assert_eq!(&bytes[params.range.clone()], &x[x.len() - 10..]);
+            assert_eq!(
+                m.field("telemetry.competition").unwrap().range.start,
+                start + rs.iter().map(|r| r.len()).sum::<usize>()
+            );
+            assert_eq!(m.sensors().len(), rs.len() - 1);
+            if rs.len() == 2 {
+                assert_eq!(m.sensors()[0].slot, 1 - slot);
+                assert_eq!(m.sensors()[0].name, "SENTRY");
+                assert!(m.copy_sensor(1 - slot).is_err());
+            }
+            assert!(!m.supports_edits() && !m.supports_sensor_edits());
+            assert!(m.fields().iter().all(|f| !f.editable));
+            assert!(m.copy_sensor(slot).is_err());
+            if rs.len() == 1 {
+                let mut zip = zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
+                zip.start_file("models/test.bin", zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                zip.write_all(&bytes).unwrap();
+                drop(zip.finish().unwrap());
+                let archived = ethos_model::open_zip_model(&archive, "models/test.bin").unwrap();
+                assert_eq!(archived.to_bytes(), bytes);
+                assert!(archived.telemetry_coverage().is_complete());
+                assert!(archived.copy_sensor(slot).is_err());
+            }
+        }
+        assert!(Model::parse(&model(&base, &[&x], true)).is_err());
+    }
+}
+
+#[test]
+fn unmeasured_frsky_d_keys_and_profiles_stop_at_the_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = sentry();
+    let base = historical(0x0581, 34);
+    let x = record(FR_SKY_D, "Probe", 10);
+    std::fs::write(dir.path().join("ok.bin"), model(&base, &[&x, &s], false)).unwrap();
+    let mut cases = vec![
+        (historical(0x0581, 17), FR_SKY_D),
+        (historical(0x1581, 34), FR_SKY_D),
+        (historical(0x0581, 33), FR_SKY_D),
+    ];
+    for i in 1..8 {
+        let mut key = FR_SKY_D;
+        key[i] ^= 1;
+        cases.push((base.clone(), key));
+    }
+    for (i, (base, key)) in cases.iter().enumerate() {
+        let bytes = model(base, &[&s, &record(*key, "Unknown", 10), &s], false);
+        let m = Model::parse(&bytes).unwrap();
+        assert_eq!(m.to_bytes(), bytes);
+        let stop = m.decode_stop().unwrap();
+        assert_eq!(stop.path, "telemetry.sensors[1]");
+        let original = Model::parse(base).unwrap();
+        let start = original.field("telemetry.sensors.count").unwrap().range.end;
+        assert_eq!(stop.offset, start + s.len() + 8);
+        assert!(stop.reason.contains("unknown sensor variant 5"));
+        assert!(m.field("telemetry.sensors.count").is_none());
+        assert!(m.field("model.unverified").unwrap().is_opaque());
+        assert!(matches!(
+            m.telemetry_coverage(),
+            TelemetryCoverage::Partial {
+                decoded_records: 1,
+                declared_records: 3
+            }
+        ));
+        assert!(m.sensors().is_empty() && m.copy_sensor(0).is_err());
+        std::fs::write(dir.path().join(format!("bad{i}.bin")), bytes).unwrap();
+    }
+    let report = FleetIndex::scan(dir.path())
+        .unwrap()
+        .find(&SportFilter {
+            application_id: Some(0x0110),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(report.matched_slot_count(), 1);
+    assert_eq!(report.unreadable.len(), cases.len());
+    assert!(report.unaffected.is_empty());
 }
 
 #[test]
