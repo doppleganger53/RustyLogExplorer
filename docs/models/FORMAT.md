@@ -154,7 +154,7 @@ node fixtures/models/verify-replay.cjs fixtures/models/decoder/mix "$replay"
 
 ### Additional mix layouts
 
-The X20 Pro AW FCC 1.6.8 saves below use the common header through activation. Destination lists store a byte count and one channel byte per assignment. The decoder identifies verified implicit inputs from the saved mix type. These inputs do not have a separate source operand. An unverified implicit input, such as key 17, remains a coverage gap.
+The X20 Pro AW FCC 1.6.8 saves below use the common header through activation. Destination lists store a byte count and one channel byte per assignment. The decoder identifies verified implicit inputs from the saved mix type. These inputs do not have a separate source operand. [Key 17 evidence and limits](multi.md#aileron-to-flaps)
 
 | Key and native mix | Body after activation, in stored order |
 | --- | --- |

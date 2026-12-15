@@ -181,7 +181,7 @@ fn ordered_writes_to_virtual_channel_keep_feedback_and_modifiers() {
 }
 
 #[test]
-fn trim_buttons_are_not_trim_slots_and_cross_trim_applies_only_when_enabled() {
+fn cross_trim_changes_button_assignment_but_not_the_mix_trim_value() {
     let model = patch(
         &fixture("category-glider"),
         &[
@@ -201,13 +201,62 @@ fn trim_buttons_are_not_trim_slots_and_cross_trim_applies_only_when_enabled() {
     assert!(graph
         .links
         .iter()
-        .any(|l| l.from == "trims[1]" && l.to == "mixes[0]" && l.field == "cross_trims[3]"));
+        .any(|l| l.from == "trims[3]" && l.to == "mixes[0]" && l.field == "mixes[0].trim"));
+    assert!(!graph
+        .links
+        .iter()
+        .any(|l| l.from == "trims[1]" && l.to == "mixes[0]"));
     let off = patch(&model, &[("mixes[0].trim", &[1])]);
     assert!(!off
         .signal_graph()
         .links
         .iter()
-        .any(|l| l.to == "mixes[0]" && l.field == "cross_trims[3]"));
+        .any(|l| l.to == "mixes[0]" && l.from.starts_with("trims[")));
+}
+
+#[test]
+fn default_throttle_trim_follows_the_function_on_each_native_board() {
+    for board in ["x20s", "x20rs", "x20proaw"] {
+        let seed = fixture(&format!("m4/controls/{board}-plane"));
+        let model = patch(&seed, &[("cross_trims[2]", &[1])]);
+        let graph = model.signal_graph();
+        assert!(graph.links.iter().any(|l| l.from == "trims[2]"
+            && l.to == "mixes[2]"
+            && l.field == "mixes[2].input_trim"
+            && l.status == SignalStatus::Resolved));
+        assert!(!graph
+            .links
+            .iter()
+            .any(|l| l.from == "trims[1]" && l.to == "mixes[2]"));
+    }
+}
+
+#[test]
+fn native_aw_aileron_to_flaps_has_an_implicit_input_and_optional_trim() {
+    let seed = fixture("category-glider-flaps");
+    let model = patch(
+        &seed,
+        &[
+            ("mixes[0].key", &17u32.to_le_bytes()),
+            ("mixes[0].active_condition", &[0]),
+            ("cross_trims[3]", &[0]),
+        ],
+    );
+    let graph = model.signal_graph();
+    assert!(graph.coverage.partial_mixes.is_empty());
+    assert!(graph.links.iter().any(|l| l.from == "control:1381:analog:3"
+        && l.field == "mixes[0].key"
+        && l.role == SignalRole::Value));
+    assert!(graph
+        .links
+        .iter()
+        .any(|l| l.from == "trims[3]" && l.field == "mixes[0].trim"));
+    let off = patch(&model, &[("mixes[0].trim", &[1])]);
+    assert!(!off
+        .signal_graph()
+        .links
+        .iter()
+        .any(|l| l.from == "trims[3]" && l.to == "mixes[0]"));
 }
 
 #[test]

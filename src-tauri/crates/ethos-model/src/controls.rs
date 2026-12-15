@@ -172,8 +172,9 @@ impl PhysicalSource {
 
 /// Only verified fixed-input types. The regular Throttle mix (16) uses its
 /// saved operand, unlike the fixed throttle couplings.
-pub(crate) fn mix_stick_index(key: i64) -> Option<u16> {
+pub(crate) fn mix_stick_index(key: i64, verified_flap_coupling: bool) -> Option<u16> {
     match key {
+        17 if verified_flap_coupling => Some(3),
         4 | 8 | 12 | 18 => Some(3),
         5 | 9 | 13 => Some(1),
         6 | 10 | 14 | 26 | 27 => Some(0),
@@ -182,8 +183,8 @@ pub(crate) fn mix_stick_index(key: i64) -> Option<u16> {
     }
 }
 
-pub(crate) fn mix_stick(board: u16, key: i64) -> Option<PhysicalControl> {
-    stock(board, ANALOG, mix_stick_index(key)?)
+pub(crate) fn mix_stick(board: u16, index: u16) -> Option<PhysicalControl> {
+    stock(board, ANALOG, index)
 }
 
 // Source family and control index, after unpacking any position.

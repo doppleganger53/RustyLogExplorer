@@ -52,7 +52,8 @@ fn native_wizard_inputs_and_trim_selectors_preserve_each_use() {
                         assert!(graph
                             .links
                             .iter()
-                            .any(|l| l.field == format!("cross_trims[{member}]")
+                            .any(|l| l.from == format!("trims[{member}]")
+                                && l.field == trim.path
                                 && l.to == mix
                                 && l.role == SignalRole::Modifier));
                         continue;
@@ -62,7 +63,8 @@ fn native_wizard_inputs_and_trim_selectors_preserve_each_use() {
                         graph
                             .links
                             .iter()
-                            .any(|l| l.field == format!("cross_trims[{member}]")
+                            .any(|l| l.from == format!("trims[{member}]")
+                                && l.field == trim.path
                                 && l.to == mix
                                 && l.role == SignalRole::Modifier),
                         flag == 0,

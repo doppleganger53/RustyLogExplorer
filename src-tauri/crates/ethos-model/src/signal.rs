@@ -175,6 +175,16 @@ impl Model {
             .filter(|record| record.path.starts_with("mixes["))
             .map(|record| record.path.as_str())
             .collect();
+        // Key 17 was driven on the AW with a saved Flaps mix. A standalone
+        // substitution in the airplane wizard did not produce that response.
+        let verified_flap_coupling = self.board == 0x1381
+            && self.bytes[5..8] == [0, 1, 37]
+            && self.fields.iter().any(|f| {
+                matches!(f.typed, Value::Enum { raw: 7, .. })
+                    && f.path
+                        .strip_suffix(".key")
+                        .is_some_and(|id| complete_mixes.contains(id))
+            });
         let unknown_operations: BTreeSet<_> = self
             .fields
             .iter()
@@ -252,7 +262,9 @@ impl Model {
                 // An unset operand or channel zero is a decoded choice. Test
                 // the stored selector, not the number of incoming edges.
                 match (leaf, &field.typed) {
-                    (".key", Value::Enum { raw: 17, .. }) => gap(&id, "Implicit input unverified"),
+                    (".key", Value::Enum { raw: 17, .. }) if !verified_flap_coupling => {
+                        gap(&id, "Implicit input unverified")
+                    }
                     // A newer radio supplies a default selector on conversion.
                     // It does not prove which trim the original profile used.
                     (".key", Value::Enum { raw: 16, .. }) if self.bytes[5..8] == [0, 0, 51] => {
@@ -378,7 +390,7 @@ impl Model {
                         }
                     }
                     (".key", Value::Enum { raw, .. }) => {
-                        stick = super::controls::mix_stick_index(*raw);
+                        stick = super::controls::mix_stick_index(*raw, verified_flap_coupling);
                     }
                     (
                         ".input",
@@ -393,7 +405,22 @@ impl Model {
                     (".trim", Value::Integer(0 | 1))
                     | (".trim", Value::Enum { raw: 0, .. })
                     | (".input_trim", Value::Enum { raw: -1, .. }) => {
-                        if let Some(&(cross, target)) = stick.and_then(|index| {
+                        // On 1.6.8 cross-trim changes the button assignment.
+                        // The mix still consumes the stick function's trim value.
+                        if let Some(index) = stick.filter(|_| self.bytes[5..8] == [0, 1, 37]) {
+                            let trim = format!("trims[{index}]");
+                            if first_fields.contains_key(&trim) {
+                                connect(
+                                    object_node(&trim, SignalNodeKind::Trim, &dependencies),
+                                    SignalStatus::Resolved,
+                                    SignalRole::Modifier,
+                                    field,
+                                );
+                            } else {
+                                gap(&id, "Stick trim value unavailable");
+                                continue;
+                            }
+                        } else if let Some(&(cross, target)) = stick.and_then(|index| {
                             cross_trims.get(format!("cross_trims[{index}]").as_str())
                         }) {
                             connect(
@@ -456,15 +483,15 @@ impl Model {
                     connect(node, status, role, field);
                 }
             } else if kind == SignalNodeKind::Mix && leaf == ".key" {
-                if let Value::Enum { raw, .. } = field.typed {
-                    if let Some(stick) = super::controls::mix_stick(self.board, raw) {
+                if let Some(index) = stick {
+                    if let Some(stick) = super::controls::mix_stick(self.board, index) {
                         connect(
                             control_node(stick),
                             SignalStatus::Resolved,
                             SignalRole::Value,
                             field,
                         );
-                    } else if stick.is_some() {
+                    } else {
                         gap(&id, "Stick input unavailable");
                     }
                 }
@@ -538,6 +565,17 @@ fn object_kind(id: &str) -> Option<SignalNodeKind> {
 fn object_node(id: &str, kind: SignalNodeKind, dependencies: &Dependencies) -> SignalNode {
     let name = dependencies.names.get(id).filter(|s| !s.is_empty());
     let mut label = name.cloned().unwrap_or_else(|| id.to_owned());
+    if kind == SignalNodeKind::Trim && name.is_none() {
+        label = match id {
+            "trims[0]" => "Rudder trim".into(),
+            "trims[1]" => "Elevator trim".into(),
+            "trims[2]" => "Throttle trim".into(),
+            "trims[3]" => "Aileron trim".into(),
+            "trims[4]" => "T5".into(),
+            "trims[5]" => "T6".into(),
+            _ => label,
+        };
+    }
 
     if kind == SignalNodeKind::Output {
         if let Some(slot) = id

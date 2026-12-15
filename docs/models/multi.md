@@ -30,4 +30,17 @@ Heli keys 8 and 9 retained the trim contribution with either byte value.
 Keep these bytes raw. This test does not establish swash mixing, historical
 firmware behavior or a universal meaning for these bytes. Replacing the
 Airplane key 4 with key 17 or adding a separate key 17 after key 4 produced
-zero on the observed coupling output. Its input remains unverified.
+zero on the observed coupling output.
+
+## Aileron to flaps
+
+In the X20 Pro AW 1.6.8 simulator, start from the synthetic
+`category-glider-flaps` fixture. Append a copy of the Ailerons record as
+key 17, with CH11 and CH12 as destinations. Increment the mix count and
+repair length and CRC. Reverse the first four cross-trim rows, set trim
+defaults to 20, 40, 60, 80 and use the first analog stimulus above.
+The Always on coupling gave +592 and −592. Switching its trim off gave
++512 and −512. With the activation selector unset both outputs were zero.
+The corresponding menu shows Aileron as the source even when inactive.
+Limit the inferred input to AW 0.1.37 with a complete stock Flaps record.
+The negative airplane substitution above still needs investigation.
