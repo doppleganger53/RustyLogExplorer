@@ -54,7 +54,9 @@ fn sentry() -> Vec<u8> {
     record([0, 0, 0, 0, 0, 1, 0x10, 1], "SENTRY", 2)
 }
 
-const FR_SKY_D: [u8; 8] = [5, 1, 0xf1, 0, 0, 0, 0, 0];
+fn frsky_d(id: u8) -> [u8; 8] {
+    [5, 1, id, 0, 0, 0, 0, 0]
+}
 
 // Synthetic streams only. The early prefixes end at an empty sensor count.
 // The later cases reuse the shared sections of the 0.1.35 saves.
@@ -149,63 +151,66 @@ fn frsky_d_only_frames_the_measured_profiles() {
     let dir = tempfile::tempdir().unwrap();
     let archive = dir.path().join("models.zip");
     let s = sentry();
-    for (board, v) in [
-        (0x0581, 11),
-        (0x0581, 15),
-        (0x0581, 16),
-        (0x0581, 19),
-        (0x0581, 34),
-        (0x1581, 33),
+    for (board, v, ids) in [
+        (0x0581, 11, 0xf0..=0xf2),
+        (0x0581, 15, 0xf0..=0xf2),
+        (0x0581, 16, 0xf0..=0xf2),
+        (0x0581, 19, 0xf0..=0xf2),
+        (0x0581, 34, 0xf1..=0xf1),
+        (0x1581, 33, 0xf0..=0xf2),
     ] {
         let base = historical(board, v);
-        let mut x = record(FR_SKY_D, "Probe", 10);
-        if v < 23 {
-            // The early delay precedes the other eight suffix bytes.
-            let at = x.len() - 10;
-            x[at..].rotate_right(2);
-        }
-        for (rs, slot) in [
-            (vec![x.as_slice()], 0),
-            (vec![&x, &s], 0),
-            (vec![&s, &x], 1),
-        ] {
-            let bytes = model(&base, &rs, false);
-            let m = Model::parse(&bytes).unwrap();
-            assert_eq!(m.to_bytes(), bytes);
-            assert!(m.telemetry_coverage().is_complete(), "{:?}", m.warnings());
-            let start = m.field("telemetry.sensors.count").unwrap().range.end;
-            let path = format!("telemetry.sensors[{slot}]");
-            let key = m.field(&format!("{path}.key")).unwrap();
-            let params = m.field(&format!("{path}.parameters")).unwrap();
-            assert!(key.is_opaque() && params.is_opaque());
-            assert_eq!(&bytes[key.range.clone()], &FR_SKY_D[1..]);
-            assert_eq!(&bytes[params.range.clone()], &x[x.len() - 10..]);
-            assert_eq!(
-                m.field("telemetry.competition").unwrap().range.start,
-                start + rs.iter().map(|r| r.len()).sum::<usize>()
-            );
-            assert_eq!(m.sensors().len(), rs.len() - 1);
-            if rs.len() == 2 {
-                assert_eq!(m.sensors()[0].slot, 1 - slot);
-                assert_eq!(m.sensors()[0].name, "SENTRY");
-                assert!(m.copy_sensor(1 - slot).is_err());
+        for id in ids {
+            let mut x = record(frsky_d(id), "Probe", 10);
+            if v < 23 || id == 0xf0 {
+                // F0 retains the leading delay even on X20RS 0.1.33.
+                let at = x.len() - 10;
+                x[at..].rotate_right(2);
             }
-            assert!(!m.supports_edits() && !m.supports_sensor_edits());
-            assert!(m.fields().iter().all(|f| !f.editable));
-            assert!(m.copy_sensor(slot).is_err());
-            if rs.len() == 1 {
-                let mut zip = zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
-                zip.start_file("models/test.bin", zip::write::SimpleFileOptions::default())
-                    .unwrap();
-                zip.write_all(&bytes).unwrap();
-                drop(zip.finish().unwrap());
-                let archived = ethos_model::open_zip_model(&archive, "models/test.bin").unwrap();
-                assert_eq!(archived.to_bytes(), bytes);
-                assert!(archived.telemetry_coverage().is_complete());
-                assert!(archived.copy_sensor(slot).is_err());
+            for (rs, slot) in [
+                (vec![x.as_slice()], 0),
+                (vec![&x, &s], 0),
+                (vec![&s, &x], 1),
+            ] {
+                let bytes = model(&base, &rs, false);
+                let m = Model::parse(&bytes).unwrap();
+                assert_eq!(m.to_bytes(), bytes);
+                assert!(m.telemetry_coverage().is_complete(), "{:?}", m.warnings());
+                let start = m.field("telemetry.sensors.count").unwrap().range.end;
+                let path = format!("telemetry.sensors[{slot}]");
+                let key = m.field(&format!("{path}.key")).unwrap();
+                let params = m.field(&format!("{path}.parameters")).unwrap();
+                assert!(key.is_opaque() && params.is_opaque());
+                assert_eq!(&bytes[key.range.clone()], &frsky_d(id)[1..]);
+                assert_eq!(&bytes[params.range.clone()], &x[x.len() - 10..]);
+                assert_eq!(
+                    m.field("telemetry.competition").unwrap().range.start,
+                    start + rs.iter().map(|r| r.len()).sum::<usize>()
+                );
+                assert_eq!(m.sensors().len(), rs.len() - 1);
+                if rs.len() == 2 {
+                    assert_eq!(m.sensors()[0].slot, 1 - slot);
+                    assert_eq!(m.sensors()[0].name, "SENTRY");
+                    assert!(m.copy_sensor(1 - slot).is_err());
+                }
+                assert!(!m.supports_edits() && !m.supports_sensor_edits());
+                assert!(m.fields().iter().all(|f| !f.editable));
+                assert!(m.copy_sensor(slot).is_err());
+                if rs.len() == 1 {
+                    let mut zip = zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
+                    zip.start_file("models/test.bin", zip::write::SimpleFileOptions::default())
+                        .unwrap();
+                    zip.write_all(&bytes).unwrap();
+                    drop(zip.finish().unwrap());
+                    let archived =
+                        ethos_model::open_zip_model(&archive, "models/test.bin").unwrap();
+                    assert_eq!(archived.to_bytes(), bytes);
+                    assert!(archived.telemetry_coverage().is_complete());
+                    assert!(archived.copy_sensor(slot).is_err());
+                }
             }
+            assert!(Model::parse(&model(&base, &[&x], true)).is_err());
         }
-        assert!(Model::parse(&model(&base, &[&x], true)).is_err());
     }
 }
 
@@ -214,15 +219,20 @@ fn unmeasured_frsky_d_keys_and_profiles_stop_at_the_key() {
     let dir = tempfile::tempdir().unwrap();
     let s = sentry();
     let base = historical(0x0581, 34);
-    let x = record(FR_SKY_D, "Probe", 10);
+    let x = record(frsky_d(0xf1), "Probe", 10);
     std::fs::write(dir.path().join("ok.bin"), model(&base, &[&x, &s], false)).unwrap();
     let mut cases = vec![
-        (historical(0x0581, 17), FR_SKY_D),
-        (historical(0x1581, 34), FR_SKY_D),
-        (historical(0x0581, 33), FR_SKY_D),
+        (historical(0x0581, 17), frsky_d(0xf1)),
+        (historical(0x1581, 34), frsky_d(0xf1)),
+        (historical(0x0581, 33), frsky_d(0xf1)),
+        (base.clone(), frsky_d(0xf2)),
+        (historical(0x1581, 33), frsky_d(0xf3)),
+        (historical(0x0581, 19), frsky_d(0xef)),
+        (AW.to_vec(), frsky_d(0xf0)),
+        (AW.to_vec(), frsky_d(0xf2)),
     ];
     for i in 1..8 {
-        let mut key = FR_SKY_D;
+        let mut key = frsky_d(0xf1);
         key[i] ^= 1;
         cases.push((base.clone(), key));
     }

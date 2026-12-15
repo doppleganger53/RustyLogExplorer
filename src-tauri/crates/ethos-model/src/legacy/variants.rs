@@ -6,9 +6,9 @@ pub(super) fn suffix(data: &[u8], key: &[u8]) -> Option<usize> {
     let board = u16::from_le_bytes([data[12], data[13]]);
     if tag == 5 {
         return match (board, &data[5..8], id, index) {
-            (0x0581, [0, 1, 11 | 15 | 16 | 19 | 34], 0xf1, 0) | (0x1581, [0, 1, 33], 0xf1, 0) => {
-                Some(10)
-            }
+            (0x0581, [0, 1, 11 | 15 | 16 | 19], 0xf0..=0xf2, 0)
+            | (0x1581, [0, 1, 33], 0xf0..=0xf2, 0)
+            | (0x0581, [0, 1, 34], 0xf1, 0) => Some(10),
             _ => None,
         };
     }
