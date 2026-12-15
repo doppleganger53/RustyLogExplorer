@@ -1,6 +1,6 @@
 # Navigate a saved ETHOS model
 
-Choose **Models â†' Open model**. The Summary separates the identity, editing status and decoder coverage from the health of settings that could be checked. Counts open a section. An unread count means the reader did not establish how many records are present.
+Choose **Models â†’ Open model**. The Summary separates the identity, editing status and decoder coverage from the health of settings that could be checked. Counts open a section. An unread count means the reader did not establish how many records are present.
 
 | Starting point | Next step |
 | --- | --- |
@@ -15,7 +15,7 @@ Each diagram starts with all connector types visible. Select a legend entry to h
 
 ## Focusing a trace
 
-In **Diagrams â†' Control**, select an input to follow its branches or a channel to review its incoming mixes in ETHOS order. Expand **Operation chain** for individual writes and overrides. Check **Control availability** on Summary before repurposing an input.
+In **Diagrams â†’ Control**, select an input to follow its branches or a channel to review its incoming mixes in ETHOS order. Expand **Operation chain** for individual writes and overrides. Check **Control availability** on Summary before repurposing an input.
 
 The overview uses a single line per box. A focused trace includes the switch position on that line when all visible uses agree. Hover or focus a box for its full label and role. Hover previews the paths through one object. Click or press Enter on an object to open the full trace. **Direct connections** limits it to one step. Expand individual neighbors there or return to **Full trace**. An output that also feeds another mix remains part of the graph.
 
@@ -41,6 +41,6 @@ See [control evidence](CONTROLS.md), the [board and format matrix](COMPATIBILITY
 
 ## Conditional settings
 
-A Free mix can have multiple actions. Each action has its own activation. In the X20RS 1.6.8, 26.1.0 and 26.1.2 checks, a zero input and an Offset action with +30% active and âˆ'20% inactive produced +307 and âˆ'205 as its gate changed. Disabling the whole mix removed both contributions.
+A Free mix can have multiple actions. Each action has its own activation. In the X20RS 1.6.8, 26.1.0 and 26.1.2 checks, a zero input and an Offset action with +30% active and âˆ’20% inactive produced +307 and âˆ’205 as its gate changed. Disabling the whole mix removed both contributions.
 
 [Weight and curve actions](https://ethos-doc.frsky-rc.com/model-setup/mixes/#weight-action) select the first matching rate in saved order. With a 20% default, FM0 at 45% and Always on at 75%, the two modes gave 461 and 768 at full input. Swapping the rows gave 768 in both. The default applies when no alternative matches. An unset curve condition selects no rate. A matching row with its curve set to None bypasses the default curve. Unread conditions stay uncertain. All modes retains each saved assignment for inspection.
