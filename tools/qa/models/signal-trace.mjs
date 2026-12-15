@@ -176,12 +176,15 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
         Math.fround(actual.devicePixelRatio) === deviceScaleFactor;
     }, 'trace viewport ' + size);
     await openModel(model);
-    await activate('[data-route=controls]');
-    await activate(object(aileronId));
+    assert.deepEqual(await dom(() => [...document.querySelectorAll('.overview-routes strong')].map(el => el.innerText)),
+      ['Control', 'Sensors', 'Special functions']);
+    await visible('[data-model-tab=signal]', 'Diagrams');
+    await activate(whole);
+    await activate(aileron);
     await expectGraph(wholeNodes, forward);
     await click(summary);
-    await activate('[data-route=outputs]');
-    await activate(object(ch1Id));
+    await activate('[data-model-tab=signal]');
+    await activate(ch1);
     if (size === 'short') {
       evidence.focusedOutput = await waitFor(() => dom(() => document.activeElement.dataset.signalNode === 'channels[0]' &&
         document.activeElement.dataset.signalNode), 'keyboard focus on selected output');
@@ -360,6 +363,35 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
     assert(await dom(() => document.querySelector('.diagram-map').getBoundingClientRect().width > 0));
     await activate(trace + ' [aria-label="Fit all"]');
     await capture('model-drive-' + size);
+    const order = '.diagram-order select';
+    assert.equal(await dom(s => document.querySelector(s).value, order), 'mixes');
+    for (const choice of ['inputs', 'channels', 'mixes']) {
+      await fill(order, choice);
+      assert.equal(await dom(s => document.querySelector(s).value, order), choice);
+      assert.deepEqual(await graph(), all, 'changing order preserves nodes and edges');
+      if (choice === 'channels') {
+        const slots = await dom(() => [...document.querySelectorAll('.diagram-card[data-kind=output]')]
+          .sort((a, b) => a.offsetTop - b.offsetTop).map(b => Number(b.dataset.signalNode.match(/\d+/)[0])));
+        assert.deepEqual(slots, [...slots].sort((a, b) => a - b));
+      }
+    }
+    const values = '.diagram-legend button[data-role=value]';
+    const checkValues = async shown => assert(await dom((selector, shown) => {
+      const lines = [...document.querySelectorAll('[data-signal-link]')];
+      return document.querySelector(selector).getAttribute('aria-pressed') === String(shown) &&
+        lines.some(line => line.dataset.role === 'value') &&
+        lines.every(line => (line.style.display !== 'none') === (shown || line.dataset.role !== 'value'));
+    }, values, shown), 'only value lines toggle');
+    await checkValues(true);
+    await activate(values);
+    await checkValues(false);
+    await activate(ch1);
+    await view('trace');
+    await activate(back);
+    await view('overview');
+    await checkValues(false);
+    await activate(values);
+    await checkValues(true);
     await openModel(join(scratch, 'branches.bin'));
     await activate('[data-route=sensorGraph]');
     await view('sensors');

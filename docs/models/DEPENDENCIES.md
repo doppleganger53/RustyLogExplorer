@@ -43,7 +43,7 @@ whether a condition ever fires or an output is used in flight.
 
 ## Static mix signal links
 
-[Graphs](TRACE.md) follow the effect of a saved assignment. For example, the value from a timer can feed a widget. Dependencies shows the widget storing a reference to the timer. Keeping these directions separate protects comparison and editing.
+[Diagrams](TRACE.md) follow the effect of a saved assignment. For example, the value from a timer can feed a widget. Dependencies shows the widget storing a reference to the timer. Keeping these directions separate protects comparison and editing.
 
 | Role | Example | Evidence |
 | --- | --- | --- |

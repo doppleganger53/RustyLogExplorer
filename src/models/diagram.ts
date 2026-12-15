@@ -1,6 +1,6 @@
 import { boxHeight, boxWidth, diagramLayout, type Box } from "./diagram-layout";
 import type { DiagramView } from "./explorer";
-import { roleLabel, type SignalLink } from "./signal-model";
+import { roleLabel, type SignalLink, type SignalRole } from "./signal-model";
 import "./diagram.css";
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, name: string, text?: string) {
@@ -117,8 +117,9 @@ export function renderDiagram(host: HTMLElement, view: DiagramView) {
     const { id, members, group, x, y } = box;
     const node = members[0];
     const folded = members.length > 1;
-    const title = folded ? members.length + " logical switches" : node.label;
-    const caption = folded ? "Expand chain · " + members.map(n => n.label).join(" · ") : view.caption(node);
+    const reset = node.kind === "sensor" && group;
+    const title = folded ? members.length + (reset ? " reset-only sensors" : " logical switches") : node.label;
+    const caption = folded ? "Expand group · " + members.map(n => n.label).join(" · ") : view.caption(node);
     const card = element("button", "diagram-card");
     card.type = "button";
     card.style.cssText = `left:${x}px;top:${y}px;width:${boxWidth}px;height:${boxHeight}px`;
@@ -159,7 +160,7 @@ export function renderDiagram(host: HTMLElement, view: DiagramView) {
     cards.set(box, card);
     scene.append(card);
     if (!folded && group === id) {
-      const close = control("−", "Collapse logical chain at " + title, () => toggleGroup(id));
+      const close = control("−", reset ? "Collapse reset-only sensors" : "Collapse logical chain at " + title, () => toggleGroup(id));
       close.className = "diagram-fold";
       close.style.cssText = `left:${x + boxWidth - 28}px;top:${y + (boxHeight - 24) / 2}px;width:24px;height:24px`;
       card.classList.add("has-fold");
@@ -200,13 +201,45 @@ export function renderDiagram(host: HTMLElement, view: DiagramView) {
     control("Fit width", "Fit width", () => resize(Math.min(2, fitWidth()), true)),
     control("Fit all", "Fit all", () => resize(fitAll(), true)), map, status);
   status.textContent = instructions;
+  if (view.overview && !view.area) {
+    const label = element("label", "diagram-order", "Order by");
+    const select = element("select", "");
+    const choices = ["mixes", "inputs", "channels"] as const;
+    for (const key of choices) select.add(new Option(key[0].toUpperCase() + key.slice(1), key));
+    select.value = state.order ?? "mixes";
+    select.onchange = () => {
+      state.order = choices[select.selectedIndex];
+      state.left = state.top = 0;
+      renderDiagram(host, view);
+      host.querySelector<HTMLSelectElement>(".diagram-order select")?.focus();
+    };
+    label.append(select);
+    toolbar.append(label);
+  }
+
+  // Hide connectors without relaying out the diagram. Keep routes, selection, and trace reachability intact.
+  const hidden = state.hiddenLines ??= new Set();
+  function applyFilters() {
+    for (const { route, link } of wires) {
+      const hide = hidden.has(link.role) || (link.status !== "resolved" && hidden.has("unknown"));
+      route.style.display = hide ? "none" : "";
+    }
+  }
   const legend = element("div", "diagram-legend");
-  for (const [role, title] of Object.entries(roleLabel)) {
-    const item = element("span", "", title);
+  function lineToggle(role: SignalRole | "unknown", title: string) {
+    const item = control(title, title, () => {
+      if (!hidden.delete(role)) hidden.add(role);
+      item.setAttribute("aria-pressed", String(!hidden.has(role)));
+      applyFilters();
+    });
     item.dataset.role = role;
+    if (role === "unknown") item.className = "diagram-unknown";
+    item.setAttribute("aria-pressed", String(!hidden.has(role)));
     legend.append(item);
   }
-  if (view.links.some(link => link.status !== "resolved")) legend.append(element("span", "diagram-unknown", "Missing or unresolved"));
+  for (const role of Object.keys(roleLabel) as SignalRole[]) lineToggle(role, roleLabel[role]);
+  if (view.links.some(link => link.status !== "resolved")) lineToggle("unknown", "Missing or unresolved");
+  applyFilters();
   root.append(legend);
 
   pane.onscroll = remember;

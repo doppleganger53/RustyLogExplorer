@@ -42,7 +42,6 @@
   padding: 16px;
   background: linear-gradient(115deg, #183233, #15242c);
 }
-.overview-routes { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .overview-routes strong { font-size: 16px; }
 .overview-routes svg { color: var(--accent); width: 21px; height: 21px; }
 .overview-routes svg:last-child { grid-area: 1 / 3; }
@@ -83,7 +82,6 @@
 .model-overview td button { color: var(--accent); background: transparent; padding: 2px 4px; border-color: transparent; }
 .model-overview td button:hover { text-decoration: underline; }
 @container (width < 980px) {
-  .overview-routes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .overview-counts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @container (width < 680px) {

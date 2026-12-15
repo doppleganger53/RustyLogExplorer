@@ -1,5 +1,5 @@
 import type { Setting, Snapshot } from "./api";
-import { inversion, physicalLabel, signalIndex, type SignalKind, type SignalNode } from "./signal-model.js";
+import { inversion, physicalLabel, signalIndex, type SignalKind } from "./signal-model.js";
 
 export const collections = [
   { section: "Outputs", root: "channels", title: "Outputs", prefix: "CH", columns: ["Saved name", "Limits", "Direction", "Subtrim / center"] },
@@ -111,20 +111,6 @@ const categories: Record<SignalKind, string> = {
   function: "Special functions", curve: "Curves", variable: "Variables", trim: "Trims", mode: "Flight modes",
   sensor: "Sensors", timer: "Timers", widget: "Widgets", rf: "RF", trainer: "Trainer", lua: "Lua",
 };
-
-export function pickerGroups(view: Overview, kind: "outputs" | "controls") {
-  const groups = new Map<string, SignalNode[]>();
-  const types = new Map(view.doc.controlInventory.map(c => [c.id, c.kind.replaceAll("_", " ")]));
-  for (const n of view.nodes.values()) {
-    if (kind === "outputs" ? n.kind !== "output" : !["control", "source", "trainer", "sensor", "trim", "lua"].includes(n.kind)) continue;
-    const group = types.get(n.id) ?? categories[n.kind];
-    const items = groups.get(group) ?? [];
-    items.push(n);
-    groups.set(group, items);
-  }
-  for (const items of groups.values()) items.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
-  return groups;
-}
 
 export interface Result { label: string; id?: string; field?: string }
 

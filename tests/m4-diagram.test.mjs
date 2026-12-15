@@ -63,3 +63,45 @@ test("Dense fan-in and cycles stay inside the scene with no box overlaps", () =>
     assert.ok(boxes.every(b => a === b || Math.abs(b.x - a.x) >= boxWidth || Math.abs(b.y - a.y) >= boxHeight));
   }
 });
+
+test("Control anchors the selected column and separates configured modes from trims", () => {
+  const controls = ["slider:Right", "switch:SB", "stick:Rudder", "stick:Throttle", "pot:P2",
+    "stick:Elevator", "switch:SA", "stick:Aileron", "slider:Left", "pot:P1"].map(id => {
+    const [kind, name] = id.split(":");
+    return { id, kind, name };
+  });
+  const nodes = [...controls.map(c => node(c.id, "control")), node("fm", "mode"), node("trim", "trim"),
+    node("mixes[4]", "mix"), node("mixes[0]", "mix"), node("channels[10]", "output"), node("channels[2]", "output")];
+  const links = [link("switch:SB", "fm", "condition"), link("fm", "trim", "active"),
+    link("trim", "mixes[4]", "trim"), link("mixes[0]", "channels[10]", "target"),
+    link("mixes[4]", "channels[2]", "target")];
+  const layout = order => diagramLayout({ controls, nodes, links, overview: true, state: { ...state(), order } });
+  const ids = (order, kind) => layout(order).boxes.filter(b => b.members[0].kind === kind).map(b => b.id);
+  assert.deepEqual(ids("inputs", "control"), ["stick:Aileron", "stick:Elevator", "stick:Throttle", "stick:Rudder",
+    "switch:SA", "switch:SB", "pot:P1", "pot:P2", "slider:Left", "slider:Right"]);
+  assert.deepEqual(ids("channels", "output"), ["channels[2]", "channels[10]"]);
+  assert.deepEqual(ids(undefined, "mix"), ["mixes[0]", "mixes[4]"]);
+  const x = new Map(layout().boxes.map(b => [b.id, b.x]));
+  for (const { from, to } of links) assert(x.get(from) < x.get(to));
+});
+
+test("Special functions sit on the left with arrows pointing to actions", () => {
+  const { boxes, routes } = diagramLayout({ area: "functions", overview: true, state: state(),
+    nodes: [node("input", "control"), node("action", "function")], links: [link("input", "action", "trigger")] });
+  assert.equal(boxes[0].id, "action");
+  assert(routes[0].path.startsWith("M" + boxes[1].x + " "));
+  assert(routes[0].path.includes(" " + (boxes[0].x + boxWidth + 3) + " "));
+});
+
+test("Collapsed resets share a trigger port and retain each field on expansion", () => {
+  const view = { area: "sensors", overview: true, state: state(), resetGroup: new Set(["b", "a"]),
+    nodes: [node("input", "control"), node("a", "sensor"), node("b", "sensor")],
+    links: [link("input", "a", "reset1"), link("input", "b", "reset2")] };
+  const closed = diagramLayout(view);
+  assert.equal(closed.boxes.length, 2);
+  assert.equal(closed.routes[0].path, closed.routes[1].path);
+  view.state.expanded.add("b");
+  const open = diagramLayout(view);
+  assert.equal(open.boxes.length, 3);
+  assert.deepEqual(open.routes.map(r => r.link), view.links);
+});

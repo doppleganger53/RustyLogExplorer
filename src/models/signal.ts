@@ -7,7 +7,7 @@ import {
   assignmentRole, inactiveInMode, inversion, mixIssue, modeGraph, physicalLabel, physicalUncertainty, signalCoverage, signalIndex, signalTrace,
   switchCaption, type SignalIndex, type SignalLink, type SignalNode,
 } from "./signal-model";
-import { contextKey, mixStacks, traceView } from "./trace";
+import { contextKey, mixStacks, resetOnlySensors, traceView } from "./trace";
 import "./signal.css";
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = "", className = "") {
@@ -75,7 +75,7 @@ export function renderSignal(host: HTMLElement, doc: Snapshot, nav: ExplorerNav,
   const label = (id: string) => index.labels.get(id) ?? id;
   const { selected, target, paired } = state;
   const stale = (selected && !index.nodes.has(selected)) || (target && !index.nodes.has(target));
-  const view = traceView(index, state);
+  const view = traceView(index, state, doc);
   const visible = graph.nodes.filter(node => view.nodes.has(node.id));
   if (paired.some(id => !view.nodes.has(id))) paired.length = 0;
   for (const node of graph.nodes) {
@@ -91,8 +91,6 @@ export function renderSignal(host: HTMLElement, doc: Snapshot, nav: ExplorerNav,
   function cardLabel(node: SignalNode) {
     const name = label(node.id);
     if (inactive.has(node.id) && (node.kind === "function" || node.kind === "mix")) return "Off · " + name;
-    if (state.area === "sensors" && !selected && node.kind === "sensor" && !index.outgoing.get(node.id)?.length)
-      return name + " · No detected use";
     if (!selected || node.kind !== "control") return name;
     // One switch may be used in several positions. Show the position on the
     // same line only when every visible assignment agrees.
@@ -170,7 +168,7 @@ export function renderSignal(host: HTMLElement, doc: Snapshot, nav: ExplorerNav,
     status.textContent = paired.length ? "Selected " + paired.map(label).join(" ↔ ")
       : stale ? "Selection unavailable in this view"
       : selected ? label(selected) + (target ? " ↔ " + label(target) : "")
-      : state.area === "functions" ? "Inputs → actions" : state.area === "sensors"
+      : state.area === "functions" ? "Actions ← triggers" : state.area === "sensors"
         ? visible.filter(n => n.kind === "sensor" && n.setting).length + " sensors · Decoded uses"
         : "Inputs → channels";
     status.title = status.textContent;
@@ -317,11 +315,13 @@ export function renderSignal(host: HTMLElement, doc: Snapshot, nav: ExplorerNav,
     return;
   }
   if (!visible.length) {
-    canvas.append(element("p", state.area === "sensors" ? "No decoded sensors." :
+    canvas.append(element("p", state.area === "sensors" ? "No sensor uses or reset assignments detected." :
       state.area === "functions" ? "No special functions in this view." : "No decoded control paths.", "models-muted"));
     return;
   }
   renderDiagram(canvas, {
+    area: state.area, controls: doc.controlInventory,
+    resetGroup: state.area === "sensors" && !selected ? resetOnlySensors(index) : undefined,
     icon: node => tile(objectType(doc, node)),
     nodes: visible.map(node => ({ ...node, label: cardLabel(node) })),
     links: [...view.links], selected, paired, overview: !selected,

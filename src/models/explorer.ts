@@ -1,4 +1,4 @@
-import type { SignalLink, SignalNode } from "./signal-model";
+import type { PhysicalControl, SignalLink, SignalRole, SignalNode } from "./signal-model";
 
 export interface ExplorerNav {
   mode?: string;
@@ -7,8 +7,6 @@ export interface ExplorerNav {
   back(): void;
   summary(): void;
   whole(): void;
-  outputs(): void;
-  controls(): void;
   sensorGraph(): void;
   functions(): void;
   list(section?: string): void;
@@ -21,6 +19,8 @@ export interface ExplorerNav {
 }
 
 export interface DiagramState {
+  order?: "mixes" | "inputs" | "channels";
+  hiddenLines?: Set<SignalRole | "unknown">;
   zoom?: number;
   left?: number;
   top?: number;
@@ -35,6 +35,9 @@ export interface DiagramView {
   selected?: string;
   paired: string[];
   overview: boolean;
+  area?: TraceState["area"];
+  controls?: PhysicalControl[];
+  resetGroup?: Set<string>;
   state: DiagramState;
   preview(id: string): { nodes: Set<string>; links: Set<SignalLink> };
   select(id: string, pair: boolean): void;

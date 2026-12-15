@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { signalIndex, modeGraph } from "../test-results/js/models/signal-model.js";
-import { traceView } from "../test-results/js/models/trace.js";
+import { resetOnlySensors, traceView } from "../test-results/js/models/trace.js";
 import { objectType } from "../test-results/js/models/object-icons.js";
 
 function model() {
@@ -45,7 +45,9 @@ test("projections share nodes and preserve feedback without inheriting sibling u
   for (const id of ["raw", "calculated", "warning", "gate"]) {
     for (const view of [control, sensors, actions]) assert(view.nodes.has(id));
   }
-  for (const id of ["unused", "screen", "alert", "maybe"]) {
+  assert(!sensors.nodes.has("unused"));
+  assert(traceView(index, { selected: "unused" }).nodes.has("unused"));
+  for (const id of ["screen", "alert", "maybe"]) {
     assert(sensors.nodes.has(id));
     assert(!control.nodes.has(id));
   }
@@ -80,4 +82,45 @@ test("category icons use control identity, source category and value links, igno
   assert.equal(icon("channel"), "channel");
   assert.equal(objectType(doc, { kind: "source", id: "source:1381:1b:0002" }), "special");
   assert.equal(objectType(doc, { kind: "source", id: "source:1381:1a:0001" }), "system");
+});
+
+test("only resolved reset-only sensors fold, while individual resets remain traceable", () => {
+  const doc = model();
+  const { nodes, links } = doc.signalGraph;
+  for (const id of ["a", "b", "unknown", "raw"]) {
+    if (id !== "raw") nodes.push({ id, kind: "sensor", label: id });
+    links.push({ from: "gate", to: id, role: "activation", field: id + ".reset_source",
+      status: id === "unknown" ? "unresolved" : "resolved" });
+  }
+  // A terminal calculation still consumes its source even with no downstream readers.
+  nodes.push({ id: "terminal", kind: "sensor", label: "Computed" });
+  links.push({ from: "raw", to: "terminal", role: "value", status: "resolved", field: "terminal.source" });
+  const index = signalIndex(doc.signalGraph);
+  const view = traceView(index, { area: "sensors" });
+  assert(!view.nodes.has("terminal"));
+  assert(traceView(index, { selected: "raw" }).nodes.has("terminal"));
+  assert.deepEqual(resetOnlySensors(index), new Set(["a", "b"]));
+  for (const id of ["a", "b", "unknown", "raw"]) assert(view.nodes.has(id));
+  assert.deepEqual(traceView(index, { selected: "a" }).nodes, new Set(["gate", "a"]));
+});
+
+test("only a proven lone default mode disappears from overviews, never from full traces", () => {
+  const doc = model();
+  const mode = "flight_modes[0]";
+  const count = { path: "flight_modes.count", typed: { type: "integer", stored: 1 } };
+  const gate = { path: mode + ".active_condition", typed: { type: "absent" } };
+  doc.settings.push(count, gate);
+  const edge = { from: mode, to: "warning", role: "activation", field: "warning.mode", status: "resolved" };
+  doc.signalGraph.links.push(edge);
+  const index = signalIndex(doc.signalGraph);
+  for (const area of [undefined, "functions", "sensors"]) {
+    const view = traceView(index, { area }, doc);
+    assert(!view.nodes.has(mode) && !view.links.has(edge));
+  }
+  assert(traceView(index, { selected: "warning" }, doc).nodes.has(mode));
+  count.typed.stored = 2;
+  assert(traceView(index, {}, doc).nodes.has(mode));
+  count.typed.stored = 1;
+  gate.typed.type = "opaque";
+  assert(traceView(index, {}, doc).nodes.has(mode));
 });

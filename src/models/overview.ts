@@ -1,7 +1,7 @@
 import { icon } from "../ui";
 import type { Setting, Snapshot } from "./api";
 import type { ExplorerNav } from "./explorer";
-import { collections, countCaption, overview, pickerGroups, recordCells, searchGroups, stagedSettingCount, type Overview } from "./overview-model";
+import { collections, countCaption, overview, recordCells, searchGroups, stagedSettingCount, type Overview } from "./overview-model";
 import { rowsFor, sensorCoverageNote } from "./rows";
 import { signalCoverage } from "./signal-model";
 import "./overview.css";
@@ -54,15 +54,13 @@ export function renderSummary(host: HTMLElement, doc: Snapshot, nav: ExplorerNav
   identity.append(name, health);
   const routes = element("div", "", "overview-routes");
   const entries = [
-    ["whole", "Control", "Explore inputs, mixes and channels.", "layers"],
-    ["sensorGraph", "Sensors", "Follow telemetry to its uses.", "layers"],
-    ["functions", "Special functions", "Follow triggers to actions.", "layers"],
-    ["outputs", "Outputs", "Start at a channel and trace its inputs.", "adjust"],
-    ["controls", "Controls", "Follow a control to its destinations.", "radio"],
+    ["whole", "Control", "Explore inputs, mixes and channels."],
+    ["sensorGraph", "Sensors", "Follow telemetry to its uses."],
+    ["functions", "Special functions", "Trace actions back to triggers."],
   ] as const;
-  for (const [key, label, description, symbol] of entries) {
+  for (const [key, label, description] of entries) {
     const button = action("", nav[key], key === "functions" ? "actionGraph" : key);
-    button.innerHTML = icon(symbol);
+    button.innerHTML = icon("layers");
     button.append(element("strong", label), element("span", description));
     button.insertAdjacentHTML("beforeend", icon("arrow"));
     routes.append(button);
@@ -150,31 +148,6 @@ export function renderList(host: HTMLElement, doc: Snapshot, nav: ExplorerNav, s
     else block.append(element("p", "No settings decoded for this section.", "models-muted"));
   }
   if (section) body.querySelector("details[open]")?.scrollIntoView({ block: "start" });
-}
-
-export function renderPicker(host: HTMLElement, doc: Snapshot, nav: ExplorerNav, kind: "outputs" | "controls") {
-  const view = overview(doc);
-  const body = page(host);
-  const controls = kind === "controls";
-  const heading = element("div", "", "overview-line");
-  heading.append(element("h2", controls ? "Trace from an input" : "Trace back from an output"));
-  heading.append(controls ? action("Control availability", nav.availability, "availability") :
-    action("All output settings", () => nav.list("Outputs"), "channels"));
-  body.append(heading, coverage(view));
-  const groups = pickerGroups(view, kind);
-  if (!groups.size) body.append(element("p", "No traceable " + kind + " decoded."));
-  for (const [group, nodes] of groups) {
-    const cards = element("div", "", "overview-cards");
-    for (const n of nodes) {
-      const links = (controls ? view.outgoing : view.incoming).get(n.id) ?? [];
-      const button = action(view.labels.get(n.id)!, () => nav.trace(n.id));
-      button.dataset.object = n.id;
-      const label = links.length ? links.length + (controls ? " downstream" : " upstream") + (links.length === 1 ? " link" : " links") : "No decoded links";
-      button.append(element("span", label + (links.some(l => l.status !== "resolved") ? " · uncertain" : "")));
-      cards.append(button);
-    }
-    body.append(element("h3", group[0].toUpperCase() + group.slice(1)), cards);
-  }
 }
 
 export function renderSearch(host: HTMLElement, doc: Snapshot, nav: ExplorerNav, query: string) {

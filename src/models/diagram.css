@@ -27,8 +27,25 @@
   text-overflow: ellipsis;
   color: var(--muted);
 }
-.diagram-legend { gap: 16px; flex-wrap: wrap; }
-.diagram-legend span::before {
+.diagram-order {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-left: auto;
+  color: var(--muted);
+}
+.diagram-order select { padding: 4px 8px; }
+.diagram-legend { gap: 4px; flex-wrap: wrap; padding-block: 2px; }
+.diagram-legend button {
+  font: inherit;
+  padding: 3px 6px;
+  background: transparent;
+  border-color: transparent;
+}
+.diagram-legend button:hover { border-color: var(--border); }
+.diagram-legend button[aria-pressed=false] { color: var(--muted); text-decoration: line-through; }
+.diagram-legend button[aria-pressed=false]::before { opacity: .35; }
+.diagram-legend button::before {
   display: inline-block;
   content: "";
   width: 22px;

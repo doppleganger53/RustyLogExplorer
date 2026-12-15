@@ -4,7 +4,7 @@ import { renderSignal } from "./signal";
 import { signalLabel } from "./signal-model";
 import { mountNavigation, tabs, type Page, type Visit } from "./navigation";
 import { newTrace, type ExplorerNav } from "./explorer";
-import { renderSummary, renderList, renderPicker, renderSearch } from "./overview";
+import { renderSummary, renderList, renderSearch } from "./overview";
 import { renderDetails } from "./details";
 import { renderAvailability } from "./availability";
 import { renderDiagnostics } from "./diagnostics";
@@ -123,8 +123,6 @@ export function mountModels(host: HTMLElement): void {
     },
     whole: () => navigation.overview(),
     summary: () => visit("summary"),
-    outputs: () => visit("outputs"),
-    controls: () => visit("controls"),
     list: section => visit("list", { path: section, title: section ?? tabs.list }),
     functions: () => navigation.overview("functions"),
     sensorGraph: () => navigation.overview("sensors"),
@@ -211,7 +209,7 @@ export function mountModels(host: HTMLElement): void {
     dependencies.hidden = page !== "dependencies";
     signalPanel.hidden = page !== "signal";
     find.hidden = page !== "find";
-    browser.hidden = !doc || !["summary", "list", "controls", "outputs", "search", "availability", "diagnostics", "details"].includes(page);
+    browser.hidden = !doc || !["summary", "list", "search", "availability", "diagnostics", "details"].includes(page);
     if (!doc) return;
     // Only signal inspection can see verified slots preceding a sensor stop.
     // Keep the incomplete collection out of ordinary search and comparison.
@@ -230,7 +228,6 @@ export function mountModels(host: HTMLElement): void {
         case "summary": renderSummary(browser, doc, actions); break;
         case "list": renderList(browser, doc, actions, path); break;
         case "search": renderSearch(browser, doc, actions, path ?? ""); break;
-        case "controls": case "outputs": renderPicker(browser, doc, actions, page); break;
         case "availability": renderAvailability(browser, doc, actions); break;
         case "diagnostics": renderDiagnostics(browser, doc, actions); break;
         case "details": if (path) renderDetails(browser, signalDoc, actions, path, true); break;

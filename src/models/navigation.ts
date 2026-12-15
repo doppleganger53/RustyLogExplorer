@@ -1,11 +1,11 @@
 import { newTrace, type TraceState } from "./explorer";
 
 export const tabs = {
-  summary: "Summary", signal: "Graphs", list: "List", settings: "Model settings",
+  summary: "Summary", signal: "Diagrams", list: "List", settings: "Model settings",
   differences: "Differences", sensors: "Manage sensors", dependencies: "Dependencies", health: "Health check", find: "Find models",
 };
 
-export type Page = keyof typeof tabs | "search" | "outputs" | "controls" | "details" | "availability" | "diagnostics";
+export type Page = keyof typeof tabs | "search" | "details" | "availability" | "diagnostics";
 
 export interface Visit {
   page: Page;
@@ -19,7 +19,7 @@ export interface Visit {
 }
 
 const headings: Record<Page, string> = {
-  ...tabs, search: "Search", outputs: "Outputs", controls: "Controls",
+  ...tabs, search: "Search",
   details: "Details", availability: "Control availability", diagnostics: "Diagnostics",
 };
 

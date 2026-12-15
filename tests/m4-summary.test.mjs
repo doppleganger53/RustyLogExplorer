@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { collections, countCaption, overview, pickerGroups, recordCells, searchGroups, stagedSettingCount } from "../test-results/js/models/overview-model.js";
+import { collections, countCaption, overview, recordCells, searchGroups, stagedSettingCount } from "../test-results/js/models/overview-model.js";
 
 const field = (path, value, section = "Mixes") => ({ path, value, section });
 const node = (id, label, kind) => ({ id, label, kind });
@@ -28,7 +28,6 @@ const model = {
   ],
   signalGraph: graph, physicalSources: {},
   telemetryCoverage: { state: "unread" },
-  controlInventory: [{ id: "stick:e", kind: "stick" }, { id: "pot:a", kind: "pot" }],
 };
 
 test("missing collections are unread, verified zero and incomplete lists stay distinct", () => {
@@ -61,12 +60,6 @@ test("search keeps duplicate names, exact field jumps and staged output names di
   assert.deepEqual(matches.get("Settings · Mixes").map(r => r.field), ["mixes[0].name", "mixes[1].name"]);
   assert.equal(searchGroups(view, "wing").get("Outputs")[0].id, "channels[1]");
   assert.equal(searchGroups(view, "  ").size, 0);
-});
-
-test("pickers use traceable nodes in numeric order, never infer availability from the inventory", () => {
-  const view = overview(model);
-  assert.deepEqual(pickerGroups(view, "outputs").get("Outputs").map(n => n.label), ["CH2", "CH11"]);
-  assert.deepEqual([...pickerGroups(view, "controls").keys()], ["stick"]);
 });
 
 test("per-destination weights and verified switch positions stay visible in the List", () => {

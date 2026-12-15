@@ -31,50 +31,47 @@ function logicGroups({ nodes, links }: DiagramView) {
   return groups;
 }
 
-function mixIndex(box: Box) {
-  return Number(/^mixes\[(\d+)\]$/.exec(box.id)?.[1] ?? Infinity);
+const natural = new Intl.Collator("en", { numeric: true }).compare;
+
+function inputOrder(view: DiagramView) {
+  const controls = new Map(view.controls?.map(c => [c.id, c]));
+  const sticks = ["Aileron", "Elevator", "Throttle", "Rudder"];
+  const kinds = ["stick", "switch", "function_switch", "pot", "slider", "trim", "gyro", "trainer"];
+  return (a: Box, b: Box) => {
+    const left = controls.get(a.id), right = controls.get(b.id);
+    if (!left || !right) return Number(!!right) - Number(!!left) || natural(a.id, b.id);
+    return kinds.indexOf(left.kind) - kinds.indexOf(right.kind)
+      || (left.kind === "stick" ? sticks.indexOf(left.name) - sticks.indexOf(right.name) : 0)
+      || natural(left.name, right.name);
+  };
 }
 
 export function diagramLayout(view: DiagramView) {
   const groups = logicGroups(view);
   const byId = new Map<string, Box>();
-  const columns: Box[][] = [[], [], [], [], [], []];
-  const calculated = new Set(view.links.filter(l => l.role === "value" && l.status === "resolved").map(l => l.to));
-  const destinations = new Set(view.links.map(link => link.to));
-  const suppliers = new Set(view.links.map(link => link.from));
-  // Reset conditions do not turn a raw sensor into a processing step.
-  // Place direct inputs beside their earliest consumer to avoid routing
-  // every stick around the logic column. Feedback uses the return lanes.
-  const ranks = new Map(view.nodes.map(({ id, kind }) => {
-    const rank = kind === "mix" ? 3 : kind === "output" ? 4 : kind === "function" ? 5
-      : kind === "sensor" ? (calculated.has(id) ? 1 : 0)
-      : kind === "logic" ? 2 : !destinations.has(id) ? 0 : suppliers.has(id) ? 2 : 5;
-    return [id, rank] as [string, number];
-  }));
-  const inputs = new Map<string, number>();
-  for (const { from, to } of view.links) {
-    if (!destinations.has(from)) inputs.set(from, Math.min(inputs.get(from) ?? 3, ranks.get(to) ?? 0));
+  const resets = view.resetGroup;
+  if (resets && resets.size > 1) {
+    const first = [...resets][0];
+    for (const id of resets) groups.set(id, first);
   }
+  const reverse = view.area === "functions";
+  const boxes: Box[] = [];
   for (const node of view.nodes) {
-    const { id, kind } = node;
+    const { id } = node;
     const group = groups.get(id);
     const folded = group && (view.overview ? !view.state.expanded.has(group) : view.state.collapsed.has(group));
     const representative = folded ? group : id;
     let box = byId.get(representative);
     if (!box) {
       box = { id: representative, members: [], group, x: 0, y: 0 };
-      const column = kind !== "sensor" && ranks.get(id) === 0 && inputs.has(id)
-        ? Math.max(0, inputs.get(id)! - 1) : ranks.get(id)!;
-      columns[column].push(box);
+      byId.set(representative, box);
+      boxes.push(box);
     }
     box.members.push(node);
     byId.set(id, box);
   }
 
-  // Keep one globally ordered mix column, even across disconnected components.
-  // Align other columns with their neighbors, leaving isolated objects last.
-  columns[3].sort((a, b) => mixIndex(a) - mixIndex(b));
-  const neighbors = new Map(columns.flat().map(box => [box, new Set<Box>()]));
+  const neighbors = new Map(boxes.map(box => [box, new Set<Box>()]));
   const edges = view.links.flatMap(link => {
     const from = byId.get(link.from), to = byId.get(link.to);
     if (!from || !to || (from === to && from.members.length > 1)) return [];
@@ -82,16 +79,56 @@ export function diagramLayout(view: DiagramView) {
     neighbors.get(to)!.add(from);
     return [{ from, to, link }];
   });
+  // Keep physical inputs together. Reserve distinct columns for configured
+  // modes and mixes, using only the remaining middle lanes for processing.
+  const incoming = new Set(edges.map(e => e.to));
+  const outgoing = new Set(edges.map(e => e.from));
+  const calculated = new Set(edges.filter(e => e.link.role === "value" && e.link.status === "resolved").map(e => e.to));
+  const control = !view.area && view.overview;
+  const modes = boxes.filter(b => b.members[0].kind === "mode");
+  const inputs: Box[] = [], mixes: Box[] = [], outputs: Box[] = [];
+  const processors = new Set<Box>();
+  for (const box of boxes) {
+    const kind = box.members[0].kind;
+    if (kind === "mode") continue;
+    if (kind === "mix" && !reverse) mixes.push(box);
+    else if (kind === "function" || (kind === "output" && control) || resets?.has(box.id)) outputs.push(box);
+    else if (kind === "control" || (kind === "sensor" && !calculated.has(box)) ||
+        (!incoming.has(box) && kind !== "logic" && kind !== "output")) inputs.push(box);
+    else if (outgoing.has(box)) processors.add(box);
+    else outputs.push(box);
+  }
+
+  const depth = 3 - Number(!!mixes.length) - Number(!!modes.length);
+  const layers: Box[][] = Array.from({ length: depth }, () => []);
+  const rank = new Map([...processors].map(b => [b, 0]));
+  // Bounded relaxation keeps feedback and unusually long chains local.
+  for (let step = 1; step < depth; ++step) {
+    for (const { from, to } of edges) {
+      if (processors.has(from) && processors.has(to) && rank.get(from)! >= step - 1) rank.set(to, step);
+    }
+  }
+  for (const box of processors) layers[rank.get(box)!].push(box);
+  const beforeMode = edges.some(e => modes.includes(e.to) && processors.has(e.from));
+  layers.splice(beforeMode ? 1 : 0, 0, modes);
+  const columns = [inputs, ...layers, mixes, outputs];
+  const order = view.state.order ?? "mixes";
+  const anchor = reverse ? outputs : control && order === "inputs" ? inputs
+    : control && order === "channels" ? outputs : mixes;
+  anchor.sort(anchor === inputs ? inputOrder(view) : (a, b) => natural(a.id, b.id));
   const heights = columns.map(column => column.length);
   const rows = Math.max(1, ...heights);
   const populated = columns.filter(column => column.length);
+  if (reverse) populated.reverse();
   for (const [i, column] of populated.entries()) {
     column.forEach((box, j) => {
       box.x = margin + i * (boxWidth + gap);
       box.y = margin + j * row;
     });
   }
-  for (const column of [columns[4], columns[5], columns[2], columns[1], columns[0]]) {
+  const pivot = columns.indexOf(anchor);
+  const sweep = [...columns.slice(0, pivot).reverse(), ...columns.slice(pivot + 1)];
+  for (const column of sweep) {
     const target = new Map(column.map(box => {
       const linked = [...neighbors.get(box)!];
       return [box, linked.length ? linked.reduce((sum, n) => sum + n.y, 0) / linked.length : Infinity];
@@ -105,19 +142,34 @@ export function diagramLayout(view: DiagramView) {
       next = box.y + row;
     });
   }
+  const occupied = new Map(populated.map(column => [column[0].x, new Set(column.map(b => b.y))]));
+  const direction = reverse ? -1 : 1;
+  const stride = direction * (boxWidth + gap);
   const counts = new Map<Box, number>();
   const totals = new Map<Box, number>();
   for (const edge of edges) totals.set(edge.to, (totals.get(edge.to) ?? 0) + 1);
+  const resetPorts = new Map<Box, number>();
+  for (const { from, to } of edges) {
+    if (to.members.length > 1 && resets?.has(to.id) && !resetPorts.has(from))
+      resetPorts.set(from, resetPorts.size + 1);
+  }
   const routes = edges.map(({ from, to, link }) => {
     const port = (counts.get(to) ?? 0) + 1;
     counts.set(to, port);
-    const offset = port / (totals.get(to)! + 1) - .5;
-    const x = from.x + boxWidth, y = from.y + boxHeight / 2 + offset * (boxHeight - 16);
-    const end = to.x - 3, bottom = to.y + boxHeight / 2 + offset * (boxHeight - 10);
-    const lane = 22 + offset * 26;
-    // Use the spaces between rows for long spans, return links and self-loops.
-    const path = end - x === gap - 3
-      ? `M${x} ${y} C${x + gap * .55} ${y} ${end - gap * .55} ${bottom} ${end} ${bottom}`
+    // One shared port per trigger while collapsed. Keep every field for inspection.
+    const offset = to.members.length > 1 && resets?.has(to.id)
+      ? resetPorts.get(from)! / (resetPorts.size + 1) - .5 : port / (totals.get(to)! + 1) - .5;
+    const x = from.x + (reverse ? 0 : boxWidth), y = from.y + boxHeight / 2 + offset * (boxHeight - 16);
+    const end = to.x + (reverse ? boxWidth + 3 : -3), bottom = to.y + boxHeight / 2 + offset * (boxHeight - 10);
+    const lane = direction * (22 + offset * 26);
+    // Carry a wire straight through empty rows before bending into its target.
+    // Otherwise use the gutters, including return links and self-loops.
+    let bend = x;
+    while (direction * (end - bend) > gap && !occupied.get(bend + stride - (reverse ? 0 : boxWidth))?.has(from.y)) {
+      bend += stride;
+    }
+    const path = direction * (end - bend) === gap - 3
+      ? `M${x} ${y}${bend === x ? "" : " H" + bend} C${bend + direction * gap * .55} ${y} ${end - direction * gap * .55} ${bottom} ${end} ${bottom}`
       : `M${x} ${y} H${x + lane} V${to.y - rowGap / 2 + offset * (rowGap - 10)} H${end - lane} V${bottom} H${end}`;
     return { link, path };
   });

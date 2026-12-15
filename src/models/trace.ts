@@ -1,3 +1,4 @@
+import type { Snapshot } from "./api";
 import type { TraceState } from "./explorer";
 import { between, signalTrace, type SignalIndex, type SignalLink } from "./signal-model.js";
 
@@ -20,6 +21,19 @@ function upstream(index: SignalIndex, roots: Iterable<string>, allowed?: Set<Sig
   return { nodes, links };
 }
 
+// A reset is saved configuration even when no consumer reads the sensor.
+// Keep ambiguous assignments individually inspectable in the overview.
+export function resetOnlySensors(index: SignalIndex): Set<string> {
+  const group = new Set<string>();
+  for (const { id, kind } of index.nodes.values()) {
+    if (kind !== "sensor" || index.outgoing.get(id)?.length) continue;
+    const inputs = index.incoming.get(id);
+    if (inputs?.length && inputs.every(e => e.role === "activation" &&
+        e.status === "resolved" && e.field === id + ".reset_source")) group.add(id);
+  }
+  return group;
+}
+
 function overview(index: SignalIndex, area: TraceState["area"]) {
   const all = [...index.nodes.values()];
   if (area === "functions") return upstream(index, all.filter(n => n.kind === "function").map(n => n.id));
@@ -27,11 +41,17 @@ function overview(index: SignalIndex, area: TraceState["area"]) {
   if (area === "sensors") {
     // Finish downstream traversal before adding context. A shared switch
     // must not introduce its other actions, or a channel its other writes.
-    const nodes = new Set(all.filter(n => n.kind === "sensor").map(n => n.id));
+    // A terminal calculation can itself have inputs. Keep it in full traces,
+    // but do not bring it back into this overview via its upstream sensor.
+    const resets = resetOnlySensors(index);
+    const nodes = new Set(all.filter(n => n.kind === "sensor" &&
+      (index.outgoing.get(n.id)?.length || resets.has(n.id) ||
+        index.incoming.get(n.id)?.some(e => e.status !== "resolved"))).map(n => n.id));
     const links = new Set<SignalLink>();
     const uncertain: SignalLink[] = [];
     for (const id of nodes) {
       for (const edge of index.outgoing.get(id) ?? []) {
+        if (index.nodes.get(edge.to)?.kind === "sensor" && !nodes.has(edge.to)) continue;
         if (edge.status === "resolved") addLink(nodes, links, edge);
         else uncertain.push(edge);
       }
@@ -66,14 +86,32 @@ function overview(index: SignalIndex, area: TraceState["area"]) {
 
 export const contextKey = (edge: SignalLink) => JSON.stringify([edge.from, edge.to, edge.role, edge.field]);
 
-export function traceView(index: SignalIndex, state: TraceState) {
+// Use the saved count, not the filtered graph, to identify a lone default.
+function alwaysDefault(doc: Snapshot) {
+  const count = doc.settings.find(f => f.path === "flight_modes.count")?.typed;
+  if (count?.type !== "integer" || count.stored !== 1) return false;
+  const gate = doc.settings.find(f => f.path === "flight_modes[0].active_condition")?.typed;
+  return gate?.type === "absent" || (gate?.type === "source" && gate.stored.category === 1 &&
+    gate.stored.member === 0 && gate.stored.options === 0);
+}
+
+export function traceView(index: SignalIndex, state: TraceState, doc?: Snapshot) {
   const { selected, target, expanded } = state;
   const context: SignalLink[] = [];
   const more = new Set<string>();
   if ((selected && !index.nodes.has(selected)) || (target && !index.nodes.has(target))) {
     return { nodes: new Set<string>(), links: new Set<SignalLink>(), context, more };
   }
-  if (!selected) return { ...overview(index, state.area), context, more };
+  if (!selected) {
+    const view = overview(index, state.area);
+    const mode = "flight_modes[0]";
+    if (view.nodes.has(mode) && doc && alwaysDefault(doc) && !index.incoming.get(mode)?.length &&
+        index.outgoing.get(mode)?.every(e => e.status === "resolved")) {
+      view.nodes.delete(mode);
+      for (const edge of index.outgoing.get(mode)!) view.links.delete(edge);
+    }
+    return { ...view, context, more };
+  }
   if (target) {
     const route = between(index, selected, target);
     const nodes = new Set(route.nodes);
