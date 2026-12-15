@@ -1,8 +1,8 @@
 import type { DiagramView } from "./explorer";
 import type { SignalNode } from "./signal-model";
 
-export const boxWidth = 176, boxHeight = 32;
-const gap = 74, rowGap = 20, row = boxHeight + rowGap, margin = 40;
+export const boxWidth = 212, boxHeight = 32;
+const gap = 88, rowGap = 18, row = boxHeight + rowGap, margin = 40;
 
 export interface Box {
   id: string;
@@ -38,9 +38,23 @@ function mixIndex(box: Box) {
 export function diagramLayout(view: DiagramView) {
   const groups = logicGroups(view);
   const byId = new Map<string, Box>();
-  const columns: Box[][] = [[], [], [], [], []];
+  const columns: Box[][] = [[], [], [], [], [], []];
+  const calculated = new Set(view.links.filter(l => l.role === "value" && l.status === "resolved").map(l => l.to));
   const destinations = new Set(view.links.map(link => link.to));
   const suppliers = new Set(view.links.map(link => link.from));
+  // Reset conditions do not turn a raw sensor into a processing step.
+  // Place direct inputs beside their earliest consumer to avoid routing
+  // every stick around the logic column. Feedback uses the return lanes.
+  const ranks = new Map(view.nodes.map(({ id, kind }) => {
+    const rank = kind === "mix" ? 3 : kind === "output" ? 4 : kind === "function" ? 5
+      : kind === "sensor" ? (calculated.has(id) ? 1 : 0)
+      : kind === "logic" ? 2 : !destinations.has(id) ? 0 : suppliers.has(id) ? 2 : 5;
+    return [id, rank] as [string, number];
+  }));
+  const inputs = new Map<string, number>();
+  for (const { from, to } of view.links) {
+    if (!destinations.has(from)) inputs.set(from, Math.min(inputs.get(from) ?? 3, ranks.get(to) ?? 0));
+  }
   for (const node of view.nodes) {
     const { id, kind } = node;
     const group = groups.get(id);
@@ -49,8 +63,8 @@ export function diagramLayout(view: DiagramView) {
     let box = byId.get(representative);
     if (!box) {
       box = { id: representative, members: [], group, x: 0, y: 0 };
-      const column = kind === "mix" ? 2 : kind === "output" ? 3 : kind === "function" ? 4
-        : kind === "logic" ? 1 : !destinations.has(id) ? 0 : suppliers.has(id) ? 1 : 4;
+      const column = kind !== "sensor" && ranks.get(id) === 0 && inputs.has(id)
+        ? Math.max(0, inputs.get(id)! - 1) : ranks.get(id)!;
       columns[column].push(box);
     }
     box.members.push(node);
@@ -59,7 +73,7 @@ export function diagramLayout(view: DiagramView) {
 
   // Keep one globally ordered mix column, even across disconnected components.
   // Align other columns with their neighbors, leaving isolated objects last.
-  columns[2].sort((a, b) => mixIndex(a) - mixIndex(b));
+  columns[3].sort((a, b) => mixIndex(a) - mixIndex(b));
   const neighbors = new Map(columns.flat().map(box => [box, new Set<Box>()]));
   const edges = view.links.flatMap(link => {
     const from = byId.get(link.from), to = byId.get(link.to);
@@ -77,7 +91,7 @@ export function diagramLayout(view: DiagramView) {
       box.y = margin + j * row;
     });
   }
-  for (const column of [columns[3], columns[1], columns[0], columns[4]]) {
+  for (const column of [columns[4], columns[5], columns[2], columns[1], columns[0]]) {
     const target = new Map(column.map(box => {
       const linked = [...neighbors.get(box)!];
       return [box, linked.length ? linked.reduce((sum, n) => sum + n.y, 0) / linked.length : Infinity];

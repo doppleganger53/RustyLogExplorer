@@ -38,10 +38,10 @@ function synthetic() {
 
 const state = (selected, extra = {}) => ({ selected, expanded: new Set(), ...extra });
 
-test("Whole model keeps isolated objects and direct output curves, full traces retain every preview edge", () => {
+test("Control excludes isolated objects and keeps direct output curves, full traces retain every preview edge", () => {
   const { index, first, second } = synthetic();
   const whole = traceView(index, state());
-  assert.ok(whole.nodes.has("isolated") && whole.nodes.has("direct") && whole.nodes.has("shared"));
+  assert.ok(!whole.nodes.has("isolated") && whole.nodes.has("direct") && whole.nodes.has("shared"));
   assert.ok(!whole.nodes.has("mixOnly") && !whole.links.has(first) && !whole.links.has(second));
   for (const id of whole.nodes) {
     const view = traceView(index, state(id));
@@ -67,7 +67,7 @@ test("Direct connections expand one step at a time with no sibling destinations"
 
 test("Special functions collect shared cyclic ancestors without other users", () => {
   const { index } = synthetic();
-  const actions = traceView(index, state(undefined, { functions: true }));
+  const actions = traceView(index, state(undefined, { area: "functions" }));
   assert.deepEqual(actions.nodes, new Set(["A", "B", "switch", "sound", "timer"]));
   assert.equal(actions.links.size, 5);
 });
@@ -107,7 +107,7 @@ test("Unresolved context stays visible but cannot establish a verified route", (
   assert.ok(traceView(index, state("CH1")).links.has(condition));
 });
 
-test("Whole model omits special functions and their private targets without deleting traced uses", () => {
+test("Control omits special functions and their private targets without deleting traced uses", () => {
   const { index } = synthetic();
   const whole = traceView(index, state());
   assert(!whole.nodes.has("sound") && !whole.nodes.has("timer"));

@@ -119,17 +119,18 @@ export function mountModels(host: HTMLElement): void {
     changeMode(next) {
       const { page, path, title, trace } = navigation.current();
       visit(page, { path, title, mode: next, trace: { ...newTrace(), selected: trace.selected,
-        functions: trace.functions, target: trace.target } });
+        area: trace.area, target: trace.target } });
     },
-    whole: navigation.whole,
+    whole: () => navigation.overview(),
     summary: () => visit("summary"),
     outputs: () => visit("outputs"),
     controls: () => visit("controls"),
     list: section => visit("list", { path: section, title: section ?? tabs.list }),
-    functions: () => visit("signal", { title: "Special functions", trace: { ...newTrace(), functions: true } }),
-    trace: id => visit("signal", { title: name(id), trace: { ...newTrace(), selected: id } }),
+    functions: () => navigation.overview("functions"),
+    sensorGraph: () => navigation.overview("sensors"),
+    trace: id => visit("signal", { title: name(id), trace: { ...newTrace(), area: navigation.current().trace.area, selected: id } }),
     connect: (id, target) => visit("signal", {
-      title: name(id) + " ↔ " + name(target), trace: { ...newTrace(), selected: id, target },
+      title: name(id) + " ↔ " + name(target), trace: { ...newTrace(), area: navigation.current().trace.area, selected: id, target },
     }),
     details: path => visit("details", { path, title: name(path) + " · Details" }),
     health: () => visit("health"),

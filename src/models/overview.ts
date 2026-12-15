@@ -54,12 +54,14 @@ export function renderSummary(host: HTMLElement, doc: Snapshot, nav: ExplorerNav
   identity.append(name, health);
   const routes = element("div", "", "overview-routes");
   const entries = [
-    ["whole", "Whole model", "Explore signal flow in ETHOS order.", "layers"],
+    ["whole", "Control", "Explore inputs, mixes and channels.", "layers"],
+    ["sensorGraph", "Sensors", "Follow telemetry to its uses.", "layers"],
+    ["functions", "Special functions", "Follow triggers to actions.", "layers"],
     ["outputs", "Outputs", "Start at a channel and trace its inputs.", "adjust"],
     ["controls", "Controls", "Follow a control to its destinations.", "radio"],
   ] as const;
   for (const [key, label, description, symbol] of entries) {
-    const button = action("", nav[key], key);
+    const button = action("", nav[key], key === "functions" ? "actionGraph" : key);
     button.innerHTML = icon(symbol);
     button.append(element("strong", label), element("span", description));
     button.insertAdjacentHTML("beforeend", icon("arrow"));

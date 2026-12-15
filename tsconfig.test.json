@@ -23,6 +23,7 @@
     "src/models/diagram-layout.ts",
     "src/models/overview-model.ts",
     "src/models/trace.ts",
+    "src/models/object-icons.ts",
     "src/models/details-model.ts",
     "src/models/availability-model.ts",
     "src/models/diagnostics-model.ts",

@@ -335,7 +335,7 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
     await action('Full page', '.signal-detail .model-details');
     await visible('[data-model-browser] .model-details', 'Mix 1 in saved order');
     await activate('[data-model-crumbs] button:first-child');
-    await visible(whole, 'Whole model');
+    await visible(whole, 'Control');
     await activate(whole);
     const all = evidence.dense = await graph();
     evidence.cards = await dom(() => {
@@ -350,7 +350,7 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
       };
     });
     assert.deepEqual(evidence.cards, { heights: [32], singleLine: true });
-    assert(!all.nodes.some(id => id.startsWith('functions[')), 'Whole model omits action boxes');
+    assert(!all.nodes.some(id => id.startsWith('functions[')), 'Control omits action boxes');
     assert(all.nodes.includes('curves[1]') && !all.nodes.includes('curves[0]'), 'only direct output curve in overview');
     assert(all.links.some(([field, role]) => field === 'channels[0].curve' && role === 'modifier'));
     await visible(ch1, 'Drive');
@@ -425,7 +425,7 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
     await fill('[data-model-mode]', 'flight_modes[1]');
     const filtered = await graph();
     evidence.modeFunctions = filtered.nodes.filter(id => id.startsWith('functions['));
-    assert.deepEqual(evidence.modeFunctions, [], 'filtered Whole model also omits action boxes');
+    assert.deepEqual(evidence.modeFunctions, [], 'filtered Control also omits action boxes');
     evidence.modeMixes = filtered.nodes.filter(id => id.startsWith('mixes['));
     assert(!filtered.nodes.includes('mixes[1]') && filtered.nodes.includes(mixId));
     await action('Availability');
@@ -456,8 +456,21 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
   // must survive the feedback cycle without duplicating either endpoint.
   await openModel(join(scratch, 'branches.bin'));
   await activate(whole);
+  await activate('[data-sensor-graph]');
+  await view('sensors');
   const missing = '[data-signal-link="timers[1].start_condition"][data-status=missing]';
   assert(await dom(selector => !!document.querySelector(selector), missing));
+  await visible(node('telemetry.sensors[1]') + ' .object-icon', '');
+  await action('Icon key');
+  await visible('.object-key', 'Calculated sensor');
+  await action('Icon key');
+  const sensorScale = await scale();
+  await activate(trace + ' [aria-label="Zoom in"]');
+  const zoomed = await scale();
+  assert.notEqual(sensorScale, zoomed);
+  await action('Control');
+  await action('Sensors');
+  assert.equal(await scale(), zoomed);
   await activate(node('timers[0]'));
   const feedback = results.feedback = await graph();
   for (const field of ['timers[0].start_condition', 'timers[0].reset_condition', 'telemetry.sensors[1].reset_source']) {
@@ -507,7 +520,7 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
   await activate('[data-route=flight_modes]');
   await visible('[data-section="Flight modes"] tbody tr:first-child', 'FM0');
   await activate(back);
-  await visible(whole, 'Whole model');
+  await visible(whole, 'Control');
   await activate(whole);
   results.stockCoverage = await visible(trace + ' [data-signal-coverage]', '5 mix records decoded');
   assert.equal(results.stockCoverage, '5 mix records decoded', 'stock wizard mixes have verified links');

@@ -4,11 +4,12 @@ Choose **Models → Open model**. The Summary separates the identity, editing st
 
 | Starting point | Next step |
 | --- | --- |
-| **Whole model** | Follow the arrows from the inputs on the left to the destinations. Pan, zoom or use the minimap to move across a large model. Use **Fit width** to read a dense overview and **Fit all** to locate a component. |
+| **Control** | Follow the arrows from the inputs on the left to the destinations. Pan, zoom or use the minimap to move across a large model. Use **Fit width** to read a dense overview and **Fit all** to locate a component. |
 | **Outputs** | Pick a channel by number and saved name. Review its incoming mixes in ETHOS order. Expand **Operation chain** for individual writes and overrides. |
 | **Controls** | Select a control to see all affected branches. Open **Control availability** to check existing assignments before repurposing an input. |
 | **List** | Expand an ETHOS section to review its records and individual settings. Search the model by name, path or value. |
-| **Special functions** | Whole model omits these actions. Open Special functions to follow triggers and inputs toward the actions. Numbers count entries in this model only. ETHOS can list global functions first, shifting its SF numbers. Full traces still show the actions that use a selected control. Expand a group of connected logical switches to inspect its operators and shared branches. |
+| **Sensors** | Follow sensors through calculations and conditions to their uses. Sensors without a detected use remain visible. Use **Manage sensors** for edits. |
+| **Special functions** | Open Special functions to follow triggers and inputs toward the actions. Numbers count entries in this model only. ETHOS can list global functions first, shifting its SF numbers. Full traces still show the actions that use a selected control. Expand a group of connected logical switches to inspect its operators and shared branches. |
 
 ## Focusing a trace
 
@@ -18,7 +19,7 @@ Choose **Trace to…** to search for the other endpoint. Alternatively select tw
 
 Open a mix in the side panel or choose **Full page**. A setting opens its exact field and saved bytes. Each default or conditional curve assignment stays in saved order, even when the curve is reused. A preview joins the saved points. ETHOS smoothing and live interpolation are outside the preview. Curves used only by mixes appear in the drill-down. A curve on an output also appears in the overview.
 
-**Back**, Alt+Left and the mouse Back button return one step. Use the breadcrumbs to revisit an earlier step or **Whole model** to jump to the overview. Staging an ID edit refreshes the model while keeping the investigation. A different model or a structural change that can renumber objects clears previous selections.
+**Back**, Alt+Left and the mouse Back button return one step. Use the breadcrumbs to revisit an earlier step or **Control** or the originating graph tab to jump to its overview. Staging an ID edit refreshes the model while keeping the investigation. A different model or a structural change that can renumber objects clears previous selections.
 
 ## Coverage and modes
 
@@ -30,7 +31,7 @@ Availability treats a proportional assignment as a use of the whole control. A n
 
 ## Repeat the packaged walkthrough
 
-Open the [two-branch synthetic model](../../fixtures/models/controls/controls-trace.bin). Start at Aileron, then CH1. Open the SA middle condition on the first mix and check `mixes[0].active_condition` and `0A 00 01 00`. Return one step and check focus. Choose **Whole model** to recover both destinations. The [automated walkthrough](../../tools/qa/models/signal-trace.mjs) adds shared logic, repeated curves, a direct output curve, incomplete records and mode-specific assignments using [generated fixtures](../../tools/qa/models/drive.py).
+Open the [two-branch synthetic model](../../fixtures/models/controls/controls-trace.bin). Start at Aileron, then CH1. Open the SA middle condition on the first mix and check `mixes[0].active_condition` and `0A 00 01 00`. Return one step and check focus. Choose **Control** to recover both destinations. The [automated walkthrough](../../tools/qa/models/signal-trace.mjs) adds shared logic, repeated curves, a direct output curve, incomplete records and mode-specific assignments using [generated fixtures](../../tools/qa/models/drive.py).
 
 See [control evidence](CONTROLS.md), the [board and format matrix](COMPATIBILITY.md) and [packaged QA instructions](../../tools/qa/README.md).
 

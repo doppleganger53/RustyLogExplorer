@@ -1,3 +1,4 @@
+import { objectType, tile } from "./object-icons";
 import type { Setting, Snapshot } from "./api";
 import type { ExplorerNav } from "./explorer";
 import { assignments, detailIndex, previewPoints, type DetailIndex } from "./details-model";
@@ -121,13 +122,15 @@ export function renderDetails(host: HTMLElement, doc: Snapshot, nav: ExplorerNav
   if (full) host.replaceChildren(panel);
   else host.append(panel);
   if (!node) {
-    panel.append(el("p", "This object is no longer available."), button("Whole model", nav.whole));
+    panel.append(el("p", "This object is no longer available."), button("Control", nav.whole));
     return;
   }
   const toolbar = el("div", "", "models-tools");
   if (!full) toolbar.append(button("Full page", () => nav.details(id)));
   toolbar.append(button("Diagram", () => nav.trace(id)));
-  panel.append(el("h3", index.labels.get(id)), el("small", id, "models-muted"), toolbar);
+  const heading = el("h3", index.labels.get(id));
+  heading.prepend(tile(objectType(doc, node)));
+  panel.append(heading, el("small", id, "models-muted"), toolbar);
   const issue = mixIssue(doc.signalGraph, id);
   if (issue) {
     const checks = new Set<string>();

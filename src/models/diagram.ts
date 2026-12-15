@@ -124,12 +124,14 @@ export function renderDiagram(host: HTMLElement, view: DiagramView) {
     card.style.cssText = `left:${x}px;top:${y}px;width:${boxWidth}px;height:${boxHeight}px`;
     card.dataset.signalNode = id;
     card.dataset.kind = node.kind;
-    card.title = [title, caption].filter(Boolean).join(" · ");
+    const icon = view.icon(node);
+    card.style.setProperty("--tone", icon.style.getPropertyValue("--tone"));
+    card.title = [title, icon.title, caption].filter(Boolean).join(" · ");
     card.setAttribute("aria-label", card.title);
     const uses = members.flatMap(n => descriptions.get(n.id) ?? []);
     if (uses.length) card.setAttribute("aria-description", uses.join(". "));
     card.tabIndex = current === box ? 0 : -1;
-    card.append(element("strong", "", title));
+    card.append(icon, element("strong", "", title));
     if (folded) card.setAttribute("aria-expanded", "false");
     if (members.some(n => view.selected === n.id)) card.setAttribute("aria-current", "true");
     const paired = members.some(n => view.paired.includes(n.id));
@@ -229,7 +231,7 @@ export function renderDiagram(host: HTMLElement, view: DiagramView) {
   function initialize() {
     if (!root.isConnected || !pane.clientWidth || !pane.clientHeight) return;
     const { left, top } = state;
-    resize(state.zoom ?? Math.min(1, Math.max(view.selected ? .75 : .85, fitWidth())), true);
+    resize(state.zoom ?? Math.min(1, Math.max(view.selected ? .75 : .8, fitAll())), true);
     if (left !== undefined || top !== undefined) pane.scrollTo(left ?? 0, top ?? 0);
     else if (view.selected) pane.scrollTo((current.x + boxWidth / 2) * zoom - pane.clientWidth / 2,
       (current.y + boxHeight / 2) * zoom - pane.clientHeight / 2);

@@ -1,8 +1,8 @@
 import { newTrace, type TraceState } from "./explorer";
 
 export const tabs = {
-  summary: "Summary", signal: "Whole model", list: "List", settings: "Model settings",
-  differences: "Differences", sensors: "Sensors", dependencies: "Dependencies", health: "Health check", find: "Find models",
+  summary: "Summary", signal: "Graphs", list: "List", settings: "Model settings",
+  differences: "Differences", sensors: "Manage sensors", dependencies: "Dependencies", health: "Health check", find: "Find models",
 };
 
 export type Page = keyof typeof tabs | "search" | "outputs" | "controls" | "details" | "availability" | "diagnostics";
@@ -106,15 +106,19 @@ export function mountNavigation(host: HTMLElement, render: (view: Visit) => void
     paint();
   }
 
-  function whole() {
+  function overview(area?: TraceState["area"]) {
+    const mode = !area && !current().trace.area && !current().trace.selected && current().page === "signal"
+      ? undefined : current().mode;
     // Keep the previous overview immutable. Returning to it starts a new
     // history step so Back can still recover the trace that led here.
     const prior = visits.slice(0, cursor + 1).reverse().find(v =>
-      v.page === "signal" && !v.trace.selected && !v.trace.functions && !v.mode);
+      v.page === "signal" && !v.trace.selected && v.trace.area === area && v.mode === mode);
     if (prior && prior === current()) return;
     const trace = prior ? structuredClone(prior.trace) : newTrace();
     trace.paired = [];
-    open("signal", { mode: undefined, trace, restore: prior?.restore });
+    trace.area = area;
+    const title = area === "functions" ? "Special functions" : area === "sensors" ? "Sensors" : "Control";
+    open("signal", { title, mode, trace, restore: prior?.restore });
   }
 
   function refresh() {
@@ -166,5 +170,5 @@ export function mountNavigation(host: HTMLElement, render: (view: Visit) => void
     back();
   });
 
-  return { open, back, whole, refresh, current, previous: () => visits[cursor - 1] };
+  return { open, back, overview, refresh, current, previous: () => visits[cursor - 1] };
 }

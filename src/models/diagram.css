@@ -59,7 +59,7 @@
 .diagram-pane:active { cursor: grabbing; }
 .diagram-frame { overflow: clip; margin-inline: auto; }
 .diagram-scene { position: relative; transform-origin: 0 0; user-select: none; }
-.diagram-scene path {
+.diagram-scene > svg path {
   fill: none;
   stroke: var(--wire);
   stroke-width: 1.7;
@@ -77,10 +77,37 @@
   padding: 3px 7px;
   background: #1b2b36;
 }
-.diagram-card { border-left: 4px solid #87c8fc; }
-.diagram-card[data-kind=mix] { border-left-color: #f3ce82; background: #302d26; }
-.diagram-card:is([data-kind=output], [data-kind=function]) { border-left-color: #6be1bb; background: #18352f; }
-.diagram-card:is([data-kind=curve], [data-kind=logic]) { border-left-color: #d0a6fa; background: #30273c; }
+.diagram-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 7px 0 0;
+  overflow: hidden;
+  border-color: color-mix(in srgb, var(--tone) 42%, #13212d);
+  background: color-mix(in srgb, var(--tone) 10%, #101a22);
+}
+.object-icon {
+  pointer-events: none;
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 32px;
+  flex: none;
+  color: white;
+  background: color-mix(in srgb, var(--tone) 44%, #111a22);
+}
+.model-details .object-icon { vertical-align: middle; margin-right: 8px; border-radius: 5px; }
+.object-key:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 5px;
+  padding: 6px;
+  font-size: 13px;
+  max-height: 24vh;
+  overflow: auto;
+}
+.object-key > span { display: flex; gap: 6px; align-items: center; }
+.signal-toolbar button[aria-pressed=true] { color: var(--accent); border-bottom: 2px solid currentColor; opacity: 1; }
 .diagram-card.has-fold { padding-right: 32px; }
 .diagram-card[aria-expanded=false] { padding-right: 22px; }
 .diagram-card[aria-expanded=false]::after {
@@ -107,8 +134,8 @@
   outline-offset: 5px;
 }
 .signal-diagram.is-previewing .diagram-card:not(.on-path, [aria-pressed=true]) { opacity: .38; }
-.signal-diagram.is-previewing path:not(.on-path) { opacity: .1; }
-.diagram-scene path.on-path { opacity: 1; stroke-width: 3; }
+.signal-diagram.is-previewing .diagram-scene > svg path:not(.on-path) { opacity: .1; }
+.diagram-scene > svg path.on-path { opacity: 1; stroke-width: 3; }
 .diagram-map {
   flex: none;
   width: 105px;

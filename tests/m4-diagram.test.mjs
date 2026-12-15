@@ -6,7 +6,7 @@ const node = (id, kind) => ({ id, kind, label: id, setting: null });
 const link = (from, to, field, status = "resolved") => ({ from, to, field, status, role: "value" });
 const state = () => ({ expanded: new Set(), collapsed: new Set() });
 
-test("Whole model preserves ETHOS order, shared uses, parallel fields and isolated objects", () => {
+test("Control preserves ETHOS order, shared uses, parallel fields and isolated objects", () => {
   const nodes = [node("input", "control"), node("mixes[15]", "mix"), node("mixes[2]", "mix"),
     node("mixes[6]", "mix"), node("unused", "control"), node("out", "output"), node("direct", "curve")];
   const links = [link("input", "mixes[2]", "rate1"), link("input", "mixes[2]", "rate2"),

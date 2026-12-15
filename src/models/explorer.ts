@@ -9,6 +9,7 @@ export interface ExplorerNav {
   whole(): void;
   outputs(): void;
   controls(): void;
+  sensorGraph(): void;
   functions(): void;
   list(section?: string): void;
   trace(id: string): void;
@@ -37,6 +38,7 @@ export interface DiagramView {
   state: DiagramState;
   preview(id: string): { nodes: Set<string>; links: Set<SignalLink> };
   select(id: string, pair: boolean): void;
+  icon(node: SignalNode): HTMLElement;
   caption(node: SignalNode): string;
   describe(link: SignalLink): string;
 }
@@ -44,7 +46,8 @@ export interface DiagramView {
 export interface TraceState {
   selected?: string;
   target?: string;
-  functions?: boolean;
+  area?: "functions" | "sensors";
+  keyOpen?: boolean;
   direct?: boolean;
   expanded: Set<string>;
   paired: string[];

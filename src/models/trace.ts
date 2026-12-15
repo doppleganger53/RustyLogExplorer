@@ -20,31 +20,48 @@ function upstream(index: SignalIndex, roots: Iterable<string>, allowed?: Set<Sig
   return { nodes, links };
 }
 
-function overview(index: SignalIndex, functions?: boolean) {
-  if (functions) {
-    const actions = [...index.nodes.values()].filter(n => n.kind === "function");
-    return upstream(index, actions.map(n => n.id));
-  }
-  const nodes = new Set<string>();
-  for (const { id, kind } of index.nodes.values()) {
-    // Special functions belong to their dedicated overview. Do not remove
-    // their consumers from the shared index used by traces and diagnostics.
-    if (kind === "function") continue;
-    const uses = index.outgoing.get(id) ?? [];
-    if (kind === "source") {
-      const edges = [...uses, ...(index.incoming.get(id) ?? [])];
-      if (edges.length && edges.every(l => index.nodes.get(l.from === id ? l.to : l.from)?.kind === "function")) continue;
+function overview(index: SignalIndex, area: TraceState["area"]) {
+  const all = [...index.nodes.values()];
+  if (area === "functions") return upstream(index, all.filter(n => n.kind === "function").map(n => n.id));
+
+  if (area === "sensors") {
+    // Finish downstream traversal before adding context. A shared switch
+    // must not introduce its other actions, or a channel its other writes.
+    const nodes = new Set(all.filter(n => n.kind === "sensor").map(n => n.id));
+    const links = new Set<SignalLink>();
+    const uncertain: SignalLink[] = [];
+    for (const id of nodes) {
+      for (const edge of index.outgoing.get(id) ?? []) {
+        if (edge.status === "resolved") addLink(nodes, links, edge);
+        else uncertain.push(edge);
+      }
     }
-    if (kind === "curve" && uses.length && uses.every(e => index.nodes.get(e.to)?.kind === "mix")) continue;
-    nodes.add(id);
+    const consumers = new Set(nodes);
+    for (const id of nodes) {
+      for (const edge of index.incoming.get(id) ?? []) {
+        if (consumers.has(id) && !consumers.has(edge.from) &&
+            edge.role !== "activation" && edge.role !== "modifier" &&
+            !(edge.role === "value" && index.nodes.get(id)?.kind === "logic")) continue;
+        if (edge.status === "resolved") addLink(nodes, links, edge);
+        else uncertain.push(edge);
+      }
+    }
+    for (const edge of uncertain) addLink(nodes, links, edge);
+    return { nodes, links };
   }
-  const links = new Set<SignalLink>();
-  for (const id of nodes) {
-    for (const edge of index.outgoing.get(id) ?? []) {
-      if (nodes.has(edge.to)) links.add(edge);
+
+  // Keep saved mixes (including inactive or incomplete writes) and
+  // configured outputs. Mix curve assignments remain in the full trace.
+  const roots = all.filter(n => n.kind === "mix" || n.kind === "output").map(n => n.id);
+  const allowed = new Set<SignalLink>();
+  for (const edges of index.incoming.values()) {
+    for (const edge of edges) {
+      if (index.nodes.get(edge.from)?.kind === "curve" && index.nodes.get(edge.to)?.kind === "mix" &&
+          !index.outgoing.get(edge.from)?.some(e => index.nodes.get(e.to)?.kind === "output")) continue;
+      allowed.add(edge);
     }
   }
-  return { nodes, links };
+  return upstream(index, roots, allowed);
 }
 
 export const contextKey = (edge: SignalLink) => JSON.stringify([edge.from, edge.to, edge.role, edge.field]);
@@ -56,7 +73,7 @@ export function traceView(index: SignalIndex, state: TraceState) {
   if ((selected && !index.nodes.has(selected)) || (target && !index.nodes.has(target))) {
     return { nodes: new Set<string>(), links: new Set<SignalLink>(), context, more };
   }
-  if (!selected) return { ...overview(index, state.functions), context, more };
+  if (!selected) return { ...overview(index, state.area), context, more };
   if (target) {
     const route = between(index, selected, target);
     const nodes = new Set(route.nodes);

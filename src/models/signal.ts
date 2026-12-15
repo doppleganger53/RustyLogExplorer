@@ -1,3 +1,4 @@
+import { objectType, tile, iconKey } from "./object-icons";
 import type { Snapshot } from "./api";
 import { renderCurves, renderDetails } from "./details";
 import { renderDiagram } from "./diagram";
@@ -90,6 +91,8 @@ export function renderSignal(host: HTMLElement, doc: Snapshot, nav: ExplorerNav,
   function cardLabel(node: SignalNode) {
     const name = label(node.id);
     if (inactive.has(node.id) && (node.kind === "function" || node.kind === "mix")) return "Off · " + name;
+    if (state.area === "sensors" && !selected && node.kind === "sensor" && !index.outgoing.get(node.id)?.length)
+      return name + " · No detected use";
     if (!selected || node.kind !== "control") return name;
     // One switch may be used in several positions. Show the position on the
     // same line only when every visible assignment agrees.
@@ -135,11 +138,23 @@ export function renderSignal(host: HTMLElement, doc: Snapshot, nav: ExplorerNav,
   const status = element("strong");
   status.dataset.signalStatus = "";
   status.setAttribute("role", "status");
-  const whole = button("Whole model", nav.whole);
+  const whole = button("Control", nav.whole);
   whole.dataset.signalOverview = "";
-  whole.disabled = !selected && !state.functions && !nav.mode;
+  const sensors = button("Sensors", nav.sensorGraph);
+  sensors.dataset.sensorGraph = "";
   const functions = button("Special functions", nav.functions);
-  functions.setAttribute("aria-pressed", String(!!state.functions));
+  for (const [tab, area] of [[whole, undefined], [sensors, "sensors"], [functions, "functions"]] as const) {
+    tab.setAttribute("aria-pressed", String(state.area === area));
+    tab.disabled = state.area === area && !selected && (area !== undefined || !nav.mode);
+  }
+  const key = iconKey();
+  key.hidden = !state.keyOpen;
+  const toggleKey = button("Icon key", () => {
+    state.keyOpen = !!key.hidden;
+    key.hidden = !state.keyOpen;
+    toggleKey.setAttribute("aria-expanded", String(state.keyOpen));
+  });
+  toggleKey.setAttribute("aria-expanded", String(!key.hidden));
   const show = button("Show connections", () => nav.connect(paired[0], paired[1]));
   const clear = button("Clear pair", () => {
     paired.length = 0;
@@ -155,7 +170,9 @@ export function renderSignal(host: HTMLElement, doc: Snapshot, nav: ExplorerNav,
     status.textContent = paired.length ? "Selected " + paired.map(label).join(" ↔ ")
       : stale ? "Selection unavailable in this view"
       : selected ? label(selected) + (target ? " ↔ " + label(target) : "")
-      : state.functions ? "Inputs → actions" : nav.mode ? "Paths in selected mode" : "All decoded paths";
+      : state.area === "functions" ? "Inputs → actions" : state.area === "sensors"
+        ? visible.filter(n => n.kind === "sensor" && n.setting).length + " sensors · Decoded uses"
+        : "Inputs → channels";
     status.title = status.textContent;
   }
   function select(id: string, pair: boolean) {
@@ -177,7 +194,7 @@ export function renderSignal(host: HTMLElement, doc: Snapshot, nav: ExplorerNav,
     const key = host.querySelector<HTMLElement>('[data-expand="' + CSS.escape(focus) + '"], [data-context="' + CSS.escape(focus) + '"]');
     (key ?? host.querySelector<HTMLElement>(".diagram-card[tabindex='0']"))?.focus();
   }
-  bar.append(whole, functions, status, show, clear);
+  bar.append(whole, sensors, functions, status, show, clear, toggleKey);
   if (selected && !stale) {
     if (!target) {
       const toggle = button(state.direct ? "Full trace" : "Direct connections", () => {
@@ -201,12 +218,15 @@ export function renderSignal(host: HTMLElement, doc: Snapshot, nav: ExplorerNav,
   if (info.details.length) coverage.append(element("summary", info.label), element("p", info.details.join(" ")));
   else coverage.textContent = info.label;
   if (info.incomplete || doc.decodeStop) coverage.className = "signal-limit";
-  const saved = element("span", state.functions || visible.some(n => n.kind === "function")
+  const saved = element("span", state.area === "functions" || visible.some(n => n.kind === "function")
     ? "Model order · Global functions excluded" : "Saved configuration · Static view");
   saved.dataset.signalStatic = "";
   footer.append(coverage, saved);
-  host.dataset.view = selected && !stale ? target ? "connections" : "trace" : state.functions ? "functions" : "overview";
-  host.replaceChildren(bar, body, footer);
+  host.dataset.view = selected && !stale ? target ? "connections" : "trace" : state.area ?? "overview";
+  const header = element("div");
+  header.style.minWidth = "0";
+  header.append(bar, key);
+  host.replaceChildren(header, body, footer);
   updatePair();
 
   function setting(parent: HTMLElement, edge: SignalLink) {
@@ -296,7 +316,13 @@ export function renderSignal(host: HTMLElement, doc: Snapshot, nav: ExplorerNav,
     if (nav.mode) canvas.append(button("Show all modes", () => nav.changeMode()));
     return;
   }
+  if (!visible.length) {
+    canvas.append(element("p", state.area === "sensors" ? "No decoded sensors." :
+      state.area === "functions" ? "No special functions in this view." : "No decoded control paths.", "models-muted"));
+    return;
+  }
   renderDiagram(canvas, {
+    icon: node => tile(objectType(doc, node)),
     nodes: visible.map(node => ({ ...node, label: cardLabel(node) })),
     links: [...view.links], selected, paired, overview: !selected,
     state: state.diagram, select, caption, describe: edge => description(edge) + " · " + edge.field,

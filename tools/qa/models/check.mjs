@@ -276,7 +276,7 @@ try {
   await click('[data-model-tab=summary]');
   evidence.staged = await visible('.overview-line', '4 staged');
   await click('[data-route=whole]');
-  await visible('[data-model-signal][data-view=overview]', 'Whole model');
+  await visible('[data-model-signal][data-view=overview]', 'Control');
   await click('[data-model-tab=sensors]');
   await click('[data-sensor-preview]');
   evidence.preview = await dom(() => [...document.querySelectorAll('[data-sensor-panel] tbody tr')]
