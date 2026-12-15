@@ -171,6 +171,8 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
   const object = id => '.overview-cards [data-object="' + id + '"]';
   const selected = selector => visible(selector + '[aria-current=true]', '');
   const scale = () => dom(() => document.querySelector('.diagram-scale').innerText);
+  const pairedNodes = () => dom(() => [...document.querySelectorAll('.diagram-card[aria-pressed=true]')]
+    .map(card => card.dataset.signalNode).sort());
 
   for (const [size, width, height, deviceScaleFactor] of [
     ['short', 1280, 640, 1], ['720p', 1280, 720, 1], ['wide', 1920, 1080, 1], ['4k-150', 2560, 1440, 1.5],
@@ -255,19 +257,19 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
     assert.deepEqual(await graph(), pair, 'both endpoint methods select the same route');
 
     await activate(overview);
+    await view('overview');
+    assert.deepEqual(await pairedNodes(), [ch1Id, aileronId], 'Control restores the selected pair');
+    await action('Clear pair');
+    assert.deepEqual(await pairedNodes(), []);
     if (size === 'short') {
       evidence.restoredZoom = await scale();
       assert.equal(evidence.restoredZoom, evidence.overviewZoom);
-      assert(!await dom(() => !!document.querySelector('.diagram-card[aria-pressed=true]')));
       await activate(back);
       await view('connections');
       await activate(back);
       await view('overview');
-      assert.deepEqual(await dom(() => [...document.querySelectorAll('.diagram-card[aria-pressed=true]')]
-        .map(card => card.dataset.signalNode).sort()), evidence.paired, 'Back restores the selected pair');
-      await action('Show connections');
-      await activate(overview);
-      await view('overview');
+      assert.deepEqual(await pairedNodes(), evidence.paired, 'Back restores the original pair after clearing the copy');
+      await action('Clear pair');
     }
     evidence.reverseGraph = await hoverTrace(ch1);
     await expectGraph(reverseNodes, reverse);
@@ -457,6 +459,20 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
       await dom(() => history.forward());
       await view('overview');
       assert.deepEqual(await context(), origin, 'Forward recovers the returned overview');
+      for (const fullPage of [false, true]) {
+        await activate(ch1);
+        await fill('[data-model-mode]', 'flight_modes[1]');
+        if (fullPage) await action('Full page', '.signal-detail .model-details');
+        await activate(fullPage ? '[data-model-browser] [data-setting="channels[0].curve"]'
+          : trace + ' [data-signal-setting="channels[0].curve"]');
+        await visible('[data-model-detail] h3', 'channels[0].curve');
+        await action('Trace', '[data-model-detail]');
+        await selected(ch1);
+        await activate(overview);
+        await view('overview');
+        assert.deepEqual(await context(), origin, 'Trace from an exact setting preserves the originating overview');
+        await checkValues(false);
+      }
     }
     await activate(values);
     await checkValues(true);
@@ -600,6 +616,8 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
     assert.deepEqual((await graph()).links, []);
     await activate(overview);
     await view('overview');
+    assert.deepEqual(await pairedNodes(), ['channels[23]', 'mixes[15]']);
+    await action('Clear pair');
   }
 
   // Reuse the reference graph case from Dependencies. The two sensor uses

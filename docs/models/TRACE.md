@@ -23,7 +23,9 @@ Choose **Trace to…** to search for the other endpoint. Alternatively select tw
 
 Open a mix in the side panel or choose **Full page**. A setting opens its exact field and saved bytes. Each default or conditional curve assignment stays in saved order, even when the curve is reused. A preview joins the saved points. ETHOS smoothing and live interpolation are outside the preview. Curves used only by mixes appear in the drill-down. A curve on an output also appears in the overview.
 
-**Back**, Alt+Left and the mouse Back button return one step. Use the breadcrumbs to revisit an earlier step. Select the originating diagram to restore its overview, including its flight mode, ordering, filters and zoom, even after changing modes inside a trace or visiting **Full page**. Returning this way clears a completed endpoint pair. Use Back to revisit the connections and Back again to restore the selected pair. Staging an ID edit refreshes the model while keeping the investigation. A different model or a structural change that can renumber objects clears previous selections.
+**Back**, Alt+Left and the mouse Back button return one step. Use the breadcrumbs to revisit an earlier step. Select the originating diagram to restore its flight mode, ordering, filters, expanded groups, zoom, scroll position, focus and selected endpoints. This also works after changing modes in a trace or opening another trace from **Full page** or an exact setting. Choose **Clear pair** to remove the selection.
+
+Staging an ID edit refreshes the model while keeping the investigation. A different model or a structural change that can renumber objects clears previous selections.
 
 ## Coverage and modes
 

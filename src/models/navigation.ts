@@ -97,13 +97,14 @@ export function mountNavigation(host: HTMLElement, render: (view: Visit) => void
       generation++;
     } else remember();
     const source = current();
-    // Full-page details can open another trace. Carry the overview through
-    // that detour, but start a fresh context when switching diagrams.
-    const drillDown = page === "details" || (page === "signal" && options.trace?.selected);
+    // Details and exact setting jumps can open another trace. A top-level
+    // tab (including Model settings without a path) starts a new context.
+    const inspecting = (page === "details" || page === "settings") && options.path;
+    const drillDown = inspecting || (page === "signal" && options.trace?.selected);
     const overviewSource = source?.page === "signal" && !source.trace.selected;
     const origin = drillDown ? (overviewSource ? source : source?.origin) : undefined;
     const trace = newTrace();
-    if (page === "details") trace.area = origin?.trace.area;
+    if (inspecting) trace.area = origin?.trace.area;
     visits.splice(cursor + 1);
     visits.push({ page, title: headings[page], mode: source?.mode, trace, origin, ...options });
     cursor++;
@@ -125,7 +126,6 @@ export function mountNavigation(host: HTMLElement, render: (view: Visit) => void
       v.page === "signal" && !v.trace.selected && v.trace.area === area && v.mode === mode);
     if (prior && prior === current()) return;
     const trace = prior ? structuredClone(prior.trace) : newTrace();
-    trace.paired = [];
     trace.area = area;
     const title = area === "functions" ? "Special functions" : area === "sensors" ? "Sensors" : "Control";
     open("signal", { title, mode, trace, restore: prior?.restore });
