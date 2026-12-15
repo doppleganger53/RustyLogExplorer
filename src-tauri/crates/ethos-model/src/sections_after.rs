@@ -443,7 +443,11 @@ pub(crate) fn checklist(c: &mut Cursor<'_>, fields: &mut Vec<Field>) -> Result<(
     Ok(())
 }
 
-fn lua_registrations(c: &mut Cursor<'_>, fields: &mut Vec<Field>, group: &str) -> Result<()> {
+pub(crate) fn lua_registrations(
+    c: &mut Cursor<'_>,
+    fields: &mut Vec<Field>,
+    group: &str,
+) -> Result<()> {
     for index in 0..collection_count(c, fields, "Lua", group)? {
         let path = format!("{group}[{index}]");
         c.path = format!("{path}.key");

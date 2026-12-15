@@ -76,6 +76,68 @@ pub(crate) fn decode(c: &mut Cursor<'_>, f: &mut Vec<Field>) -> Result<()> {
     }
     fixed(c, f, "Screens", "screens.selection", 1)?;
     sections_after::checklist(c, f)?;
-    c.path = "model.after_checklist".into();
-    Err(c.unsupported("unverified settings after early checklist"))
+    // A short tail previously left the verified checklist available for inspection.
+    after_checklist(c, f, oldest).map_err(|error| match error {
+        crate::Error::Invalid(_) => c.unsupported("incomplete early settings after checklist"),
+        other => other,
+    })
+}
+
+fn after_checklist(c: &mut Cursor<'_>, f: &mut Vec<Field>, oldest: bool) -> Result<()> {
+    c.path = "model.function_switches.config".into();
+    let start = c.pos;
+    let labels = [
+        "6-Pos with OFF",
+        "6-POS",
+        "2 x 3-Pos",
+        "6 x 2-Pos",
+        "Momentary",
+    ];
+    let raw = c
+        .data
+        .get(start)
+        .ok_or_else(|| c.unsupported("missing function switch configuration"))?;
+    let label = labels
+        .get(*raw as usize)
+        .ok_or_else(|| c.unsupported("unverified function switch configuration"))?;
+    let config = c.byte()?;
+    f.push(enumeration(
+        "Model",
+        &c.path,
+        start..c.pos,
+        config.into(),
+        Some(label),
+    ));
+
+    c.path = "model.function_switches.flags".into();
+    let start = c.pos;
+    if matches!(c.data.get(start), Some(2..)) {
+        return Err(c.unsupported("unverified function switch flags"));
+    }
+    let flags = c.byte()?;
+    f.push(Field::number("Model", &c.path, start..c.pos, flags));
+    f.push(enumeration(
+        "Model",
+        "model.function_switches.persistent",
+        start..c.pos,
+        (flags & 1).into(),
+        Some(if flags & 1 == 1 { "On" } else { "Off" }),
+    ));
+    if flags & 1 == 1 {
+        c.path = "model.function_switches.stored_state".into();
+        let start = c.pos;
+        let state = c.byte()?;
+        f.push(Field::number("Model", &c.path, start..c.pos, state));
+    }
+    if oldest {
+        c.path = "model.after_function_switches".into();
+        return Err(c.unsupported("unverified settings after 0.0.51 function switches"));
+    }
+    sections_after::lua_registrations(c, f, "lua.sources")?;
+    sections_after::lua_registrations(c, f, "lua.tasks")?;
+    if c.pos != c.data.len() {
+        c.path = "model.after_lua".into();
+        return Err(c.unsupported("unverified trailing model bytes"));
+    }
+    Ok(())
 }
