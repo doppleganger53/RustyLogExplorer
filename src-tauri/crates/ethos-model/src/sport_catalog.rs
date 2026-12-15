@@ -84,7 +84,7 @@ fn measured_profile(data: &[u8], app: u16, sub: u8) -> bool {
             | (0x1581, 34 | 35, 0x0b30, 0 | 1)
             | (0x1581, 34, 0x0d8e, 0 | 1)
             | (0x1581, 33 | 34, 0x0e6c, 0)
-            | (0x1581, 23 | 34, 0x0d90, 0)
+            | (0x1581, 23 | 33 | 34, 0x0d90, 0)
             | (0x1581, 34, 0x0600, 0)
             | (0x1581, 28 | 33, 0x0e60, 0)
             | (0x0581, 33, 0x0e60, 0)
@@ -208,6 +208,7 @@ mod tests {
     fn upgrade_probes_are_scoped_to_the_measured_key_and_header() {
         for (board, version, app, len) in [
             (0x1581, 23, 0x0d90, 2),
+            (0x1581, 33, 0x0d90, 2),
             (0x1581, 34, 0x0d90, 2),
             (0x1581, 33, 0x0e6c, 2),
             (0x1581, 34, 0x0600, 2),
@@ -221,6 +222,7 @@ mod tests {
             assert!(super::is_inspection_only(app, 0));
         }
         assert_eq!(size(0x1581, 28, 0x0d90, 0), None);
+        assert_eq!(size(0x0581, 33, 0x0d90, 0), None);
         assert_eq!(size(0x0581, 28, 0x0e60, 0), None);
         assert_eq!(size(0x1581, 34, 0x0e60, 0), None);
         assert_eq!(size(0x0581, 51, 0xf105, 0), None);
