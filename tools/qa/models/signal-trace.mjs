@@ -360,6 +360,16 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
     assert(await dom(() => document.querySelector('.diagram-map').getBoundingClientRect().width > 0));
     await activate(trace + ' [aria-label="Fit all"]');
     await capture('model-drive-' + size);
+    await openModel(join(scratch, 'branches.bin'));
+    await activate('[data-route=sensorGraph]');
+    await view('sensors');
+    await action('Icon key');
+    await visible('.object-key', 'Function switch');
+    await capture('model-sensors-' + size);
+    await action('Icon key');
+    await openModel(drive);
+    await activate(whole);
+    await view('overview');
     await activate(trace + ' [aria-label="Fit width"]');
     await hoverTrace(aileron);
     await activate(overview);
@@ -460,7 +470,10 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
   await view('sensors');
   const missing = '[data-signal-link="timers[1].start_condition"][data-status=missing]';
   assert(await dom(selector => !!document.querySelector(selector), missing));
-  await visible(node('telemetry.sensors[1]') + ' .object-icon', '');
+  assert(await dom(selector => {
+    const icon = document.querySelector(selector + ' .object-icon[data-icon=sensor] svg');
+    return icon?.clientWidth === 22 && icon.clientHeight === 22 && icon.getBBox().width > 0;
+  }, node('telemetry.sensors[1]')), 'visible sensor symbol');
   await action('Icon key');
   await visible('.object-key', 'Calculated sensor');
   await action('Icon key');
