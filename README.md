@@ -1,12 +1,16 @@
 # RustyLogExplorer
 
-A Windows x64 desktop viewer for RC flight telemetry, built with Rust, Tauri and MapLibre. Browse aircraft recordings, compare telemetry channels and replay recorded GPS paths.
+A desktop viewer for RC flight telemetry, built with Rust, Tauri and MapLibre. Browse aircraft recordings, compare telemetry channels and replay recorded GPS paths.
 
 [Completed rewrite and roadmap](ROADMAP.md) · [Issues](https://github.com/doppleganger53/RustyLogExplorer/issues) · [Contributor workflow](AGENTS.md)
 
 ## Run on Windows x64
 
 Download the Windows x64 installer from the [latest GitHub Release](https://github.com/doppleganger53/RustyLogExplorer/releases/latest). The app uses the Windows WebView2 runtime. For test builds, download the installer or portable executable from a [successful Windows Actions run](https://github.com/doppleganger53/RustyLogExplorer/actions/workflows/windows.yml?query=branch%3Amain).
+
+### Experimental macOS build
+
+On Apple silicon, download the arm64 app ZIP from the [latest release](https://github.com/doppleganger53/RustyLogExplorer/releases/latest) and extract it. The app has an ad hoc signature and no Apple notarization. Gatekeeper may block it. Windows speech synthesis is unavailable. Release checks cover startup and reading a telemetry sample on a GitHub-hosted Mac.
 
 ### Build from source
 
@@ -130,7 +134,7 @@ Edit the policy and its routing tests when a feature directory starts serving an
 
 ## Release a Windows build
 
-Review the [Windows dependency inventory and installer notices](docs/third-party.md) before publishing.
+Review the [Windows and macOS dependency inventories and bundled notices](docs/third-party.md) before publishing.
 
 Set `[package].version` in [Cargo.toml](src-tauri/Cargo.toml) and refresh `Cargo.lock` with `cargo check --manifest-path src-tauri/Cargo.toml`. Tauri uses the Cargo version for the app, the NSIS installer and the WebView User-Agent.
 
@@ -139,7 +143,7 @@ Set `[package].version` in [Cargo.toml](src-tauri/Cargo.toml) and refresh `Cargo
 3. Review the successful **manual dispatch** and its artifact before publishing. The workflow reuses a retained package with provenance from a successful Windows CI push for that exact `main` commit. If the package is missing, expired, or predates CI provenance, the workflow builds the selected source. The Windows runner verifies the NSIS filename, both product versions, WebView startup and identity, and a synthetic telemetry reading from the extracted app. It verifies the uploaded ZIP and installer SHA-256 and reports both hashes and the artifact ID. Check the receipt for the selected commit, tag and baseline. The receipt identifies the originating CI artifact when reused. If the stable baseline changed after the run, dispatch again. Pull-request artifacts are marked as test builds.
 4. **Model Explorer smoke test.** In an isolated Windows environment with protections enabled, run the app extracted from the checked installer. Open disposable copies of at least two genuine supported models. Compare names, field captions, slots and channel numbers with the same models in ETHOS on a radio or simulator. Include a duplicate or unnamed object where available. For each model, follow a dependency through the browser, graph, list and details. Confirm the jump opens the exact setting on the intended object.
    Record the executable SHA-256, model count, anonymized results and any discrepancies. Confirm the input hashes are unchanged. Keep model files, their hashes, names, paths and screenshots private.
-5. **macOS package.** Only a manual release dispatch from `main` runs `macos-latest`, after Windows verification succeeds. PR previews and pushes use no Mac runner. The job builds the same commit for Apple silicon, archives the app and checks the extracted signature, version, architecture and license resources. Download the macOS artifact and compare the inner `RustyLogExplorer_X.Y.Z_arm64.app.zip` SHA-256 with the run summary. Before publication, check the bundled notices against the macOS dependencies and smoke-test launch and opening `fixtures/midnight.csv` on a Mac. The experimental app is ad hoc signed, lacks Apple notarization and may be blocked by Gatekeeper. Windows speech synthesis is unavailable.
+5. **macOS package.** Only a manual release dispatch from `main` runs `macos-latest`, after Windows verification succeeds. PR previews and pushes use no Mac runner. The job builds the same commit for Apple silicon, archives the app and checks the extracted signature, version, architecture and license resources. Download the macOS artifact and compare the inner `RustyLogExplorer_X.Y.Z_arm64.app.zip` SHA-256 with the run summary. Confirm that the hosted smoke test launched the extracted app with a visible window, opened `fixtures/midnight.csv` through the WebView and read the expected values at 1.5 seconds. Check the bundled notices against the macOS dependencies. The experimental app is ad hoc signed, lacks Apple notarization and may be blocked by Gatekeeper. Windows speech synthesis is unavailable.
 6. After approval, create the [GitHub Release](https://github.com/doppleganger53/RustyLogExplorer/releases) at the verified commit. Attach the checked NSIS installer and the inner macOS app ZIP. Include the macOS limitations, release notes and a link to the candidate run. Verify the published tag resolves to that commit and both downloaded assets match their recorded SHA-256 values.
 
 ## License

@@ -303,10 +303,12 @@ jobs:
           for file in LICENSE NOTICE.md licenses/*.txt; do
             cmp "$file" "$checked/Contents/Resources/$file"
           done
+          node tools/release/mac-smoke.mjs "$binary" "$APP_VERSION" "$zip"
           {
             echo '## macOS Apple silicon (ad hoc signature, no notarization)'
             echo "Source commit: $SELECTED_COMMIT"
             echo "SHA-256: $(shasum -a 256 "$zip")"
+            echo "Smoke receipt: $(cat "$RUNNER_TEMP/mac-smoke.json")"
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
