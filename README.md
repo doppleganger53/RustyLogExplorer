@@ -130,6 +130,8 @@ Edit the policy and its routing tests when a feature directory starts serving an
 
 ## Release a Windows build
 
+Review the [Windows dependency inventory and installer notices](docs/third-party.md) before publishing.
+
 Set `[package].version` in [Cargo.toml](src-tauri/Cargo.toml) and refresh `Cargo.lock` with `cargo check --manifest-path src-tauri/Cargo.toml`. Tauri uses the Cargo version for the app, the NSIS installer and the WebView User-Agent.
 
 1. Select a commit on `main` with a successful [Windows CI run](https://github.com/doppleganger53/RustyLogExplorer/actions/workflows/windows.yml?query=branch%3Amain). Open [Windows release candidate](https://github.com/doppleganger53/RustyLogExplorer/actions/workflows/windows-release.yml), dispatch from `main`, and enter that full commit SHA and the intended `vX.Y.Z` tag.
