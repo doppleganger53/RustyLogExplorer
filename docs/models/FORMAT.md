@@ -168,6 +168,8 @@ The [boundary captures](../../fixtures/models/decoder/boundary/manifest.json) ex
 
 **Ailerons order (key 4).** In three Glider saves the 1.6.8 editor matched the stored assignment order. The 26.2.0 conversion reversed each pair in both the converted file and JSON. For example, changing only Output1 took the native list from `02 01 05` to `02 04 05` and the converted list from `02 05 01` to `02 05 04`. Use the native order for format `0.1.37`.
 
+**Historical trim references.** The [native cross-trim checks on seven historical profiles](CONTROLS.md#native-cross-trim-checks-on-seven-historical-profiles) distinguish the saved physical assignment from the functional value consumed by keys 4, 5 and 6 with Trim On and key 16 with Default input trim and the stock Throttle input (category 8, member 2, options 0). This evidence applies only to read-only signal tracing on the listed board and format pairs.
+
 **Throttle (key 16).** The [menu captures](../../fixtures/models/decoder/throttle/manifest.json) put the packed input before the curve, its conditional selectors and the destination list. Cut stores its condition, trigger and idle operands, then a flags byte. Only bit 0 describes Sticky. Hold stores its condition and value. The low-position trim byte precedes the input trim source. `0E 00 FF FF` (Default) and `0E 00 FE FF` (None) are selectors. The combined save retains a logical-switch curve condition and a following Free mix.
 
 Use fresh replay directories. The [Throttle verifier](../../fixtures/models/decoder/throttle/verify.cjs) checks each corpus and allows only the variable upper Sticky bits and corresponding CRC differences between fresh wizard saves. Unchanged model round trips preserve the entire byte.

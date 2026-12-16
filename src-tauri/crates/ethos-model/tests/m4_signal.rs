@@ -352,10 +352,31 @@ fn default_throttle_trim_follows_the_function_on_each_native_board() {
 
 #[test]
 fn reversed_cross_trims_keep_functional_modifiers_and_saved_assignments_separate() {
-    for profile in ["X20S-1.6.4", "X20RS-1.6.4", "X20RS-26.1.0", "X20RS-26.1.2"] {
+    for profile in [
+        "X20S-1.5.13",
+        "X20S-1.5.18",
+        "X20S-1.6.0",
+        "X20S-1.6.1",
+        "X20S-1.6.3",
+        "X20RS-1.6.3",
+        "X20PROAW-1.6.3",
+        "X20S-1.6.4",
+        "X20RS-1.6.4",
+        "X20RS-26.1.0",
+        "X20RS-26.1.2",
+    ] {
         let model = fixture(&format!("m4/trims/{profile}-reversed"));
         let graph = model.signal_graph();
         let deps = model.dependencies();
+        assert!(
+            !graph
+                .coverage
+                .partial_mix_reasons
+                .values()
+                .flatten()
+                .any(|reason| reason == "Stick trim mapping unverified"),
+            "{profile}"
+        );
         for (mix, slot) in [3, 1, 2, 0].into_iter().enumerate() {
             let id = format!("mixes[{mix}]");
             let selector = if mix == 2 { "input_trim" } else { "trim" };
@@ -396,9 +417,9 @@ fn reversed_cross_trims_keep_functional_modifiers_and_saved_assignments_separate
 
 #[test]
 fn divergent_unmeasured_cross_trim_is_a_gap() {
-    // Synthetic 0.1.34 prefix using the same airplane mix layout.
-    let mut bytes = fixture("m4/trims/X20S-1.6.4-reversed").to_bytes();
-    bytes[7] = 34;
+    // Synthetic X20RS 0.1.33 prefix using the same airplane mix layout.
+    let mut bytes = fixture("m4/trims/X20RS-1.6.3-reversed").to_bytes();
+    bytes[7] = 33;
     let model = Model::parse(&bytes).unwrap();
     let graph = model.signal_graph();
     assert!(graph
@@ -415,6 +436,37 @@ fn divergent_unmeasured_cross_trim_is_a_gap() {
         .links
         .iter()
         .any(|l| l.to == "mixes[0]" && l.from == "trims[3]" && l.field == "mixes[0].trim"));
+}
+
+#[test]
+fn historical_stock_controls_exclude_other_mix_types_selectors_and_throttle_inputs() {
+    let seed = fixture("m4/trims/X20S-1.6.3-reversed");
+    // Cyclic and multirotor mixes omit the airplane differential operand.
+    for (key, input) in [(8u32, [8, 0, 1, 0]), (12, [8, 1, 2, 0])] {
+        let model = patch(
+            &seed,
+            &[
+                ("mixes[0].key", &key.to_le_bytes()),
+                ("mixes[0].differential", &[]),
+                ("mixes[1].trim", &[2]),
+                ("mixes[2].input", &input),
+            ],
+        );
+        let graph = model.signal_graph();
+        for (id, expected) in [
+            ("mixes[0]", "Stick trim mapping unverified"),
+            ("mixes[1]", "Unknown trim setting"),
+            ("mixes[2]", "Stick trim mapping unverified"),
+        ] {
+            assert!(graph.coverage.partial_mix_reasons[id]
+                .iter()
+                .any(|s| s == expected));
+            assert!(!graph
+                .links
+                .iter()
+                .any(|l| l.to == id && l.from.starts_with("trims[")));
+        }
+    }
 }
 
 #[test]

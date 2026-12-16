@@ -46,6 +46,24 @@ With category 8 members 0–3 reading 123, 379, 256, 512, both assignments produ
 
 These mixes use the same functional trim rule as 0.1.37, including Throttle with Default selected. On unmeasured profiles a missing or divergent cross-trim assignment leaves the implicit trim path incomplete. Explicit trim selectors retain their saved targets.
 
+## Native cross-trim checks on seven historical profiles
+
+The [native ETHOS experiment](https://github.com/doppleganger53/RustyLogExplorer/issues/102#issuecomment-7752798038) tested each board and stored format separately. Each [synthetic reversed case](../../fixtures/models/m4/trims) below combines a matching native blank model with stock conventional mixes from the 1.6.4 controls.
+
+| Board | Stored format | Standalone ETHOS simulator |
+| --- | --- | --- |
+| X20S | 0.1.23 | 1.5.13 |
+| X20S | 0.1.28 | 1.5.18 |
+| X20S | 0.1.31 | 1.6.0 |
+| X20S | 0.1.33 | 1.6.1 |
+| X20S, X20RS and X20 Pro AW | 0.1.34 | 1.6.3 |
+
+With all four analog functions neutral, the zero control read zero on every trim and CH1–CH5. Both normal (0, 1, 2, 3) and reversed (3, 2, 1, 0) cross-trim assignments gave the same category 14 values of 20, 40, 60, 80 for Rudder, Elevator, Throttle and Aileron. CH1–CH5 changed by **+80, +40, +60, +20, −80** in both cases.
+
+On these seven profiles, follow the function's trim value for Ailerons (key 4), Elevators (5) and Rudders (6) with **Trim On**. For Throttle (16), this rule requires **Default input trim** and the stock Throttle input (category 8, member 2, options 0). Keep physical cross-trim assignments in Dependencies. The experiment did not test other mix types, explicit selectors or physical trim button motion.
+
+All 21 native resaves matched the inputs outside the final runtime word and header CRC. The decoder also matched 30 trim and mix fields per resave. The X20S 1.5.19 attempt gave no usable readback. The evidence for its shared 0.1.28 format comes from 1.5.18.
+
 ## Earlier X20 Pro AW captures
 
 The stock analog, switch and switch-position pickers were inspected on the pinned X20 Pro AW FCC ETHOS 1.6.8 WebSimulator (`a6b30b5e`). Synthetic Lua experiments assigned known category, member and option combinations in timer slots and asserted the firmware's live names and raw identities. This uses the firmware setter to exercise packed source storage, including members hidden by the stock picker. Each fixture was reopened and resaved in a fresh 1.6.8 instance. The reread matched after normalizing the runtime counter and CRC. ETHOS 26.2.0 (`0a6b337c`) independently read the persisted source categories, members and options through its converted JSON. The binary layout and stock picker evidence are from 1.6.8. [Runtime pins and normalization](FORMAT.md) · [Control cases](../../fixtures/models/controls/cases.cjs) · [Capture manifest](../../fixtures/models/controls/manifest.json)

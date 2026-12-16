@@ -219,6 +219,7 @@ impl Model {
         let mut nodes = BTreeMap::new();
         let mut first_fields = BTreeMap::new();
         let mut stick = None;
+        let mut stock_trim_key = None;
         // Reversing cross-trim assignments left the four functional trim
         // values consumed by the mixes unchanged on these profiles.
         let functional_trims = matches!(
@@ -226,6 +227,11 @@ impl Model {
             (0x0581 | 0x1581, [0, 1, 35])
                 | (0x0581 | 0x1381 | 0x1581, [0, 1, 37])
                 | (0x1581, [0, 2, 20 | 22])
+        );
+        // Earlier native controls measured only the four stock airplane mixes.
+        let stock_trim_profile = matches!(
+            (self.board, &self.bytes[5..8]),
+            (0x0581, [0, 1, 23 | 28 | 31 | 33]) | (0x0581 | 0x1381 | 0x1581, [0, 1, 34])
         );
         let mut links = Vec::new();
         let mut partial_mixes = Vec::new();
@@ -406,6 +412,7 @@ impl Model {
                         }
                     }
                     (".key", Value::Enum { raw, .. }) => {
+                        stock_trim_key = stock_trim_profile.then_some(*raw);
                         stick = super::controls::mix_stick_index(*raw, verified_flap_coupling);
                     }
                     (
@@ -413,9 +420,16 @@ impl Model {
                         Value::Source {
                             category: 8,
                             member: member @ 0..=3,
+                            options,
                             ..
                         },
-                    ) => stick = Some(*member),
+                    ) => {
+                        stick = Some(*member);
+                        // The stock Throttle control only measured the unmodified throttle stick.
+                        if (*member, *options) != (2, 0) {
+                            stock_trim_key = None;
+                        }
+                    }
                     // The selected trim modifies this mix, not every consumer of its stick.
                     // Heli cyclic mixes retained trim with both measured flag values.
                     (".trim", Value::Integer(0 | 1))
@@ -423,8 +437,14 @@ impl Model {
                     | (".input_trim", Value::Enum { raw: -1, .. }) => {
                         if let Some(index) = stick {
                             let trim = format!("trims[{index}]");
-                            // On unmeasured profiles both interpretations must agree.
+                            let stock_trim = matches!(
+                                (stock_trim_key, leaf, &field.typed),
+                                (Some(4..=6), ".trim", Value::Enum { raw: 0, .. })
+                                    | (Some(16), ".input_trim", Value::Enum { raw: -1, .. })
+                            );
+                            // For unmeasured cases both interpretations must agree.
                             if !functional_trims
+                                && !stock_trim
                                 && !stored
                                     .get(format!("cross_trims[{index}]").as_str())
                                     .is_some_and(|uses| {

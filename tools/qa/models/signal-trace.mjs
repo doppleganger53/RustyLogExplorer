@@ -90,8 +90,10 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
   const incomplete = join(scratch, 'incomplete.bin');
   const directOnly = join(scratch, 'direct-only.bin');
   const rejected = join(scratch, 'rejected.bin');
+  const reversed = join(fixtures, 'models/m4/trims/X20S-1.6.3-reversed.bin');
   const readOnly = ['matrix/X20S', 'later/X20RS', 'modern/26.1.2-stock']
     .map(name => join(fixtures, 'models/m4', name + '.bin'));
+  readOnly.push(reversed);
   const extraHashes = async () => Object.fromEntries(await Promise.all([drive, incomplete, directOnly, rejected, ...readOnly]
     .map(async path => [basename(path), await sha256(path)])));
   results.additionalInputs = await extraHashes();
@@ -671,6 +673,29 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
   for (const path of readOnly) {
     await openModel(path);
     await visible('.overview-line', 'Read only');
+    if (path === reversed) {
+      const profile = await visible('.overview-line', 'ETHOS format 0.1.34');
+      assert(profile.includes('X20S'));
+      await activate(whole);
+      const trim = node('trims[3]');
+      await visible(trim, 'Aileron trim');
+      await activate(trim, 8);
+      await activate(mix, 8);
+      await action('Show connections');
+      await view('connections');
+      results.reversedTrim = await expectGraph(['trims[3]', mixId], { 'mixes[0].trim': 'modifier' });
+      assert.equal(await dom(() => document.querySelector('[data-signal-link="mixes[0].trim"]').dataset.status), 'resolved');
+
+      // The saved button assignment still points to the opposite trim.
+      await click('[data-model-tab=dependencies]');
+      await fill('[data-dep-search]', 'cross_trims[3]');
+      await click('[data-dep-object="cross_trims[3]"]');
+      const assignment = '[data-dep-field="cross_trims[3]"]';
+      await visible(assignment, 'Trim assignment');
+      await click(assignment);
+      results.reversedAssignment = await dom(() => document.querySelector('[data-dep-to]').dataset.depTo);
+      assert.equal(results.reversedAssignment, 'trims[0]');
+    }
     if (basename(path) === '26.1.2-stock.bin') {
       await activate('[data-route=mixes]');
       const row = '[data-section=Mixes] tbody tr:first-child';
