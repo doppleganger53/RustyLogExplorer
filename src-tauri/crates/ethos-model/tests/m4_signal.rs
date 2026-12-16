@@ -439,6 +439,49 @@ fn divergent_unmeasured_cross_trim_is_a_gap() {
 }
 
 #[test]
+fn x20s_163_fixed_mixes_use_functional_trims_only_for_measured_settings() {
+    for (kind, rudder) in [("heli", 3), ("multi", 2)] {
+        let model = fixture(&format!("m4/trims/X20S-1.6.3-{kind}-reversed"));
+        let graph = model.signal_graph();
+        let deps = model.dependencies();
+        for (mix, slot) in [(0, 3), (1, 1), (rudder, 0)] {
+            let id = format!("mixes[{mix}]");
+            assert!(deps.incoming[&format!("trims[{}]", 3 - slot)]
+                .contains(&format!("cross_trims[{slot}]")));
+            let links: Vec<_> = graph
+                .links
+                .iter()
+                .filter(|l| l.to == id && l.from.starts_with("trims["))
+                .collect();
+            assert_eq!(links.len(), 1, "{kind} {id}");
+            assert_eq!(links[0].from, format!("trims[{slot}]"));
+            assert_eq!(links[0].field, format!("{id}.trim"));
+            assert_eq!(links[0].role, SignalRole::Modifier);
+            assert_eq!(links[0].status, SignalStatus::Resolved);
+            assert!(!graph.coverage.partial_mixes.contains(&id));
+            let changed = patch(&model, &[(&format!("{id}.trim"), &[1])]).signal_graph();
+            assert!(!changed
+                .links
+                .iter()
+                .any(|l| l.to == id && l.from.starts_with("trims[")));
+            if kind == "heli" && mix < 2 {
+                assert!(changed.coverage.partial_mix_reasons[&id]
+                    .iter()
+                    .any(|s| s == "Stick trim mapping unverified"));
+            }
+        }
+        if kind == "heli" {
+            let swash = patch(&model, &[("model.swash_type", &[4])]).signal_graph();
+            for id in ["mixes[0]", "mixes[1]", "mixes[3]"] {
+                assert!(swash.coverage.partial_mix_reasons[id]
+                    .iter()
+                    .any(|s| s == "Stick trim mapping unverified"));
+            }
+        }
+    }
+}
+
+#[test]
 fn historical_stock_controls_exclude_other_mix_types_selectors_and_throttle_inputs() {
     let seed = fixture("m4/trims/X20S-1.6.3-reversed");
     // Cyclic and multirotor mixes omit the airplane differential operand.

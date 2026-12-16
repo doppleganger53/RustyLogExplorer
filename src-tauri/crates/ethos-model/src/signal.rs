@@ -228,11 +228,25 @@ impl Model {
                 | (0x0581 | 0x1381 | 0x1581, [0, 1, 37])
                 | (0x1581, [0, 2, 20 | 22])
         );
-        // Earlier native controls measured only the four stock airplane mixes.
+        // Earlier native controls measured the four stock airplane mixes.
         let stock_trim_profile = matches!(
             (self.board, &self.bytes[5..8]),
             (0x0581, [0, 1, 23 | 28 | 31 | 33]) | (0x0581 | 0x1381 | 0x1581, [0, 1, 34])
         );
+        // Additional 1.6.3 controls used only Flybarless and Multirotor on X20S.
+        let fixed_trim_keys = if self.board == 0x0581 && self.bytes[5..8] == [0, 1, 34] {
+            let raw = |path| match self.field(path)?.typed {
+                Value::Enum { raw, .. } => Some(raw),
+                _ => None,
+            };
+            match (raw("model.type"), raw("model.swash_type")) {
+                (Some(2), Some(0)) => Some(8..=10),
+                (Some(3), _) => Some(12..=14),
+                _ => None,
+            }
+        } else {
+            None
+        };
         let mut links = Vec::new();
         let mut partial_mixes = Vec::new();
         let mut partial_mix_reasons = BTreeMap::<String, Vec<String>>::new();
@@ -441,6 +455,10 @@ impl Model {
                                 (stock_trim_key, leaf, &field.typed),
                                 (Some(4..=6), ".trim", Value::Enum { raw: 0, .. })
                                     | (Some(16), ".input_trim", Value::Enum { raw: -1, .. })
+                            ) || matches!(
+                                (stock_trim_key, leaf, &field.typed),
+                                (Some(key), ".trim", Value::Integer(0) | Value::Enum { raw: 0, .. })
+                                    if fixed_trim_keys.as_ref().is_some_and(|keys| keys.contains(&key))
                             );
                             // For unmeasured cases both interpretations must agree.
                             if !functional_trims

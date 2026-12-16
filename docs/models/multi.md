@@ -32,6 +32,29 @@ firmware behavior or a universal meaning for these bytes. Replacing the
 Airplane key 4 with key 17 or adding a separate key 17 after key 4 produced
 zero on the observed coupling output.
 
+## X20S 1.6.3 cross-trim check
+
+The [reversed synthetic inputs](../../fixtures/models/m4/trims) combine
+the native X20S 0.1.34 empty model with the matching X20S wizard airframe
+options and mixes above. Keep the trim bytes at 0. Compare zero defaults
+with identity assignments against defaults 20, 40, 60, 80 (Rudder,
+Elevator, Throttle, Aileron) with assignments 0, 1, 2, 3 and 3, 2, 1, 0.
+Repair length and CRC before loading. All six native resaves matched the
+input except for CRC and runtime.
+
+Both models gave these readings in native ETHOS 1.6.3. Outputs are
+CH1, CH2, CH4 in that order.
+
+| Category 8 members 0–3 | Zero defaults | Identity and reversed |
+| --- | --- | --- |
+| 0, 0, 0, 0 | 0, 0, 0 | 80, 40, 20 |
+| 123, 379, 256, 512 | 512, 379, 123 | 592, 419, 143 |
+| −379, −205, 256, −512 | −512, −205, −379 | −432, −165, −359 |
+
+This establishes the functional trim modifiers for Helicopter Flybarless
+(swash type 0) keys 8–10 and Multirotor keys 12–14 only on this board
+and format with raw trim 0. Dependencies retain the saved assignments.
+
 ## Aileron to flaps
 
 In the X20 Pro AW 1.6.8 simulator, start from the synthetic
