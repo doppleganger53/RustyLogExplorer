@@ -345,10 +345,37 @@ fn main() {
             let user_agent = format!(
                 "RustyLogExplorer/{version} (+https://github.com/doppleganger53/RustyLogExplorer)"
             );
-            tauri::WebviewWindowBuilder::from_config(app, window)?
+            let builder = tauri::WebviewWindowBuilder::from_config(app, window)?
                 .title(format!("{} v{version}", window.title))
-                .user_agent(&user_agent)
-                .build()?;
+                .user_agent(&user_agent);
+
+            // Also type-check this hook in Windows tests. Normal launches install no listener.
+            #[cfg(any(target_os = "macos", test))]
+            let builder = if std::env::args_os().any(|arg| arg == "--release-smoke") {
+                use std::io::Write;
+                use tauri::{webview::PageLoadEvent, Listener};
+
+                let handle = app.handle().clone();
+                app.once("release-smoke", move |event| {
+                    println!("RLE_SMOKE={}", event.payload());
+                    std::io::stdout().flush().expect("flush smoke receipt");
+                    handle.exit(0);
+                });
+                builder.on_page_load(|window, page| {
+                    let url = page.url();
+                    if matches!(page.event(), PageLoadEvent::Finished)
+                        && url.scheme() == "tauri"
+                        && url.host_str() == Some("localhost")
+                    {
+                        window
+                            .eval(include_str!("../../tools/release/mac-probe.js"))
+                            .expect("start packaged smoke test");
+                    }
+                })
+            } else {
+                builder
+            };
+            builder.build()?;
             Ok(())
         })
         .plugin(tauri_plugin_dialog::init())

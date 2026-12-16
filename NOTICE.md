@@ -10,15 +10,17 @@ The site heatmaps and reception history adapt SloppyLogExplorer's `reception_map
 
 Aircraft logbook detection, persistence and archiving adapt SloppyLogExplorer's `_flight_log_engine.py` and `flight_logs.py` at `ba1659f4bf4568e3ec1cee118451005618ed55dc` under GPL-3.0-or-later. The legacy review identity uses Unicode case folding from [caseless](https://github.com/unicode-rs/rust-caseless) (MIT).
 
-The voice-pack CSV and editor follow SloppyLogExplorer's `voice.py` and `main_window.py` at `ba1659f4bf4568e3ec1cee118451005618ed55dc` under GPL-3.0-or-later. Speech generation uses Windows SAPI through the [windows](https://github.com/microsoft/windows-rs) crate (MIT or Apache-2.0). Hound checks rendered WAV data ([Apache-2.0 license](licenses/hound.txt)). [tempfile](https://github.com/Stebalien/tempfile) stages the files before publication (MIT or Apache-2.0).
+The voice-pack CSV and editor follow SloppyLogExplorer's `voice.py` and `main_window.py` at `ba1659f4bf4568e3ec1cee118451005618ed55dc` under GPL-3.0-or-later. On Windows, speech generation uses SAPI through the [windows](https://github.com/microsoft/windows-rs) crate (MIT or Apache-2.0). Hound checks rendered WAV data ([Apache-2.0 license](licenses/hound.txt)). [tempfile](https://github.com/Stebalien/tempfile) stages the files before publication (MIT or Apache-2.0).
 
 Model Explorer incorporates the `ethos-model` decoder, its tests, the optional `ethos-model-validation` crate, synthetic fixtures, simulator tooling and format evidence from ETHOS Model Inspector at revision `8272e8129a6848305845c37584cde3f63ed8ac7e`. The imported material is GPL-3.0-only. [Pinned source](https://github.com/doppleganger53/sloppy-ethos/tree/8272e8129a6848305845c37584cde3f63ed8ac7e/model-inspector)
 
-The decoder links into the desktop application. The combined executable is distributed under GPL-3.0-only and the installer includes this notice and the license text. RustyLogExplorer's own source is GPL-3.0-or-later. Backup archive handling uses `zip` (MIT) and `typed-path` (MIT or Apache-2.0). [GPL version 3](LICENSE) · [zip](licenses/zip.txt) · [typed-path](licenses/typed-path.txt)
+The decoder links into the desktop application. The combined executable is distributed under GPL-3.0-only and both desktop distributions include this notice and the license text. RustyLogExplorer's own source is GPL-3.0-or-later. Backup archive handling uses `zip` (MIT) and `typed-path` (MIT or Apache-2.0). [GPL version 3](LICENSE) · [zip](licenses/zip.txt) · [typed-path](licenses/typed-path.txt)
 
 The distributed viewer includes [MapLibre GL JS](https://github.com/maplibre/maplibre-gl-js) (BSD-3-Clause), [uPlot](https://github.com/leeoniya/uPlot) (MIT), and [Tauri](https://github.com/tauri-apps/tauri) (MIT or Apache-2.0). See the accompanying `licenses/` files for notices. Resolved dependency versions are in `package-lock.json` and `src-tauri/Cargo.lock`.
 
-## Windows distribution
+## Windows x64 and macOS on Apple silicon
+
+Both distributions include the same notice files. For macOS, read the [Apple silicon supplement](licenses/macOS.txt) with the [base inventory](licenses/third-party.txt). The supplement lists Windows entries to exclude and gives the additional Mac crates and their MIT notices. Both platforms use the same JavaScript bundle dependencies and bundled SQLite.
 
 The [third-party inventory and full notices](licenses/third-party.txt) list the Windows runtime crates, native components and JavaScript packages, including code embedded by MapLibre. Match each package to its numbered license texts and attributions. The inventory includes dependencies that the linker may remove. Build-only tools and procedural macros are excluded.
 
