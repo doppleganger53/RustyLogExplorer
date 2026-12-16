@@ -36,6 +36,125 @@ fn duplicate(model: &Model, count: &str, next: &str) -> Vec<u8> {
 }
 
 #[test]
+fn write_logs_traces_each_selected_class_to_its_own_flag() {
+    let logic = duplicate(
+        &fixture("logic-and"),
+        "logic_switches.count",
+        "variables.count",
+    );
+    let logs = duplicate(&fixture("sf-write-logs"), "functions.count", "trainer.mode");
+    let model = patch(
+        &trace_fixture(),
+        &[("logic_switches.count", &logic), ("functions.count", &logs)],
+    );
+    let model = patch(
+        &model,
+        &[
+            ("functions[0].enabled", &[1]),
+            ("functions[0].active_condition", &[13, 0, 0, 0]),
+            ("functions[1].enabled", &[1]),
+            ("functions[1].write_switches", &[0]),
+            ("functions[1].write_sticks_and_pots", &[2]),
+            ("functions[1].write_channels", &[1]),
+        ],
+    );
+    let graph = model.signal_graph();
+    let uses: Vec<_> = graph
+        .links
+        .iter()
+        .filter(|link| link.field.contains(".write_"))
+        .collect();
+    let mut expected = BTreeSet::new();
+    for i in [0, 1, 2, 3, 4, 5, 8, 9, 10] {
+        expected.insert((
+            format!("control:1381:analog:{i}"),
+            "functions[0].write_sticks_and_pots",
+        ));
+    }
+    for i in 0..12 {
+        expected.insert((
+            format!("control:1381:switch:{i}"),
+            "functions[0].write_switches",
+        ));
+    }
+    for i in 0..2 {
+        for flag in [
+            "functions[0].write_logic_switches",
+            "functions[1].write_logic_switches",
+        ] {
+            expected.insert((format!("logic_switches[{i}]"), flag));
+        }
+    }
+    assert_eq!(uses.len(), expected.len());
+    for link in uses {
+        assert!(
+            expected.remove(&(link.from.clone(), link.field.as_str())),
+            "{link:?}"
+        );
+        assert_eq!(link.to, link.field.split_once('.').unwrap().0);
+        assert_eq!(link.role, SignalRole::Value);
+        assert_eq!(link.status, SignalStatus::Resolved);
+        assert_eq!(link.value, model.field(&link.field).unwrap().typed);
+        let forward = graph.trace(&link.from, SignalDirection::Forward).unwrap();
+        let backward = graph.trace(&link.to, SignalDirection::Backward).unwrap();
+        assert!(
+            forward.nodes.contains(link.to.as_str())
+                && forward.fields.contains(link.field.as_str())
+        );
+        assert!(
+            backward.nodes.contains(link.from.as_str())
+                && backward.fields.contains(link.field.as_str())
+        );
+    }
+    assert!(graph.links.iter().any(|l| l.from == "logic_switches[0]"
+        && l.role == SignalRole::Activation
+        && l.field == "functions[0].active_condition"));
+    assert!(!model
+        .dependencies()
+        .links
+        .iter()
+        .any(|link| link.field.contains(".write_")));
+}
+
+#[test]
+fn write_logs_requires_enabled_action_and_known_on_flags() {
+    let logs = fixture("sf-write-logs");
+    for enabled in [0, 2] {
+        let model = patch(&logs, &[("functions[0].enabled", &[enabled])]);
+        assert!(!model
+            .signal_graph()
+            .links
+            .iter()
+            .any(|l| l.field.contains(".write_")));
+    }
+    for raw in [0, 2] {
+        let model = patch(
+            &logs,
+            &[
+                ("functions[0].enabled", &[1]),
+                ("functions[0].write_switches", &[raw]),
+                ("functions[0].write_sticks_and_pots", &[raw]),
+                ("functions[0].write_logic_switches", &[raw]),
+                (
+                    "logic_switches.count",
+                    &duplicate(
+                        &fixture("logic-and"),
+                        "logic_switches.count",
+                        "variables.count",
+                    ),
+                ),
+            ],
+        );
+        assert!(model.field("logic_switches[1].key").is_some());
+        assert!(!model
+            .signal_graph()
+            .links
+            .iter()
+            .any(|l| l.field.contains(".write_")));
+    }
+}
+
+#[test]
 fn one_logic_chain_can_drive_two_functions_and_their_distinct_operands() {
     let logic = duplicate(
         &fixture("logic-and"),
@@ -232,6 +351,168 @@ fn default_throttle_trim_follows_the_function_on_each_native_board() {
 }
 
 #[test]
+fn reversed_cross_trims_keep_functional_modifiers_and_saved_assignments_separate() {
+    for profile in [
+        "X20S-1.5.13",
+        "X20S-1.5.18",
+        "X20S-1.6.0",
+        "X20S-1.6.1",
+        "X20S-1.6.3",
+        "X20RS-1.6.3",
+        "X20PROAW-1.6.3",
+        "X20S-1.6.4",
+        "X20RS-1.6.4",
+        "X20RS-26.1.0",
+        "X20RS-26.1.2",
+    ] {
+        let model = fixture(&format!("m4/trims/{profile}-reversed"));
+        let graph = model.signal_graph();
+        let deps = model.dependencies();
+        assert!(
+            !graph
+                .coverage
+                .partial_mix_reasons
+                .values()
+                .flatten()
+                .any(|reason| reason == "Stick trim mapping unverified"),
+            "{profile}"
+        );
+        for (mix, slot) in [3, 1, 2, 0].into_iter().enumerate() {
+            let id = format!("mixes[{mix}]");
+            let selector = if mix == 2 { "input_trim" } else { "trim" };
+            assert!(deps.incoming[&format!("trims[{}]", 3 - slot)]
+                .contains(&format!("cross_trims[{slot}]")));
+            let modifiers: Vec<_> = graph
+                .links
+                .iter()
+                .filter(|l| l.to == id && l.from.starts_with("trims["))
+                .collect();
+            assert_eq!(modifiers.len(), 1, "{profile} {id}");
+            let link = modifiers[0];
+            assert_eq!(link.from, format!("trims[{slot}]"), "{profile} {id}");
+            assert_eq!(link.field, format!("{id}.{selector}"));
+            assert_eq!(link.status, SignalStatus::Resolved);
+            assert_eq!(link.role, SignalRole::Modifier);
+        }
+        for (selector, expected) in [([14, 0, 254, 255], None), ([14, 0, 0, 0], Some("trims[0]"))] {
+            let altered = patch(
+                &model,
+                &[("mixes[2].input_trim", &selector), ("mixes[0].trim", &[1])],
+            );
+            let graph = altered.signal_graph();
+            assert!(!graph
+                .links
+                .iter()
+                .any(|l| l.to == "mixes[0]" && l.from.starts_with("trims[")));
+            let trims: Vec<_> = graph
+                .links
+                .iter()
+                .filter(|l| l.to == "mixes[2]" && l.from.starts_with("trims["))
+                .map(|l| l.from.as_str())
+                .collect();
+            assert_eq!(trims, expected.into_iter().collect::<Vec<_>>());
+        }
+    }
+}
+
+#[test]
+fn divergent_unmeasured_cross_trim_is_a_gap() {
+    // Synthetic X20RS 0.1.33 prefix using the same airplane mix layout.
+    let mut bytes = fixture("m4/trims/X20RS-1.6.3-reversed").to_bytes();
+    bytes[7] = 33;
+    let model = Model::parse(&bytes).unwrap();
+    let graph = model.signal_graph();
+    assert!(graph
+        .coverage
+        .partial_mixes
+        .contains(&"mixes[0]".to_string()));
+    assert!(!graph
+        .links
+        .iter()
+        .any(|l| l.to == "mixes[0]" && l.from.starts_with("trims[")));
+    let identity = patch(&model, &[("cross_trims[3]", &[3])]);
+    assert!(identity
+        .signal_graph()
+        .links
+        .iter()
+        .any(|l| l.to == "mixes[0]" && l.from == "trims[3]" && l.field == "mixes[0].trim"));
+}
+
+#[test]
+fn x20s_163_fixed_mixes_use_functional_trims_only_for_measured_settings() {
+    for (kind, rudder) in [("heli", 3), ("multi", 2)] {
+        let model = fixture(&format!("m4/trims/X20S-1.6.3-{kind}-reversed"));
+        let graph = model.signal_graph();
+        let deps = model.dependencies();
+        for (mix, slot) in [(0, 3), (1, 1), (rudder, 0)] {
+            let id = format!("mixes[{mix}]");
+            assert!(deps.incoming[&format!("trims[{}]", 3 - slot)]
+                .contains(&format!("cross_trims[{slot}]")));
+            let links: Vec<_> = graph
+                .links
+                .iter()
+                .filter(|l| l.to == id && l.from.starts_with("trims["))
+                .collect();
+            assert_eq!(links.len(), 1, "{kind} {id}");
+            assert_eq!(links[0].from, format!("trims[{slot}]"));
+            assert_eq!(links[0].field, format!("{id}.trim"));
+            assert_eq!(links[0].role, SignalRole::Modifier);
+            assert_eq!(links[0].status, SignalStatus::Resolved);
+            assert!(!graph.coverage.partial_mixes.contains(&id));
+            let changed = patch(&model, &[(&format!("{id}.trim"), &[1])]).signal_graph();
+            assert!(!changed
+                .links
+                .iter()
+                .any(|l| l.to == id && l.from.starts_with("trims[")));
+            if kind == "heli" && mix < 2 {
+                assert!(changed.coverage.partial_mix_reasons[&id]
+                    .iter()
+                    .any(|s| s == "Stick trim mapping unverified"));
+            }
+        }
+        if kind == "heli" {
+            let swash = patch(&model, &[("model.swash_type", &[4])]).signal_graph();
+            for id in ["mixes[0]", "mixes[1]", "mixes[3]"] {
+                assert!(swash.coverage.partial_mix_reasons[id]
+                    .iter()
+                    .any(|s| s == "Stick trim mapping unverified"));
+            }
+        }
+    }
+}
+
+#[test]
+fn historical_stock_controls_exclude_other_mix_types_selectors_and_throttle_inputs() {
+    let seed = fixture("m4/trims/X20S-1.6.3-reversed");
+    // Cyclic and multirotor mixes omit the airplane differential operand.
+    for (key, input) in [(8u32, [8, 0, 1, 0]), (12, [8, 1, 2, 0])] {
+        let model = patch(
+            &seed,
+            &[
+                ("mixes[0].key", &key.to_le_bytes()),
+                ("mixes[0].differential", &[]),
+                ("mixes[1].trim", &[2]),
+                ("mixes[2].input", &input),
+            ],
+        );
+        let graph = model.signal_graph();
+        for (id, expected) in [
+            ("mixes[0]", "Stick trim mapping unverified"),
+            ("mixes[1]", "Unknown trim setting"),
+            ("mixes[2]", "Stick trim mapping unverified"),
+        ] {
+            assert!(graph.coverage.partial_mix_reasons[id]
+                .iter()
+                .any(|s| s == expected));
+            assert!(!graph
+                .links
+                .iter()
+                .any(|l| l.to == id && l.from.starts_with("trims[")));
+        }
+    }
+}
+
+#[test]
 fn sg_middle_identifies_a_saved_trigger_without_promising_a_physical_detent() {
     let path = "mixes[0].active_condition";
     let seed = fixture("category-glider");
@@ -281,6 +562,64 @@ fn native_aw_aileron_to_flaps_has_an_implicit_input_and_optional_trim() {
         .links
         .iter()
         .any(|l| l.from == "trims[3]" && l.to == "mixes[0]"));
+}
+
+#[test]
+fn x20rs_163_flap_pair_is_a_prerequisite_and_not_an_input() {
+    let seed = fixture("m4/trims/X20RS-1.6.3-paired-reversed");
+    for model in [
+        seed.clone(),
+        patch(
+            &seed,
+            &[
+                ("mixes[4].weight", &[129, 100]),
+                ("mixes[4].active_condition", &[0]),
+            ],
+        ),
+        patch(&seed, &[("mixes[4].trim", &[1])]),
+    ] {
+        let graph = model.signal_graph();
+        assert!(!graph.coverage.partial_mix_reasons.contains_key("mixes[4]"));
+        let incoming: Vec<_> = graph.links.iter().filter(|l| l.to == "mixes[4]").collect();
+        assert!(incoming.iter().any(|l| l.from == "control:1581:analog:3"
+            && l.field == "mixes[4].key"
+            && l.status == SignalStatus::Resolved
+            && l.role == SignalRole::Value));
+        assert!(!incoming.iter().any(|l| l.from == "mixes[3]"));
+        assert_eq!(
+            incoming
+                .iter()
+                .any(|l| l.from == "trims[3]" && l.field == "mixes[4].trim"),
+            model.field("mixes[4].trim").unwrap().value == "On"
+        );
+    }
+    let mut options = seed
+        .raw(seed.field("model.airframe_options").unwrap().range.clone())
+        .unwrap()
+        .to_vec();
+    options[4] = 0;
+    for (field, replacement) in [
+        ("model.airframe_options", options.as_slice()),
+        ("mixes[3].channels[0].index", &[5]),
+        ("mixes[4].channels[1].index", &[6]),
+        ("mixes[4].active_condition", &[1, 1, 0, 0]),
+        ("mixes[4].weight", &[129, 38]),
+        ("mixes[4].flight_mode_mask", &[1, 0, 0, 0]),
+        ("mixes[4].differential", &[129, 5]),
+        ("mixes[4].trim", &[2]),
+    ] {
+        let graph = patch(&seed, &[(field, replacement)]).signal_graph();
+        assert!(
+            graph.coverage.partial_mix_reasons["mixes[4]"]
+                .iter()
+                .any(|s| s == "Implicit input unverified"),
+            "{field}"
+        );
+        assert!(!graph
+            .links
+            .iter()
+            .any(|l| matches!(l.field.as_str(), "mixes[4].key" | "mixes[4].trim")));
+    }
 }
 
 #[test]
@@ -454,6 +793,152 @@ fn restricted_mask_offers_each_allowed_mode_as_an_alternative() {
 }
 
 #[test]
+fn native_163_inverted_events_require_the_measured_board_member_and_slot() {
+    for board in ["x20rs", "x20s"] {
+        let seed = fixture(&format!("m4/controls/{board}-34-and"));
+        for slot in 0..4 {
+            let path = format!("logic_switches[0].values[{slot}]");
+            for member in [1, 2] {
+                let model = patch(&seed, &[(&path, &[27, 1, member, 0])]);
+                let graph = model.signal_graph();
+                let link = graph.links.iter().find(|l| l.field == path).unwrap();
+                assert_eq!(
+                    link.status == SignalStatus::Resolved,
+                    (board == "x20rs" && slot == 1) || (member == 2 && slot == 3),
+                    "{board} member {member} slot {slot}"
+                );
+                assert_eq!(link.value, model.field(&path).unwrap().typed);
+            }
+        }
+    }
+}
+
+#[test]
+fn throttle_inversion_is_scoped_to_measured_and_operands() {
+    let logic = duplicate(
+        &fixture("logic-and"),
+        "logic_switches.count",
+        "variables.count",
+    );
+    let path = "logic_switches[0].values[1]";
+    for (profile, expected) in [
+        ("default", SignalStatus::Resolved),
+        ("m4/trims/X20RS-1.6.4-reversed", SignalStatus::Resolved),
+        ("m4/controls/x20rs-plane", SignalStatus::Resolved),
+        ("m4/modern/26.1.0-stock", SignalStatus::Resolved),
+        ("m4/modern/26.1.2-stock", SignalStatus::Unresolved),
+        ("m4/trims/X20S-1.6.4-reversed", SignalStatus::Unresolved),
+        ("m4/controls/x20s-plane", SignalStatus::Unresolved),
+    ] {
+        let seed = patch(&fixture(profile), &[("logic_switches.count", &logic)]);
+        for (member, label) in [(1, "Throttle cut"), (2, "Throttle active")] {
+            let model = patch(&seed, &[(path, &[27, 1, member, 0])]);
+            let graph = model.signal_graph();
+            let link = graph.links.iter().find(|l| l.field == path).unwrap();
+            assert_eq!(link.status, expected, "{profile}");
+            assert_eq!(link.role, SignalRole::Value);
+            assert_eq!(link.value, model.field(path).unwrap().typed);
+            if expected == SignalStatus::Resolved {
+                assert!(graph
+                    .nodes
+                    .iter()
+                    .any(|n| n.id == link.from && n.label == label));
+            }
+        }
+    }
+    let first = "logic_switches[0].values[0]";
+    for (seed, raw) in [
+        ("logic-gt", [27, 1, 1, 0]),
+        ("logic-or", [27, 1, 2, 0]),
+        ("logic-and", [27, 1, 3, 0]),
+        ("logic-and", [27, 3, 1, 0]),
+    ] {
+        let model = patch(&fixture(seed), &[(first, &raw)]);
+        assert!(model
+            .signal_graph()
+            .links
+            .iter()
+            .any(|l| l.field == first && l.status == SignalStatus::Unresolved));
+    }
+}
+
+#[test]
+fn telemetry_alive_inversion_requires_a_known_sensor_and_boolean_use() {
+    let sensors = fixture("throttle-before");
+    let records = sensors
+        .raw(
+            sensors
+                .field("telemetry.sensors.count")
+                .unwrap()
+                .range
+                .start..sensors.field("telemetry.competition").unwrap().range.start,
+        )
+        .unwrap();
+    let operand = "logic_switches[0].values[1]";
+    let pause = "screens[1].widgets[0].pause_condition";
+    for (seed, path, role) in [
+        ("logic-and", operand, SignalRole::Value),
+        ("chart-widget", pause, SignalRole::Activation),
+    ] {
+        let seed = patch(&fixture(seed), &[("telemetry.sensors.count", records)]);
+        for (raw, expected) in [
+            ([23, 0, 1, 0], SignalStatus::Resolved),
+            ([23, 1, 1, 0], SignalStatus::Resolved),
+            ([23, 1, 200, 0], SignalStatus::Missing),
+            ([23, 3, 1, 0], SignalStatus::Unresolved),
+            ([22, 1, 1, 0], SignalStatus::Unresolved),
+        ] {
+            let model = patch(&seed, &[(path, &raw)]);
+            let graph = model.signal_graph();
+            let link = graph.links.iter().find(|l| l.field == path).unwrap();
+            assert_eq!(link.role, role);
+            assert_eq!(link.status, expected);
+            assert_eq!(link.from, format!("telemetry.sensors[{}]", raw[2]));
+            assert_eq!(link.value, model.field(path).unwrap().typed);
+            if expected == SignalStatus::Resolved {
+                assert!(graph
+                    .nodes
+                    .iter()
+                    .any(|n| n.id == link.from && n.label == "Throttle volts"));
+            }
+        }
+    }
+    let logic = duplicate(
+        &fixture("logic-and"),
+        "logic_switches.count",
+        "variables.count",
+    );
+    let rs = patch(
+        &fixture("m4/controls/x20rs-plane"),
+        &[
+            ("logic_switches.count", &logic),
+            ("telemetry.sensors.count", records),
+        ],
+    );
+    let rs = patch(&rs, &[(operand, &[23, 1, 1, 0])]);
+    assert!(rs
+        .signal_graph()
+        .links
+        .iter()
+        .any(|l| l.field == operand && l.status == SignalStatus::Unresolved));
+    for (seed, path) in [
+        ("logic-gt", "logic_switches[0].values[0]"),
+        ("chart-widget", "screens[1].widgets[0].source"),
+        ("logic-and", "logic_switches[0].active_condition"),
+    ] {
+        let model = patch(
+            &fixture(seed),
+            &[("telemetry.sensors.count", records), (path, &[23, 1, 1, 0])],
+        );
+        assert!(model
+            .signal_graph()
+            .links
+            .iter()
+            .any(|l| l.field == path && l.status == SignalStatus::Unresolved));
+    }
+}
+
+#[test]
 fn source_options_keep_verified_identity_and_never_fill_a_missing_slot() {
     let trace = trace_fixture();
     for (cat, option, member, label) in [
@@ -565,6 +1050,68 @@ fn extra_trim_members_start_after_the_boards_physical_trims() {
             .links
             .iter()
             .any(|l| l.field == "mixes[0].input" && l.status == SignalStatus::Missing));
+    }
+}
+
+#[test]
+fn native_163_abs_greater_accepts_only_the_measured_analog_operands() {
+    let seed = fixture("m4/controls/x20s-34-abs08");
+    let path = "logic_switches[0].values[0]";
+    for threshold in [10, 50] {
+        for member in [0, 1, 3] {
+            let model = patch(
+                &seed,
+                &[
+                    (path, &[8, 8, member, 0]),
+                    ("logic_switches[0].values[1]", &[129, threshold]),
+                ],
+            );
+            assert!(model
+                .signal_graph()
+                .links
+                .iter()
+                .any(|l| l.field == path && l.status == SignalStatus::Resolved));
+        }
+    }
+    for (member, options, resolved) in [
+        (0, 8, true),
+        (1, 8, true),
+        (3, 8, true),
+        (2, 8, false),
+        (0, 9, false),
+    ] {
+        let m = patch(&seed, &[(path, &[8, options, member, 0])]);
+        let sources = m.physical_sources();
+        assert_eq!(sources[path].options, options);
+        assert_eq!(sources[path].unknown_options == 0, resolved);
+        let graph = m.signal_graph();
+        let link = graph.links.iter().find(|l| l.field == path).unwrap();
+        assert_eq!(link.status == SignalStatus::Resolved, resolved);
+        assert_eq!(link.value, m.field(path).unwrap().typed);
+    }
+    for (field, bytes) in [
+        ("logic_switches[0].key", &[3][..]),
+        ("logic_switches[0].values[1]", &[129, 49]),
+    ] {
+        let model = patch(&seed, &[(field, bytes)]);
+        assert_eq!(model.physical_sources()[path].unknown_options, 8);
+    }
+}
+
+#[test]
+fn native_163_variable_edge_is_limited_to_fs3() {
+    let seed = fixture("m4/controls/x20rs-34-fs38");
+    let path = "variables[0].actions[0].condition";
+    for (member, options, resolved) in [(2, 8, true), (2, 9, true), (1, 8, false), (2, 10, false)] {
+        let model = patch(&seed, &[(path, &[12, options, member, 0])]);
+        let sources = model.physical_sources();
+        assert_eq!(sources[path].options, options);
+        assert_eq!(sources[path].inverted, Some(options & 1 != 0));
+        assert_eq!(sources[path].unknown_options == 0, resolved);
+        let graph = model.signal_graph();
+        let link = graph.links.iter().find(|l| l.field == path).unwrap();
+        assert_eq!(link.status == SignalStatus::Resolved, resolved);
+        assert_eq!(link.value, model.field(path).unwrap().typed);
     }
 }
 

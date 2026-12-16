@@ -30,6 +30,52 @@ function assign(doc, control, field, position = null, inverted = false) {
 }
 const landing = "flight_modes[1]";
 
+const configPath = "model.function_switches.config";
+const fs = Array.from({ length: 6 }, (_, i) => ({
+  id: "fs:" + i, kind: "function_switch", name: "FS" + (i + 1), positions: [],
+}));
+function functionSwitches(config) {
+  const doc = model();
+  doc.controlInventory.push(...fs);
+  doc.signalGraph.nodes.push(...fs.map(c => node(c.id, "control")));
+  if (config !== undefined) doc.settings.push({ path: configPath, typed: { type: "enum", stored: { raw: config } } });
+  assign(doc, fs[0], "mixes[0].active_condition");
+  doc.physicalSources["mixes[0].active_condition"].category = 12;
+  return doc;
+}
+
+test("grouped and unknown function switches keep possible interactions separate from saved uses", () => {
+  for (const config of [0, 1, 2, 5, undefined]) {
+    const doc = functionSwitches(config);
+    const result = availability(doc, landing);
+    assert.deepEqual(result.global, [sa, sb, pot, stick]);
+    assert.deepEqual(result.inMode.map(r => r.control), [fs[0]]);
+    assert.deepEqual(result.uncertain.map(r => r.control), fs.slice(1));
+    for (const row of result.uncertain) {
+      assert.deepEqual(row.uses, []);
+      assert.match(row.reason, config === 2 ? /unverified membership/ : config === 0 || config === 1 ? /can clear/ : /unknown/);
+      assert.deepEqual(row.related.map(r => r.field),
+        [...(config === undefined ? [] : [configPath]), "mixes[0].active_condition"]);
+    }
+    assert.equal(doc.signalGraph.links.length, 1);
+    assign(doc, fs[5], "mixes[1].active_condition");
+    doc.physicalSources["mixes[1].active_condition"].category = 12;
+    assert.deepEqual(availability(doc, landing).inMode, []);
+    doc.decodeStop = { path: "lua", reason: "unknown" };
+    assert.deepEqual(availability(doc).candidates, [sa, sb, pot, stick]);
+  }
+});
+
+test("independent function switches allow global and mode-specific reuse", () => {
+  for (const config of [3, 4]) {
+    const doc = functionSwitches(config);
+    const result = availability(doc, landing);
+    assert.deepEqual(result.global, [sa, sb, pot, stick, ...fs.slice(1)]);
+    assert.deepEqual(result.inMode.map(r => r.control), [fs[0]]);
+    assert.deepEqual(result.uncertain, []);
+  }
+});
+
 test("global inventory includes isolated controls, excludes implicit sticks and off-diagram operands", () => {
   const doc = model();
   doc.settings.push({ path: "mixes[0].name.preceding_bytes", typed: { type: "opaque" } });

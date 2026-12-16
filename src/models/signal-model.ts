@@ -116,10 +116,13 @@ export function physicalUncertainty(source: PhysicalSource): string | undefined 
 // even when two assignments read opposite values or reverse one destination.
 export function inversion(link: SignalLink, fields: ReadonlyMap<string, Setting>): string | undefined {
   const operand = fields.get(link.field)?.typed;
-  if (link.status === "resolved" && operand?.type === "source" && operand.stored.options === 1 &&
-      [13, 16, 17, 24, 27, 28].includes(operand.stored.category)) return "Inverted";
   if (operand?.type === "source") {
     const { category, options } = operand.stored;
+    if (link.status === "resolved" && category === 23 && options === 0) return "Telemetry active";
+    if (link.status === "resolved" && options === 1) {
+      if (category === 23) return "Telemetry active · Inverted";
+      if ([13, 16, 17, 24, 27, 28].includes(category)) return "Inverted";
+    }
     if (category === 13 && options === 8) return "Edge";
     if (category === 13 && options === 9) return "Inverted · Edge";
     if (category === 22) {
@@ -252,8 +255,8 @@ export function inactiveInMode(doc: Snapshot, mode?: string) {
   // Point each exclusion to the exact field that established it.
   const inactive = new Map<string, string>();
   const firstMatch = new Map<string, string>();
-  const verified = new Set(doc.signalGraph.links.filter(e => e.status === "resolved" && e.role === "activation")
-    .map(e => e.field));
+  const verified = new Map(doc.signalGraph.links.filter(e => e.status === "resolved" && e.role === "activation")
+    .map(e => [e.field, e]));
   // Only the verified Ailerons to flaps profile was driven with an unset
   // activation. An unread field or another stock mix is not evidence of Off.
   const implicit = new Set(doc.signalGraph.links.filter(l => l.role === "value" && l.status === "resolved" &&
@@ -263,6 +266,13 @@ export function inactiveInMode(doc: Snapshot, mode?: string) {
   const count = doc.settings.find(f => f.path === "flight_modes.count")?.typed;
   const savedMask = count?.type === "integer" && count.stored > 0 && count.stored <= 20
     ? (1 << count.stored) - 1 : undefined;
+  const masks = new Map<string, number>();
+  // Activation may precede the mask in the saved record.
+  if (number === undefined && savedMask !== undefined) {
+    for (const { path, typed } of doc.settings) {
+      if (path.endsWith(".flight_mode_mask") && typed?.type === "integer") masks.set(path, typed.stored & savedMask);
+    }
+  }
   for (const { path, typed } of doc.settings) {
     const profile = /^(trainer(?:\.(?:bluetooth|cable))?)\.mode$/.exec(path)?.[1];
     if (profile && typed?.type === "enum" && typed.stored.raw === 0) inactive.set(profile, path);
@@ -297,7 +307,17 @@ export function inactiveInMode(doc: Snapshot, mode?: string) {
     if (options > 1) continue;
     let active: boolean;
     if (category === 1 && member === 0) active = options === 0;
-    else if (category === 24 && number !== undefined && verified.has(path) && member < 32) {
+    else if (category === 24 && member < 32 && verified.get(path)?.from === "flight_modes[" + member + "]") {
+      if (number === undefined) {
+        // A direct mix gate and its mask must overlap in at least one saved mode.
+        const mask = masks.get(owner + ".flight_mode_mask");
+        const bit = 1 << member;
+        if (mask && savedMask && (savedMask & bit) && verified.get(path)?.to === owner &&
+            /^mixes\[\d+\]\.active_condition$/.test(path) && !(mask & (options === 1 ? ~bit : bit))) {
+          inactive.set(owner, path);
+        }
+        continue;
+      }
       active = (member === number) !== (options === 1);
     } else continue;
 

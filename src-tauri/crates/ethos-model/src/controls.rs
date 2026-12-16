@@ -131,15 +131,34 @@ impl PhysicalSource {
         }
         source.inverted = Some(options & INVERT != 0);
         source.unknown_options &= !INVERT;
-        // Function switch Edge was measured on 1.6.8 variable action
-        // conditions. Keep the bit uninterpreted on other operands.
+        // On 1.6.3 and 1.6.4 only X20RS FS3 has verified variable actions.
         let variable_edge = category == 12
-            && model.bytes[5..8] == [0, 1, 37]
+            && matches!(
+                (board, &model.bytes[5..8], member, options),
+                (_, [0, 1, 37], _, _) | (X20RS, [0, 1, 35], 2, _) | (X20RS, [0, 1, 34], 2, 8 | 9)
+            )
             && field.path.starts_with("variables[")
             && field.path.contains(".actions[")
             && field.path.ends_with(".condition");
         if matches!(category, SWITCH_POSITION | 15) || variable_edge {
             source.unknown_options &= !0x08; // Edge on a discrete position
+        }
+        // This numeric comparison retained the signed stick reading. The
+        // saved option is recognized here without assigning it Edge semantics.
+        if (board, category, options) == (X20S, ANALOG, 8)
+            && model.bytes[5..8] == [0, 1, 34]
+            && matches!(member, 0 | 1 | 3)
+            && field.path.strip_suffix(".values[0]").is_some_and(|root| {
+                root.starts_with("logic_switches[")
+                    && model
+                        .field(&format!("{root}.key"))
+                        .is_some_and(|f| matches!(f.typed, Value::Enum { raw: 5, .. }))
+                    && model
+                        .field(&format!("{root}.values[1]"))
+                        .is_some_and(|f| matches!(f.typed, Value::Integer(10 | 50)))
+            })
+        {
+            source.unknown_options &= !0x08;
         }
         let (family, index) = match category {
             SWITCH_POSITION => (SWITCH, member / 3),

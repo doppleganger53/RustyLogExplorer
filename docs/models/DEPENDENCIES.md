@@ -58,6 +58,24 @@ The mix mask has one inclusion bit per saved flight mode, starting at FM0. Multi
 
 A [repurposed trim](https://ethos-doc.frsky-rc.com/model-setup/variables-vars/#repurposed-trim) adjusts the variable under its saved condition. A saved object can be inspected even when its body is incomplete. A partial mix header alone supplies no routes. Completed sensor slots preceding an unsupported record may supply read-only signal details. The incomplete collection remains unavailable for comparison, sensor editing and fleet searches. Unknown identities and unresolved options stay visible.
 
+## Missing X20S trim references
+
+Seven output-reaching uses had no stored trim definition. Synthetic X20S
+simulator controls retained the raw category 14 references (options 0) across
+save and reopen. Missing members had blank source names and read zero.
+
+| Format and firmware | Saved use | Monitor result and controls |
+| --- | --- | --- |
+| 0.1.34, 1.6.3 | Free member 4 with no extras | CH1 read 0 as with unset. Defining member 4 gave 40. |
+| 0.1.34, 1.6.3 | Throttle member 4 with no extras | At inputs −819, 0, 819, CH3 followed the input as with None. A defined trim of 40 gave −553, 148, 848. Default gave −571, 138, 846. |
+| 0.1.34, 1.6.3 | Three Always Repurpose actions with no extras, members 4 and 5 at step 10 and member 4 at step 2 | Moving SA through the configured up and down triggers left the variable at 8 and CH2 at 82 for missing or unset targets. Defining the addressed trim with those triggers moved CH2 to 92 (step 10) or 84 (step 2), then back to 82. |
+| 0.1.35, 1.6.4 | Free member 5 with one extra | CH1 read 0 as with unset. Member 4 gave 40. Defining member 5 gave 48. |
+| 0.1.37, 1.6.8 | [Throttle member 9](../../fixtures/models/m4/controls/x20s-37-orphan-throttle.bin) with four stock and four extra trims | At inputs −1024, 0, 1024, CH3 followed the input as with None. Member 7 at 64 gave −704, 160, 1024. Default gave −748, 138, 1024. |
+
+Both Throttle tests used low-position trim. The last case keeps the raw
+`trims[9]` address as **Missing**. The measured response does not establish
+an alias for None or any defined trim. The mix remains partial.
+
 ## Interpreting findings
 
 - **Missing** means the slot exceeds a decoded collection's bounds. An absent

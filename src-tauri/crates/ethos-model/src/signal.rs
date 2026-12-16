@@ -177,7 +177,7 @@ impl Model {
             .collect();
         // Key 17 was driven on the AW with a saved Flaps mix. A standalone
         // substitution in the airplane wizard did not produce that response.
-        let verified_flap_coupling = self.board == 0x1381
+        let aw_flap_coupling = self.board == 0x1381
             && self.bytes[5..8] == [0, 1, 37]
             && self.fields.iter().any(|f| {
                 matches!(f.typed, Value::Enum { raw: 7, .. })
@@ -194,11 +194,8 @@ impl Model {
                 }
                 // Keep the recorded targets inspectable, even when firmware
                 // rejects the entire write or the operation is unknown.
-                if self.board == 0x1581
-                    && self.bytes[5..8] == [0, 2, 20]
-                    && matches!(field.typed, Value::Integer(24))
-                {
-                    return field.path.strip_suffix(".channels.count");
+                if let Some((id, _)) = super::modern::unverified_destinations(self, field) {
+                    return Some(id);
                 }
                 field
                     .path
@@ -222,7 +219,36 @@ impl Model {
         let mut nodes = BTreeMap::new();
         let mut first_fields = BTreeMap::new();
         let mut stick = None;
-        let mut cross_trims = BTreeMap::new();
+        let mut paired_flaps = BTreeSet::new();
+        let rs_flaps = self.board == 0x1581 && self.bytes[5..8] == [0, 1, 34];
+        let mut stock_trim_key = None;
+        // Reversing cross-trim assignments left the four functional trim
+        // values consumed by the mixes unchanged on these profiles.
+        let functional_trims = matches!(
+            (self.board, &self.bytes[5..8]),
+            (0x0581 | 0x1581, [0, 1, 35])
+                | (0x0581 | 0x1381 | 0x1581, [0, 1, 37])
+                | (0x1581, [0, 2, 20 | 22])
+        );
+        // Earlier native controls measured the four stock airplane mixes.
+        let stock_trim_profile = matches!(
+            (self.board, &self.bytes[5..8]),
+            (0x0581, [0, 1, 23 | 28 | 31 | 33]) | (0x0581 | 0x1381 | 0x1581, [0, 1, 34])
+        );
+        // Additional 1.6.3 controls used only Flybarless and Multirotor on X20S.
+        let fixed_trim_keys = if self.board == 0x0581 && self.bytes[5..8] == [0, 1, 34] {
+            let raw = |path| match self.field(path)?.typed {
+                Value::Enum { raw, .. } => Some(raw),
+                _ => None,
+            };
+            match (raw("model.type"), raw("model.swash_type")) {
+                (Some(2), Some(0)) => Some(8..=10),
+                (Some(3), _) => Some(12..=14),
+                _ => None,
+            }
+        } else {
+            None
+        };
         let mut links = Vec::new();
         let mut partial_mixes = Vec::new();
         let mut partial_mix_reasons = BTreeMap::<String, Vec<String>>::new();
@@ -238,12 +264,6 @@ impl Model {
 
         for field in fields {
             if field.path.starts_with("cross_trims[") {
-                if let Some(target) = stored
-                    .get(field.path.as_str())
-                    .and_then(|uses| uses.first())
-                {
-                    cross_trims.insert(field.path.as_str(), (field, *target));
-                }
                 continue;
             }
             // A modern model has distinct cable and Bluetooth configurations.
@@ -261,6 +281,7 @@ impl Model {
                 continue;
             };
             first_fields.entry(id.clone()).or_insert(&field.path);
+            let mut verified_flap_coupling = aw_flap_coupling;
             if kind == SignalNodeKind::Mix {
                 let complete = complete_mixes.contains(id.as_str());
                 if !complete {
@@ -275,8 +296,17 @@ impl Model {
                 // An unset operand or channel zero is a decoded choice. Test
                 // the stored selector, not the number of incoming edges.
                 match (leaf, &field.typed) {
-                    (".key", Value::Enum { raw: 17, .. }) if !verified_flap_coupling => {
-                        gap(&id, "Implicit input unverified")
+                    (".key", Value::Enum { raw: 7, .. }) if rs_flaps => {
+                        paired_flaps.extend(flap_pair(self, &id));
+                    }
+                    (".key", Value::Enum { raw: 17, .. }) => {
+                        // The matching native control had an earlier Flaps write to both destinations.
+                        verified_flap_coupling |= rs_flaps
+                            && flap_pair(self, &id).is_some_and(|p| paired_flaps.contains(&p))
+                            && plane_flap_coupling(self, &id);
+                        if !verified_flap_coupling {
+                            gap(&id, "Implicit input unverified");
+                        }
                     }
                     // A newer radio supplies a default selector on conversion.
                     // It does not prove which trim the original profile used.
@@ -289,8 +319,13 @@ impl Model {
                     (".operation", _) if field.is_unresolved_enum() => {
                         gap(&id, "Unknown mix operation")
                     }
-                    (".channels.count", Value::Integer(24)) if self.bytes[5..8] == [0, 2, 20] => {
-                        gap(&id, "24 destinations unverified on this firmware")
+                    (".channels.count", Value::Integer(n))
+                        if super::modern::unverified_destinations(self, field).is_some() =>
+                    {
+                        gap(
+                            &id,
+                            &format!("{n} destinations unverified on this firmware"),
+                        )
                     }
                     (".trim", Value::Integer(0 | 1)) => {}
                     (".trim", Value::Integer(_)) => gap(&id, "Unknown trim setting"),
@@ -403,6 +438,7 @@ impl Model {
                         }
                     }
                     (".key", Value::Enum { raw, .. }) => {
+                        stock_trim_key = stock_trim_profile.then_some(*raw);
                         stick = super::controls::mix_stick_index(*raw, verified_flap_coupling);
                     }
                     (
@@ -410,18 +446,48 @@ impl Model {
                         Value::Source {
                             category: 8,
                             member: member @ 0..=3,
+                            options,
                             ..
                         },
-                    ) => stick = Some(*member),
+                    ) => {
+                        stick = Some(*member);
+                        // The stock Throttle control only measured the unmodified throttle stick.
+                        if (*member, *options) != (2, 0) {
+                            stock_trim_key = None;
+                        }
+                    }
                     // The selected trim modifies this mix, not every consumer of its stick.
                     // Heli cyclic mixes retained trim with both measured flag values.
                     (".trim", Value::Integer(0 | 1))
                     | (".trim", Value::Enum { raw: 0, .. })
                     | (".input_trim", Value::Enum { raw: -1, .. }) => {
-                        // On 1.6.8 cross-trim changes the button assignment.
-                        // The mix still consumes the stick function's trim value.
-                        if let Some(index) = stick.filter(|_| self.bytes[5..8] == [0, 1, 37]) {
+                        if let Some(index) = stick {
                             let trim = format!("trims[{index}]");
+                            let stock_trim = matches!(
+                                (stock_trim_key, leaf, &field.typed),
+                                (Some(4..=6), ".trim", Value::Enum { raw: 0, .. })
+                                    | (Some(17), ".trim", Value::Enum { raw: 0, .. })
+                                    | (Some(16), ".input_trim", Value::Enum { raw: -1, .. })
+                            ) || matches!(
+                                (stock_trim_key, leaf, &field.typed),
+                                (Some(key), ".trim", Value::Integer(0) | Value::Enum { raw: 0, .. })
+                                    if fixed_trim_keys.as_ref().is_some_and(|keys| keys.contains(&key))
+                            );
+                            // For unmeasured cases both interpretations must agree.
+                            if !functional_trims
+                                && !stock_trim
+                                && !stored
+                                    .get(format!("cross_trims[{index}]").as_str())
+                                    .is_some_and(|uses| {
+                                        uses.iter().any(|link| {
+                                            link.target == trim
+                                                && link.status == ReferenceStatus::Resolved
+                                        })
+                                    })
+                            {
+                                gap(&id, "Stick trim mapping unverified");
+                                continue;
+                            }
                             if first_fields.contains_key(&trim) {
                                 connect(
                                     object_node(&trim, SignalNodeKind::Trim, &dependencies),
@@ -433,21 +499,51 @@ impl Model {
                                 gap(&id, "Stick trim value unavailable");
                                 continue;
                             }
-                        } else if let Some(&(cross, target)) = stick.and_then(|index| {
-                            cross_trims.get(format!("cross_trims[{index}]").as_str())
-                        }) {
-                            connect(
-                                object_node(&target.target, SignalNodeKind::Trim, &dependencies),
-                                link_status(target.status),
-                                SignalRole::Modifier,
-                                cross,
-                            );
-                        } else if stick.is_some() {
-                            gap(&id, "Stick trim mapping unavailable");
-                            continue;
                         }
                     }
                     _ => {}
+                }
+            }
+            // Only Write logs has these flags. Each selects a class, without
+            // storing an operand for any individual member. Function switches
+            // are unverified and channel logging depends on RF routing.
+            if kind == SignalNodeKind::Function
+                && matches!(
+                    leaf,
+                    ".write_sticks_and_pots" | ".write_switches" | ".write_logic_switches"
+                )
+                && matches!(field.typed, Value::Enum { raw: 1, .. })
+                && self
+                    .field(&format!("{id}.enabled"))
+                    .is_some_and(|enabled| matches!(enabled.typed, Value::Enum { raw: 1, .. }))
+            {
+                if leaf == ".write_logic_switches" {
+                    for record in &self.records {
+                        if record.path.starts_with("logic_switches[") {
+                            connect(
+                                object_node(&record.path, SignalNodeKind::Logic, &dependencies),
+                                SignalStatus::Resolved,
+                                SignalRole::Value,
+                                field,
+                            );
+                        }
+                    }
+                } else {
+                    use super::ControlKind::{Pot, Slider, Stick, Switch};
+                    for control in self.control_inventory() {
+                        if matches!(
+                            (leaf, &control.kind),
+                            (".write_switches", Switch)
+                                | (".write_sticks_and_pots", Stick | Pot | Slider)
+                        ) {
+                            connect(
+                                control_node(control),
+                                SignalStatus::Resolved,
+                                SignalRole::Value,
+                                field,
+                            );
+                        }
+                    }
                 }
             }
             if kind == SignalNodeKind::Trainer && leaf == ".mode" {
@@ -490,7 +586,7 @@ impl Model {
                     {
                         SignalStatus::Unresolved
                     } else {
-                        operand_status(&field.typed, saved.status, self.bytes[6] != 0)
+                        operand_status(self, field, saved.status)
                     };
                     let node = object_node(&saved.target, target_kind, &dependencies);
                     connect(node, status, role, field);
@@ -542,6 +638,50 @@ impl Model {
             },
         }
     }
+}
+
+fn flap_pair(model: &Model, id: &str) -> Option<(i64, i64)> {
+    let number = |suffix: &str| match model.field(&format!("{id}.{suffix}"))?.typed {
+        Value::Integer(n) => Some(n),
+        _ => None,
+    };
+    if number("channels.count")? != 2 {
+        return None;
+    }
+    let a = number("channels[0].index")?;
+    let b = number("channels[1].index")?;
+    (a != b && (1..=64).contains(&a) && (1..=64).contains(&b)).then_some((a, b))
+}
+
+fn plane_flap_coupling(model: &Model, id: &str) -> bool {
+    let setting = |name: &str| model.field(&format!("{id}.{name}")).map(|f| &f.typed);
+    matches!(
+        model.field("model.type").map(|f| &f.typed),
+        Some(Value::Enum { raw: 0, .. })
+    ) && model
+        .field("model.airframe_options")
+        .is_some_and(|f| f.range.len() == 9 && model.bytes[f.range.start + 4] == 2)
+        && matches!(
+            setting("active_condition"),
+            Some(
+                Value::Absent
+                    | Value::Source {
+                        category: 1,
+                        member: 0,
+                        options: 0
+                    }
+            )
+        )
+        && matches!(
+            setting("flight_mode_mask"),
+            Some(Value::Integer(0xffff_ffff))
+        )
+        && matches!(setting("curve.default"), Some(Value::Absent))
+        && matches!(setting("weight"), Some(Value::Integer(39 | 100)))
+        && matches!(setting("trim"), Some(Value::Enum { raw: 0 | 1, .. }))
+        && ["differential", "rates.count", "curve.rates.count"]
+            .iter()
+            .all(|s| matches!(setting(s), Some(Value::Integer(0))))
 }
 
 fn object_kind(id: &str) -> Option<SignalNodeKind> {
@@ -635,6 +775,38 @@ fn role(kind: SignalNodeKind, leaf: &str) -> SignalRole {
     }
 }
 
+// ETHOS reads the Boolean state for AND. The numeric value of the same
+// source did not change with option 1 in a Greater comparison.
+fn and_operand(model: &Model, path: &str) -> bool {
+    let Some((root, _)) = path.split_once(".values[") else {
+        return false;
+    };
+    root.starts_with("logic_switches[")
+        && model
+            .field(&format!("{root}.key"))
+            .is_some_and(|key| matches!(key.typed, Value::Enum { raw: 10, .. }))
+}
+
+fn inverted_event_operand(model: &Model, path: &str, member: u16) -> bool {
+    let measured = match (model.board, &model.bytes[5..8]) {
+        (0x1381, [0, 1, 37]) | (0x1581, [0, 1, 35 | 37] | [0, 2, 20]) => true,
+        (0x1581, [0, 1, 34]) if path.ends_with(".values[1]") => true,
+        (0x0581 | 0x1581, [0, 1, 34]) => member == 2 && path.ends_with(".values[3]"),
+        _ => false,
+    };
+    measured && and_operand(model, path)
+}
+
+fn chart_pause(model: &Model, path: &str) -> bool {
+    let Some(root) = path.strip_suffix(".pause_condition") else {
+        return false;
+    };
+    root.contains(".widgets[")
+        && model
+            .field(&format!("{root}.key"))
+            .is_some_and(|key| matches!(key.typed, Value::Enum { raw: 7, .. }))
+}
+
 fn signal_endpoint(
     model: &Model,
     field: &Field,
@@ -693,17 +865,23 @@ fn signal_endpoint(
                 (7, 0, 0) if role == SignalRole::Destination => Some("Whole telemetry"),
                 (26, 0, 0) => Some("Main voltage"),
                 (26, 1, 0) => Some("RTC voltage"),
-                (27, _, 0) | (27, 1 | 2, 1) if options == 0 || role == SignalRole::Activation => [
-                    "Throttle hold",
-                    "Throttle cut",
-                    "Throttle active",
-                    "Telemetry active",
-                    "RSSI low",
-                    "Trainer active",
-                    "Flight reset",
-                ]
-                .get(usize::from(member))
-                .copied(),
+                (27, _, 0) | (27, 1 | 2, 1)
+                    if options == 0
+                        || role == SignalRole::Activation
+                        || inverted_event_operand(model, &field.path, member) =>
+                {
+                    [
+                        "Throttle hold",
+                        "Throttle cut",
+                        "Throttle active",
+                        "Telemetry active",
+                        "RSSI low",
+                        "Trainer active",
+                        "Flight reset",
+                    ]
+                    .get(usize::from(member))
+                    .copied()
+                }
                 (28, 0, 0 | 1) => Some("Maximum"),
                 (28, 1, 0) => Some("Zero"),
                 (28, 2, 0) => Some("Minimum"),
@@ -737,11 +915,11 @@ fn signal_endpoint(
 
 // Options describe how a reference is read. A known option can never make
 // a missing or unread slot into a verified endpoint.
-fn operand_status(value: &Value, status: ReferenceStatus, packed_options: bool) -> SignalStatus {
+fn operand_status(model: &Model, field: &Field, status: ReferenceStatus) -> SignalStatus {
     if status != ReferenceStatus::Resolved {
         return link_status(status);
     }
-    match value {
+    match &field.typed {
         Value::Source { options: 0, .. } => SignalStatus::Resolved,
         Value::Source {
             category: 13 | 16 | 17 | 24,
@@ -752,7 +930,17 @@ fn operand_status(value: &Value, status: ReferenceStatus, packed_options: bool) 
             category: 13,
             options: 8 | 9,
             ..
-        } if packed_options => SignalStatus::Resolved,
+        } if model.bytes[6] != 0 => SignalStatus::Resolved,
+        Value::Source {
+            category: 23,
+            options: 1,
+            ..
+        } if model.board == 0x1381
+            && model.bytes[5..8] == [0, 1, 37]
+            && (and_operand(model, &field.path) || chart_pause(model, &field.path)) =>
+        {
+            SignalStatus::Resolved
+        }
         Value::Source {
             category: 22,
             options: 2 | 4 | 8 | 10,

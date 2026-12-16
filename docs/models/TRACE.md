@@ -23,7 +23,9 @@ Choose **Trace to…** to search for the other endpoint. Alternatively select tw
 
 Open a mix in the side panel or choose **Full page**. A setting opens its exact field and saved bytes. Each default or conditional curve assignment stays in saved order, even when the curve is reused. A preview joins the saved points. ETHOS smoothing and live interpolation are outside the preview. Curves used only by mixes appear in the drill-down. A curve on an output also appears in the overview.
 
-**Back**, Alt+Left and the mouse Back button return one step. Use the breadcrumbs to revisit an earlier step or **Control** or the originating graph tab to jump to its overview. Staging an ID edit refreshes the model while keeping the investigation. A different model or a structural change that can renumber objects clears previous selections.
+**Back**, Alt+Left and the mouse Back button return one step. Use the breadcrumbs to revisit an earlier step. Select the originating diagram to restore its flight mode, ordering, filters, expanded groups, zoom, scroll position, focus and selected endpoints. This also works after changing modes in a trace or opening another trace from **Full page** or an exact setting. Choose **Clear pair** to remove the selection.
+
+Staging an ID edit refreshes the model while keeping the investigation. A different model or a structural change that can renumber objects clears previous selections.
 
 ## Coverage and modes
 
@@ -31,7 +33,7 @@ Arrows distinguish values, activation conditions, modifiers and destinations. A 
 
 Availability treats a proportional assignment as a use of the whole control. A negated position includes the other known positions. Moving a switch can pass through an assigned position. A potentially available position is a reason to inspect existing uses. Controls with no saved use appear first, under **Available inputs**. When a record or script could hide uses, the heading says **to verify** and the view explains the gap. Known assignments remain listed separately. [Write logs](https://ethos-doc.frsky-rc.com/model-setup/special-functions/#action-write-logs) can use an entire group of switches or analog controls through a single setting.
 
-**Diagnostics** evaluates the full saved graph, even from a filtered view. Inspect the evidence and exact fields for a finding, including any other destinations, timers or audio effects. Incomplete coverage can make an apparently unused chain uncertain. Findings do not authorize removal.
+**Diagnostics** evaluates the full saved graph, even from a filtered view. A mix that requires FM0 but allows only FM1 appears inactive in All modes. Its activation and mode mask together explain why it cannot provide a verified route. A chain can also end at a mix whose saved output slots are all unassigned. Inspect the supporting settings and any other destinations, timers or audio effects. Incomplete coverage can make an apparently unused chain uncertain. Findings do not authorize removal.
 
 ## Repeat the packaged walkthrough
 
@@ -40,6 +42,10 @@ Open the [two-branch synthetic model](../../fixtures/models/controls/controls-tr
 See [control evidence](CONTROLS.md), the [board and format matrix](COMPATIBILITY.md) and [packaged QA instructions](../../tools/qa/README.md).
 
 ## Conditional settings
+
+**Inverted** describes one use of a source. In AND (key 10), option 1 inverts Throttle cut or Throttle active (category 27, members 1 and 2) on X20 Pro AW 0.1.37 and X20RS 0.1.35, 0.1.37 and 0.2.20. Matching WebSimulator checks placed the event in the second and fourth inputs. With the event inactive, inversion made AND true only when all other inputs were true. The numeric value remained −100 with either option, so this evidence does not establish inversion in numeric comparisons.
+
+On X20 Pro AW 0.1.37, **Telemetry active** (category 23) refers to the named sensor's activity. With an inactive sensor and the other AND input true, option 1 changed the result from false to true in either input position. In Line chart → Pause, **Invert** changed the saved option from 0 to 1 and persisted after reopening. These checks establish the saved condition only. They did not measure a live sensor transition or chart timing. A missing sensor remains missing.
 
 A Free mix can have multiple actions. Each action has its own activation. In the X20RS 1.6.8, 26.1.0 and 26.1.2 checks, a zero input and an Offset action with +30% active and −20% inactive produced +307 and −205 as its gate changed. Disabling the whole mix removed both contributions.
 

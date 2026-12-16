@@ -63,13 +63,14 @@ export function diagnostics(doc: Snapshot) {
     return v?.type === "integer" ? v.stored & (saved ?? -1) : undefined;
   };
   const candidates = new Set<string>();
-  const blocked = new Map<string, string>();
+  const blocked = new Map<string, string[]>();
+  const unassigned = new Set<string>();
   const exclusions = inactiveInMode(doc);
   for (const { id, kind, setting } of graph.nodes) {
     if (kind === "function") {
       const enabled = id + ".enabled";
       if (number(enabled) === 0) {
-        blocked.set(id, enabled);
+        blocked.set(id, [enabled]);
         add("disabled", true, "This special function is switched off.", [id], [enabled]);
       } else if (number(enabled) !== 1) {
         add("unknown", false, "The action’s enabled state is unavailable.", [id], [enabled]);
@@ -77,17 +78,38 @@ export function diagnostics(doc: Snapshot) {
     }
     const gate = id + ".active_condition";
     if (kind === "mix" && exclusions.get(id) === gate && values.get(gate)?.type === "absent") {
-      blocked.set(id, gate);
+      blocked.set(id, [gate]);
       add("disabled", true, "This mix has no activation condition selected. Its saved destinations remain visible in All modes.", [id], [gate]);
     }
     if ((kind === "mix" || kind === "function") && !blocked.has(id) && alwaysOff(values.get(gate))) {
-      blocked.set(id, gate);
+      blocked.set(id, [gate]);
       add("disabled", true, "The saved activation condition is Always off.", [id], [gate]);
     }
     if (kind === "mix" && mask(id) === 0) {
       const field = id + ".flight_mode_mask";
-      blocked.set(id, field);
+      blocked.set(id, [field, "flight_modes.count"]);
       add("mode", true, "The mix is excluded from every saved flight mode.", [id], [field, "flight_modes.count"]);
+    } else if (kind === "mix" && !blocked.has(id) && exclusions.get(id) === gate) {
+      const fields = [gate, id + ".flight_mode_mask", "flight_modes.count"];
+      blocked.set(id, fields);
+      add("mode", true, "The activation condition is false in every flight mode allowed by this mix.",
+        [id], fields, index.incoming.get(id)!.filter(l => l.field === gate));
+    }
+    // Missing destination links alone never prove that a mix has no effect.
+    if (kind === "mix" && !blocked.has(id) && !index.outgoing.get(id)!.length &&
+        !graph.coverage.partialMixes.includes(id)) {
+      const count = id + ".channels.count";
+      const n = values.get(count);
+      if (n?.type === "integer" && n.stored > 0 && n.stored <= 255) {
+        const slots = Array.from({ length: n.stored }, (_, i) => id + ".channels[" + i + "].index");
+        if (slots.every(path => {
+          const slot = values.get(path);
+          return slot?.type === "integer" && slot.stored === 0;
+        })) {
+          blocked.set(id, [count, ...slots]);
+          unassigned.add(id);
+        }
+      }
     }
     if (["logic", "variable", "curve"].includes(kind) && setting && values.has(setting)) candidates.add(id);
     if (kind !== "logic" || number(id + ".key") !== 10) continue;
@@ -180,8 +202,9 @@ export function diagnostics(doc: Snapshot) {
       for (const l of index.outgoing.get(id)!) {
         links.push(l);
         if (dead.has(l.to)) ids.add(l.to);
-        const gate = blocked.get(l.to) ?? excluded(l);
+        const gate = excluded(l);
         if (gate) evidence.push(gate);
+        evidence.push(...blocked.get(l.to) ?? []);
         for (const use of index.outgoing.get(l.to) ?? []) {
           const override = ignored.get(use);
           if (override) evidence.push(...override.fields);
@@ -197,7 +220,8 @@ export function diagnostics(doc: Snapshot) {
     const reason = loop ? "This cycle has no decoded route to an effect."
       : links.length ? "This chain reaches no effective destination in the decoded model."
       : "No outgoing signal path was found.";
-    add(kind, !uncertain, reason + (uncertain ? " " + uncertain : ""), [...ids],
+    const destination = links.some(l => unassigned.has(l.to)) ? " A mix in this chain has no assigned output channel." : "";
+    add(kind, !uncertain, reason + destination + (uncertain ? " " + uncertain : ""), [...ids],
       [...evidence, ...extra.map(e => e.field)], links);
   }
   return { findings, gaps: [...new Set(gaps)] };

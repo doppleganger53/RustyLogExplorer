@@ -90,8 +90,11 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
   const incomplete = join(scratch, 'incomplete.bin');
   const directOnly = join(scratch, 'direct-only.bin');
   const rejected = join(scratch, 'rejected.bin');
+  const reversed = join(fixtures, 'models/m4/trims/X20S-1.6.3-reversed.bin');
+  const paired = join(fixtures, 'models/m4/trims/X20RS-1.6.3-paired-reversed.bin');
   const readOnly = ['matrix/X20S', 'later/X20RS', 'modern/26.1.2-stock']
     .map(name => join(fixtures, 'models/m4', name + '.bin'));
+  readOnly.push(reversed, paired);
   const extraHashes = async () => Object.fromEntries(await Promise.all([drive, incomplete, directOnly, rejected, ...readOnly]
     .map(async path => [basename(path), await sha256(path)])));
   results.additionalInputs = await extraHashes();
@@ -110,6 +113,13 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
       button.click();
       return true;
     }, label, parent), label);
+  }
+
+  async function retraceFromDetails(area) {
+    await action('Full page', '.signal-detail .model-details');
+    await action('Diagram', '[data-model-browser] .model-details');
+    await view('trace');
+    assert.equal(await dom(() => document.querySelector('.signal-toolbar [aria-pressed=true]').innerText), area);
   }
 
   // Keep repeated links in the evidence. A map keyed by owner or field loses parallel uses.
@@ -164,6 +174,8 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
   const object = id => '.overview-cards [data-object="' + id + '"]';
   const selected = selector => visible(selector + '[aria-current=true]', '');
   const scale = () => dom(() => document.querySelector('.diagram-scale').innerText);
+  const pairedNodes = () => dom(() => [...document.querySelectorAll('.diagram-card[aria-pressed=true]')]
+    .map(card => card.dataset.signalNode).sort());
 
   for (const [size, width, height, deviceScaleFactor] of [
     ['short', 1280, 640, 1], ['720p', 1280, 720, 1], ['wide', 1920, 1080, 1], ['4k-150', 2560, 1440, 1.5],
@@ -248,10 +260,19 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
     assert.deepEqual(await graph(), pair, 'both endpoint methods select the same route');
 
     await activate(overview);
+    await view('overview');
+    assert.deepEqual(await pairedNodes(), [ch1Id, aileronId], 'Control restores the selected pair');
+    await action('Clear pair');
+    assert.deepEqual(await pairedNodes(), []);
     if (size === 'short') {
       evidence.restoredZoom = await scale();
       assert.equal(evidence.restoredZoom, evidence.overviewZoom);
-      assert(!await dom(() => !!document.querySelector('.diagram-card[aria-pressed=true]')));
+      await activate(back);
+      await view('connections');
+      await activate(back);
+      await view('overview');
+      assert.deepEqual(await pairedNodes(), evidence.paired, 'Back restores the original pair after clearing the copy');
+      await action('Clear pair');
     }
     evidence.reverseGraph = await hoverTrace(ch1);
     await expectGraph(reverseNodes, reverse);
@@ -404,6 +425,58 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
     await activate(back);
     await view('overview');
     await checkValues(false);
+    if (size === 'short') {
+      const context = () => dom(() => {
+        const pane = document.querySelector('.diagram-pane');
+        return {
+          mode: document.querySelector('[data-model-mode]').value,
+          order: document.querySelector('.diagram-order select').value,
+          zoom: document.querySelector('.diagram-scale').innerText,
+          focus: document.activeElement.dataset.signalNode,
+          left: pane.scrollLeft, top: pane.scrollTop,
+        };
+      });
+      await fill(order, 'channels');
+      await activate(trace + ' [aria-label="Fit width"]');
+      await activate(trace + ' [aria-label="Zoom in"]');
+      await dom(selector => {
+        document.querySelector(selector).focus();
+        document.querySelector('.diagram-pane').scrollTo(80, 110);
+      }, ch1);
+      const origin = await context();
+      assert(origin.left || origin.top, 'exercise a scrolled overview');
+      assert.equal(origin.focus, ch1Id);
+      await activate(ch1);
+      await view('trace');
+      await fill('[data-model-mode]', 'flight_modes[1]');
+      await retraceFromDetails('Control');
+      await activate(overview);
+      await view('overview');
+      evidence.modeReturn = await context();
+      assert.deepEqual(evidence.modeReturn, origin, 'Control restores the originating overview across mode changes');
+      await checkValues(false);
+      await dom(() => history.back());
+      await view('trace');
+      await selected(ch1);
+      assert.equal(await dom(() => document.querySelector('[data-model-mode]').value), 'flight_modes[1]');
+      await dom(() => history.forward());
+      await view('overview');
+      assert.deepEqual(await context(), origin, 'Forward recovers the returned overview');
+      for (const fullPage of [false, true]) {
+        await activate(ch1);
+        await fill('[data-model-mode]', 'flight_modes[1]');
+        if (fullPage) await action('Full page', '.signal-detail .model-details');
+        await activate(fullPage ? '[data-model-browser] [data-setting="channels[0].curve"]'
+          : trace + ' [data-signal-setting="channels[0].curve"]');
+        await visible('[data-model-detail] h3', 'channels[0].curve');
+        await action('Trace', '[data-model-detail]');
+        await selected(ch1);
+        await activate(overview);
+        await view('overview');
+        assert.deepEqual(await context(), origin, 'Trace from an exact setting preserves the originating overview');
+        await checkValues(false);
+      }
+    }
     await activate(values);
     await checkValues(true);
     await openModel(join(scratch, 'branches.bin'));
@@ -413,6 +486,12 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
     await visible('.object-key', 'Function switch');
     await capture('model-sensors-' + size);
     await action('Icon key');
+    if (size === 'short') {
+      await activate('.diagram-card[data-kind=sensor]:not([aria-expanded=false])');
+      await retraceFromDetails('Sensors');
+      await action('Sensors');
+      await view('sensors');
+    }
     await openModel(drive);
     await activate(whole);
     await view('overview');
@@ -464,7 +543,13 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
     await view('trace');
     evidence.actionTrace = (await graph()).nodes.filter(id => id.startsWith('functions['));
     assert.deepEqual(evidence.actionTrace, ['functions[0]', 'functions[1]']);
-    await activate(back);
+    if (size === 'short') {
+      await fill('[data-model-mode]', 'flight_modes[1]');
+      await retraceFromDetails('Special functions');
+      await action('Special functions');
+      assert.equal(await dom(() => document.querySelector('[data-model-mode]').value), '');
+      assert.deepEqual(await graph(), expanded, 'Special functions restores the expanded chain across mode changes');
+    } else await activate(back);
     await view('functions');
     for (const slot of [0, 1]) {
       const id = 'functions[' + slot + ']';
@@ -534,6 +619,8 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
     assert.deepEqual((await graph()).links, []);
     await activate(overview);
     await view('overview');
+    assert.deepEqual(await pairedNodes(), ['channels[23]', 'mixes[15]']);
+    await action('Clear pair');
   }
 
   // Reuse the reference graph case from Dependencies. The two sensor uses
@@ -587,6 +674,46 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
   for (const path of readOnly) {
     await openModel(path);
     await visible('.overview-line', 'Read only');
+    if (path === reversed) {
+      const profile = await visible('.overview-line', 'ETHOS format 0.1.34');
+      assert(profile.includes('X20S'));
+      await activate(whole);
+      const trim = node('trims[3]');
+      await visible(trim, 'Aileron trim');
+      await activate(trim, 8);
+      await activate(mix, 8);
+      await action('Show connections');
+      await view('connections');
+      results.reversedTrim = await expectGraph(['trims[3]', mixId], { 'mixes[0].trim': 'modifier' });
+      assert.equal(await dom(() => document.querySelector('[data-signal-link="mixes[0].trim"]').dataset.status), 'resolved');
+
+      // The saved button assignment still points to the opposite trim.
+      await click('[data-model-tab=dependencies]');
+      await fill('[data-dep-search]', 'cross_trims[3]');
+      await click('[data-dep-object="cross_trims[3]"]');
+      const assignment = '[data-dep-field="cross_trims[3]"]';
+      await visible(assignment, 'Trim assignment');
+      await click(assignment);
+      results.reversedAssignment = await dom(() => document.querySelector('[data-dep-to]').dataset.depTo);
+      assert.equal(results.reversedAssignment, 'trims[0]');
+    }
+    if (path === paired) {
+      const profile = await visible('.overview-line', 'ETHOS format 0.1.34');
+      assert(profile.includes('X20RS'));
+      await activate(whole);
+      const stick = 'control:1581:analog:3';
+      const flapMix = 'mixes[4]';
+      await activate(node(stick), 8);
+      await activate(node(flapMix), 8);
+      await action('Show connections');
+      await view('connections');
+      await activate('[data-expand="mixes[4].trim"]');
+      results.pairedFlaps = await expectGraph([stick, flapMix, 'trims[3]'], {
+        'mixes[4].key': 'value', 'mixes[4].trim': 'modifier',
+      });
+      results.pairedCoverage = await visible(trace + ' [data-signal-coverage]', '5 mix records decoded');
+      assert.equal(results.pairedCoverage, '5 mix records decoded');
+    }
     if (basename(path) === '26.1.2-stock.bin') {
       await activate('[data-route=mixes]');
       const row = '[data-section=Mixes] tbody tr:first-child';

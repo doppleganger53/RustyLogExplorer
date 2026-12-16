@@ -1,8 +1,31 @@
 # ETHOS model compatibility
 
-The dispatcher uses the board word and three file version bytes together.
-These are observed pairs, independent of firmware release or folder name.
-A recognized header selects a reader. It cannot establish complete coverage.
+## M4 verification scope
+
+The [Model Explorer roadmap](https://github.com/doppleganger53/RustyLogExplorer/issues/90)
+sets **ETHOS 1.6.2** as the minimum for verified M4 support. Only these ten
+board and file format pairs are in scope. The header stores the board word
+and three format bytes. It cannot identify the exact firmware release.
+For example, both ETHOS 1.6.2 and 1.6.3 wrote 0.1.34.
+
+| File format | Boards | Matching ETHOS used for comparison |
+| --- | --- | --- |
+| 0.1.34 | X20S, X20 Pro AW, X20RS | 1.6.3 |
+| 0.1.35 | X20S, X20RS | 1.6.4 |
+| 0.1.37 | X20S, X20 Pro AW, X20RS | 1.6.8 |
+| 0.2.20 | X20RS | 26.1.0 |
+| 0.2.22 | X20RS | 26.1.2 |
+
+These comparisons do not establish compatibility with untested releases.
+The 16 earlier pairs below retain best-effort, read-only inspection outside
+M4 acceptance. A recognized header selects a reader. Check individual paths
+for unread sections and unresolved relationships.
+
+Only eligible loose X20 Pro AW 0.1.37 files allow edits. Sensor editing
+requires complete telemetry. **Save copy** verifies a new file and leaves
+the original unchanged. ZIP members and history comparisons are read-only.
+
+## All observed pairs
 
 | Board | File formats | Pairs |
 | --- | --- | ---: |
@@ -11,15 +34,18 @@ A recognized header selects a reader. It cannot establish complete coverage.
 | X20RS (1581) | 0.1.19, 0.1.22, 0.1.23, 0.1.28, 0.1.33, 0.1.34, 0.1.35, 0.1.37, 0.2.20, 0.2.22 | 10 |
 
 The [inventory baseline](https://github.com/doppleganger53/RustyLogExplorer/issues/131)
-was reproduced across 5,127 occurrences, 839 distinct binaries and 16 formats.
+spans 5,127 occurrences, 839 distinct binaries, 26 pairs and 16 formats.
+Keep both groups in regression checks.
+
+| Group | Pairs | Distinct binaries | Occurrences |
+| --- | ---: | ---: | ---: |
+| M4 scope | 10 | 492 | 2,843 |
+| Earlier formats | 16 | 347 | 2,284 |
+
 Count loose files under radio/models and ZIP members under models in memory,
 deduplicate by SHA-256 of original bytes and group by the original header.
 Report changed counts separately. Signature, marker, length and CRC are
 checked before record decoding. Unsupported pairs fail.
-
-Only X20 Pro AW 0.1.37 retains its existing edit and verified copy operations.
-Sensor editing requires complete telemetry. ZIP and history readers always
-return read-only models, including this profile.
 
 ## Recording coverage
 
@@ -92,8 +118,8 @@ end offset. The [module tests](../../src-tauri/crates/ethos-model/src/radio.rs)
 check representative boundaries. Protocol labels come from FrSky's
 [pinned registrations](https://github.com/FrSkyRC/ETHOS-Feedback-Community/blob/3566188cc979bb43db78ea64f42567e8c6f0cc47/lua/modules/multi/main.lua).
 A conversion that disables a module can corroborate downstream framing
-but cannot confirm its original protocol settings. Matching native
-verification of historical paths remains a separate acceptance check.
+but cannot confirm its original protocol settings. Record any missing
+native evidence even for pairs outside M4 acceptance.
 
 ## Format-specific evidence
 

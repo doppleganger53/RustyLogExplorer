@@ -34,6 +34,12 @@ The native 26.1.x JSON covers the model, trainer, trims, output settings, RF, lo
 
 Both layouts have trainer settings before the plane options. The verified variants use an empty Bluetooth connection, empty, cable-only or Bluetooth-only trainer links, and absent or 16-row input settings. After the sensor list, two bytes precede the main screen collection. The observed glasses layout has zero widgets or one source widget. The checklist follows its two option bytes. Only empty Lua registration lists were established. Unverified variants stop at the first unsupported record.
 
+## Test and Offset destinations
+
+On both matching X20RS simulators the Outputs count for Test (key 31) and Offset (key 32) stepped from 16 to 15, back to 16 and stayed at 16 after another increase. Single-mix synthetic models with 1 and 16 assignments opened and retained their settings on resave. Both versions showed Invalid data at 17, 23, 24 and 25 assignments for both keys.
+
+The [synthetic tests](../../src-tauri/crates/ethos-model/tests/m4_destinations.rs) splice the stock Test or Offset header into each 16-output fixture. Test carries eight timing and range bytes. Offset carries +80 and one inversion byte per group of up to eight assignments. The reader retains the existing 1–64 storage range and stops outside it. Above 16, saved assignments remain visible with a warning and cannot establish verified routes. The editor cap applies even where a specific width has no load test. Earlier profiles retain their existing rules.
+
 ## A carried-over Free mix
 
 Native 26.1.0 offered at most 16 destinations in the editor. ETHOS 26.1.0 and 26.2.0 showed an invalid-data dialog for a saved 24-destination configuration. The 0.2.20 reader recognizes the specific stored layout, shows a firmware warning and keeps it read-only. This does not establish that ETHOS will open or execute it.

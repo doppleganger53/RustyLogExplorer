@@ -78,6 +78,46 @@ test("Summary counts staged settings independently of the regenerated header", (
   assert.equal(stagedSettingCount({ staged }), 2);
 });
 
+test("Free mix weight actions keep their own activation and ordered rates across intervening curves", () => {
+  const first = "mixes[0].actions[0]";
+  const curve = "mixes[0].actions[1].curve";
+  const last = "mixes[0].actions[2]";
+  const settings = [
+    field("mixes[0].active_condition", "Gate"),
+    field(first + ".active_condition", "Cruise"), field(first + ".weight", "70"),
+    field(first + ".rates[0].condition", "Switch position 0"), field(first + ".rates[0].value", "35"),
+    field(first + ".rates[1].condition", "Landing"), field(first + ".rates[1].value", "-30"),
+    field(curve + ".rates[0].condition", "Other"), field(curve + ".rates[0].curve", "Expo"),
+    field(last + ".active_condition", "Switch position 4"), field(last + ".weight", "70"),
+    field(last + ".rates[0].condition", "Landing"), field(last + ".rates[0].value", "0"),
+  ];
+  const view = overview({ ...model, settings, physicalSources: {
+    [first + ".rates[0].condition"]: { control: { name: "SA" }, position: "up" },
+    [last + ".active_condition"]: { control: { name: "SB" }, position: "middle", inverted: true },
+  } });
+  const row = recordCells(view, collections.find(c => c.root === "mixes"), "mixes[0]", settings);
+  assert.deepEqual(row.slice(-2), [
+    "Action 1 · Default 70%\nSA up → 35%\nLanding → -30%\nAction 3 · Default 70%\nLanding → 0%",
+    "Gate\nAction 1 · Cruise\nAction 3 · SB middle · inverted",
+  ]);
+});
+
+test("Free mix List distinguishes unset conditions from incomplete rate and activation fields", () => {
+  const action = "mixes[0].actions[0]";
+  const settings = [
+    field(action + ".weight", "70"),
+    { ...field(action + ".rates[0].condition", "None"), typed: { type: "absent" } },
+    field(action + ".rates[0].value", "35"), field(action + ".rates[1].value", "Variable 2"),
+    field(action + ".rates[2].condition", "Landing"),
+  ];
+  const view = overview({ ...model, settings });
+  const row = recordCells(view, collections.find(c => c.root === "mixes"), "mixes[0]", settings);
+  assert.deepEqual(row.slice(-2), [
+    "Action 1 · Default 70%\nUnset → 35%\nUnread → Variable 2\nLanding → Unread",
+    "Action 1 · Unread",
+  ]);
+});
+
 test("flight mode numbering matches the selector and rate conditions stay searchable in saved order", () => {
   const mix = "mixes[0]";
   const rates = mix + ".rates";

@@ -45,6 +45,71 @@ test("only a verified coupling with explicitly unset activation is marked inacti
   assert.deepEqual(findings(), []);
 });
 
+test("a direct mode contradiction explains the mask, activation and affected chain", () => {
+  const { doc, node, field, link, findings } = fixture();
+  const id = "mixes[0]", gate = id + ".active_condition", mask = id + ".flight_mode_mask";
+  const source = { category: 24, member: 0, options: 0 };
+  node("logic", "L"); node("mix", id); node("output", "CH1");
+  node("mode", "flight_modes[0]"); node("mode", "flight_modes[1]");
+  link("L", id); link(id, "CH1", "destination", id + ".channels[0].index");
+  link("flight_modes[0]", id, "activation", gate);
+  field("flight_modes.count", 2);
+  field(mask, 2);
+  field(gate, source, "source");
+  const result = findings();
+  assert.deepEqual(result.map(f => [f.kind, f.confirmed]), [["mode", true], ["chain", true]]);
+  for (const finding of result) {
+    for (const path of [gate, mask, "flight_modes.count"]) assert(finding.fields.includes(path));
+  }
+  assert.equal(result[0].links[0].field, gate);
+  source.options = 1;
+  assert.deepEqual(findings(), []);
+  source.options = 0;
+  field("flight_modes.count", null, "opaque");
+  assert.deepEqual(findings(), []);
+  field("flight_modes.count", 2);
+  doc.signalGraph.links.pop();
+  assert.deepEqual(findings(), []);
+});
+
+test("only fully decoded unassigned channels orphan a mix input, and shared effects preserve it", () => {
+  const { doc, node, field, link, findings } = fixture();
+  const id = "mixes[0]", count = id + ".channels.count";
+  const a = id + ".channels[0].index", b = id + ".channels[1].index";
+  const coverage = doc.signalGraph.coverage;
+  coverage.declaredMixes = coverage.decodedMixes = 1;
+  node("logic", "L"); node("mix", id); link("L", id);
+  field(id + ".input", { category: 13, member: 0, options: 0 }, "source");
+  assert.deepEqual(findings(), []);
+  field(count, 1);
+  assert.deepEqual(findings(), []);
+  field(a, 0);
+  const [chain] = findings();
+  assert.equal(chain.kind, "chain");
+  assert.equal(chain.confirmed, true);
+  assert.match(chain.reason, /no assigned output channel/);
+  for (const path of [count, a, id + ".input"]) assert(chain.fields.includes(path));
+  field(count, 2);
+  assert.deepEqual(findings(), []);
+  field(b, null, "opaque");
+  assert.deepEqual(findings(), []);
+  field(b, 1);
+  assert.deepEqual(findings(), []);
+  field(b, 0);
+  assert(findings()[0].fields.includes(b));
+  coverage.partialMixes.push(id);
+  assert.deepEqual(findings(), []);
+  coverage.partialMixes.pop();
+  coverage.declaredMixes = 2;
+  assert.equal(findings()[0].confirmed, false);
+  coverage.declaredMixes = 1;
+  node("timer", "T"); link(id, "T");
+  assert.deepEqual(findings(), []);
+  doc.signalGraph.links.pop();
+  link("L", "T");
+  assert.deepEqual(findings(), []);
+});
+
 test("different uses of a single switch and repeated actions have distinct captions", () => {
   const caption = field => assignmentRole({ role: "activation", field: "mixes[2]." + field });
   assert.equal(caption("curve.rates[0].condition"), "Curve rate 1");

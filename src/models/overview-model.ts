@@ -90,14 +90,36 @@ export function recordCells(view: Overview, collection: Collection, id: string, 
       const inputs = view.incoming.get(id)?.filter(l => l.role === "value") ?? [];
       const outputs = view.outgoing.get(id)?.filter(l => l.role === "destination") ?? [];
       const caption = (key: string, status: string) => (view.labels.get(key) ?? key) + (status === "resolved" ? "" : " · " + status);
-      const weights = fields.filter(f => /\.(weight|weights\[\d+\])$/.test(f.path)).map(f => operand(f.path));
-      const rates = fields.filter(f => /^mixes\[\d+\]\.rates\[\d+\]\.value$/.test(f.path));
+      // Free mixes store each weight and its rate selectors under a separate action.
+      const groups = new Map<string, Set<string>>();
+      for (const field of fields) {
+        const match = /^(mixes\[\d+\](?:\.actions\[\d+\])?)\.(?:weight|(rates\[\d+\])\.(?:condition|value))$/.exec(field.path);
+        if (!match) continue;
+        const [, owner, rate] = match;
+        const rates = groups.get(owner) ?? new Set<string>();
+        if (rate) rates.add(owner + "." + rate);
+        groups.set(owner, rates);
+      }
+      const saved = (path: string) => view.settings.get(path)?.typed?.type === "absent" ? "Unset" : operand(path) || "Unread";
       const percent = (s: string) => /^-?\d+$/.test(s) ? s + "%" : s;
-      const weight = rates.length ? ["Default " + percent(weights[0] || "Unread"), ...rates.map(f =>
-        (operand(f.path.replace(/\.value$/, ".condition")) || "Unread") + " → " + percent(operand(f.path)))].join("\n")
-        : weights.join(" · ");
+      const weights = fields.filter(f => /\.weights\[\d+\]$/.test(f.path)).map(f => operand(f.path));
+      const activations = [active];
+      const detailed = [...groups].some(([owner, rates]) => rates.size || (owner !== id && view.settings.has(owner + ".active_condition")));
+      for (const [owner, rates] of groups) {
+        const base = saved(owner + ".weight");
+        if (!detailed) {
+          weights.push(base);
+          continue;
+        }
+        const action = /\.actions\[(\d+)\]$/.exec(owner);
+        const prefix = action ? "Action " + (Number(action[1]) + 1) + " · " : "";
+        if (action) activations.push(prefix + saved(owner + ".active_condition"));
+        weights.push(prefix + "Default " + percent(base));
+        for (const rate of rates) weights.push(saved(rate + ".condition") + " → " + percent(saved(rate + ".value")));
+      }
       return [label, inputs.map(l => caption(l.from, l.status)).join(", ") || get("input"),
-        outputs.map(l => caption(l.to, l.status)).join(", "), get("operation"), weight, active];
+        outputs.map(l => caption(l.to, l.status)).join(", "), get("operation"), weights.join(detailed ? "\n" : " · "),
+        activations.filter(Boolean).join("\n")];
     }
     case "flight_modes": return [label, active, get("fade_in"), get("fade_out")];
     case "logic_switches": return [label, get("key"), all(/\.values\[\d+\]$/), active];

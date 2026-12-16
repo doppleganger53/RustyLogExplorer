@@ -40,18 +40,21 @@ export function renderAvailability(host: HTMLElement, doc: Snapshot, nav: Explor
     }
     if (item.potential.length && !showModes) name.append(element("p", "Potential positions · " + item.potential.join(", ")));
     const uses = element("div", "", "availability-uses");
-    for (const { field, link, source, logging } of item.uses) {
-      const position = source?.category === 9 ? "Proportional · all positions" : source?.position;
-      const caption = [logging && "Write logs", position, source?.inverted && "inverted",
-        isEdge(source) && "Edge", link && assignmentRole(link),
-        link && result.labels.get(link.to), field].filter(Boolean).join(" · ");
+    function jump(field: string, caption: string, kind = "assignment") {
       const button = element("button", caption);
       button.type = "button";
-      button.dataset.assignment = field;
+      button.dataset[kind] = field;
       button.setAttribute("aria-label", item.control.name + " · " + caption);
       button.onclick = () => nav.setting(field);
       uses.append(button);
     }
+    for (const { field, link, source, logging } of item.uses) {
+      const position = source?.category === 9 ? "Proportional · all positions" : source?.position;
+      jump(field, [logging && "Write logs", position, source?.inverted && "inverted",
+        isEdge(source) && "Edge", link && assignmentRole(link),
+        link && result.labels.get(link.to), field].filter(Boolean).join(" · "));
+    }
+    for (const { field, label } of item.related ?? []) jump(field, "Related · " + label + " · " + field, "related");
     card.append(name, uses);
     return card;
   }
@@ -61,9 +64,9 @@ export function renderAvailability(host: HTMLElement, doc: Snapshot, nav: Explor
   const free = verify
     ? group("candidates", "Available inputs", available.length + " to verify",
       available.length ? "No assignment found in the decoded settings. Check these inputs in ETHOS before using them."
-        : "No unused inputs found in the decoded settings.")
+        : "No available inputs identified in the decoded settings.")
     : group("global", "Available inputs", available.length,
-      available.length ? "No saved assignments in any flight mode." : "All stock inputs have saved assignments.");
+      available.length ? "No saved assignments in any flight mode." : "No stock inputs confirmed available.");
   if (verify) free.append(element("p", result.limits.join(" "), "availability-warning"));
   const groups = element("div", "", "availability-groups");
   for (const [kind, label] of inputGroups) {
@@ -90,7 +93,7 @@ export function renderAvailability(host: HTMLElement, doc: Snapshot, nav: Explor
   for (const item of result.partial) partial.append(row(item));
   if (result.uncertain.length) {
     const unknown = group("uncertain", "Assignments to check", result.uncertain.length,
-      "These inputs have saved uses. Some positions or additional uses are uncertain.");
+      "Check saved assignments and possible interactions with other controls.");
     for (const item of result.uncertain) unknown.append(row(item));
   }
   if (result.assigned.length) {

@@ -13,6 +13,7 @@ export interface Visit {
   slot?: number;
   mode?: string;
   trace: TraceState;
+  origin?: Visit;
   title: string;
   inspector?: { section?: string; filter?: string; selected?: string };
   restore?: () => void;
@@ -95,9 +96,17 @@ export function mountNavigation(host: HTMLElement, render: (view: Visit) => void
       cursor = -1;
       generation++;
     } else remember();
-    const mode = current()?.mode;
+    const source = current();
+    // Details and exact setting jumps can open another trace. A top-level
+    // tab (including Model settings without a path) starts a new context.
+    const inspecting = (page === "details" || page === "settings") && options.path;
+    const drillDown = inspecting || (page === "signal" && options.trace?.selected);
+    const overviewSource = source?.page === "signal" && !source.trace.selected;
+    const origin = drillDown ? (overviewSource ? source : source?.origin) : undefined;
+    const trace = newTrace();
+    if (inspecting) trace.area = origin?.trace.area;
     visits.splice(cursor + 1);
-    visits.push({ page, title: headings[page], mode, trace: newTrace(), ...options });
+    visits.push({ page, title: headings[page], mode: source?.mode, trace, origin, ...options });
     cursor++;
     if (location.hash === "#models") {
       if (reset) history.replaceState(stamp(), "");
@@ -107,15 +116,16 @@ export function mountNavigation(host: HTMLElement, render: (view: Visit) => void
   }
 
   function overview(area?: TraceState["area"]) {
-    const mode = !area && !current().trace.area && !current().trace.selected && current().page === "signal"
-      ? undefined : current().mode;
+    const view = current();
+    const origin = view.origin && view.origin.trace.area === area ? view.origin : undefined;
+    const mode = !area && !view.trace.area && !view.trace.selected && view.page === "signal"
+      ? undefined : (origin ?? view).mode;
     // Keep the previous overview immutable. Returning to it starts a new
     // history step so Back can still recover the trace that led here.
-    const prior = visits.slice(0, cursor + 1).reverse().find(v =>
+    const prior = origin ?? visits.slice(0, cursor + 1).reverse().find(v =>
       v.page === "signal" && !v.trace.selected && v.trace.area === area && v.mode === mode);
     if (prior && prior === current()) return;
     const trace = prior ? structuredClone(prior.trace) : newTrace();
-    trace.paired = [];
     trace.area = area;
     const title = area === "functions" ? "Special functions" : area === "sensors" ? "Sensors" : "Control";
     open("signal", { title, mode, trace, restore: prior?.restore });

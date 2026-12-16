@@ -6,21 +6,40 @@ use super::{
 };
 use std::ops::Range;
 
+pub(super) fn unverified_destinations<'a>(
+    model: &Model,
+    field: &'a Field,
+) -> Option<(&'a str, &'static str)> {
+    let id = field.path.strip_suffix(".channels.count")?;
+    if model.board != 0x1581 || !id.starts_with("mixes[") {
+        return None;
+    }
+    let Value::Integer(n @ 17..) = field.typed else {
+        return None;
+    };
+    let Value::Enum { raw, .. } = model.field(&format!("{id}.key"))?.typed else {
+        return None;
+    };
+    match (&model.bytes[5..8], raw, n) {
+        ([0, 2, 20], 1, 24) => Some((id, "ETHOS 26.1.0 rejected this configuration.")),
+        ([0, 2, 20 | 22], 31 | 32, _) => Some((
+            id,
+            "More than 16 destinations are unverified on this firmware.",
+        )),
+        _ => None,
+    }
+}
+
 pub(super) fn decode(model: &mut Model) -> Result<()> {
     legacy::decode_with(model, settings)?;
     for field in &model.fields {
-        if let Some(id) = field.path.strip_suffix(".channels.count") {
-            if matches!(field.typed, Value::Integer(24))
-                && matches!(
-                    model.field(&format!("{id}.key")).map(|f| &f.typed),
-                    Some(Value::Enum { raw: 1, .. })
-                )
-                && model.records.iter().any(|record| record.path == id)
-            {
-                model.warnings.push(format!(
-                    "{id}: 24 saved destinations. ETHOS 26.1.0 rejected this configuration. Only the stored relationships are shown."
-                ));
-            }
+        if let Some((id, reason)) = unverified_destinations(model, field)
+            .filter(|(id, _)| model.records.iter().any(|record| record.path == *id))
+        {
+            model.warnings.push(format!(
+                "{id}: {} saved destinations. {reason} Only the stored relationships are shown.",
+                field.value
+            ));
         }
     }
     Ok(())
