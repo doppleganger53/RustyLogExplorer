@@ -101,4 +101,44 @@ For a numeric telemetry source, options 2 and 4 select the minimum and maximum. 
 
 Category 14 extra trim members follow the board's stock trims. Named shared extra trims with distinct values appeared at members 4–7 on X20S and 6–9 on X20RS and X20 Pro AW. Members 4 and 5 on the latter boards remain T5 and T6.
 
+### ETHOS 1.6.3 Boolean AND operands
+
+The [X20RS](../../fixtures/models/m4/controls/x20rs-34-and.bin) and
+[X20S](../../fixtures/models/m4/controls/x20s-34-and.bin) controls use
+format 0.1.34, logical key 10 and zero-based operand slots. With the
+underlying event inactive, category 27 option 1 changed false to true
+while the numeric reading stayed −100. The measured inverted operands
+are X20RS Throttle cut (member 1) in slot 1, X20RS Throttle active
+(member 2) in slots 1 and 3, and X20S Throttle active in slot 3.
+With all peers true, LS1 was true and CH1 read 819. Option 0, a false
+peer or a numeric Greater comparison (key 3) gave zero. All 22 cases
+repeated on reopen with the same payload apart from runtime and CRC.
+
+### ETHOS 1.6.3 analog and function switch options
+
+On [X20S](../../fixtures/models/m4/controls/x20s-34-abs08.bin), compare
+category 8 members 0, 1 and 3 with options 0 and 8 as operand 0 of
+absolute Greater (key 5) with a threshold of 50. At −85%, −20%, +20%
+and +85%, both options read −870, −205, +205 and +870. LS1 enabled CH1
+at 819 for both outer positions and left it at zero for both inner
+positions. At threshold 10, the sequence −20%, −5%, 0%, +5%, +20%,
++5%, −20% gave −205, −51, 0, 51, 205, 51, −205 with both options.
+CH1 read 819 only at ±20% and zero elsewhere. All twelve cases
+repeated on reopen. Keep option 8 as a saved
+numeric option in this comparison without inferring an Edge trigger.
+
+On [X20RS](../../fixtures/models/m4/controls/x20rs-34-fs38.bin), use FS3
+(category 12 member 2) as the condition for a variable action adding 3.
+Monitor the variable on CH1. Compare the default and saved on and off
+states in twelve cases. Options 0 and 8 were active when on, 1 and 9
+when off. The opposite states gave zero.
+
+| Active condition | CH1 on load | CH1 on reopen |
+| --- | --- | --- |
+| Level (0 or 1) | 15, 31, 61 | 77, 92, 123 |
+| Edge (8 or 9) | 3, 3, 3 | 6, 6, 6 |
+
+These samples distinguish repeated increments from a single increment
+while held. Live physical switch transitions and timing remain untested.
+
 Timer starts can read the Throttle active event, category 27 member 2. A controlled inactive event kept the timer at zero. Inverting the start condition advanced the timer with an Always off reset, while an Always on reset held it at zero. Two 0.0.51 timer starts mapped to that event on conversion only. Right and Left in the tested direction conditions refer to the sign of the mix signal. A 50% Right action scaled the positive stimulus and left the negative one untouched, with the opposite result for Left.

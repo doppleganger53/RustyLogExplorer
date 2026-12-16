@@ -91,9 +91,10 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
   const directOnly = join(scratch, 'direct-only.bin');
   const rejected = join(scratch, 'rejected.bin');
   const reversed = join(fixtures, 'models/m4/trims/X20S-1.6.3-reversed.bin');
+  const paired = join(fixtures, 'models/m4/trims/X20RS-1.6.3-paired-reversed.bin');
   const readOnly = ['matrix/X20S', 'later/X20RS', 'modern/26.1.2-stock']
     .map(name => join(fixtures, 'models/m4', name + '.bin'));
-  readOnly.push(reversed);
+  readOnly.push(reversed, paired);
   const extraHashes = async () => Object.fromEntries(await Promise.all([drive, incomplete, directOnly, rejected, ...readOnly]
     .map(async path => [basename(path), await sha256(path)])));
   results.additionalInputs = await extraHashes();
@@ -695,6 +696,23 @@ export async function checkSignalTrace(session, { click, choose, visible, sha256
       await click(assignment);
       results.reversedAssignment = await dom(() => document.querySelector('[data-dep-to]').dataset.depTo);
       assert.equal(results.reversedAssignment, 'trims[0]');
+    }
+    if (path === paired) {
+      const profile = await visible('.overview-line', 'ETHOS format 0.1.34');
+      assert(profile.includes('X20RS'));
+      await activate(whole);
+      const stick = 'control:1581:analog:3';
+      const flapMix = 'mixes[4]';
+      await activate(node(stick), 8);
+      await activate(node(flapMix), 8);
+      await action('Show connections');
+      await view('connections');
+      await activate('[data-expand="mixes[4].trim"]');
+      results.pairedFlaps = await expectGraph([stick, flapMix, 'trims[3]'], {
+        'mixes[4].key': 'value', 'mixes[4].trim': 'modifier',
+      });
+      results.pairedCoverage = await visible(trace + ' [data-signal-coverage]', '5 mix records decoded');
+      assert.equal(results.pairedCoverage, '5 mix records decoded');
     }
     if (basename(path) === '26.1.2-stock.bin') {
       await activate('[data-route=mixes]');

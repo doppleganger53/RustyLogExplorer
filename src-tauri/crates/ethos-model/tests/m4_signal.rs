@@ -565,6 +565,64 @@ fn native_aw_aileron_to_flaps_has_an_implicit_input_and_optional_trim() {
 }
 
 #[test]
+fn x20rs_163_flap_pair_is_a_prerequisite_and_not_an_input() {
+    let seed = fixture("m4/trims/X20RS-1.6.3-paired-reversed");
+    for model in [
+        seed.clone(),
+        patch(
+            &seed,
+            &[
+                ("mixes[4].weight", &[129, 100]),
+                ("mixes[4].active_condition", &[0]),
+            ],
+        ),
+        patch(&seed, &[("mixes[4].trim", &[1])]),
+    ] {
+        let graph = model.signal_graph();
+        assert!(!graph.coverage.partial_mix_reasons.contains_key("mixes[4]"));
+        let incoming: Vec<_> = graph.links.iter().filter(|l| l.to == "mixes[4]").collect();
+        assert!(incoming.iter().any(|l| l.from == "control:1581:analog:3"
+            && l.field == "mixes[4].key"
+            && l.status == SignalStatus::Resolved
+            && l.role == SignalRole::Value));
+        assert!(!incoming.iter().any(|l| l.from == "mixes[3]"));
+        assert_eq!(
+            incoming
+                .iter()
+                .any(|l| l.from == "trims[3]" && l.field == "mixes[4].trim"),
+            model.field("mixes[4].trim").unwrap().value == "On"
+        );
+    }
+    let mut options = seed
+        .raw(seed.field("model.airframe_options").unwrap().range.clone())
+        .unwrap()
+        .to_vec();
+    options[4] = 0;
+    for (field, replacement) in [
+        ("model.airframe_options", options.as_slice()),
+        ("mixes[3].channels[0].index", &[5]),
+        ("mixes[4].channels[1].index", &[6]),
+        ("mixes[4].active_condition", &[1, 1, 0, 0]),
+        ("mixes[4].weight", &[129, 38]),
+        ("mixes[4].flight_mode_mask", &[1, 0, 0, 0]),
+        ("mixes[4].differential", &[129, 5]),
+        ("mixes[4].trim", &[2]),
+    ] {
+        let graph = patch(&seed, &[(field, replacement)]).signal_graph();
+        assert!(
+            graph.coverage.partial_mix_reasons["mixes[4]"]
+                .iter()
+                .any(|s| s == "Implicit input unverified"),
+            "{field}"
+        );
+        assert!(!graph
+            .links
+            .iter()
+            .any(|l| matches!(l.field.as_str(), "mixes[4].key" | "mixes[4].trim")));
+    }
+}
+
+#[test]
 fn channel_spans_and_other_effects_preserve_each_use() {
     let graph = fixture("rf-external-ppm").signal_graph();
     let channels: Vec<_> = graph
@@ -731,6 +789,27 @@ fn restricted_mask_offers_each_allowed_mode_as_an_alternative() {
             .map(|l| l.from.as_str())
             .collect();
         assert_eq!(modes, allowed);
+    }
+}
+
+#[test]
+fn native_163_inverted_events_require_the_measured_board_member_and_slot() {
+    for board in ["x20rs", "x20s"] {
+        let seed = fixture(&format!("m4/controls/{board}-34-and"));
+        for slot in 0..4 {
+            let path = format!("logic_switches[0].values[{slot}]");
+            for member in [1, 2] {
+                let model = patch(&seed, &[(&path, &[27, 1, member, 0])]);
+                let graph = model.signal_graph();
+                let link = graph.links.iter().find(|l| l.field == path).unwrap();
+                assert_eq!(
+                    link.status == SignalStatus::Resolved,
+                    (board == "x20rs" && slot == 1) || (member == 2 && slot == 3),
+                    "{board} member {member} slot {slot}"
+                );
+                assert_eq!(link.value, model.field(&path).unwrap().typed);
+            }
+        }
     }
 }
 
@@ -971,6 +1050,68 @@ fn extra_trim_members_start_after_the_boards_physical_trims() {
             .links
             .iter()
             .any(|l| l.field == "mixes[0].input" && l.status == SignalStatus::Missing));
+    }
+}
+
+#[test]
+fn native_163_abs_greater_accepts_only_the_measured_analog_operands() {
+    let seed = fixture("m4/controls/x20s-34-abs08");
+    let path = "logic_switches[0].values[0]";
+    for threshold in [10, 50] {
+        for member in [0, 1, 3] {
+            let model = patch(
+                &seed,
+                &[
+                    (path, &[8, 8, member, 0]),
+                    ("logic_switches[0].values[1]", &[129, threshold]),
+                ],
+            );
+            assert!(model
+                .signal_graph()
+                .links
+                .iter()
+                .any(|l| l.field == path && l.status == SignalStatus::Resolved));
+        }
+    }
+    for (member, options, resolved) in [
+        (0, 8, true),
+        (1, 8, true),
+        (3, 8, true),
+        (2, 8, false),
+        (0, 9, false),
+    ] {
+        let m = patch(&seed, &[(path, &[8, options, member, 0])]);
+        let sources = m.physical_sources();
+        assert_eq!(sources[path].options, options);
+        assert_eq!(sources[path].unknown_options == 0, resolved);
+        let graph = m.signal_graph();
+        let link = graph.links.iter().find(|l| l.field == path).unwrap();
+        assert_eq!(link.status == SignalStatus::Resolved, resolved);
+        assert_eq!(link.value, m.field(path).unwrap().typed);
+    }
+    for (field, bytes) in [
+        ("logic_switches[0].key", &[3][..]),
+        ("logic_switches[0].values[1]", &[129, 49]),
+    ] {
+        let model = patch(&seed, &[(field, bytes)]);
+        assert_eq!(model.physical_sources()[path].unknown_options, 8);
+    }
+}
+
+#[test]
+fn native_163_variable_edge_is_limited_to_fs3() {
+    let seed = fixture("m4/controls/x20rs-34-fs38");
+    let path = "variables[0].actions[0].condition";
+    for (member, options, resolved) in [(2, 8, true), (2, 9, true), (1, 8, false), (2, 10, false)] {
+        let model = patch(&seed, &[(path, &[12, options, member, 0])]);
+        let sources = model.physical_sources();
+        assert_eq!(sources[path].options, options);
+        assert_eq!(sources[path].inverted, Some(options & 1 != 0));
+        assert_eq!(sources[path].unknown_options == 0, resolved);
+        let graph = model.signal_graph();
+        let link = graph.links.iter().find(|l| l.field == path).unwrap();
+        assert_eq!(link.status == SignalStatus::Resolved, resolved);
+        assert_eq!(link.value, model.field(path).unwrap().typed);
     }
 }
 

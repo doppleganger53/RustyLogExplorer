@@ -91,9 +91,9 @@ class SandboxTests(unittest.TestCase):
                              {"app/" + run.APP, "node.exe", "python.zip", *run.SHARED, *run.MODELS,
                               *resources, *("app/" + name for name in resources)})
             self.assertEqual(archive.read("app/LICENSE"), archive.read("LICENSE"))
-            trim = "X20S-1.6.3-reversed.bin"
-            self.assertEqual(hashlib.sha256(archive.read("fixtures/models/m4/trims/" + trim)).hexdigest(),
-                             run.MODEL_TRACE_HASHES[trim])
+            for trim in ("X20S-1.6.3-reversed.bin", "X20RS-1.6.3-paired-reversed.bin"):
+                self.assertEqual(hashlib.sha256(archive.read("fixtures/models/m4/trims/" + trim)).hexdigest(),
+                                 run.MODEL_TRACE_HASHES[trim])
             source = archive.read("tools/qa/models/check.mjs").decode()
             self.assertIn(manifest["id"], source)
             self.assertNotIn(run.HOSTED, source)
@@ -209,7 +209,11 @@ class SandboxTests(unittest.TestCase):
                      stockAvailable="SA", limited="0 of 18 mix records decoded · 1 mix needs review", candidates="12 to verify",
                      limitedDetails="Mix record incomplete. Decoder stopped at mixes[0].actions[1].curve.rates")
         trace.update(additionalInputs=run.MODEL_TRACE_HASHES, additionalAfter=run.MODEL_TRACE_HASHES,
-                     readOnly=["X20S.bin", "X20RS.bin", "26.1.2-stock.bin", "X20S-1.6.3-reversed.bin"],
+                     readOnly=["X20S.bin", "X20RS.bin", "26.1.2-stock.bin", "X20S-1.6.3-reversed.bin",
+                               "X20RS-1.6.3-paired-reversed.bin"],
+                     pairedFlaps=dict(nodes=["control:1581:analog:3", "mixes[4]", "trims[3]"],
+                                      links=[["mixes[4].key", "value"], ["mixes[4].trim", "modifier"]]),
+                     pairedCoverage="5 mix records decoded",
                      reversedTrim=dict(nodes=["mixes[0]", "trims[3]"], links=[["mixes[0].trim", "modifier"]]),
                      reversedAssignment="trims[0]", unread="Condition · Unread")
         trace["feedback"] = dict(links=[[field, "activation"] for field in
@@ -288,6 +292,8 @@ class SandboxTests(unittest.TestCase):
             ({"signalTrace": trace | {"readOnly": []}}, "read-only"),
             ({"signalTrace": trace | {"reversedTrim": None}}, "reversed trim"),
             ({"signalTrace": trace | {"reversedAssignment": "trims[3]"}}, "reversed trim"),
+            ({"signalTrace": trace | {"pairedFlaps": None}}, "paired flaps"),
+            ({"signalTrace": trace | {"pairedCoverage": "5 mix records decoded · 1 mix needs review"}}, "paired flaps"),
             ({"signalTrace": trace | {"feedback": None}}, "feedback cycle"),
             ({"signalTrace": trace | {"short": trace["short"] | {"sharedLogic": {}}}}, "whole-model evidence"),
             ({"signalTrace": trace | {"wide": trace["wide"] | {"modeMixes": mixes}}}, "whole-model evidence"),

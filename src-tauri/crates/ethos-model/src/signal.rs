@@ -177,7 +177,7 @@ impl Model {
             .collect();
         // Key 17 was driven on the AW with a saved Flaps mix. A standalone
         // substitution in the airplane wizard did not produce that response.
-        let verified_flap_coupling = self.board == 0x1381
+        let aw_flap_coupling = self.board == 0x1381
             && self.bytes[5..8] == [0, 1, 37]
             && self.fields.iter().any(|f| {
                 matches!(f.typed, Value::Enum { raw: 7, .. })
@@ -219,6 +219,8 @@ impl Model {
         let mut nodes = BTreeMap::new();
         let mut first_fields = BTreeMap::new();
         let mut stick = None;
+        let mut paired_flaps = BTreeSet::new();
+        let rs_flaps = self.board == 0x1581 && self.bytes[5..8] == [0, 1, 34];
         let mut stock_trim_key = None;
         // Reversing cross-trim assignments left the four functional trim
         // values consumed by the mixes unchanged on these profiles.
@@ -279,6 +281,7 @@ impl Model {
                 continue;
             };
             first_fields.entry(id.clone()).or_insert(&field.path);
+            let mut verified_flap_coupling = aw_flap_coupling;
             if kind == SignalNodeKind::Mix {
                 let complete = complete_mixes.contains(id.as_str());
                 if !complete {
@@ -293,8 +296,17 @@ impl Model {
                 // An unset operand or channel zero is a decoded choice. Test
                 // the stored selector, not the number of incoming edges.
                 match (leaf, &field.typed) {
-                    (".key", Value::Enum { raw: 17, .. }) if !verified_flap_coupling => {
-                        gap(&id, "Implicit input unverified")
+                    (".key", Value::Enum { raw: 7, .. }) if rs_flaps => {
+                        paired_flaps.extend(flap_pair(self, &id));
+                    }
+                    (".key", Value::Enum { raw: 17, .. }) => {
+                        // An earlier Flaps write enables the coupling without feeding it.
+                        verified_flap_coupling |= rs_flaps
+                            && flap_pair(self, &id).is_some_and(|p| paired_flaps.contains(&p))
+                            && plane_flap_coupling(self, &id);
+                        if !verified_flap_coupling {
+                            gap(&id, "Implicit input unverified");
+                        }
                     }
                     // A newer radio supplies a default selector on conversion.
                     // It does not prove which trim the original profile used.
@@ -454,6 +466,7 @@ impl Model {
                             let stock_trim = matches!(
                                 (stock_trim_key, leaf, &field.typed),
                                 (Some(4..=6), ".trim", Value::Enum { raw: 0, .. })
+                                    | (Some(17), ".trim", Value::Enum { raw: 0, .. })
                                     | (Some(16), ".input_trim", Value::Enum { raw: -1, .. })
                             ) || matches!(
                                 (stock_trim_key, leaf, &field.typed),
@@ -627,6 +640,50 @@ impl Model {
     }
 }
 
+fn flap_pair(model: &Model, id: &str) -> Option<(i64, i64)> {
+    let number = |suffix: &str| match model.field(&format!("{id}.{suffix}"))?.typed {
+        Value::Integer(n) => Some(n),
+        _ => None,
+    };
+    if number("channels.count")? != 2 {
+        return None;
+    }
+    let a = number("channels[0].index")?;
+    let b = number("channels[1].index")?;
+    (a != b && (1..=64).contains(&a) && (1..=64).contains(&b)).then_some((a, b))
+}
+
+fn plane_flap_coupling(model: &Model, id: &str) -> bool {
+    let setting = |name: &str| model.field(&format!("{id}.{name}")).map(|f| &f.typed);
+    matches!(
+        model.field("model.type").map(|f| &f.typed),
+        Some(Value::Enum { raw: 0, .. })
+    ) && model
+        .field("model.airframe_options")
+        .is_some_and(|f| f.range.len() == 9 && model.bytes[f.range.start + 4] == 2)
+        && matches!(
+            setting("active_condition"),
+            Some(
+                Value::Absent
+                    | Value::Source {
+                        category: 1,
+                        member: 0,
+                        options: 0
+                    }
+            )
+        )
+        && matches!(
+            setting("flight_mode_mask"),
+            Some(Value::Integer(0xffff_ffff))
+        )
+        && matches!(setting("curve.default"), Some(Value::Absent))
+        && matches!(setting("weight"), Some(Value::Integer(39 | 100)))
+        && matches!(setting("trim"), Some(Value::Enum { raw: 0 | 1, .. }))
+        && ["differential", "rates.count", "curve.rates.count"]
+            .iter()
+            .all(|s| matches!(setting(s), Some(Value::Integer(0))))
+}
+
 fn object_kind(id: &str) -> Option<SignalNodeKind> {
     use SignalNodeKind::*;
     if id == "trims.instant_trim" {
@@ -730,6 +787,16 @@ fn and_operand(model: &Model, path: &str) -> bool {
             .is_some_and(|key| matches!(key.typed, Value::Enum { raw: 10, .. }))
 }
 
+fn inverted_event_operand(model: &Model, path: &str, member: u16) -> bool {
+    let measured = match (model.board, &model.bytes[5..8]) {
+        (0x1381, [0, 1, 37]) | (0x1581, [0, 1, 35 | 37] | [0, 2, 20]) => true,
+        (0x1581, [0, 1, 34]) if path.ends_with(".values[1]") => true,
+        (0x0581 | 0x1581, [0, 1, 34]) => member == 2 && path.ends_with(".values[3]"),
+        _ => false,
+    };
+    measured && and_operand(model, path)
+}
+
 fn chart_pause(model: &Model, path: &str) -> bool {
     let Some(root) = path.strip_suffix(".pause_condition") else {
         return false;
@@ -801,10 +868,7 @@ fn signal_endpoint(
                 (27, _, 0) | (27, 1 | 2, 1)
                     if options == 0
                         || role == SignalRole::Activation
-                        || matches!(
-                            (board, &model.bytes[5..8]),
-                            (0x1381, [0, 1, 37]) | (0x1581, [0, 1, 35 | 37] | [0, 2, 20])
-                        ) && and_operand(model, &field.path) =>
+                        || inverted_event_operand(model, &field.path, member) =>
                 {
                     [
                         "Throttle hold",

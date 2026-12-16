@@ -279,7 +279,7 @@ fn x20rs_35_edge_stays_scoped_to_measured_variable_conditions() {
     }
 
     // Header substitutions are negative controls only, not firmware captures.
-    for (board, version) in [(0x0581_u16, 35), (0x1581, 34)] {
+    for (board, version) in [(0x0581_u16, 35), (0x0581, 34), (0x1581, 33)] {
         let mut bytes = model.to_bytes();
         bytes[12..14].copy_from_slice(&board.to_le_bytes());
         bytes[7] = version;

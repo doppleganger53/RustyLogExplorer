@@ -65,5 +65,24 @@ defaults to 20, 40, 60, 80 and use the first analog stimulus above.
 The Always on coupling gave +592 and −592. Switching its trim off gave
 +512 and −512. With the activation selector unset both outputs were zero.
 The corresponding menu shows Aileron as the source even when inactive.
-Limit the inferred input to AW 0.1.37 with a complete stock Flaps record.
-The negative airplane substitution above still needs investigation.
+On AW 0.1.37 require a complete stock Flaps record.
+
+The [X20RS 1.6.3 Plane control](../../fixtures/models/m4/trims/X20RS-1.6.3-paired-reversed.bin)
+uses format 0.1.34. Byte 4 (zero-based) of the nine airframe option bytes
+is 2. A complete Flaps record precedes key 17 and both write CH6 then
+CH7. Keep the key 4 weight at 50%, use the same trim defaults as above
+and drive Aileron to 0, 512, −512. CH1 reads 80, 336, −176.
+
+| Key 17 | CH6 at the three positions | CH7 |
+| --- | --- | --- |
+| 39%, Trim On | 80, 280, −120 | −80, −280, 120 |
+| 39%, Trim Off | 0, 200, −200 | 0, −200, 200 |
+| 100%, Trim On | 80, 592, −432 | −80, −592, 432 |
+| 100%, Trim Off | 0, 512, −512 | 0, −512, 512 |
+| 100%, activation unset | 0, 0, 0 | 0, 0, 0 |
+
+Trim On gave identical results with identity and reversed assignments.
+The measured input is Aileron with its own trim when enabled. The earlier
+Flaps record with the same ordered destination pair is a prerequisite.
+Limit this inference to the tested full mode mask, Always on or unset
+activation, weights, absent default curve, zero differential and no rates.
