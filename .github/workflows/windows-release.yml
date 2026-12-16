@@ -1,4 +1,4 @@
-name: Windows release candidate
+name: Desktop release candidate
 
 on:
   workflow_dispatch:
@@ -28,6 +28,9 @@ jobs:
   candidate:
     name: Verify Windows release candidate
     runs-on: windows-latest
+    outputs:
+      commit: ${{ steps.plan.outputs.commit }}
+      version: ${{ steps.plan.outputs.version }}
     timeout-minutes: 45
     steps:
       - name: Require main as the dispatch branch
@@ -253,3 +256,61 @@ jobs:
             "- Artifact ZIP SHA-256: $env:ZIP_SHA"
             "- [Artifact $env:ARTIFACT_ID]($env:ARTIFACT_URL)"
           ) >> $env:GITHUB_STEP_SUMMARY
+
+  macos:
+    name: Package macOS release candidate
+    # The reusable PR preview must never allocate a Mac runner.
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+    needs: candidate
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      SELECTED_COMMIT: ${{ needs.candidate.outputs.commit }}
+      APP_VERSION: ${{ needs.candidate.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.candidate.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build the selected Apple silicon app
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SELECTED_COMMIT"
+          test "$(uname -m)" = arm64
+          npm ci
+          npm run tauri -- build --ci --bundles app -- --locked
+      - name: Sign locally and verify the archived app
+        shell: bash
+        run: |
+          set -euo pipefail
+          app=RustyLogExplorer.app
+          bundle="src-tauri/target/release/bundle/macos/$app"
+          zip="RustyLogExplorer_${APP_VERSION}_arm64.app.zip"
+          codesign --force --sign - "$bundle"
+          ditto -c -k --keepParent "$bundle" "$zip"
+          ditto -x -k "$zip" "$RUNNER_TEMP/check"
+          checked="$RUNNER_TEMP/check/$app"
+          codesign --verify --strict "$checked"
+          plist="$checked/Contents/Info.plist"
+          test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "$APP_VERSION"
+          binary="$checked/Contents/MacOS/$(plutil -extract CFBundleExecutable raw "$plist")"
+          test -x "$binary"
+          lipo "$binary" -verify_arch arm64
+          for file in LICENSE NOTICE.md licenses/*.txt; do
+            cmp "$file" "$checked/Contents/Resources/$file"
+          done
+          {
+            echo '## macOS Apple silicon (ad hoc signature, no notarization)'
+            echo "Source commit: $SELECTED_COMMIT"
+            echo "SHA-256: $(shasum -a 256 "$zip")"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RustyLogExplorer-macOS-release-candidate-${{ env.APP_VERSION }}-${{ github.run_attempt }}
+          path: RustyLogExplorer_${{ env.APP_VERSION }}_arm64.app.zip
+          compression-level: 0
+          if-no-files-found: error
