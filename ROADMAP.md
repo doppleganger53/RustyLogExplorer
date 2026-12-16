@@ -21,7 +21,6 @@ RustyLogExplorer is a Windows x64 app for RC flight review and ETHOS model inspe
 | Library | [Explain why a saved library could not reopen](https://github.com/doppleganger53/RustyLogExplorer/issues/51) and [identify the active recording when filenames match across libraries](https://github.com/doppleganger53/RustyLogExplorer/issues/59). |
 | Telemetry | [Keep pinned readings visible on short, high-DPI screens](https://github.com/doppleganger53/RustyLogExplorer/issues/61) and [show both recordings' values, time offsets and differences within the selected flight](https://github.com/doppleganger53/RustyLogExplorer/issues/68). |
 | Flight Map | [Show the replay interval and restore the selected flight in one click](https://github.com/doppleganger53/RustyLogExplorer/issues/69) after exploring the whole recording. |
-| Model Explorer | [Repeat the v0.1.4 dependency check](https://github.com/doppleganger53/RustyLogExplorer/issues/89) against genuine models in an isolated Windows environment. The tested Sandbox blocked startup before any model opened. The packaged checks with synthetic models passed. |
 
 <a id="like-for-like-milestone-acceptance"></a>
 

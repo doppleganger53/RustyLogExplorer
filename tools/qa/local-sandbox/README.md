@@ -31,7 +31,7 @@ Set `$appDir` to the NSIS extraction from a build of the matching QA checkout. K
 python -B $qa models --exe "$appDir/rusty-log-explorer.exe"
 ```
 
-The Models suite exercises ZIPs, comparison, dependency navigation, verified copy export and telemetry isolation using synthetic inputs and simulated file picker responses. The separate v0.1.4 retest requires genuine-model evidence under its original conditions. [Models suite](../models/check.mjs) · [Historical retest #89](https://github.com/doppleganger53/RustyLogExplorer/issues/89)
+The [Models suite](../models/check.mjs) exercises ZIPs, comparison, dependency navigation, verified copy export and telemetry isolation using synthetic inputs and simulated file picker responses. Run the [genuine-model release smoke test](../../../README.md#release-a-windows-build) separately. Keep private models out of this launcher.
 
 ## Trusted-build opt-in
 
