@@ -82,7 +82,8 @@ and drive Aileron to 0, 512, −512. CH1 reads 80, 336, −176.
 | 100%, activation unset | 0, 0, 0 | 0, 0, 0 |
 
 Trim On gave identical results with identity and reversed assignments.
-The measured input is Aileron with its own trim when enabled. The earlier
-Flaps record with the same ordered destination pair is a prerequisite.
-Limit this inference to the tested full mode mask, Always on or unset
-activation, weights, absent default curve, zero differential and no rates.
+The measured input is Aileron with its own trim when enabled. Changing
+airframe option byte 4 to 0 produced no key 17 output in the same control.
+Limit this trace to the tested configuration with the earlier Flaps record
+and matching ordered destinations, full mode mask, Always on or unset
+activation, tested weights, absent default curve, zero differential and no rates.

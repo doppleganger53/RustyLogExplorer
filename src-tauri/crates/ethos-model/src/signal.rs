@@ -300,7 +300,7 @@ impl Model {
                         paired_flaps.extend(flap_pair(self, &id));
                     }
                     (".key", Value::Enum { raw: 17, .. }) => {
-                        // An earlier Flaps write enables the coupling without feeding it.
+                        // The matching native control had an earlier Flaps write to both destinations.
                         verified_flap_coupling |= rs_flaps
                             && flap_pair(self, &id).is_some_and(|p| paired_flaps.contains(&p))
                             && plane_flap_coupling(self, &id);
