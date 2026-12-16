@@ -46,13 +46,14 @@ MODELS += ["tools/qa/models/coverage-fixtures.py", "tools/qa/models/coverage.mjs
            "fixtures/models/default.bin", "fixtures/models/free-mix.bin"]
 MODELS += ["tools/qa/models/drive.py"] + ["fixtures/models/" + name + ".bin" for name in (
     "category-other", "channel", "curve-mix-rate", "logic-and", "sf-play-audio", "flight-mode",
-    "m4/matrix/X20S", "m4/later/X20RS", "m4/modern/26.1.2-stock", "m4/modern/26.1.0-16")]
+    "m4/matrix/X20S", "m4/later/X20RS", "m4/modern/26.1.2-stock", "m4/modern/26.1.0-16",
+    "m4/trims/X20S-1.6.3-reversed")]
 SUITE_FILES = {"smoke": [], "library": LIBRARY, "models": MODELS}
 MODEL_NOTICE_CHECKS = ("NOTICE.md", "licenses/zip.txt", "licenses/typed-path.txt")
 MODEL_DEPENDENCY_VIEWS = ("720p", "short", "1080p", "4k-150", "branches")
 MODEL_TRACE_VIEWS = {"short": (1280, 640, 1), "720p": (1280, 720, 1),
                      "wide": (1920, 1080, 1), "4k-150": (2560, 1440, 1.5)}
-# Pinned synthetic drive.py outputs and the three read-only profiles.
+# Pinned synthetic drive.py outputs and read-only profiles.
 MODEL_TRACE_HASHES = {
     "direct-only.bin": "b8e8628c0e3494ac5dead552fba01646ae229167a31018dc88cd68307376f7fa",
     "rejected.bin": "32cf3b06296623f8ee5392b1de3a05ef98b1324185e27e4ecc426d049c5d3e7c",
@@ -61,6 +62,7 @@ MODEL_TRACE_HASHES = {
     "X20S.bin": "f3137d649253a37e0b647bdec1585677d4b58f27f76817e5ab368f82d5e4f0e5",
     "X20RS.bin": "3620dc8b95f6f481180f69cb2e85bd7ee55ddbea95368ac3882246308543394b",
     "26.1.2-stock.bin": "6215413a78eb1f1fe10b287e511ef307c2ada03f9803645492970f55de2d3633",
+    "X20S-1.6.3-reversed.bin": "d9953b0f4d56a771d61f78cc514c0ae31c92e7f9b17f1ff73add3e2aca05f82a",
 }
 MODEL_COVERAGE_CASES = ("empty", "unread", "partial", "later-warning")
 TRUSTED_RECEIPT_FIELDS = {
@@ -302,9 +304,12 @@ def verify_model_views(report):
         raise ValueError("Missing limited signal trace evidence.")
     if trace.get("additionalInputs") != MODEL_TRACE_HASHES or trace.get("additionalAfter") != MODEL_TRACE_HASHES:
         raise ValueError("Missing or changed whole-model fixture hashes.")
-    if (trace.get("readOnly") != ["X20S.bin", "X20RS.bin", "26.1.2-stock.bin"]
+    if (trace.get("readOnly") != ["X20S.bin", "X20RS.bin", "26.1.2-stock.bin", "X20S-1.6.3-reversed.bin"]
             or not contains(trace, "unread", "Condition · Unread") or not contains(report, "staged", "4 staged")):
         raise ValueError("Missing read-only, incomplete or staged model evidence.")
+    if (trace.get("reversedTrim") != {"nodes": ["mixes[0]", "trims[3]"], "links": [["mixes[0].trim", "modifier"]]}
+            or trace.get("reversedAssignment") != "trims[0]"):
+        raise ValueError("Invalid reversed trim evidence.")
     feedback = evidence_links(trace, "feedback")
     for field in ("timers[0].start_condition", "timers[0].reset_condition", "telemetry.sensors[1].reset_source"):
         if feedback.count([field, "activation"]) != 1:
