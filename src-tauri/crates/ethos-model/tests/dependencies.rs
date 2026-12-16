@@ -1,4 +1,4 @@
-use ethos_model::{crc16, Model, ReferenceStatus};
+use ethos_model::{crc16, Model, ReferenceStatus, SignalStatus, Value};
 use std::path::Path;
 
 fn load(name: &str) -> Model {
@@ -47,6 +47,42 @@ fn distinguishes_output_numbers_from_slots_and_ignores_widget_padding() {
         broken.dependencies().label("channels[64]"),
         "channels[64] (missing)"
     );
+}
+
+#[test]
+fn preserves_missing_x20s_throttle_trim_without_guessing_an_extra_slot() {
+    let model = load("m4/controls/x20s-37-orphan-throttle");
+    let path = "mixes[0].input_trim";
+    let signal = model.signal_graph();
+    let link = signal.links.iter().find(|l| l.field == path).unwrap();
+    assert_eq!(link.status, SignalStatus::Missing);
+    assert_eq!(link.from, "trims[9]");
+    assert_eq!(
+        link.value,
+        Value::Source {
+            category: 14,
+            member: 9,
+            options: 0
+        }
+    );
+    assert!(signal
+        .coverage
+        .partial_mixes
+        .iter()
+        .any(|id| id == "mixes[0]"));
+    for (member, options, target, status) in [
+        (9, 0, "trims[9]", ReferenceStatus::Missing),
+        (9, 1, "trims[9]", ReferenceStatus::Unknown),
+        (10, 0, "trims[10]", ReferenceStatus::Unknown),
+        (7, 0, "extra_trims[3]", ReferenceStatus::Resolved),
+        (8, 0, "extra_trims[4]", ReferenceStatus::Missing),
+    ] {
+        let graph = patch(&model, path, &[14, options, member, 0]).dependencies();
+        let mut links = graph.links.iter().filter(|l| l.field == path);
+        let link = links.next().unwrap();
+        assert_eq!((link.target.as_str(), link.status), (target, status));
+        assert!(links.next().is_none());
+    }
 }
 
 #[test]

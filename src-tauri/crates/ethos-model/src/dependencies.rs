@@ -106,7 +106,6 @@ impl Dependencies {
     }
 
     fn link(&mut self, field: &str, collection: &str, slot: usize, counts: &BTreeMap<&str, usize>) {
-        let owner = object_path(field).to_owned();
         let target = format!("{collection}[{slot}]");
         // A slot absent from the table of decoded names alone proves nothing.
         // Lua implementations are external. A missing extra-trim collection cannot establish a dangling reference.
@@ -122,6 +121,11 @@ impl Dependencies {
             self.notes.push(format!("{field}: cannot resolve {target}"));
             ReferenceStatus::Unknown
         };
+        self.record_link(field, target, status);
+    }
+
+    fn record_link(&mut self, field: &str, target: String, status: ReferenceStatus) {
+        let owner = object_path(field).to_owned();
         self.outgoing
             .entry(owner.clone())
             .or_default()
@@ -336,6 +340,24 @@ impl Model {
                             reference.slot - first_extra,
                             &counts,
                         );
+                    } else if self.board == 0x0581
+                        && self.bytes[5..8] == [0, 1, 37]
+                        && counts.get("trims") == Some(&4)
+                        && counts.get("extra_trims") == Some(&4)
+                        && field.path.starts_with("mixes[")
+                        && field.path.ends_with(".input_trim")
+                        && matches!(
+                            field.typed,
+                            Value::Source {
+                                category: 14,
+                                member: 9,
+                                options: 0
+                            }
+                        )
+                    {
+                        // Only Throttle has input_trim. ETHOS 1.6.8 kept this
+                        // member but exposed no trim. Preserve its raw address.
+                        graph.record_link(&field.path, "trims[9]".into(), ReferenceStatus::Missing);
                     } else {
                         graph.link(&field.path, reference.collection, reference.slot, &counts);
                     }
