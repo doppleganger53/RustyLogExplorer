@@ -24,7 +24,7 @@ In the Actions run, open the job for the workflow you changed. Download its arti
 
 Each workflow directory contains its check. Most keep their own fixture generator or expected values. Map tile checks reuse the [library fixture](library/fixtures.py). Shared helpers drive [packaged sessions](shared/packaged-session.mjs) and [controlled map tiles](shared/map-pixels.mjs). The [source fixtures](../../fixtures) include small recordings with known readings and missing values.
 
-Check a changed expectation against the synthetic input. When investigating compatibility with SloppyLogExplorer, run both apps with the same inputs and starting state, then record both revisions and the observed difference. The [completed rewrite record](../../ROADMAP.md#like-for-like-milestone-acceptance) links the original comparisons.
+Check a changed expectation against the synthetic input. When investigating compatibility with SloppyLogExplorer, run both apps with the same inputs and starting state, then record both revisions and the observed difference. The [completed rewrite record](../../ROADMAP.md#compatibility-records) links the original comparisons.
 
 For a performance question, use the [benchmark guide](benchmarks/README.md) to select a workload and a verified package.
 

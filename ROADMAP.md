@@ -8,10 +8,6 @@ RustyLogExplorer is a Windows x64 app for RC flight review and ETHOS model inspe
 - Pilots can maintain [aircraft logbooks and archives](README.md#aircraft-logbooks-and-non-flight-archives) and generate [voice packs](README.md#voice-packs).
 - [Model Explorer](README.md#model-explorer) uses the in-repository ETHOS decoder to compare backups, trace control and sensor connections, and check dependencies. [Verified coverage](docs/models/COMPATIBILITY.md#m4-verification-scope) starts at ETHOS 1.6.2 and spans ten board and format combinations. Sensor edits save to a new copy and are limited to eligible loose X20 Pro AW 0.1.37 files.
 
-## Before the next Windows release
-
-[Reconcile third-party notices](https://github.com/doppleganger53/RustyLogExplorer/issues/128) with the dependencies shipped in the Windows build. Update the bundled licenses and [notices](NOTICE.md), then verify the files and links in an extracted installer.
-
 ## Open work
 
 [GitHub Issues](https://github.com/doppleganger53/RustyLogExplorer/issues) tracks status and acceptance criteria. The items below are grouped by workflow. Their order does not imply a release schedule.
