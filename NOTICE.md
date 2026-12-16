@@ -6,7 +6,7 @@ The Rust reader and fixture checks follow reference behavior at `ba1659f4bf4568e
 
 The library, comparison and Flight Map workflows follow or adapt SloppyLogExplorer's `library.py`, `analysis.py`, `parser.py`, `plotting.py`, `gps_map_renderer.py`, `gps_measurement.py` and `map_basemaps.py` at the same pinned revision under GPL-3.0-or-later. The legacy importer uses rusqlite with bundled SQLite. See [rusqlite's MIT license](licenses/rusqlite.txt).
 
-The site heatmaps and reception history adapt SloppyLogExplorer's `reception_map_renderer.py`, `assets/history-model.js`, `assets/history-viewer.html`, and `assets/reception-cubes.js` at `ba1659f4bf4568e3ec1cee118451005618ed55dc` under GPL-3.0-or-later. The index, TLM pairing and aggregation follow `history_sources.py`, `spektrum_history.py`, `storage.py`, `reception.py`, `heatmap_cubes.py`, and `history_cells.py` in that revision. ZIP reading uses [rc-zip](licenses/rc-zip.txt). ZIP central-directory dates use [rawzip](licenses/rawzip.txt) and duplicate detection uses [RustCrypto SHA-2](licenses/sha2.txt).
+The site heatmaps and reception history adapt SloppyLogExplorer's `reception_map_renderer.py`, `assets/history-model.js`, `assets/history-viewer.html`, and `assets/reception-cubes.js` at `ba1659f4bf4568e3ec1cee118451005618ed55dc` under GPL-3.0-or-later. The index, TLM pairing and aggregation follow `history_sources.py`, `spektrum_history.py`, `storage.py`, `reception.py`, `heatmap_cubes.py`, and `history_cells.py` in that revision. ZIP reading uses [rc-zip-sync and rc-zip](licenses/rc-zip.txt) by Amos Wenger. ZIP central-directory dates use [rawzip](licenses/rawzip.txt) and duplicate detection uses [RustCrypto SHA-2](licenses/sha2.txt).
 
 Aircraft logbook detection, persistence and archiving adapt SloppyLogExplorer's `_flight_log_engine.py` and `flight_logs.py` at `ba1659f4bf4568e3ec1cee118451005618ed55dc` under GPL-3.0-or-later. The legacy review identity uses Unicode case folding from [caseless](https://crates.io/crates/caseless) (MIT).
 
@@ -17,3 +17,11 @@ Model Explorer incorporates the `ethos-model` decoder, its tests, the optional `
 The decoder links into the desktop application. The combined executable is distributed under GPL-3.0-only and the installer includes this notice and the license text. RustyLogExplorer's own source is GPL-3.0-or-later. Backup archive handling uses `zip` (MIT) and `typed-path` (MIT or Apache-2.0). [GPL version 3](LICENSE) · [zip](licenses/zip.txt) · [typed-path](licenses/typed-path.txt)
 
 The distributed viewer includes [MapLibre GL JS](https://github.com/maplibre/maplibre-gl-js) (BSD-3-Clause), [uPlot](https://github.com/leeoniya/uPlot) (MIT), and [Tauri](https://github.com/tauri-apps/tauri) (MIT or Apache-2.0). See the accompanying `licenses/` files for notices. Resolved dependency versions are in `package-lock.json` and `src-tauri/Cargo.lock`.
+
+## Windows distribution
+
+The [third-party inventory and full notices](licenses/third-party.txt) list the Windows runtime crates, native components and JavaScript packages, including code embedded by MapLibre. Match each package to its numbered license texts and attributions. The inventory includes dependencies that the linker may remove. Build-only tools and procedural macros are excluded.
+
+Serde credits Erick Tryzelaar and David Tolnay. The Serde and serde_json MIT texts are reproduced as supplied. Tao credits the Tauri Programme within The Commons Conservancy and the winit contributors. The WebView2 Rust bindings and Microsoft's static loader have separate notices. SQLite is in the public domain.
+
+The unmodified option-ext 0.2.0 source is available under MPL 2.0 from [crates.io](https://static.crates.io/crates/option-ext/option-ext-0.2.0.crate). Its license is included in the inventory.
