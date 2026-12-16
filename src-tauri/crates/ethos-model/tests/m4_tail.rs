@@ -1,4 +1,4 @@
-use ethos_model::{crc16, open_zip_model, Model, Value};
+use ethos_model::{crc16, open_zip_model, Model, SignalStatus, Value};
 use std::{fs, io::Write};
 use zip::{write::SimpleFileOptions, ZipWriter};
 
@@ -136,6 +136,72 @@ fn original_screen_keys_sources_and_reserved_slots() {
             );
             assert!(links("screens[1].widgets[4].source", "timers[0]"));
         }
+    }
+}
+
+#[test]
+fn x20rs_163_persisted_fs3_precedes_both_lua_lists() {
+    for state in [0, 4] {
+        let mut b = fs::read(format!(
+            "{}/../../../fixtures/models/m4/controls/x20rs-34-fs38-persist-{state}.bin",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        let m = Model::parse(&b).unwrap();
+        assert!(m.warnings().is_empty(), "{:?}", m.warnings());
+        assert_eq!(m.to_bytes(), b);
+        assert!(!m.supports_edits() && !m.supports_sensor_edits());
+        let end = b.len() - 4; // Runtime counter follows the Lua lists.
+        let controls = m.field("model.additional_controls").unwrap();
+        assert_eq!(controls.range, end - 7..end - 5);
+        assert_eq!(&b[controls.range.clone()], &[3, 1]);
+        let saved = m.field("model.function_switches.stored_state").unwrap();
+        assert_eq!(saved.range, end - 5..end - 4);
+        assert_eq!(saved.typed, Value::Integer(state));
+        assert!(!saved.editable);
+        for (path, start) in [("lua.sources.count", end - 4), ("lua.tasks.count", end - 2)] {
+            let count = m.field(path).unwrap();
+            assert_eq!(count.range, start..start + 2);
+            assert_eq!(count.typed, Value::Integer(0));
+        }
+        let graph = m.signal_graph();
+        for (from, to) in [
+            ("control:1581:function_switch:2", "variables[0]"),
+            ("variables[0]", "mixes[0]"),
+            ("mixes[0]", "channels[0]"),
+        ] {
+            assert!(
+                graph
+                    .links
+                    .iter()
+                    .any(|l| l.from == from && l.to == to && l.status == SignalStatus::Resolved),
+                "{from} -> {to}"
+            );
+        }
+        b.drain(end - 5..end);
+        seal(&mut b);
+        let error = Model::parse(&b).err().unwrap().to_string();
+        assert!(
+            error.contains("model.function_switches.stored_state"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn other_x20rs_163_control_pairs_keep_the_two_byte_layout() {
+    let seed = include_bytes!("../../../../fixtures/models/m4/controls/x20rs-34-fs38.bin");
+    for pair in [[3, 0], [1, 1], [3, 3]] {
+        let mut b = seed.to_vec();
+        let end = b.len() - 4;
+        b[end - 6..end - 4].copy_from_slice(&pair);
+        seal(&mut b);
+        let m = Model::parse(&b).unwrap();
+        assert!(m.field("model.function_switches.stored_state").is_none());
+        assert_eq!(
+            m.field("lua.sources.count").unwrap().range,
+            end - 4..end - 2
+        );
     }
 }
 

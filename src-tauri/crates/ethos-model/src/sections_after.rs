@@ -494,12 +494,20 @@ pub(crate) fn decode(c: &mut Cursor<'_>, fields: &mut Vec<Field>) -> Result<()> 
     fields.push(Field::opaque("Screens", "screens.selection", start..c.pos));
     checklist(c, fields)?;
     let start = c.pos;
-    c.bytes(2)?;
+    let controls = c.bytes(2)?;
     fields.push(Field::opaque(
         "Model",
         "model.additional_controls",
         start..c.pos,
     ));
+    // X20RS 1.6.3 resaves include the state even when every switch is off.
+    let board = u16::from_le_bytes([c.data[12], c.data[13]]);
+    if board == 0x1581 && c.data[5..8] == [0, 1, 34] && controls == [3, 1] {
+        c.path = "model.function_switches.stored_state".into();
+        let start = c.pos;
+        let state = c.byte()?;
+        fields.push(Field::number("Model", &c.path, start..c.pos, state));
+    }
     lua_registrations(c, fields, "lua.sources")?;
     lua_registrations(c, fields, "lua.tasks")?;
     if c.pos != c.data.len() {
