@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { createPackagedSession, waitFor } from './tools/qa/shared/packaged-session.mjs';
 
 const [executable, inputs, output, revision] = process.argv.slice(2);
-const evidence = { revision, environment: 'Windows Sandbox' };
+const evidence = { revision, environment: 'Windows Sandbox', nodeVersion: process.version };
 const session = await createPackagedSession({
   executable, output, evidence, profile: join(inputs, 'smoke-profile')
 });

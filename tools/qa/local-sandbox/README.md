@@ -7,7 +7,7 @@ Use a disposable Windows desktop to check a trusted packaged build with syntheti
 Use Windows 11 x64 Pro, Enterprise or Education, 24H2 or newer, with virtualization, enough memory for an 8 GB guest, Git and Python 3.11+. The guest needs WebView2. Run the following in a normal PowerShell session from the checkout root.
 
 1. Check `wsb list`. If unavailable, follow [Microsoft's Windows Sandbox setup](https://learn.microsoft.com/en-us/windows/security/application-security/application-isolation/windows-sandbox/windows-sandbox-install/), restart if requested, then open Windows Sandbox once to let Windows install its client. Close that empty guest. The launcher never enables features, restarts Windows or drives the host desktop.
-2. Run setup explicitly. It downloads the pinned x64 Node 22 and embedded Python 3.12 guest binaries from their publishers and checks SHA-256 before caching them. See [the launcher](run.py) for exact versions, URLs and hashes.
+2. Run setup explicitly. It downloads the pinned x64 Node.js 24 LTS and embedded Python 3.12 guest binaries from their publishers and checks SHA-256 before caching them. See [the launcher](run.py) for exact versions, URLs and hashes.
 3. Build the app separately or extract a trusted NSIS installer before running a check. [Build and package commands](../../../README.md#test-and-package)
 
 ```powershell
@@ -19,7 +19,7 @@ python -B $qa library
 
 Smoke and Library default to `src-tauri/target/release/rusty-log-explorer.exe`. To use a separate package, set `$appDir` to its extraction directory and pass `--exe "$appDir/rusty-log-explorer.exe"`. Build again after changing application code. The printed checkout revision identifies the QA sources and the SHA-256 identifies the actual binary.
 
-- **smoke** opens the native picker, previews a synthetic log without GPS and follows the receiver minimum to the exact sample.
+- **smoke** opens the native picker, previews a synthetic log without GPS and follows the receiver minimum to the exact sample. `smoke.json` records the guest Node.js version.
 - **library** runs the [existing Library suite](../library/check.mjs) including the map, comparison, migration, archive, preview and restart checks.
 - **Offline launcher tests** run with `python -B tools/qa/local-sandbox/test_run.py -b`. They need no setup, guest, package or network.
 

@@ -22,8 +22,8 @@ ROOT = HERE.parents[2]
 APP = "rusty-log-explorer.exe"
 # Use the CI majors. These are guest binaries, never executed by the host.
 TOOLS = {
-    "node.exe": ("https://nodejs.org/dist/v22.24.0/win-x64/node.exe",
-                 "f691be7921d1e32d13307f3ed4ef16958d2ea36b69586c5a51043cbd220ca825"),
+    "node.exe": ("https://nodejs.org/dist/v24.24.0/win-x64/node.exe",
+                 "48d1892809ac34d21aed7b21b3fbf6d6a4273b34a6637215e02f2d8fcefcb38e"),
     "python.zip": ("https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
                    "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3"),
 }
