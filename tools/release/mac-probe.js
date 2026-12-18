@@ -4,9 +4,15 @@
   let payload;
   try {
     const main = { label: 'main' };
-    const picker = document.querySelector('[data-open-label]');
-    if (!picker?.getClientRects().length || picker.textContent !== 'Open log') {
-      throw new Error('Telemetry viewer did not initialize');
+    // WKWebView can report page load before the packaged frontend is ready.
+    const deadline = performance.now() + 10_000;
+    for (;;) {
+      const picker = document.querySelector('[data-open-label]');
+      if (picker?.getClientRects().length && picker.textContent === 'Open log') break;
+      if (performance.now() >= deadline) {
+        throw new Error(`Telemetry viewer did not initialize (document ${document.readyState}, picker ${JSON.stringify(picker?.textContent ?? null)})`);
+      }
+      await new Promise(resolve => setTimeout(resolve, 100));
     }
     const visible = await invoke('plugin:window|is_visible', main);
     const windowTitle = await invoke('plugin:window|title', main);
