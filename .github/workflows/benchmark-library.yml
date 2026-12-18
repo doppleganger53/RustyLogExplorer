@@ -30,19 +30,19 @@ jobs:
     env:
       PYTHONDONTWRITEBYTECODE: '1'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: doppleganger53/SloppyLogExplorer
           ref: ba1659f4bf4568e3ec1cee118451005618ed55dc
           path: sloppy-reference
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
-      - uses: actions/setup-python@v5
+          node-version: 24
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Verify the selected Windows CI package
@@ -68,7 +68,7 @@ jobs:
           exit $LASTEXITCODE
       - name: Save paired results and diagnostics
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: RustyLogExplorer-library-benchmark
           path: ${{ runner.temp }}/library-benchmark/

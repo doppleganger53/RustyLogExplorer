@@ -36,11 +36,11 @@ jobs:
       - name: Require main as the dispatch branch
         if: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' }}
         run: throw 'Dispatch the release workflow from main.'
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Test release policy
@@ -115,15 +115,15 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "root=$root" >> $env:GITHUB_OUTPUT
           "artifact=$($artifact | ConvertTo-Json -Compress)" >> $env:GITHUB_OUTPUT
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: ${{ github.event_name == 'workflow_dispatch' && !steps.reuse.outputs.root }}
         with:
           ref: ${{ steps.plan.outputs.commit }}
           path: release-source
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
       - name: Build the selected Windows x64 installer
         if: ${{ github.event_name == 'workflow_dispatch' && !steps.reuse.outputs.root }}
         working-directory: release-source
@@ -198,7 +198,7 @@ jobs:
           exit $LASTEXITCODE
       - name: Upload the checked installer and evidence
         id: upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ github.event_name == 'workflow_dispatch' && 'RustyLogExplorer-Windows-release-candidate' || 'RustyLogExplorer-Windows-PR-test' }}-${{ steps.plan.outputs.version }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/release-candidate/
@@ -268,13 +268,13 @@ jobs:
       SELECTED_COMMIT: ${{ needs.candidate.outputs.commit }}
       APP_VERSION: ${{ needs.candidate.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.candidate.outputs.commit }}
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
       - name: Build the selected Apple silicon app
         shell: bash
         run: |
@@ -310,7 +310,7 @@ jobs:
             echo "SHA-256: $(shasum -a 256 "$zip")"
             echo "Smoke receipt: $(cat "$RUNNER_TEMP/mac-smoke.json")"
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: RustyLogExplorer-macOS-release-candidate-${{ env.APP_VERSION }}-${{ github.run_attempt }}
           path: RustyLogExplorer_${{ env.APP_VERSION }}_arm64.app.zip

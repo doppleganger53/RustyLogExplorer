@@ -14,7 +14,7 @@ On Apple silicon, download the arm64 app ZIP from the [latest release](https://g
 
 ### Build from source
 
-Install Node.js 22.x (at least 22.13) or 23.4 and newer with npm, stable Rust for `x86_64-pc-windows-msvc`, Microsoft C++ Build Tools with the Desktop development with C++ workload, and the Evergreen WebView2 runtime. Most current Windows installations already have WebView2. [Tauri Windows prerequisites](https://v2.tauri.app/start/prerequisites/#windows)
+Use Node.js 24 LTS with its bundled npm for builds and development. The npm engine range also allows Node.js 22 from 22.13 and Node.js 23.4 or newer. On Windows, install stable Rust for `x86_64-pc-windows-msvc`, Microsoft C++ Build Tools with the Desktop development with C++ workload, and the Evergreen WebView2 runtime. Most current Windows installations already have WebView2. [Tauri Windows prerequisites](https://v2.tauri.app/start/prerequisites/#windows)
 
 From the repository root:
 

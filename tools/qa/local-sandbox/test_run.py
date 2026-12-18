@@ -65,6 +65,8 @@ class SandboxTests(unittest.TestCase):
             self.assertNotIn("trustedBuildSha256", manifest)
             with ZipFile(folder / "input/payload.zip") as archive:
                 self.assertEqual(archive.read("app/" + run.APP), self.app.read_bytes())
+                self.assertEqual(hashlib.sha256(archive.read("node.exe")).hexdigest(),
+                                 run.TOOLS["node.exe"][1])
                 self.assertEqual("python.zip" in archive.namelist(), suite == "library")
                 for path in [run.SHARED[0]] + (["tools/qa/library/check.mjs"] if suite == "library" else []):
                     source = archive.read(path).decode()
@@ -364,6 +366,7 @@ class SandboxTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "screenshot"):
             run.verify(folder, manifest)
 
+    @patch("subprocess.CREATE_NO_WINDOW", 0x08000000, create=True)
     @patch("subprocess.Popen")
     @patch("subprocess.run")
     def test_session_ownership(self, command, popen):
@@ -371,6 +374,7 @@ class SandboxTests(unittest.TestCase):
         ours = dict(id=str(uuid.uuid4()), payload="0" * 64)
         with self.assertRaises(TimeoutError):
             run.launch("wsb", self.home, ours, 0)
+        self.assertEqual(popen.call_args.kwargs["creationflags"], 0x08000000)
         self.assertEqual(command.call_args.args[0], ["wsb", "stop", "--id", ours["id"]])
         command.reset_mock()
         command.side_effect = CalledProcessError(1, "wsb")

@@ -15,7 +15,7 @@ jobs:
     outputs:
       selected: ${{ steps.route.outputs.selected }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -38,12 +38,12 @@ jobs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
       artifact-sha256: ${{ steps.upload.outputs.artifact-digest }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Test offline Sandbox tooling
@@ -68,7 +68,7 @@ jobs:
           "name=RustyLogExplorer-Windows-x64-ci-$env:GITHUB_RUN_ATTEMPT" >> $env:GITHUB_OUTPUT
       - name: Save Windows installer and executable
         id: upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.package.outputs.name }}
           path: |
@@ -84,11 +84,11 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
-      - uses: actions/download-artifact@v4
+          node-version: 24
+      - uses: actions/download-artifact@v8
         with:
           name: ${{ needs.desktop.outputs.artifact-name }}
           path: ${{ runner.temp }}/rusty-build
@@ -112,7 +112,7 @@ jobs:
           exit $LASTEXITCODE
       - name: Save comparison results and failure diagnostics
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: RustyLogExplorer-chart-comparison
           path: ${{ runner.temp }}/rusty-acceptance/
@@ -125,14 +125,14 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
-      - uses: actions/setup-python@v5
+          node-version: 24
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: ${{ needs.desktop.outputs.artifact-name }}
           path: ${{ runner.temp }}/rusty-build
@@ -151,7 +151,7 @@ jobs:
           exit $LASTEXITCODE
       - name: Save comparison results and failure diagnostics
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: RustyLogExplorer-library
           path: ${{ runner.temp }}/library-acceptance/
@@ -164,14 +164,14 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
-      - uses: actions/setup-python@v5
+          node-version: 24
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: ${{ needs.desktop.outputs.artifact-name }}
           path: ${{ runner.temp }}/rusty-build
@@ -190,7 +190,7 @@ jobs:
           exit $LASTEXITCODE
       - name: Save request and cache evidence
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: RustyLogExplorer-OpenStreetMap-comparison
           path: ${{ runner.temp }}/rusty-osm-acceptance/
@@ -203,14 +203,14 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
-      - uses: actions/setup-python@v5
+          node-version: 24
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: ${{ needs.desktop.outputs.artifact-name }}
           path: ${{ runner.temp }}/rusty-build
@@ -227,7 +227,7 @@ jobs:
           exit $LASTEXITCODE
       - name: Save site-map evidence and failure diagnostics
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: RustyLogExplorer-site-map
           path: ${{ runner.temp }}/site-maps-acceptance/
@@ -242,14 +242,14 @@ jobs:
     env:
       PYTHONDONTWRITEBYTECODE: '1'
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
-      - uses: actions/setup-python@v5
+          node-version: 24
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: ${{ needs.desktop.outputs.artifact-name }}
           path: ${{ runner.temp }}/rusty-build
@@ -269,7 +269,7 @@ jobs:
           exit $LASTEXITCODE
       - name: Save flight log and archive evidence
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: RustyLogExplorer-flight-log-and-archive
           path: ${{ runner.temp }}/flight-logs-acceptance/
@@ -284,14 +284,14 @@ jobs:
     env:
       PYTHONDONTWRITEBYTECODE: '1'
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
-      - uses: actions/setup-python@v5
+          node-version: 24
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: ${{ needs.desktop.outputs.artifact-name }}
           path: ${{ runner.temp }}/rusty-build
@@ -313,7 +313,7 @@ jobs:
           exit $LASTEXITCODE
       - name: Save voice-pack evidence and WAV files
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: RustyLogExplorer-voice-pack
           path: ${{ runner.temp }}/voice-pack-acceptance/
@@ -326,14 +326,14 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
-      - uses: actions/setup-python@v5
+          node-version: 24
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: ${{ needs.desktop.outputs.artifact-name }}
           path: ${{ runner.temp }}/rusty-build
@@ -349,7 +349,7 @@ jobs:
           exit $LASTEXITCODE
       - name: Save model comparison and export evidence
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: RustyLogExplorer-models
           path: ${{ runner.temp }}/models-acceptance/
@@ -382,7 +382,7 @@ jobs:
       - release-preview
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Require every selected job to pass
