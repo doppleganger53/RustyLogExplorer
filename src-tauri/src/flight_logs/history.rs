@@ -550,17 +550,17 @@ mod tests {
     fn explicit_maxima_cannot_add_controls_to_cached_flights_or_logbooks() {
         let files = tempfile::tempdir().unwrap();
         let path = files.path().join("Falcon.csv");
-        let text = synthetic().replace("Throttle;Rx", "Throttle;Pot1;SA;LS2;Rx");
+        let text = synthetic().replace("Throttle;Rx", "Throttle;Pot1;SA;LS2;Ext99;SA;Rx");
         let mut input = String::new();
         for (index, line) in text.lines().enumerate() {
             let mut fields: Vec<_> = line.split(';').collect();
             if index > 0 {
-                fields.splice(5..5, ["500", "1", "0"]);
+                fields.splice(5..5, ["500", "1", "0", "42", "37"]);
             }
             writeln!(input, "{}", fields.join(";")).unwrap();
         }
         let policy = MetricPolicy {
-            max_sensors: ["Throttle", "Pot1", "SA", "LS2", "Load(A)"]
+            max_sensors: ["Throttle", "Pot1", "SA", "LS2", "Ext99", "Load(A)"]
                 .map(str::to_owned)
                 .into(),
             ..MetricPolicy::default()
@@ -570,7 +570,11 @@ mod tests {
         for _ in 0..2 {
             let flights = measure(&path, "Falcon", &policy, bytes, &digest).unwrap();
             assert_eq!(flights.len(), 1);
-            assert_eq!(flights[0].0.maximum_headers, ["Maximum Load(A)"]);
+            assert_eq!(
+                flights[0].0.maximum_headers,
+                ["Maximum Ext99", "Maximum SA", "Maximum Load(A)"]
+            );
+            assert_eq!(flights[0].0.metrics["Maximum SA"], Some(37.0));
             assert!(flights[0].1.metrics.iter().all(|m| m.channel_id >= 8));
         }
     }

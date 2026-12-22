@@ -407,7 +407,7 @@ try {
       cancelledControlHidden: document.querySelector('[data-cancel-review]').hidden,
     };
   });
-  assert.match(evidence.reviewCancellation.progress, /Analyzing recording \d+ of \d+/);
+  assert.match(evidence.reviewCancellation.progress, /Analyzing recording \d+ of \d+ · Falcon · .+/);
   assert(evidence.reviewCancellation.progress.startsWith('Analyzing recording ' + evidence.reviewCancellation.count + ' ·'));
   assert(evidence.reviewCancellation.progressHidden);
   assert.match(evidence.reviewCancellation.result, /cancelled.*previous review is still open/i);

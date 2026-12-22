@@ -12,7 +12,7 @@ use serde::Serialize;
 
 use crate::gps::{self, AltitudeSource, Fix, GpsReader};
 
-pub(crate) use self::quality::flight_log_inputs;
+pub(crate) use self::quality::{flight_log_inputs, sensor_header};
 use self::quality::{RadioLayout, Reading};
 use self::time::{parse_split_timestamp, parse_timestamp, Timestamp};
 
@@ -151,7 +151,14 @@ impl Recording {
         skip: impl FnOnce(&StringRecord) -> std::ops::Range<usize>,
     ) -> Result<Self, String> {
         let (header, mut reader) = open_table(text.as_bytes())?;
+        let names: Vec<_> = header.iter().map(str::to_ascii_lowercase).collect();
+        let mut layout = RadioLayout::new(&names);
         let skipped = skip(&header);
+        let header = if skipped.is_empty() {
+            header
+        } else {
+            sensor_header(&header, skipped)
+        };
         let labels = unique_labels(&header);
         let mut seen = HashSet::new();
         let duplicates: HashSet<_> = header.iter().filter(|name| !seen.insert(*name)).collect();
@@ -177,8 +184,6 @@ impl Recording {
             })
             .collect();
 
-        let names: Vec<_> = header.iter().map(str::to_ascii_lowercase).collect();
-        let mut layout = RadioLayout::new(&names);
         let mut rows_with_exclusions = Vec::new();
         let mut gps = GpsReader::new(&names);
         let mut gps_text_candidates = vec![false; header.len()];
@@ -186,9 +191,7 @@ impl Recording {
         // jumps, but don't parse or allocate sample arrays for skipped fields.
         let mut sampled: Vec<_> = columns
             .iter_mut()
-            .filter(|column| {
-                !column.channel.info.label.is_empty() && !skipped.contains(&column.channel.info.id)
-            })
+            .filter(|column| !column.channel.info.label.is_empty())
             .collect();
         let mut row_count = 0;
         let mut row = StringRecord::new();
@@ -930,11 +933,30 @@ mod tests {
                 metrics.iter().map(|m| m.channel_id).collect::<Vec<_>>(),
                 [2, 3, 4, 5, after]
             );
+            assert_eq!(metrics[2].label, "SA");
+            assert!(!metrics[2].duplicate_header);
             assert_eq!(metrics[3].min.value, 84.0);
             assert_eq!(metrics[4].max.value, 7.0);
             let full = Recording::parse(&text).unwrap();
             assert!(full.channels[6..after].iter().all(Option::is_some));
         }
+    }
+
+    #[test]
+    fn switches_without_sticks_leave_servo_telemetry_and_sensor_names_intact() {
+        let text = concat!(
+            "Date,Time,TxBat(V),SRV2 curr(A),SA,SB,SC,SD,SE,SF,SG,SH,SI,SJ,LS1,LS2,CH1,SB,\n",
+            "2026-01-01,12:00:00,8,4,1,0,1,0,1,0,1,0,1,0,1,0,3,2,\n"
+        );
+        let metrics = Recording::parse_flight_log(text)
+            .unwrap()
+            .whole_interval()
+            .metrics;
+        assert_eq!(
+            metrics.iter().map(|m| m.label.as_str()).collect::<Vec<_>>(),
+            ["TxBat(V)", "SRV2 curr(A)", "CH1", "SB"]
+        );
+        assert!(!metrics[3].duplicate_header);
     }
 
     #[test]

@@ -10,21 +10,27 @@ use regex::Regex;
 use super::time::parse_split_timestamp;
 use super::{header_unit, InputColumn};
 
-// ETHOS writes four sticks, variable controls and sometimes an output bank.
-// Anchor on the sticks, not on isolated names such as SA or CH1 that can
-// also be telemetry. Some logs have sensors after the controls.
+fn switch_start(names: &[String]) -> Option<usize> {
+    names
+        .windows(8)
+        .position(|block| block == ["sa", "sb", "sc", "sd", "se", "sf", "sg", "sh"])
+}
+
+// Some ETHOS layouts have only switches. Anchor on a bank, not isolated
+// names such as SA or CH1 that can also be telemetry.
 pub(crate) fn flight_log_inputs(header: &StringRecord) -> Range<usize> {
     static CONTROL: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^(?:(?:pot|ext|ls)[0-9]+|slider (?:left|right)|s[a-z])$").unwrap()
+        Regex::new(r"^(?:pot[1-3]|ext[12]|slider (?:left|right)|s[a-l]|ls[1-9][0-9]*)$").unwrap()
     });
     let names: Vec<_> = header.iter().map(str::to_ascii_lowercase).collect();
-    let Some(start) = names.windows(4).position(|block| {
+    let sticks = names.windows(4).position(|block| {
         block == ["rudder", "elevator", "throttle", "aileron"]
             || block == ["rudder", "elevator", "aileron", "throttle"]
-    }) else {
+    });
+    let Some(start) = sticks.or_else(|| switch_start(&names)) else {
         return 0..0;
     };
-    let mut end = start + 4;
+    let mut end = sticks.map_or(start, |i| i + 4);
     while names.get(end).is_some_and(|name| CONTROL.is_match(name)) {
         end += 1;
     }
@@ -38,6 +44,16 @@ pub(crate) fn flight_log_inputs(header: &StringRecord) -> Range<usize> {
         }
     }
     start..end
+}
+
+// Keep original source IDs, but assign sensor labels and duplicate flags
+// without interference from a switch or stick that shares a sensor name.
+pub(crate) fn sensor_header(header: &StringRecord, inputs: Range<usize>) -> StringRecord {
+    header
+        .iter()
+        .enumerate()
+        .map(|(i, name)| if inputs.contains(&i) { "" } else { name })
+        .collect()
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -106,16 +122,13 @@ impl RadioLayout {
         {
             return None;
         }
-        let switches = names
-            .windows(8)
-            .position(|block| block == ["sa", "sb", "sc", "sd", "se", "sf", "sg", "sh"])
-            .map(|first| {
-                let count = names[first..]
-                    .iter()
-                    .take_while(|name| matches!(name.as_bytes(), [b's', b'a'..=b'z']))
-                    .count();
-                first..first + count
-            });
+        let switches = switch_start(names).map(|first| {
+            let count = names[first..]
+                .iter()
+                .take_while(|name| matches!(name.as_bytes(), [b's', b'a'..=b'z']))
+                .count();
+            first..first + count
+        });
         let controls = names
             .windows(4)
             .position(|block| block == ["rudder", "elevator", "throttle", "aileron"])
