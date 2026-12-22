@@ -71,6 +71,8 @@ export function flightsFor(
   const sensors = new Map<string, Sensor>();
   const magnitude = new Map<string, number>();
   for (const f of flights.values()) {
+    // Cache hits may arrive first. Keep the same default path for identical copies.
+    f.sources.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
     const first = f.sources[0];
     // Only byte-identical copies of the same interval are interchangeable.
     if (f.duplicate || !first || !f.sources.every(s => s.digest === first.digest &&

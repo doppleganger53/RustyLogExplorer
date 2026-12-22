@@ -57,9 +57,13 @@ test("repeated sensor headers are available individually without contributing to
 
 test("identical copies count once, conflicting intervals and duplicate book times stay unmeasured", () => {
   const a = source(), b = source();
+  a.relativePath = "second/test.csv";
+  b.relativePath = "first/test.csv";
   const snapshot = flightsFor("Glider", book, [a, b]);
   assert.equal(snapshot.flights.length, 1);
   assert.equal(snapshot.flights[0].sources.length, 2);
+  assert.equal(snapshot.flights[0].source.relativePath, "first/test.csv");
+  assert.equal(csvRows(flightsFor("Glider", book, [b, a]).flights)[1].at(-1), "first/test.csv");
   assert.equal(reading(snapshot.flights[0], snapshot.sensors[0], "max"), 30);
   b.interval.startSourceRow++;
   assert.equal(flightsFor("Glider", book, [a, b]).flights[0].source, null);
