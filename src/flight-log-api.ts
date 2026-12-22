@@ -36,6 +36,7 @@ export interface Catalog {
 }
 
 export interface SourceReport {
+  aircraft?: string | null;
   path: string;
   status: string;
   detail: string;
@@ -60,6 +61,7 @@ export interface LogPlan extends LogEntry {
 }
 
 export interface Review {
+  readyAircraft: string[];
   revision: number;
   rebuild: boolean;
   candidates: Candidate[];
@@ -115,6 +117,8 @@ export const flightLogs = {
     invoke<Review>("flight_log_decide", { revision, candidateId, decision }),
   save: (revision: number, approveRebuild: boolean) =>
     invoke<{ changed: string[]; errors: string[] }>("flight_log_save", { revision, approveRebuild }),
+  saveSelected: (revision: number, aircraft: string[]) =>
+    invoke<{ changed: string[]; errors: string[] }>("flight_log_save_selected", { revision, aircraft }),
   archive: (revision: number, selection: string[]) =>
     invoke<{ moved: { source: string; destination: string }[]; errors: string[] }>(
       "flight_log_archive", { revision, selection },

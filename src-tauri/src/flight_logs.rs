@@ -20,6 +20,8 @@ use crate::library::{
 };
 use crate::logbook::{self, Document, LogInfo, Overrides, Plan, Settings, Summary};
 
+pub(crate) mod history;
+
 #[derive(Default)]
 pub(crate) struct FlightLogSession {
     review: Mutex<(u64, Option<Review>)>,
@@ -99,8 +101,16 @@ impl FlightLogSession {
     }
 
     fn save(&self, revision: u64, approve_rebuild: bool) -> Result<SaveReport, SaveError> {
+        self.save_with(revision, |review| review.save(approve_rebuild))
+    }
+
+    fn save_with(
+        &self,
+        revision: u64,
+        save: impl FnOnce(&Review) -> Result<SaveReport, SaveError>,
+    ) -> Result<SaveReport, SaveError> {
         let mut current = self.review.lock().map_err(|error| error.to_string())?;
-        let result = active(&mut current, revision)?.save(approve_rebuild);
+        let result = save(active(&mut current, revision)?);
         if matches!(&result, Ok(_) | Err(SaveError::StaleReview { .. })) {
             *current = (revision + 1, None);
         }
@@ -140,6 +150,8 @@ pub(crate) struct Catalog {
 #[serde(rename_all = "camelCase")]
 struct SourceReport {
     path: PathBuf,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    aircraft: Option<String>,
     status: String,
     detail: String,
     rejected_segments: serde_json::Value,
@@ -167,6 +179,7 @@ pub(crate) struct ReviewView {
     archive_exclusions: Vec<ArchiveExclusion>,
     pending: usize,
     can_save: bool,
+    ready_aircraft: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -203,7 +216,7 @@ struct Review {
     snapshots: BTreeMap<String, Result<Snapshot, String>>,
     scanned: BTreeMap<PathBuf, Result<Analysis, String>>,
     read_fingerprints: BTreeMap<PathBuf, Option<String>>,
-    source_errors: BTreeSet<String>,
+    source_errors: BTreeMap<PathBuf, String>,
     decisions: BTreeMap<String, Decision>,
     plans: Vec<Plan>,
     blockers: Vec<String>,
@@ -402,7 +415,7 @@ impl Review {
             snapshots: BTreeMap::new(),
             scanned: BTreeMap::new(),
             read_fingerprints: BTreeMap::new(),
-            source_errors: BTreeSet::new(),
+            source_errors: BTreeMap::new(),
             decisions,
             plans: Vec::new(),
             blockers: Vec::new(),
@@ -452,7 +465,7 @@ impl Review {
                 let source_digest = match &analysis {
                     Ok(value) => Some(value.sha256.clone()),
                     Err(_) => {
-                        review.source_errors.insert(name.clone());
+                        review.source_errors.insert(path.clone(), name.clone());
                         fingerprint(path).ok().flatten()
                     }
                 };
@@ -509,7 +522,7 @@ impl Review {
                     continue;
                 }
             };
-            if self.rebuild && self.source_errors.contains(name) {
+            if self.rebuild && self.has_source_errors(name) {
                 blockers.push(format!(
                     "{name}: Resolve unreadable recordings before rebuilding."
                 ));
@@ -612,6 +625,34 @@ impl Review {
         self.pending() == 0 && self.plans.iter().any(Plan::has_changes)
     }
 
+    fn has_source_errors(&self, aircraft: &str) -> bool {
+        self.source_errors.values().any(|name| name == aircraft)
+    }
+
+    // Refresh selects complete append plans. A mixed late/new plan would
+    // otherwise silently save only the newer rows for that aircraft.
+    fn ready_aircraft(&self) -> BTreeSet<&str> {
+        if self.rebuild {
+            return BTreeSet::new();
+        }
+        let mut ready = self
+            .plans
+            .iter()
+            .filter(|plan| {
+                plan.has_changes()
+                    && plan.summary.late.is_empty()
+                    && !self.has_source_errors(&plan.summary.aircraft)
+            })
+            .map(|plan| plan.summary.aircraft.as_str())
+            .collect::<BTreeSet<_>>();
+        for candidate in self.candidates() {
+            if self.decision(candidate) == Decision::Pending {
+                ready.remove(candidate.aircraft.as_str());
+            }
+        }
+        ready
+    }
+
     fn view(&self, revision: u64) -> ReviewView {
         ReviewView {
             revision,
@@ -646,6 +687,7 @@ impl Review {
                     };
                     SourceReport {
                         path: path.clone(),
+                        aircraft: self.source_errors.get(path).cloned(),
                         status,
                         detail,
                         rejected_segments,
@@ -658,6 +700,11 @@ impl Review {
             archive_exclusions: self.archive_exclusions.clone(),
             pending: self.pending(),
             can_save: self.can_save(),
+            ready_aircraft: self
+                .ready_aircraft()
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
         }
     }
 
@@ -672,6 +719,32 @@ impl Review {
                 message: "A rebuild must be separately reviewed and approved.".into(),
             });
         }
+        self.apply_plans(&self.plans, approve_rebuild, self.blockers.clone())
+    }
+
+    fn save_selected(&self, aircraft: &[String]) -> Result<SaveReport, SaveError> {
+        let selected = aircraft.iter().map(String::as_str).collect::<BTreeSet<_>>();
+        if selected.is_empty()
+            || selected.len() != aircraft.len()
+            || !selected.is_subset(&self.ready_aircraft())
+        {
+            return Err(SaveError::Other {
+                message: "Select only aircraft ready to append from this review.".into(),
+            });
+        }
+        let plans = self
+            .plans
+            .iter()
+            .filter(|plan| selected.contains(plan.summary.aircraft.as_str()));
+        self.apply_plans(plans, false, Vec::new())
+    }
+
+    fn apply_plans<'a>(
+        &self,
+        plans: impl IntoIterator<Item = &'a Plan>,
+        approve_rebuild: bool,
+        errors: Vec<String>,
+    ) -> Result<SaveReport, SaveError> {
         let _lease = state::lock_library(&self.database)?;
         self.verify_policy(None)
             .map_err(|message| SaveError::StaleReview { message })?;
@@ -695,9 +768,9 @@ impl Review {
         }
         let mut report = SaveReport {
             changed: Vec::new(),
-            errors: self.blockers.clone(),
+            errors,
         };
-        for plan in &self.plans {
+        for plan in plans {
             match logbook::apply(plan, approve_rebuild) {
                 Ok(true) => report.changed.push(plan.summary.aircraft.clone()),
                 Ok(false) => {}
@@ -854,6 +927,16 @@ pub(crate) async fn flight_log_save(
 ) -> Result<SaveReport, SaveError> {
     let session = Arc::clone(&session);
     blocking(move || session.save(revision, approve_rebuild)).await
+}
+
+#[tauri::command]
+pub(crate) async fn flight_log_save_selected(
+    revision: u64,
+    aircraft: Vec<String>,
+    session: State<'_, Arc<FlightLogSession>>,
+) -> Result<SaveReport, SaveError> {
+    let session = Arc::clone(&session);
+    blocking(move || session.save_with(revision, |review| review.save_selected(&aircraft))).await
 }
 
 #[tauri::command]
@@ -1019,17 +1102,7 @@ fn find_sources(
 mod tests {
     use super::*;
 
-    #[test]
-    fn archive_policy_excludes_sources_and_retires_stale_saves_before_hashing() {
-        let files = tempfile::tempdir().unwrap();
-        let root = files.path().join("library");
-        let output = files.path().join("books");
-        let database = files.path().join("state.sqlite3");
-        fs::create_dir_all(root.join("Imported")).unwrap();
-        fs::create_dir_all(root.join("Retired")).unwrap();
-        fs::create_dir_all(&output).unwrap();
-        let active = root.join("Imported/Falcon-2026-08-01.csv");
-        let parked = root.join("Imported/Falcon-2026-08-02.csv");
+    fn synthetic_recording() -> String {
         let mut text =
             "Timestamp;Rudder;Elevator;Aileron;Throttle;Rx VFR(%);GPS speed(mph)\n".to_string();
         for i in 0..240 {
@@ -1044,6 +1117,123 @@ mod tests {
                 if flying { 35 } else { 0 }
             );
         }
+        text
+    }
+
+    #[test]
+    fn selected_append_checks_whole_aircraft_before_writing_and_retires_review() {
+        let files = tempfile::tempdir().unwrap();
+        let root = files.path().join("library");
+        let output = files.path().join("books");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&output).unwrap();
+        let db = decision_db(&files.path().join("state.sqlite3")).unwrap();
+        let session = FlightLogSession::default();
+        let text = synthetic_recording();
+        let write = |name: &str, day: &str| {
+            let date = format!("2026-08-{day}");
+            fs::write(
+                root.join(format!("{name}-{date}.csv")),
+                text.replace("2026-08-01", &date),
+            )
+            .unwrap();
+        };
+        let stage = |rebuild| {
+            Review::build(
+                root.clone(),
+                output.clone(),
+                vec!["Falcon".into(), "Swift".into(), "Kite".into()],
+                rebuild,
+                &db,
+                &session.begin_review(1).unwrap(),
+                |_| {},
+            )
+            .unwrap()
+        };
+        write("Kite", "02");
+        let kite = ["Kite".to_string()];
+        stage(false).save_selected(&kite).unwrap();
+        assert!(stage(false).save_selected(&kite).is_err());
+        write("Kite", "01");
+        write("Kite", "03");
+        write("Swift", "01");
+        write("Swift", "02");
+        write("Falcon", "01");
+        let falcon = ["Falcon".to_string()];
+        assert!(stage(true).save_selected(&falcon).is_err());
+        let mut review = stage(false);
+        let swift = review
+            .candidates()
+            .find(|c| c.aircraft == "Swift")
+            .unwrap()
+            .id
+            .clone();
+        review.decisions.insert(swift, Decision::Pending);
+        review.replan(|| Ok(())).unwrap();
+        assert!(review
+            .plans
+            .iter()
+            .any(|p| p.summary.aircraft == "Swift" && p.has_changes()));
+        assert!(review.plans.iter().any(|p| p.summary.aircraft == "Kite"
+            && p.has_changes()
+            && !p.summary.late.is_empty()));
+        assert!(!review.can_save());
+        assert_eq!(review.view(1).ready_aircraft, ["Falcon"]);
+        *session.review.lock().unwrap() = (1, Some(review));
+        let save = |names: &[String]| session.save_with(1, |r| r.save_selected(names));
+        assert!(save(&[]).is_err());
+        for invalid in ["Falcon", "Swift", "Kite", "Unknown"] {
+            assert!(save(&["Falcon".into(), invalid.into()]).is_err());
+        }
+        assert_eq!(logbook::list(&output).unwrap().len(), 1);
+        let report = save(&falcon).unwrap();
+        assert_eq!(report.changed, ["Falcon"]);
+        assert!(report.errors.is_empty());
+        assert!(save(&falcon).is_err());
+        assert_eq!(logbook::read(&output, "Kite").unwrap().rows.len(), 1);
+        assert_eq!(logbook::read(&output, "Falcon").unwrap().rows.len(), 1);
+        assert!(logbook::read(&output, "Swift").is_err());
+
+        let mut review = stage(false);
+        let swift = ["Swift".to_string()];
+        let unreadable = root.join("Swift-2026-08-03.csv");
+        review
+            .source_errors
+            .insert(unreadable.clone(), "Swift".into());
+        review
+            .scanned
+            .insert(unreadable.clone(), Err("unreadable".into()));
+        assert!(review.save_selected(&swift).is_err());
+        assert!(review
+            .view(3)
+            .sources
+            .iter()
+            .any(|source| source.status == "error" && source.aircraft.as_deref() == Some("Swift")));
+        review.source_errors.remove(&unreadable);
+        review.scanned.remove(&unreadable);
+        assert!(review.ready_aircraft().contains("Swift"));
+        *session.review.lock().unwrap() = (3, Some(review));
+        fs::write(root.join("Swift-2026-08-01.csv"), "changed").unwrap();
+        let retry = || session.save_with(3, |r| r.save_selected(&swift));
+        assert!(matches!(retry(), Err(SaveError::StaleReview { .. })));
+        assert!(
+            matches!(retry(), Err(SaveError::Other { message }) if message.contains("expired"))
+        );
+        assert!(logbook::read(&output, "Swift").is_err());
+    }
+
+    #[test]
+    fn archive_policy_excludes_sources_and_retires_stale_saves_before_hashing() {
+        let files = tempfile::tempdir().unwrap();
+        let root = files.path().join("library");
+        let output = files.path().join("books");
+        let database = files.path().join("state.sqlite3");
+        fs::create_dir_all(root.join("Imported")).unwrap();
+        fs::create_dir_all(root.join("Retired")).unwrap();
+        fs::create_dir_all(&output).unwrap();
+        let active = root.join("Imported/Falcon-2026-08-01.csv");
+        let parked = root.join("Imported/Falcon-2026-08-02.csv");
+        let text = synthetic_recording();
         fs::write(&active, &text).unwrap();
         fs::write(&parked, text.replace("2026-08-01", "2026-08-02")).unwrap();
         fs::write(root.join("Retired/bad.csv"), "unreadable").unwrap();

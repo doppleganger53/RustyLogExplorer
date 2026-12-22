@@ -1,0 +1,113 @@
+.fh {
+  display: grid;
+  grid-template-columns: clamp(160px, 16vw, 228px) minmax(0, 1fr);
+  gap: 16px;
+  overflow: hidden;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  container-type: inline-size;
+}
+.fh :is(h2, h3, h4, p, button, details) { overflow-wrap: anywhere; }
+.fh h2 { font-size: 22px; }
+.fh h3 { font-size: 15px; }
+.fh h4 { margin: 16px 0 6px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
+.fh :is(h4, p), .fh-chart, .fh-fleet span, .fh th, .fh-two { color: var(--muted); }
+.fh :is(h3, strong), .fh-card div > b { color: var(--ink); }
+.fh .fh-teal { color: var(--accent); }
+.fh .fh-gold { color: #f3c581; }
+.fh mark { color: #98c9ff; background: #233447; border-radius: 3px; padding: 1px 4px; }
+.fh button, .fh input:not([type=checkbox]), .fh select {
+  border: 1px solid #384e5a;
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 5px;
+  padding: 6px 9px;
+  max-width: 100%;
+  min-width: 0;
+  font: inherit;
+}
+.fh button:disabled { opacity: .55; }
+.fh button:hover:not(:disabled) { background: #23363f; border-color: #65818f; }
+.fh button[aria-pressed=true], .fh [data-history-refresh] {
+  color: var(--accent);
+  background: #193633;
+  border-color: #36786c;
+}
+.fh .fh-bar, .fh-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.fh .fh-bar { justify-content: space-between; }
+.fh-fleet, .fh-card { background: var(--panel); border: 1px solid var(--border); border-radius: 9px; padding: 14px; }
+.fh-fleet, .fh-main { min-height: 0; min-width: 0; overflow: auto; scrollbar-gutter: stable; }
+.fh-main { container-type: inline-size; padding: 3px 6px 18px 3px; }
+.fh-main > :not(:empty) { margin-bottom: 11px; }
+.fh-main nav { border-bottom: 1px solid var(--border); gap: 3px; }
+.fh-main nav button { background: transparent; border-color: transparent; padding: 9px 14px; }
+.fh-main nav button[aria-pressed=true] { background: transparent; border: 1px solid transparent; border-bottom: 2px solid var(--accent); border-radius: 0; }
+.fh-main nav label { margin-left: auto; color: #f3c581; }
+.fh-fleet input { margin-top: 10px; width: 100%; }
+.fh-list button { width: 100%; text-align: left; background: transparent; border-color: transparent; }
+.fh [data-history-sensor] { width: min(275px, 70%); flex: 1 1 180px; }
+.fh [data-history-search] { flex: 1 1 150px; }
+.fh [data-history-threshold] { width: 85px; }
+.fh [data-history-notice] { color: var(--accent); }
+.fh-scroll { overflow: auto; max-height: 60vh; border: 1px solid var(--border); border-radius: 8px; }
+.fh table { width: 100%; border-collapse: collapse; white-space: nowrap; }
+.fh :is(td, th) { padding: 7px; text-align: left; border-bottom: 1px solid var(--border); }
+.fh th { position: sticky; top: 0; background: #192731; font-size: 12px; }
+.fh td button { padding: 3px; border: 0; background: none; }
+.fh tbody tr:hover, .fh tr:has(:checked) { background: #17282e; }
+.fh .fh-right { text-align: right; }
+.fh .fh-notes { min-width: 120px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.fh-chart { display: grid; grid-template-columns: minmax(0, 1fr) minmax(170px, 21%); gap: 18px; font-size: 12px; }
+.fh-chart aside { border-left: 1px solid var(--border); padding-left: 16px; display: flex; flex-direction: column; gap: 8px; justify-content: center; align-items: start; }
+.fh-chart aside b { font-size: 24px; overflow-wrap: anywhere; }
+.fh-graph { margin: 21px 12px 16px 82px; height: clamp(95px, 15vh, 210px); position: relative; }
+.fh-graph.fh-tall { height: clamp(130px, 24vh, 330px); }
+.fh-graph svg { position: absolute; width: 100%; height: 100%; fill: none; stroke: #589f99; stroke-width: 1.6; }
+.fh-grid { position: absolute; width: 100%; border-top: 1px solid var(--border); }
+.fh-grid span { position: absolute; right: calc(100% + 10px); transform: translateY(-55%); }
+.fh-marker { position: absolute; height: 100%; border-left: 1px dashed #98c9ff; }
+.fh .fh-dot {
+  position: absolute; transform: translate(-50%, -50%); padding: 0; border-radius: 50%;
+  width: 10px; height: 10px; background: var(--accent); border: 1px solid var(--panel);
+}
+.fh .fh-preview { background: #f3c581; }
+.fh .fh-best { box-shadow: 0 0 0 2px var(--accent); }
+.fh .fh-gap { width: 7px; height: 7px; border-color: var(--muted); background: var(--panel); }
+.fh .fh-dot:is(:focus-visible, :hover):not(:disabled) { z-index: 1; background: white; outline: 3px solid #7fe8d288; }
+.fh .fh-axis { margin: 0 0 10px 76px; }
+.fh-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.fh-two section { display: grid; align-content: start; gap: 10px; }
+.fh-card.fh-bar b, .fh-two .fh-bar b { display: block; font-size: 20px; margin-top: 5px; }
+.fh [data-history-statistics] { margin-top: 12px; }
+.fh [data-history-statistics] .fh-scroll { margin-top: 10px; }
+@container (max-width: 760px) {
+  .fh .fh-two { grid-template-columns: 1fr; }
+  .fh .fh-card { padding: 10px; }
+  .fh :is(th, td) { padding: 5px; }
+  .fh .fh-chart { gap: 10px; }
+  .fh .fh-chart aside { padding-left: 10px; }
+  .fh-main nav button { padding: 8px; }
+}
+@container (max-width: 565px) {
+  .fh .fh-chart { grid-template-columns: minmax(0, 1fr); }
+  .fh .fh-chart aside { border-left: 0; border-top: 1px solid var(--border); padding: 8px 0 0; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: start; }
+  .fh .fh-chart aside b { font-size: 17px; }
+  .fh-main nav label { margin-left: 0; }
+}
+@media (max-width: 740px) {
+  .fh { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 8px; }
+  .fh-fleet { padding: 5px; display: flex; align-items: center; gap: 5px; }
+  .fh-fleet .fh-bar, .fh-list h4 { display: none; }
+  .fh-fleet input { max-width: 120px; margin: 0; }
+  .fh-list { display: flex; overflow-x: auto; }
+  .fh-list button { white-space: nowrap; width: auto; }
+}
+@media (min-width: 681px) and (max-height: 619px) {
+  #app:has(.logbook-page:not([hidden]) > .fh:not([hidden])) { min-height: 0; }
+  .fh-main > :not(:empty) { margin-bottom: 6px; }
+  .fh h2 { font-size: 18px; }
+  .fh-fleet { padding: 9px; }
+  .fh-main nav button { padding: 5px 8px; }
+  .fh .fh-bar, .fh-tools { gap: 5px; }
+  .fh .fh-scroll { max-height: none; }
+}

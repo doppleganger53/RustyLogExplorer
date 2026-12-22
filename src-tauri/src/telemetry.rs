@@ -55,7 +55,7 @@ pub(crate) struct IntervalTiming {
     pub(crate) duration_seconds: Option<f64>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RecordingInterval {
     #[serde(flatten)]
@@ -65,7 +65,7 @@ pub(crate) struct RecordingInterval {
     pub(crate) metrics: Vec<ChannelExtrema>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ChannelExtrema {
     pub(crate) channel_id: usize,
@@ -374,21 +374,37 @@ impl Recording {
     }
 
     pub(crate) fn interval(&self, start: usize, end: usize) -> Option<RecordingInterval> {
+        self.interval_where(start, end, |_| true)
+    }
+
+    pub(crate) fn interval_where(
+        &self,
+        start: usize,
+        end: usize,
+        include: impl Fn(usize) -> bool,
+    ) -> Option<RecordingInterval> {
+        let timing = self.timing(start, end)?;
+        let mut excluded = self
+            .rows_with_exclusions
+            .partition_point(|&row| row < start);
+        let mut excluded_rows = 0;
+        let mut has_gps = false;
+        for row in start..=end {
+            let quality_gap = self.rows_with_exclusions.get(excluded) == Some(&row);
+            excluded += usize::from(quality_gap);
+            let included = include(row);
+            excluded_rows += usize::from(quality_gap || !included);
+            has_gps |= included && self.gps_fixes.get(row).is_some_and(Option::is_some);
+        }
         Some(RecordingInterval {
-            timing: self.timing(start, end)?,
-            has_gps: self
-                .gps_fixes
-                .get(start..=end)
-                .is_some_and(|fixes| fixes.iter().any(Option::is_some)),
-            excluded_rows: self.rows_with_exclusions.partition_point(|&row| row <= end)
-                - self
-                    .rows_with_exclusions
-                    .partition_point(|&row| row < start),
+            timing,
+            has_gps,
+            excluded_rows,
             metrics: self
                 .channels
                 .iter()
                 .flatten()
-                .filter_map(|channel| channel.extrema(start, end))
+                .filter_map(|channel| channel.extrema(start, end, &include))
                 .collect(),
         })
     }
@@ -448,13 +464,20 @@ impl Recording {
 }
 
 impl Channel {
-    fn extrema(&self, start: usize, end: usize) -> Option<ChannelExtrema> {
+    fn extrema(
+        &self,
+        start: usize,
+        end: usize,
+        include: impl Fn(usize) -> bool,
+    ) -> Option<ChannelExtrema> {
         let values = &self.values[start..=end];
         let mut samples = values.iter().copied().enumerate().filter_map(|(i, value)| {
-            finite(value).map(|value| Extremum {
-                value,
-                source_row: start + i,
-            })
+            finite(value)
+                .filter(|_| include(start + i))
+                .map(|value| Extremum {
+                    value,
+                    source_row: start + i,
+                })
         });
         let mut min = samples.next()?;
         let mut max = min;

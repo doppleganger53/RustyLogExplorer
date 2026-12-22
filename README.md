@@ -70,10 +70,27 @@ The viewer remembers explicit channel selections locally. When a new file contai
 
 ### Aircraft logbooks and non-flight archives
 
+#### Explore an aircraft
+
+Open **Flight Logs** and select an aircraft. **History** shows maintained flights, or previews detected flights when there is no book yet. Use **Preview unlogged** to include active recordings that have not been logged. Choosing a sensor does not change the Markdown columns.
+
+- To find a low link reading, choose the VFR channel, **Min**, **Below** and a threshold, then sort lowest first. Select a value to inspect its first occurrence in that flight. Use the arrow keys on the chart to step through samples. Average is the arithmetic mean of usable samples. The inspector also identifies the range for the whole recording.
+- Select two rows to compare a shared sensor by elapsed percentage of each flight. The first flight controls the cursor. Matching names and source units are required. A gap means a reading is unavailable. If different recordings match one entry, open it and choose a source to inspect. Ambiguous readings do not contribute to aggregate results.
+- **Trends** compares the mean of the selected per-flight statistic before and after a date. Each flight has equal weight. Add a local equipment change or event in the inspector to mark a date. Events and sensor preferences stay in this app, scoped to the library and logbook folder. Saving pilot notes updates the maintained Markdown entry.
+- **Statistics** lists sensor coverage and extremes for the matching flights. **Export CSV** in History exports the filtered rows and selected sensor in recorded units to a new CSV file. To export the maintained columns instead, use **Manage logbooks**.
+
+#### Refresh from backups
+
+Choose **Refresh flight logs** after copying recordings into the library. Select a name to inspect its proposed changes. Check the aircraft to update, then choose **Save ready aircraft**. Only the checked, ready books are appended. Resolve uncertain flights or leave those aircraft on hold. Accept and Reject choices are remembered immediately, independently of saving the logbook. Pending clears the remembered decision.
+
+An earlier flight or new metric column can require a rebuild. Review that aircraft separately, check the changes to rows, columns and notes, and approve only if the proposed replacement is correct. If a source or book changed during review, refresh again before saving.
+
+#### Manage logbooks and archives
+
 - In **Library**, right-click an aircraft in **Grouped**, or select one or more recordings in either layout and open **Actions**. **Archive** and **Restore** change membership in this library. Files stay in place. Restoring an aircraft leaves individually archived recordings in Archive. Manual flight classifications affect Library grouping only. **Use automatic detection** restores grouping by detected candidates, including tentative flights.
 - **Archive** shows the last known inventory and excludes archived recordings and aircraft from automatic analysis. Older archives without a saved summary show **Not indexed**. Click a log to read its current details explicitly. Open and Compare also remain available. Restore an aircraft to discover files added in its archived folders. A single log restored separately becomes active immediately.
 - To move files on disk, open **Archive** and choose **Move to non-flight telemetry…**. Review the paths before confirming. The app requires evidence of ground activity and checks for overlap with maintained Flight Logs. It verifies each copy before removing its source. Files moved here remain available in Archive under `non-flight telemetry` with their original folder structure. **Restore** moves them back. An occupied destination keeps the source in place.
-- Open a library, then choose **Flight Logs**. Select aircraft and choose **Review flights**. The review shows which recording it is analyzing. **Cancel review** keeps the last completed review and any draft pilot notes. Resolve uncertain candidates before saving. A reviewed append keeps the existing table, rows and pilot notes. Use **Choose output folder** to work with maintained Sloppy Markdown logs.
+- In **Flight Logs**, use **Choose output folder** to work with maintained Sloppy Markdown logs. Under **Manage logbooks**, select aircraft and choose **Review flights**. The review shows which recording it is analyzing. **Cancel review** keeps the last completed review and any draft pilot notes. Resolve uncertain candidates before saving. A reviewed append keeps the existing table, rows and pilot notes.
 - Use **Inspect telemetry** on a review candidate to open its exact recording and interval. **Back to review** returns to the candidate with your pending decisions.
 - Open a maintained logbook to edit pilot notes, export its current columns and rows to CSV, or reopen a flight in its detected telemetry interval. If more than one source matches, choose the recording to open. While exploring Telemetry or Flight Map, use **Restore Flight … interval** to return to that flight’s bounds or **Back to logbook** to return to its entry.
 - Use **Review rebuild** to review a regenerated table, new metric columns, removed rows and unmatched notes. Approve the rebuild separately. Configure per-aircraft metrics under **Telemetry settings**.

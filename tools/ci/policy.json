@@ -21,6 +21,8 @@
     ],
     "packaged-flight-logs": [
       "tools/qa/flight-logs/",
+      "src/flight-history/",
+      "src-tauri/src/flight_logs/",
       "src-tauri/src/flight_archive/",
       "src-tauri/src/flight_detection/",
       "src-tauri/src/logbook/"
