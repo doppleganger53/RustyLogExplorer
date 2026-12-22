@@ -6,7 +6,7 @@ use csv::StringRecord;
 use regex::Regex;
 
 use crate::telemetry::{
-    decode_text, flight_log_inputs, open_table, sensor_header,
+    decode_text, open_table, radio_inputs, sensor_header,
     time::{parse_split_timestamp, parse_timestamp},
     unique_labels,
 };
@@ -241,7 +241,7 @@ pub(super) fn load(
         return Ok(Telemetry::unusable(Vec::new(), "empty file"));
     }
     let (header, mut reader) = open_table(text.as_bytes())?;
-    let inputs = flight_log_inputs(&header);
+    let inputs = radio_inputs(&header);
     let headers = if inputs.is_empty() {
         deduplicate_headers(&header)
     } else {

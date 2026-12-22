@@ -16,9 +16,10 @@ use super::{
     Site, Summary,
 };
 
-pub(super) const INDEX_VERSION: i64 = 3;
+pub(super) const INDEX_VERSION: i64 = 4;
 
 pub(super) struct Cached {
+    pub version: i64,
     pub fingerprint: Fingerprint,
     pub summary: Summary,
 }
@@ -43,10 +44,10 @@ pub(super) fn cached(db: &Connection, root: &str) -> Result<HashMap<String, Cach
     if !exists {
         return Ok(HashMap::new());
     }
-    // A new index format can rebuild its cache while the SQL membership
-    // keys still identify the existing sites and their original anchors.
+    // Version 3 contains radio channels. Its aircraft and membership keys
+    // still protect archived sources, including TLMs with opaque filenames.
     let mut query = db.prepare(
-        "SELECT source_key, fingerprint, summary FROM site_sources WHERE library_root = ?1 AND version = ?2",
+        "SELECT source_key, fingerprint, summary, version FROM site_sources WHERE library_root = ?1 AND version IN (3, ?2)",
     ).map_err(database_error)?;
     let mut rows = query
         .query(params![root, INDEX_VERSION])
@@ -63,6 +64,7 @@ pub(super) fn cached(db: &Connection, root: &str) -> Result<HashMap<String, Cach
             cached.insert(
                 key,
                 Cached {
+                    version: row.get(3).map_err(database_error)?,
                     fingerprint,
                     summary,
                 },
@@ -197,6 +199,15 @@ pub(super) fn publish(
     }
     sites.sort_by_cached_key(|site| (site.name.to_ascii_lowercase(), site.id));
     persist(&tx, root, sources, &site_ids)?;
+    // Only archived rows can still be on v3. Drop their disposable channel
+    // lists without reading the recordings. Rescan on restore, in this same
+    // library only. Cancellation rolls back the entire index update.
+    tx.execute(
+        "UPDATE site_sources SET summary=json_set(summary, '$.channels', json('[]'))
+         WHERE library_root=?1 AND version=3 AND json_array_length(summary, '$.channels') > 0",
+        [root],
+    )
+    .map_err(database_error)?;
     before_commit(&tx)?;
     tx.commit().map_err(database_error)?;
     Ok((sites, removed))

@@ -18,7 +18,7 @@ fn switch_start(names: &[String]) -> Option<usize> {
 
 // Some ETHOS layouts have only switches. Anchor on a bank, not isolated
 // names such as SA or CH1 that can also be telemetry.
-pub(crate) fn flight_log_inputs(header: &StringRecord) -> Range<usize> {
+pub(crate) fn radio_inputs(header: &StringRecord) -> Range<usize> {
     static CONTROL: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^(?:pot[1-3]|ext[12]|slider (?:left|right)|s[a-l]|ls[1-9][0-9]*)$").unwrap()
     });

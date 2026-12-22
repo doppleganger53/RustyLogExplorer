@@ -60,6 +60,8 @@ Open **Settings** beside **Open log** to change the units for all aircraft and l
 
 Opening a library starts the site index in the background. **Site maps** includes active loose CSV, text LOG and Spektrum TLM recordings, plus supported members inside ZIP archives. Archiving removes a log or aircraft from live maps and history. An aircraft identified only inside a TLM recording may require one initial read to identify it. Subsequent scans skip that known archived aircraft. Site names, notes and history grid origins survive even when every recording at a site is archived.
 
+Site maps skips ETHOS sticks, pots, sliders, external inputs, switches and output channels when indexing sensors and generating maps. The first scan after this update rebuilds older channel lists for active recordings. Open a recording in **Telemetry** to view its controls.
+
 - **Flying site.** The picker shows how many recordings each site contains and the latest indexed date. If your open recording belongs to an indexed site, you can jump directly to it.
 - **Combined heatmap.** Choose a date range and channel, then choose **Generate Heatmap**. If a filter is invalid, the status explains how to fix it and identifies the last generated map. Changing the grid between 2 m and 5 m regenerates the heatmap automatically. Each recording contributes one median per occupied cell. The 3D view groups readings into height bands using GPS or barometric altitude.
 - **Normalize.** Choose a second channel for ratio or difference. For dB power correction, choose a signal in dB or dBm and a power reference in mW or W. The map shows the corrected value in dB.

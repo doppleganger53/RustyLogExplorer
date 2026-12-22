@@ -30,6 +30,110 @@ fn flight(latitude: f64) -> String {
 }
 
 #[test]
+fn site_sensors_match_between_sparse_index_and_full_recording() {
+    use std::fmt::Write;
+    let mut controls = "Rudder,Elevator,Throttle,Aileron,Pot1,Pot2,Ext1,Ext2,Pot3,Slider left,Slider right,SA,SB,SC,SD,SE,SF,SG,SH,SI,SJ,LS1".to_owned();
+    for i in 1..=64 {
+        write!(controls, ",CH{i}").unwrap();
+    }
+    let values = "1,".repeat(controls.split(',').count());
+    let mut text = format!(
+        "Date,Time,TxBat(V),GPS Lat,GPS Lon,GPS Alt(m),SA,VFR(%),{controls},Servo(A),Servo(A)\n"
+    );
+    for i in 0..50 {
+        let sparse = if i == 7 { "9" } else { "" };
+        writeln!(
+            text,
+            "2026-04-01,12:00:{i:02},8,39,-75,31,4,83,{values}7,{sparse}"
+        )
+        .unwrap();
+    }
+    let expected = [
+        "TxBat(V)",
+        "GPS Alt(m)",
+        "SA",
+        "VFR(%)",
+        "Servo(A)",
+        "Servo(A).1",
+    ];
+    let sample = sample::text(&mut text.as_bytes(), false, false, &|| false).unwrap();
+    assert_eq!(sample.channels, expected);
+    // Raw GPS axes stay available for geometry, but aren't picker choices.
+    let mut raw = expected.to_vec();
+    raw.splice(1..1, ["GPS Lat", "GPS Lon"]);
+    assert!(sample
+        .data
+        .channels
+        .iter()
+        .all(|(name, _)| raw.contains(&name.as_str())));
+    let full = SiteData::parse(&text).unwrap();
+    assert_eq!(
+        full.channels
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>(),
+        raw
+    );
+    assert_eq!(full.gps[7], Some([39.0, -75.0]));
+    assert_eq!(full.gps_alt_m[7], Some(31.0));
+    assert_eq!(full.channels[4].1[7], 4.0);
+    assert_eq!(full.channels[7].1[7], 9.0);
+}
+
+#[test]
+fn old_site_channels_are_rebuilt_without_losing_archived_membership() {
+    let fixture = Fixture::new();
+    let db = fixture.0.join("state.sqlite3");
+    let root = fixture.0.join("library");
+    fs::create_dir_all(root.join("Falcon")).unwrap();
+    let radio = flight(39.0)
+        .replace("VFR(%)", "VFR(%),Rudder,Elevator,Throttle,Aileron,Pot1,SA")
+        .replace(",90\n", ",90,0,0,1,1,0,1\n")
+        .replace(",80\n", ",80,0,0,1,1,0,1\n");
+    fs::write(root.join("Falcon/flight.csv"), radio).unwrap();
+    fs::write(root.join("active.csv"), flight(41.0)).unwrap();
+    let initial = scan(&root, &db, false, &|| false).unwrap();
+    let old = initial
+        .sites
+        .iter()
+        .find(|s| s.records[0].source_name == "flight.csv")
+        .unwrap();
+    save(&db, &root, old.id, "Field", "Keep notes").unwrap();
+    let key = root_key(&root);
+    let conn = store::open(&db).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE library_aircraft(library TEXT,model TEXT,archived INTEGER);
+         CREATE TABLE library_recordings(library TEXT,relative TEXT,membership INTEGER);
+         UPDATE site_sources SET version=3, summary=json_set(summary,'$.channels',json_array('VFR(%)','Rudder','SA'));"
+    ).unwrap();
+    conn.execute(
+        "INSERT INTO library_aircraft VALUES (?1,'Falcon',1)",
+        [&key],
+    )
+    .unwrap();
+    let refreshed = scan(&root, &db, false, &|| false).unwrap();
+    assert_eq!(
+        (refreshed.scanned, refreshed.cached, refreshed.removed),
+        (1, 0, 0)
+    );
+    assert_eq!(refreshed.sites[0].records[0].channels, ["VFR(%)"]);
+    let cached = store::cached(&conn, &key).unwrap();
+    assert_eq!(cached.len(), 2);
+    assert!(cached
+        .values()
+        .all(|r| r.summary.channels.iter().all(|name| name == "VFR(%)")));
+    conn.execute("DELETE FROM library_aircraft", []).unwrap();
+    let restored = scan(&root, &db, false, &|| false).unwrap();
+    assert_eq!((restored.scanned, restored.cached), (1, 1));
+    let site = restored.sites.iter().find(|s| s.id == old.id).unwrap();
+    assert_eq!(site.origin, old.origin);
+    assert_eq!((&*site.name, &*site.notes), ("Field", "Keep notes"));
+    assert_eq!(site.records[0].channels, ["VFR(%)"]);
+    let warm = scan(&root, &db, false, &|| false).unwrap();
+    assert_eq!((warm.scanned, warm.cached), (0, 2));
+}
+
+#[test]
 fn archived_models_skip_zip_members_and_cached_tlm_model_names() {
     use std::io::Write;
     let fixture = Fixture::new();
@@ -87,6 +191,14 @@ fn archived_models_skip_zip_members_and_cached_tlm_model_names() {
     assert_eq!(snapshot.sites[0].records.len(), 1);
     assert_eq!(snapshot.sites[0].records[0].source_name, "show.csv");
     fs::write(&opaque, b"external change").unwrap();
+    // A pre-filter cache still identifies this archived aircraft. Never
+    // reopen its opaque payload to rebuild the active sensor lists.
+    connection
+        .execute(
+            "UPDATE site_sources SET version=3 WHERE source_key='opaque.tlm'",
+            [],
+        )
+        .unwrap();
     let warm = scan(&root, &db, true, &|| false).unwrap();
     assert_eq!((warm.scanned, warm.cached), (0, 1));
     assert_eq!(warm.status_counts, BTreeMap::from([("ok", 1)]));
@@ -214,7 +326,7 @@ fn undated_zip_member_uses_the_central_dos_calendar() {
         .unwrap();
     let mut writer = config.wrap(&mut entry);
     writer
-        .write_all(b"Time,GPS Lat,GPS Lon,VFR(%)\n12:00:01,39,-75,90\n12:00:02,39,-75,80\n")
+        .write_all(b"Time,GPS Lat,GPS Lon,VFR(%),SA,SB,SC,SD,SE,SF,SG,SH,LS1\n12:00:01,39,-75,90,0,0,0,0,0,0,0,0,1\n12:00:02,39,-75,80,1,0,0,0,0,0,0,0,0\n")
         .unwrap();
     let (_, descriptor) = writer.finish().unwrap();
     entry.finish(descriptor).unwrap();
@@ -234,7 +346,11 @@ fn undated_zip_member_uses_the_central_dos_calendar() {
     assert!(record.inferred);
     assert_eq!(record.date_source, "mtime");
     assert_eq!(record.member_ordinal, Some(0));
-    assert_eq!(load_recording(record).unwrap().gps.len(), 2);
+    assert_eq!(record.channels, ["VFR(%)"]);
+    let data = load_recording(record).unwrap();
+    assert_eq!(data.gps.len(), 2);
+    assert_eq!(data.channels.len(), 3);
+    assert_eq!(data.channels[2], ("VFR(%)".to_owned(), vec![90.0, 80.0]));
 }
 
 #[test]

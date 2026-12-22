@@ -112,7 +112,7 @@ fn measure(
     let (analysis, clock) = flight_detection::analyze_with_clock(path, aircraft, policy, bytes)?;
     let mut flights = Vec::new();
     if !analysis.candidates.is_empty() {
-        let recording = Recording::parse_flight_log(&decode_text(bytes))?;
+        let recording = Recording::parse_sensors(&decode_text(bytes))?;
         for flight in analysis.candidates {
             let times = flight_times(&clock, &flight)?;
             let start = flight.start_source_row;
@@ -312,7 +312,7 @@ impl TraceRequest {
                 flight.start_source_row == self.start && flight.end_source_row == self.end
             })
             .ok_or("Requested rows do not match a detected flight.")?;
-        let recording = Recording::parse_flight_log(&decode_text(&bytes))?;
+        let recording = Recording::parse_sensors(&decode_text(&bytes))?;
         let channel = recording
             .channels
             .get(self.channel)

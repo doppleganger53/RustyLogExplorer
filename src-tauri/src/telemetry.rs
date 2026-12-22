@@ -12,7 +12,7 @@ use serde::Serialize;
 
 use crate::gps::{self, AltitudeSource, Fix, GpsReader};
 
-pub(crate) use self::quality::{flight_log_inputs, sensor_header};
+pub(crate) use self::quality::{radio_inputs, sensor_header};
 use self::quality::{RadioLayout, Reading};
 use self::time::{parse_split_timestamp, parse_timestamp, Timestamp};
 
@@ -142,8 +142,8 @@ impl Recording {
         Self::parse_columns(text, |_| 0..0)
     }
 
-    pub(crate) fn parse_flight_log(text: &str) -> Result<Self, String> {
-        Self::parse_columns(text, flight_log_inputs)
+    pub(crate) fn parse_sensors(text: &str) -> Result<Self, String> {
+        Self::parse_columns(text, radio_inputs)
     }
 
     fn parse_columns(
@@ -926,7 +926,7 @@ mod tests {
             let after = header.split(',').count();
             let row = format!("2026-01-01,12:00:00,8,4,2,84,{}7,", "0,".repeat(after - 6));
             let text = format!("{header},Servo current(A),\n{row}\n{row}\n");
-            let log = Recording::parse_flight_log(&text).unwrap();
+            let log = Recording::parse_sensors(&text).unwrap();
             assert!(log.channels[6..after].iter().all(Option::is_none));
             let metrics = log.whole_interval().metrics;
             assert_eq!(
@@ -948,7 +948,7 @@ mod tests {
             "Date,Time,TxBat(V),SRV2 curr(A),SA,SB,SC,SD,SE,SF,SG,SH,SI,SJ,LS1,LS2,CH1,SB,\n",
             "2026-01-01,12:00:00,8,4,1,0,1,0,1,0,1,0,1,0,1,0,3,2,\n"
         );
-        let metrics = Recording::parse_flight_log(text)
+        let metrics = Recording::parse_sensors(text)
             .unwrap()
             .whole_interval()
             .metrics;
