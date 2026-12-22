@@ -1,6 +1,7 @@
 //! Protect numeric readings when an ETHOS log changes its list of sensors
 //! mid-recording. Never infer a new sensor name from the value in its slot.
 
+use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::LazyLock;
 
@@ -16,9 +17,9 @@ fn switch_start(names: &[String]) -> Option<usize> {
         .position(|block| block == ["sa", "sb", "sc", "sd", "se", "sf", "sg", "sh"])
 }
 
-// Some ETHOS layouts have only switches. Anchor on a bank, not isolated
-// names such as SA or CH1 that can also be telemetry.
-pub(crate) fn radio_inputs(header: &StringRecord) -> Range<usize> {
+// ETHOS can log sticks, switches and outputs independently. Anchor on
+// banks, not isolated names such as SA or CH1 that can also be telemetry.
+pub(crate) fn radio_inputs(header: &StringRecord) -> HashSet<usize> {
     static CONTROL: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^(?:pot[1-3]|ext[12]|slider (?:left|right)|s[a-l]|ls[1-9][0-9]*)$").unwrap()
     });
@@ -27,28 +28,42 @@ pub(crate) fn radio_inputs(header: &StringRecord) -> Range<usize> {
         block == ["rudder", "elevator", "throttle", "aileron"]
             || block == ["rudder", "elevator", "aileron", "throttle"]
     });
-    let Some(start) = sticks.or_else(|| switch_start(&names)) else {
-        return 0..0;
-    };
-    let mut end = sticks.map_or(start, |i| i + 4);
-    while names.get(end).is_some_and(|name| CONTROL.is_match(name)) {
-        end += 1;
+    let mut inputs = HashSet::new();
+    if let Some(start) = sticks.or_else(|| switch_start(&names)) {
+        let mut end = sticks.map_or(start, |i| i + 4);
+        while names.get(end).is_some_and(|name| CONTROL.is_match(name)) {
+            end += 1;
+        }
+        inputs.extend(start..end);
     }
-    if let Some(bank) = names.get(end..end + 64) {
-        if bank
-            .iter()
-            .enumerate()
-            .all(|(i, name)| *name == format!("ch{}", i + 1))
-        {
-            end += 64;
+    if let Some(start) = names.windows(64).position(|bank| {
+        bank[0] == "ch1"
+            && bank
+                .iter()
+                .enumerate()
+                .all(|(i, name)| *name == format!("ch{}", i + 1))
+    }) {
+        inputs.extend(start..start + 64);
+    }
+    for (i, name) in names.iter().enumerate() {
+        if name == "ls1" && !inputs.contains(&i) {
+            let count = names[i..]
+                .iter()
+                .enumerate()
+                .take_while(|(offset, label)| **label == format!("ls{}", offset + 1))
+                .count();
+            let end = i + count;
+            if (count > 1 && names[end..].iter().all(String::is_empty)) || inputs.contains(&end) {
+                inputs.extend(i..i + count);
+            }
         }
     }
-    start..end
+    inputs
 }
 
 // Keep original source IDs, but assign sensor labels and duplicate flags
 // without interference from a switch or stick that shares a sensor name.
-pub(crate) fn sensor_header(header: &StringRecord, inputs: Range<usize>) -> StringRecord {
+pub(crate) fn sensor_header(header: &StringRecord, inputs: &HashSet<usize>) -> StringRecord {
     header
         .iter()
         .enumerate()

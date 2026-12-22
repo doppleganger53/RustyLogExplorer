@@ -245,9 +245,9 @@ pub(super) fn load(
     let headers = if inputs.is_empty() {
         deduplicate_headers(&header)
     } else {
-        let mut labels = deduplicate_headers(&sensor_header(&header, inputs.clone()));
+        let mut labels = deduplicate_headers(&sensor_header(&header, &inputs));
         // Preserve the original controls for flight detection only.
-        for i in inputs.clone() {
+        for &i in &inputs {
             labels[i] = header[i].to_owned();
         }
         labels

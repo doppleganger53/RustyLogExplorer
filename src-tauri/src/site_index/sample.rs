@@ -131,7 +131,7 @@ impl Rows {
         // Keep the source layout in sampled rows for the shared radio quality
         // checks. Only look for numeric evidence in actual sensor columns.
         let inputs = telemetry::radio_inputs(&header);
-        let labels = telemetry::unique_labels(&telemetry::sensor_header(&header, inputs));
+        let labels = telemetry::unique_labels(&telemetry::sensor_header(&header, &inputs));
         let unobserved = (0..labels.len())
             .filter(|&i| !labels[i].is_empty())
             .collect();

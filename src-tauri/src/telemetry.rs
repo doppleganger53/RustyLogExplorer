@@ -139,7 +139,7 @@ impl Recording {
     }
 
     pub(crate) fn parse(text: &str) -> Result<Self, String> {
-        Self::parse_columns(text, |_| 0..0)
+        Self::parse_columns(text, |_| HashSet::new())
     }
 
     pub(crate) fn parse_sensors(text: &str) -> Result<Self, String> {
@@ -148,7 +148,7 @@ impl Recording {
 
     fn parse_columns(
         text: &str,
-        skip: impl FnOnce(&StringRecord) -> std::ops::Range<usize>,
+        skip: impl FnOnce(&StringRecord) -> HashSet<usize>,
     ) -> Result<Self, String> {
         let (header, mut reader) = open_table(text.as_bytes())?;
         let names: Vec<_> = header.iter().map(str::to_ascii_lowercase).collect();
@@ -157,7 +157,7 @@ impl Recording {
         let header = if skipped.is_empty() {
             header
         } else {
-            sensor_header(&header, skipped)
+            sensor_header(&header, &skipped)
         };
         let labels = unique_labels(&header);
         let mut seen = HashSet::new();

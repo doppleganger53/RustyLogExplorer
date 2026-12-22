@@ -81,6 +81,27 @@ fn site_sensors_match_between_sparse_index_and_full_recording() {
 }
 
 #[test]
+fn output_and_logic_switch_banks_do_not_require_a_stick_bank() {
+    let bank = (1..=64)
+        .map(|i| format!("CH{i}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    for controls in [&bank[..], &format!("LS1,{bank}"), "LS1,LS2,LS3"] {
+        let values = ",1".repeat(controls.split(',').count());
+        let text = format!(
+            "Date,Time,TxBat(V),GPS Lat,GPS Lon,CH1,VFR(%),{controls},\n\
+             2026-04-01,12:00:00,8,39,-75,22,79{values},\n\
+             2026-04-01,12:00:01,8,39,-75,21,80{values},\n"
+        );
+        let sample = sample::text(&mut text.as_bytes(), false, false, &|| false).unwrap();
+        assert_eq!(sample.channels, ["TxBat(V)", "CH1", "VFR(%)"]);
+        let data = SiteData::parse(&text).unwrap();
+        assert_eq!(data.channels.len(), 5);
+        assert_eq!(data.channels[3], ("CH1".to_owned(), vec![22.0, 21.0]));
+    }
+}
+
+#[test]
 fn old_site_channels_are_rebuilt_without_losing_archived_membership() {
     let fixture = Fixture::new();
     let db = fixture.0.join("state.sqlite3");
