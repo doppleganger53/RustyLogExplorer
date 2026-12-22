@@ -12,6 +12,7 @@ use serde::Serialize;
 
 use crate::gps::{self, AltitudeSource, Fix, GpsReader};
 
+pub(crate) use self::quality::flight_log_inputs;
 use self::quality::{RadioLayout, Reading};
 use self::time::{parse_split_timestamp, parse_timestamp, Timestamp};
 
@@ -138,7 +139,19 @@ impl Recording {
     }
 
     pub(crate) fn parse(text: &str) -> Result<Self, String> {
+        Self::parse_columns(text, |_| 0..0)
+    }
+
+    pub(crate) fn parse_flight_log(text: &str) -> Result<Self, String> {
+        Self::parse_columns(text, flight_log_inputs)
+    }
+
+    fn parse_columns(
+        text: &str,
+        skip: impl FnOnce(&StringRecord) -> std::ops::Range<usize>,
+    ) -> Result<Self, String> {
         let (header, mut reader) = open_table(text.as_bytes())?;
+        let skipped = skip(&header);
         let labels = unique_labels(&header);
         let mut seen = HashSet::new();
         let duplicates: HashSet<_> = header.iter().filter(|name| !seen.insert(*name)).collect();
@@ -169,6 +182,14 @@ impl Recording {
         let mut rows_with_exclusions = Vec::new();
         let mut gps = GpsReader::new(&names);
         let mut gps_text_candidates = vec![false; header.len()];
+        // Keep the original CSV width and IDs for row validation and source
+        // jumps, but don't parse or allocate sample arrays for skipped fields.
+        let mut sampled: Vec<_> = columns
+            .iter_mut()
+            .filter(|column| {
+                !column.channel.info.label.is_empty() && !skipped.contains(&column.channel.info.id)
+            })
+            .collect();
         let mut row_count = 0;
         let mut row = StringRecord::new();
         while reader.read_record(&mut row).map_err(csv_error)? {
@@ -177,10 +198,7 @@ impl Recording {
                 .map_or(0..0, |radio| radio.unreliable_columns(&row));
             let mut excluded = !unreliable.is_empty();
             gps.push(&row);
-            for column in &mut columns {
-                if column.channel.info.label.is_empty() {
-                    continue;
-                }
+            for column in &mut sampled {
                 let index = column.channel.info.id;
                 let field = row.get(index).unwrap_or_default();
                 let value = number(field).filter(|&value| {
@@ -889,6 +907,35 @@ fn parse_numeric_seconds(value: &str) -> Option<i64> {
 mod tests {
     use super::*;
     use chrono::NaiveDate;
+
+    #[test]
+    fn flight_logs_skip_radio_banks_without_shifting_or_hiding_sensors() {
+        for (extras, outputs) in [("", false), (",Ext1,Ext2", true), ("", true)] {
+            let mut header = format!(
+                "Date,Time,TxBat(V),CH1(V),SA,Rx VFR(%),Rudder,Elevator,Throttle,Aileron,Pot1,Pot2,Pot3{extras},Slider left,Slider right,SA,SB,SC,SD,SE,SF,SG,SH,SI,SJ"
+            );
+            if outputs {
+                header.push_str(",SK,SL,LS1,LS19");
+                for i in 1..=64 {
+                    header.push_str(&format!(",CH{i}"));
+                }
+            }
+            let after = header.split(',').count();
+            let row = format!("2026-01-01,12:00:00,8,4,2,84,{}7,", "0,".repeat(after - 6));
+            let text = format!("{header},Servo current(A),\n{row}\n{row}\n");
+            let log = Recording::parse_flight_log(&text).unwrap();
+            assert!(log.channels[6..after].iter().all(Option::is_none));
+            let metrics = log.whole_interval().metrics;
+            assert_eq!(
+                metrics.iter().map(|m| m.channel_id).collect::<Vec<_>>(),
+                [2, 3, 4, 5, after]
+            );
+            assert_eq!(metrics[3].min.value, 84.0);
+            assert_eq!(metrics[4].max.value, 7.0);
+            let full = Recording::parse(&text).unwrap();
+            assert!(full.channels[6..after].iter().all(Option::is_some));
+        }
+    }
 
     #[test]
     fn preview_clocks_keep_source_offsets_and_scope_gps_to_the_interval() {

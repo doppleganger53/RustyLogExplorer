@@ -62,9 +62,10 @@ export function mountFlightLogs(
       <button type="button" class="group-action" data-log-output>Choose output folder…</button>
     </header>
     <p class="logbook-path" data-log-output-path></p>
-    <div class="logbook-tools">
+    <div class="logbook-tools logbook-activity">
       <p role="status" class="logbook-status" data-log-status></p>
-      <progress aria-label="Flight review progress" data-review-progress hidden></progress>
+      <span data-log-elapsed aria-hidden="true" hidden></span>
+      <progress aria-label="Flight log progress" data-review-progress hidden></progress>
       <button type="button" class="group-action" data-cancel-review hidden disabled>Cancel review</button>
     </div>
     <div data-history-host></div>
@@ -175,6 +176,7 @@ export function mountFlightLogs(
   const status = find("[data-log-status]");
   const cancelReview = button("[data-cancel-review]");
   const reviewProgress = required<HTMLProgressElement>(host, "[data-review-progress]");
+  const elapsed = find("[data-log-elapsed]");
   const bookSelect = select("[data-logbook-select]");
   const metricAircraft = select("[data-metric-aircraft]");
   const pendingOnly = input("[data-pending-only]");
@@ -214,7 +216,7 @@ export function mountFlightLogs(
       setReview(null);
     },
     refreshBackups(aircraft) {
-      handle(() => reviewBackups(aircraft, new Set([aircraft])), "Checking backups…");
+      handle(() => reviewBackups(aircraft, new Set([aircraft])), "Finding aircraft in your backups…");
     },
   });
 
@@ -311,8 +313,23 @@ export function mountFlightLogs(
     home.inert = manage.disabled = back.disabled = true;
     button("[data-log-output]").disabled = true;
     workspace.setAttribute("aria-busy", "true");
-    if (progress) notice(progress);
+    // Catalog discovery and save verification can both take time before
+    // (or without) any per-recording progress events from the review.
+    let timer: number | undefined;
+    if (progress) {
+      notice(progress);
+      reviewProgress.removeAttribute("value");
+      reviewProgress.hidden = elapsed.hidden = false;
+      const start = performance.now();
+      elapsed.textContent = "0:00";
+      timer = window.setInterval(() => {
+        const seconds = Math.floor((performance.now() - start) / 1000);
+        elapsed.textContent = Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+      }, 1000);
+    }
     return action().catch(error => notice(describeError(error))).finally(() => {
+      window.clearInterval(timer);
+      reviewProgress.hidden = elapsed.hidden = true;
       busy = false;
       workspace.disabled = false;
       home.inert = !currentCatalog();
@@ -754,8 +771,6 @@ export function mountFlightLogs(
     if (!root || !output) return;
     const job = { request: ++reviewRequest, revision: contextRevision, started: false, cancelling: false };
     reviewing = job;
-    reviewProgress.removeAttribute("value");
-    reviewProgress.hidden = false;
     cancelReview.hidden = false;
     try {
       const next = await flightLogs.review(root, output, aircraft, rebuild, job.request, progress => {
@@ -768,12 +783,12 @@ export function mountFlightLogs(
         cancelReview.disabled = false;
         switch (progress.phase) {
           case "scanning":
-            notice("Finding recordings for the review…");
+            notice(`Finding recordings for ${aircraft.length} aircraft…`);
             break;
           case "analyzing":
             reviewProgress.max = progress.total;
             reviewProgress.value = progress.completed;
-            notice(`Analyzing recording ${progress.completed + 1} of ${progress.total} · ${fileName(progress.path)}`);
+            notice(`Analyzing recording ${progress.completed + 1} of ${progress.total} · ${progress.aircraft} · ${fileName(progress.path)}`);
             break;
           case "preparing":
             reviewProgress.removeAttribute("value");
@@ -804,7 +819,6 @@ export function mountFlightLogs(
       }
     } finally {
       reviewing = null;
-      reviewProgress.hidden = true;
       cancelReview.hidden = true;
       cancelReview.disabled = true;
     }
@@ -853,7 +867,7 @@ export function mountFlightLogs(
       if (aircraft) showHome(true);
       const message = `Updated ${result.changed.length} logbook${result.changed.length === 1 ? "" : "s"}.`;
       notice([message, ...result.errors].join(" "));
-    }, "Saving reviewed flight logs…");
+    }, aircraft ? `Checking backups and saving logbooks for ${aircraft.length} aircraft…` : "Saving reviewed flight logs…");
   }
 
   async function loadMetrics(): Promise<void> {

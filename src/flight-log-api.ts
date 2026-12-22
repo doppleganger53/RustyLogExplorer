@@ -81,7 +81,7 @@ export function isStaleReviewError(error: unknown): error is { kind: "staleRevie
 
 type ReviewProgress =
   | { phase: "scanning" }
-  | { phase: "analyzing"; completed: number; total: number; path: string }
+  | { phase: "analyzing"; completed: number; total: number; aircraft: string; path: string }
   | { phase: "preparing" };
 
 export interface MetricOverrides {

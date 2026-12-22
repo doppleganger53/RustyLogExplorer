@@ -25,6 +25,15 @@ async function createHistoryFixture(directory, flight, uncertain) {
         return line + ',' + (index ? value : 'Probe(A)');
       }).join('\r\n') + '\r\n';
     }
+    if (name === 'Kite') {
+      const controls = ['Pot1', 'Pot2', 'Pot3', 'Slider left', 'Slider right', 'SA', 'SB', 'LS1'];
+      if (day !== 21) controls.push(...Array.from({ length: 64 }, (_, i) => 'CH' + (i + 1)));
+      input = input.trimEnd().split(/\r?\n/).map((line, index) => {
+        const fields = line.split(',');
+        const sticks = fields.splice(4, 4);
+        return [...fields, ...sticks, ...controls.map(label => index ? 1 : label)].join(',');
+      }).join('\r\n') + '\r\n';
+    }
     await mkdir(join(library, name), { recursive: true });
     await writeFile(join(library, name, name + '-' + date + '.csv'), input);
   }
@@ -64,7 +73,23 @@ export async function verifyHistory({
       }
     }
   }
+  // Capture the synchronous response even when the tiny catalog finishes
+  // before WebDriver can make another round trip.
+  await browser.dom(() => {
+    document.addEventListener('click', () => {
+      const bar = document.querySelector('[data-review-progress]');
+      const elapsed = document.querySelector('[data-log-elapsed]');
+      if (bar.getClientRects().length && !bar.hasAttribute('value') && elapsed.getClientRects().length) {
+        bar.dataset.discovery = document.querySelector('[data-log-status]').textContent;
+      }
+    }, { once: true });
+  });
   await refresh();
+  const discovery = await browser.dom(() => {
+    const bar = document.querySelector('[data-review-progress]');
+    return bar.hidden && document.querySelector('[data-log-elapsed]').hidden && bar.dataset.discovery;
+  });
+  assert.match(discovery, /Finding aircraft/);
   await browser.click('[data-refresh-aircraft="Moth"]');
   await waitUi('pending Moth decision', () => [...document.querySelectorAll('[data-review-candidates] tbody tr')]
     .some(row => row.textContent.includes('Moth') && row.querySelector('select')?.value === 'pending'));
@@ -99,6 +124,8 @@ export async function verifyHistory({
   const sensor = await waitUi('Probe discovered outside the maintained columns', () =>
     [...document.querySelectorAll('[data-history-sensor] option')].find(option => option.text.includes('Probe'))?.text);
   assert(!saved.includes('Probe'));
+  const inputPattern = /\b(?:Rudder|Elevator|Throttle|Aileron|Pot\d+|Slider|SA|SB|LS\d+|CH\d+)\b/i;
+  assert.doesNotMatch(await browser.dom(() => document.querySelector('[data-history-sensor]').textContent), inputPattern);
   await browser.select('[data-history-sensor]', sensor);
   await browser.click('[data-history-stat="max"]');
   const coverage = await waitUi('two flights with readings', () => {
@@ -114,6 +141,7 @@ export async function verifyHistory({
   const cursor = row => waitUi('selected source row ' + row, expected =>
     document.querySelector('[data-inspector] [data-inspector-row]')?.dataset.inspectorRow === String(expected), row);
   await cursor(120);
+  assert.doesNotMatch(await browser.dom(() => document.querySelector('[data-inspector-sensor]').textContent), inputPattern);
   await browser.click('[data-inspector-step="1"]');
   await cursor(121);
   await browser.screenshot('flight-history-sample');
@@ -207,5 +235,5 @@ export async function verifyHistory({
   await browser.screenshot('flight-history-schema-review');
   await closeDialog('[data-logbook-dialog-cancel]');
   assert.deepEqual(await hashTree(library), beforeRebuild, 'Cancelling the rebuild preserved the annotated book and recordings');
-  return { sensor, coverage, rows, paired, periods, statistics, noteHash, record, schema };
+  return { discovery, sensor, coverage, rows, paired, periods, statistics, noteHash, record, schema };
 }

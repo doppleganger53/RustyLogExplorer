@@ -10,6 +10,36 @@ use regex::Regex;
 use super::time::parse_split_timestamp;
 use super::{header_unit, InputColumn};
 
+// ETHOS writes four sticks, variable controls and sometimes an output bank.
+// Anchor on the sticks, not on isolated names such as SA or CH1 that can
+// also be telemetry. Some logs have sensors after the controls.
+pub(crate) fn flight_log_inputs(header: &StringRecord) -> Range<usize> {
+    static CONTROL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^(?:(?:pot|ext|ls)[0-9]+|slider (?:left|right)|s[a-z])$").unwrap()
+    });
+    let names: Vec<_> = header.iter().map(str::to_ascii_lowercase).collect();
+    let Some(start) = names.windows(4).position(|block| {
+        block == ["rudder", "elevator", "throttle", "aileron"]
+            || block == ["rudder", "elevator", "aileron", "throttle"]
+    }) else {
+        return 0..0;
+    };
+    let mut end = start + 4;
+    while names.get(end).is_some_and(|name| CONTROL.is_match(name)) {
+        end += 1;
+    }
+    if let Some(bank) = names.get(end..end + 64) {
+        if bank
+            .iter()
+            .enumerate()
+            .all(|(i, name)| *name == format!("ch{}", i + 1))
+        {
+            end += 64;
+        }
+    }
+    start..end
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Reading {
     Battery,

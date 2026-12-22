@@ -79,11 +79,15 @@ Open **Flight Logs** and select an aircraft. **History** shows maintained flight
 - **Trends** compares the mean of the selected per-flight statistic before and after a date. Each flight has equal weight. Add a local equipment change or event in the inspector to mark a date. Events and sensor preferences stay in this app, scoped to the library and logbook folder. Saving pilot notes updates the maintained Markdown entry.
 - **Statistics** lists sensor coverage and extremes for the matching flights. **Export CSV** in History exports the filtered rows and selected sensor in recorded units to a new CSV file. To export the maintained columns instead, use **Manage logbooks**.
 
+Flight Logs uses stick movement to detect flights. It skips the ETHOS stick, pot, slider, external input, switch and channel banks when computing sensor readings, including custom maxima. Open the original recording in **Telemetry** to see these controls.
+
 Only active recordings contribute readings. Open **Manage logbooks** to look up an archived source. Repeated sensor headers can be inspected by column within one recording. They are excluded from trends and paired comparisons because their order can change between backups.
 
 #### Refresh from backups
 
-Choose **Refresh flight logs** after copying recordings into the library. Select a name to inspect its proposed changes. Check the aircraft to update, then choose **Save ready aircraft**. Only the checked, ready books are appended. Resolve uncertain flights or leave those aircraft on hold. Accept and Reject choices are remembered immediately, independently of saving the logbook. Pending clears the remembered decision.
+Choose **Refresh flight logs** after copying recordings into the library. The progress bar shows elapsed time and, during analysis, the current aircraft, recording and file count. **Cancel review** stops analysis without writing logbooks.
+
+Select a name to inspect its proposed changes. Check the aircraft to update, then choose **Save ready aircraft**. Only the checked, ready books are appended. Resolve uncertain flights or leave those aircraft on hold. Accept and Reject choices are remembered immediately, independently of saving the logbook. Pending clears the remembered decision.
 
 An earlier flight or new metric column can require a rebuild. Review that aircraft separately, check the changes to rows, columns and notes, and approve only if the proposed replacement is correct. If a source or book changed during review, refresh again before saving.
 

@@ -6,6 +6,30 @@
 .logbook-heading p, .logbook-path, .logbook-status, .logbook-section p { color: var(--muted); overflow-wrap: anywhere; }
 .logbook-path { font: 12px var(--mono); margin: 0 0 8px; }
 .logbook-status:not(:empty) { margin: 8px 0 13px; color: var(--accent); }
+.logbook-activity:has(progress:not([hidden])) {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 6px 12px;
+  padding: 10px 14px;
+  margin-bottom: 10px;
+  border: 1px solid #357465;
+  border-radius: 8px;
+  background: var(--panel);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.logbook-activity:has(progress:not([hidden])) .logbook-status {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.logbook-activity [data-log-elapsed] { color: var(--muted); }
+.logbook-activity progress { grid-column: 1 / 3; width: 100%; height: 9px; }
+.logbook-activity button { grid-column: 3; grid-row: 1 / 3; }
 .logbook-workspace { display: grid; grid-template-columns: minmax(175px, 225px) minmax(0, 1fr); align-items: start; gap: 16px; border: 0; padding: 0; margin: 0; min-width: 0; }
 .logbook-sidebar, .logbook-section { background: var(--panel); border: 1px solid var(--border); border-radius: 9px; padding: 14px; }
 .logbook-sidebar, .logbook-content, .logbook-section, .logbook-notes, .logbook-sidebar form, .logbook-dialog-inner { display: grid; gap: 11px; min-width: 0; }

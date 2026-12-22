@@ -6,7 +6,7 @@ use csv::StringRecord;
 use regex::Regex;
 
 use crate::telemetry::{
-    decode_text, open_table,
+    decode_text, flight_log_inputs, open_table,
     time::{parse_split_timestamp, parse_timestamp},
     unique_labels,
 };
@@ -243,7 +243,13 @@ pub(super) fn load(
     let (header, mut reader) = open_table(text.as_bytes())?;
     let headers = deduplicate_headers(&header);
     let normalized: Vec<_> = headers.iter().map(|name| normalize_header(name)).collect();
-    let columns = classify_columns(&normalized, policy, max_sensors, excluded);
+    let mut columns = classify_columns(&normalized, policy, max_sensors, excluded);
+    // The detector still needs the four sticks. A custom maximum must not
+    // reintroduce radio inputs as logbook metrics.
+    if !columns.maxima.is_empty() {
+        let inputs = flight_log_inputs(&header);
+        columns.maxima.retain(|index| !inputs.contains(index));
+    }
     if columns.date.is_none() && columns.time.is_none() && columns.timestamp.is_none() {
         return Ok(Telemetry::unusable(headers, "no usable timestamp column"));
     }

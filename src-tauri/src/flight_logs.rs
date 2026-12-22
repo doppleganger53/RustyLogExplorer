@@ -125,6 +125,7 @@ pub(crate) enum ReviewProgress {
     Analyzing {
         completed: usize,
         total: usize,
+        aircraft: String,
         path: PathBuf,
     },
     Preparing,
@@ -446,11 +447,12 @@ impl Review {
                     "Telemetry settings changed during review. Review flights again.".into(),
                 );
             }
-            for path in paths {
-                if completed == 0 || last_update.elapsed() >= Duration::from_millis(100) {
+            for (index, path) in paths.iter().enumerate() {
+                if index == 0 || last_update.elapsed() >= Duration::from_millis(100) {
                     report(ReviewProgress::Analyzing {
                         completed,
                         total,
+                        aircraft: name.clone(),
                         path: path.clone(),
                     });
                     last_update = Instant::now();

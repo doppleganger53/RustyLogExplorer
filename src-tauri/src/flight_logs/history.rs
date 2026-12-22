@@ -112,7 +112,7 @@ fn measure(
     let (analysis, clock) = flight_detection::analyze_with_clock(path, aircraft, policy, bytes)?;
     let mut flights = Vec::new();
     if !analysis.candidates.is_empty() {
-        let recording = Recording::parse(&decode_text(bytes))?;
+        let recording = Recording::parse_flight_log(&decode_text(bytes))?;
         for flight in analysis.candidates {
             let times = flight_times(&clock, &flight)?;
             let start = flight.start_source_row;
@@ -312,7 +312,7 @@ impl TraceRequest {
                 flight.start_source_row == self.start && flight.end_source_row == self.end
             })
             .ok_or("Requested rows do not match a detected flight.")?;
-        let recording = Recording::parse(&decode_text(&bytes))?;
+        let recording = Recording::parse_flight_log(&decode_text(&bytes))?;
         let channel = recording
             .channels
             .get(self.channel)
@@ -410,6 +410,7 @@ mod tests {
         let source = &snapshot.sources[0];
         assert_eq!(source.candidate.start_seconds, 30.0);
         assert_eq!(source.candidate.end_seconds, 170.0);
+        assert!(source.interval.metrics.iter().all(|m| m.channel_id >= 5));
         let load = source
             .interval
             .metrics
@@ -430,6 +431,9 @@ mod tests {
             channel: 7,
         };
         let trace = request.read(&database).unwrap();
+        assert!(trace.recording.metrics.iter().all(|m| m.channel_id >= 5));
+        request.channel = 1; // A stale inspector request for Rudder.
+        assert!(request.read(&database).is_err());
         assert_eq!(
             trace
                 .recording
@@ -540,6 +544,35 @@ mod tests {
         assert_eq!(trace.values[at(65)], Some(123.0));
         assert_eq!(trace.values[at(63)], None);
         assert_eq!(trace.values[at(64)], None);
+    }
+
+    #[test]
+    fn explicit_maxima_cannot_add_controls_to_cached_flights_or_logbooks() {
+        let files = tempfile::tempdir().unwrap();
+        let path = files.path().join("Falcon.csv");
+        let text = synthetic().replace("Throttle;Rx", "Throttle;Pot1;SA;LS2;Rx");
+        let mut input = String::new();
+        for (index, line) in text.lines().enumerate() {
+            let mut fields: Vec<_> = line.split(';').collect();
+            if index > 0 {
+                fields.splice(5..5, ["500", "1", "0"]);
+            }
+            writeln!(input, "{}", fields.join(";")).unwrap();
+        }
+        let policy = MetricPolicy {
+            max_sensors: ["Throttle", "Pot1", "SA", "LS2", "Load(A)"]
+                .map(str::to_owned)
+                .into(),
+            ..MetricPolicy::default()
+        };
+        let bytes = input.as_bytes();
+        let digest = flight_detection::sha256(bytes);
+        for _ in 0..2 {
+            let flights = measure(&path, "Falcon", &policy, bytes, &digest).unwrap();
+            assert_eq!(flights.len(), 1);
+            assert_eq!(flights[0].0.maximum_headers, ["Maximum Load(A)"]);
+            assert!(flights[0].1.metrics.iter().all(|m| m.channel_id >= 8));
+        }
     }
 
     #[test]
