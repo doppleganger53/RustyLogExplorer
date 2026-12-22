@@ -102,6 +102,18 @@ fn output_and_logic_switch_banks_do_not_require_a_stick_bank() {
 }
 
 #[test]
+fn a_sensor_before_the_sticks_is_not_a_logical_switch_tail() {
+    let text = "Time,GPS Lat,GPS Lon,VFR(%),LS1,Rudder,Elevator,Throttle,Aileron,SA,LS1\n12:00:00,39,-75,90,7,0,0,0,0,1,0\n";
+    let sample = sample::text(&mut text.as_bytes(), false, false, &|| false).unwrap();
+    assert_eq!(sample.channels, ["VFR(%)", "LS1"]);
+    let data = SiteData::parse(text).unwrap();
+    assert_eq!(
+        data.channels.last().unwrap(),
+        &("LS1".to_owned(), vec![7.0])
+    );
+}
+
+#[test]
 fn old_site_channels_are_rebuilt_without_losing_archived_membership() {
     let fixture = Fixture::new();
     let db = fixture.0.join("state.sqlite3");

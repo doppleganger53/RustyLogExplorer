@@ -36,13 +36,14 @@ pub(crate) fn radio_inputs(header: &StringRecord) -> HashSet<usize> {
         }
         inputs.extend(start..end);
     }
-    if let Some(start) = names.windows(64).position(|bank| {
+    let output_start = names.windows(64).position(|bank| {
         bank[0] == "ch1"
             && bank
                 .iter()
                 .enumerate()
                 .all(|(i, name)| *name == format!("ch{}", i + 1))
-    }) {
+    });
+    if let Some(start) = output_start {
         inputs.extend(start..start + 64);
     }
     for (i, name) in names.iter().enumerate() {
@@ -53,8 +54,11 @@ pub(crate) fn radio_inputs(header: &StringRecord) -> HashSet<usize> {
                 .take_while(|(offset, label)| **label == format!("ls{}", offset + 1))
                 .count();
             let end = i + count;
-            if (count > 1 && names[end..].iter().all(String::is_empty)) || inputs.contains(&end) {
-                inputs.extend(i..i + count);
+            // A sensor named LS1 before the sticks is not part of the
+            // logical switch tail. Only outputs can follow that tail.
+            if (count > 1 && names[end..].iter().all(String::is_empty)) || output_start == Some(end)
+            {
+                inputs.extend(i..end);
             }
         }
     }
