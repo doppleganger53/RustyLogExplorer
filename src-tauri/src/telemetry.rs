@@ -69,6 +69,7 @@ pub(crate) struct RecordingInterval {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ChannelExtrema {
     pub(crate) channel_id: usize,
+    pub(crate) duplicate_header: bool,
     pub(crate) label: String,
     pub(crate) unit: Option<String>,
     pub(crate) min: Extremum,
@@ -112,6 +113,7 @@ pub(crate) struct SampleData {
 
 pub(crate) struct Channel {
     pub(crate) info: ChannelInfo,
+    duplicate_header: bool,
     // Non-finite input and missing fields both use NaN internally. IPC exposes null.
     pub(crate) values: Vec<f64>,
 }
@@ -138,6 +140,8 @@ impl Recording {
     pub(crate) fn parse(text: &str) -> Result<Self, String> {
         let (header, mut reader) = open_table(text.as_bytes())?;
         let labels = unique_labels(&header);
+        let mut seen = HashSet::new();
+        let duplicates: HashSet<_> = header.iter().filter(|name| !seen.insert(*name)).collect();
         let mut columns: Vec<_> = header
             .iter()
             .zip(labels)
@@ -145,6 +149,7 @@ impl Recording {
             .map(|(id, (name, label))| InputColumn {
                 reading: Reading::for_header(name),
                 channel: Channel {
+                    duplicate_header: duplicates.contains(name),
                     info: ChannelInfo {
                         id,
                         label,
@@ -495,6 +500,7 @@ impl Channel {
         }
         Some(ChannelExtrema {
             channel_id: self.info.id,
+            duplicate_header: self.duplicate_header,
             label: self.info.label.clone(),
             unit: self.info.unit.clone(),
             min,
@@ -1249,6 +1255,16 @@ mod tests {
             assert_eq!(plot.x, [0.0, 1.0]);
             assert_eq!(plot.series[0].values, [Some(16.787), Some(16.741)]);
         }
+    }
+
+    #[test]
+    fn repeated_headers_remain_distinct_from_an_explicit_numbered_sensor() {
+        let log = Recording::parse("Probe(A),Probe(A),Probe(A).1\n1,2,3\n4,5,6\n").unwrap();
+        let metrics = log.whole_interval().metrics;
+        assert!(metrics[0].duplicate_header);
+        assert!(metrics[1].duplicate_header);
+        assert!(!metrics[2].duplicate_header);
+        assert_eq!(metrics[1].label, "Probe(A).2");
     }
 
     #[test]

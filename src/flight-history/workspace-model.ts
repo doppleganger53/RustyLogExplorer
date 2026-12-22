@@ -1,7 +1,7 @@
 import type { Logbook } from "../flight-log-api";
 import type { ChannelExtrema } from "../recording-metrics";
 import { channelScale, type DisplayScale } from "../display-units.js";
-import type { HistoryFlight, HistorySource, Statistic } from "./api";
+import type { HistoryFlight, HistorySnapshot, HistorySource, Statistic } from "./api";
 
 export interface Flight extends HistoryFlight {
   duplicate?: boolean;
@@ -26,8 +26,11 @@ export function reading(flight: Flight, sensor: Sensor | undefined, stat: Statis
   return Number.isFinite(value) ? value : null;
 }
 
-export function flightsFor(aircraft: string, book: Logbook | null, sources: HistorySource[]) {
+export function flightsFor(
+  aircraft: string, book: Logbook | null, sources: HistorySource[], archived: HistorySnapshot["archived"] = [],
+) {
   const flights = new Map<string, Flight>();
+  const protectedKeys = new Set(archived.map(f => JSON.stringify([aircraft, f.displayStart, f.duration])));
   function ensure(displayStart: string, duration: string) {
     const key = JSON.stringify([aircraft, displayStart, duration]);
     let flight = flights.get(key);
@@ -54,13 +57,15 @@ export function flightsFor(aircraft: string, book: Logbook | null, sources: Hist
         flights.set(flight.key, flight);
       }
       flight.number = number;
+      flight.archived = protectedKeys.has(JSON.stringify([aircraft, flight.displayStart, flight.duration]));
       flight.notes = row[index("Notes")];
     }
   }
   for (const source of sources) {
     const c = source.candidate;
     if (c.aircraft === aircraft && source.decision !== "reject") {
-      ensure(c.displayStart, c.duration).sources.push(source);
+      const flight = ensure(c.displayStart, c.duration);
+      if (!flight.archived) flight.sources.push(source);
     }
   }
   const sensors = new Map<string, Sensor>();
@@ -74,6 +79,8 @@ export function flightsFor(aircraft: string, book: Logbook | null, sources: Hist
     f.source = first;
     const seen = new Set<string>();
     for (const metric of first.interval.metrics) {
+      // A generated suffix distinguishes columns in one file, not sensors across files.
+      if (metric.duplicateHeader) continue;
       const { label, unit } = metric;
       const key = JSON.stringify([label, unit]);
       if (seen.has(key)) {
@@ -98,6 +105,7 @@ export function flightsFor(aircraft: string, book: Logbook | null, sources: Hist
 export function status(f: Flight) {
   const flags = [];
   if (f.duplicate) flags.push("Duplicate logbook time");
+  else if (f.archived) flags.push("Archived flight");
   else if (!f.sources.length) flags.push("No matching backup");
   else if (!f.source) flags.push("Ambiguous sources");
   if (f.sources.length > 1) flags.push(f.sources.length + " sources");

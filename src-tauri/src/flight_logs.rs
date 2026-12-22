@@ -215,7 +215,8 @@ struct Review {
     settings: Option<String>,
     snapshots: BTreeMap<String, Result<Snapshot, String>>,
     scanned: BTreeMap<PathBuf, Result<Analysis, String>>,
-    read_fingerprints: BTreeMap<PathBuf, Option<String>>,
+    // Keep the canonical inventory name even for unreadable or flightless inputs.
+    read_fingerprints: BTreeMap<PathBuf, (String, Option<String>)>,
     source_errors: BTreeMap<PathBuf, String>,
     decisions: BTreeMap<String, Decision>,
     plans: Vec<Plan>,
@@ -469,7 +470,9 @@ impl Review {
                         fingerprint(path).ok().flatten()
                     }
                 };
-                review.read_fingerprints.insert(path.clone(), source_digest);
+                review
+                    .read_fingerprints
+                    .insert(path.clone(), (name.clone(), source_digest));
                 review.scanned.insert(path.clone(), analysis);
                 completed += 1;
             }
@@ -719,7 +722,7 @@ impl Review {
                 message: "A rebuild must be separately reviewed and approved.".into(),
             });
         }
-        self.apply_plans(&self.plans, approve_rebuild, self.blockers.clone())
+        self.apply_plans(None, approve_rebuild)
     }
 
     fn save_selected(&self, aircraft: &[String]) -> Result<SaveReport, SaveError> {
@@ -732,19 +735,15 @@ impl Review {
                 message: "Select only aircraft ready to append from this review.".into(),
             });
         }
-        let plans = self
-            .plans
-            .iter()
-            .filter(|plan| selected.contains(plan.summary.aircraft.as_str()));
-        self.apply_plans(plans, false, Vec::new())
+        self.apply_plans(Some(&selected), false)
     }
 
-    fn apply_plans<'a>(
+    fn apply_plans(
         &self,
-        plans: impl IntoIterator<Item = &'a Plan>,
+        selected: Option<&BTreeSet<&str>>,
         approve_rebuild: bool,
-        errors: Vec<String>,
     ) -> Result<SaveReport, SaveError> {
+        let includes = |name: &str| selected.is_none_or(|names| names.contains(name));
         let _lease = state::lock_library(&self.database)?;
         self.verify_policy(None)
             .map_err(|message| SaveError::StaleReview { message })?;
@@ -753,7 +752,10 @@ impl Review {
             self.settings.as_deref(),
             "Telemetry settings",
         )?;
-        for (path, digest) in &self.read_fingerprints {
+        for (path, (name, digest)) in &self.read_fingerprints {
+            if !includes(name) {
+                continue;
+            }
             // Unreadable inputs are already reported and excluded from append.
             if let Some(expected) = digest {
                 verify_review_content(path, Some(expected), "Recording")?;
@@ -761,16 +763,25 @@ impl Review {
         }
         for (path, digest) in self
             .snapshots
-            .values()
-            .filter_map(|entry| entry.as_ref().ok())
+            .iter()
+            .filter(|(name, _)| includes(name))
+            .filter_map(|(_, entry)| entry.as_ref().ok())
         {
             verify_review_content(path, digest.as_deref(), "Logbook")?;
         }
         let mut report = SaveReport {
             changed: Vec::new(),
-            errors,
+            errors: if selected.is_some() {
+                Vec::new()
+            } else {
+                self.blockers.clone()
+            },
         };
-        for plan in plans {
+        for plan in self
+            .plans
+            .iter()
+            .filter(|plan| includes(&plan.summary.aircraft))
+        {
             match logbook::apply(plan, approve_rebuild) {
                 Ok(true) => report.changed.push(plan.summary.aircraft.clone()),
                 Ok(false) => {}
@@ -1118,6 +1129,62 @@ mod tests {
             );
         }
         text
+    }
+
+    #[test]
+    fn selected_append_limits_stale_checks_to_the_chosen_aircraft() {
+        let files = tempfile::tempdir().unwrap();
+        let root = files.path().join("library");
+        let output = files.path().join("books");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&output).unwrap();
+        let db = decision_db(&files.path().join("state.sqlite3")).unwrap();
+        let fleet = ["Falcon".to_string(), "Swift".to_string()];
+        let stage = || {
+            Review::build(
+                root.clone(),
+                output.clone(),
+                fleet.to_vec(),
+                false,
+                &db,
+                &FlightLogSession::default().begin_review(1).unwrap(),
+                |_| {},
+            )
+            .unwrap()
+        };
+        let text = synthetic_recording();
+        for name in &fleet {
+            fs::write(root.join(format!("{name}-2026-08-01.csv")), &text).unwrap();
+        }
+        assert_eq!(stage().save(false).unwrap().changed, fleet);
+        // Both differently cased backups belong to the existing books.
+        let extra = text.replace("2026-08-01", "2026-08-02");
+        let source = root.join("SWIFT-2026-08-02.csv");
+        fs::write(&source, &extra).unwrap();
+        fs::write(root.join("falcon-2026-08-02.csv"), extra).unwrap();
+        let review = stage();
+        assert_eq!(review.view(1).ready_aircraft, fleet);
+        let swift = &fleet[1..];
+        let book = logbook::snapshot(&output, "Swift").unwrap().0;
+        let edited = format!("{}\nExternal edit\n", fs::read_to_string(&book).unwrap());
+        fs::write(&book, &edited).unwrap();
+        assert!(
+            matches!(review.save_selected(swift), Err(SaveError::StaleReview { message }) if message.contains("Logbook"))
+        );
+        fs::remove_file(&source).unwrap();
+        assert!(
+            matches!(review.save_selected(swift), Err(SaveError::StaleReview { message }) if message.contains("Recording"))
+        );
+        assert!(matches!(
+            review.save(false),
+            Err(SaveError::StaleReview { .. })
+        ));
+        assert_eq!(
+            review.save_selected(&fleet[..1]).unwrap().changed,
+            ["Falcon"]
+        );
+        assert_eq!(logbook::read(&output, "Falcon").unwrap().rows.len(), 2);
+        assert_eq!(fs::read_to_string(book).unwrap(), edited);
     }
 
     #[test]

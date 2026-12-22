@@ -73,6 +73,20 @@ export async function verifyHistory({
   await selectOnly('Kite');
   await browser.screenshot('flight-history-refresh');
   assert.deepEqual(await hashTree(library), original, 'Preview preserved all sources and wrote no books');
+  const changed = join(library, 'Kite', 'Kite-2026-07-21.csv');
+  const originalBytes = await readFile(changed);
+  await writeFile(changed, Buffer.concat([originalBytes, Buffer.from('\r\n')]));
+  await browser.click('[data-refresh-save]');
+  await waitUi('stale selected append refreshed for explicit approval', () =>
+    document.querySelector('[data-log-status]').textContent.includes('Check the updated preview') &&
+    !document.querySelector('[data-refresh-save]').matches(':disabled'));
+  assert.deepEqual(await browser.dom(() => [...document.querySelectorAll('[data-refresh-check]:checked')]
+    .map(box => box.dataset.refreshCheck)), ['Kite'], 'Retry does not enable unchecked books');
+  assert.deepEqual(await hashTree(logbooks), {}, 'A stale save cannot write the reviewed books');
+  await browser.click('[data-history-home]');
+  await writeFile(changed, originalBytes);
+  await refresh();
+  await selectOnly('Kite');
   await browser.click('[data-refresh-save]');
   await browser.click('[data-history-aircraft="Kite"]');
   const book = join(logbooks, 'Kite-flight-log.md');

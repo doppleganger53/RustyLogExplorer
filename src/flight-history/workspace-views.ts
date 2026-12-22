@@ -1,4 +1,5 @@
 import type { Statistic } from "./api";
+import { headerUnit } from "../display-units";
 import { reading, statistics, status, type Flight, type Sensor } from "./workspace-model";
 
 export const esc = (s: string) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;")
@@ -7,7 +8,7 @@ export const headings = { min: "Minimum", max: "Maximum", average: "Average" };
 const number = (f: Flight) => f.number === null ? "Preview" : "#" + f.number;
 const format = (v: number) => String(+v.toPrecision(6));
 const pretty = (sensor: Sensor, raw: number) => esc(format(sensor.scale.convert(raw)) + " " + sensor.scale.unit);
-export const name = (s: Sensor) => esc(s.label + (s.unit && !s.label.includes(s.unit) ? " · " + s.unit : "") +
+export const name = (s: Sensor) => esc(s.label + (s.unit && headerUnit(s.label) !== s.unit ? " · " + s.unit : "") +
   (s.scale.changed && s.scale.unit !== s.unit ? " → " + s.scale.unit : ""));
 const mean = (values: number[]) => values.reduce((a, b) => a + b / values.length, 0);
 export function duration(seconds: number) {
@@ -39,8 +40,8 @@ export function historyTable(rows: Row[], sensor: Sensor | undefined, stat: Stat
           return `<td class="fh-right">${value === null || !sensor ? "—" :
             open(f, format(sensor.scale.convert(value)), `data-history-sample="${s}" class="${stat === s ? "fh-teal" : ""}"`)}</td>`;
         }).join("")}
-        <td class="fh-notes"><span class="fh-gold">${status(f)}</span>
-          ${f.event ? `<mark>${esc(f.event)}</mark>` : ""} ${esc(f.notes)}</td>
+        <td class="fh-notes">${[status(f) && `<span class="fh-gold">${status(f)}</span>`,
+          f.event && `<mark>${esc(f.event)}</mark>`, esc(f.notes)].filter(Boolean).join(" ")}</td>
         <td>${open(f, "Open", 'class="fh-teal"')}</td></tr>`;
     }).join("")}</tbody></table></div>`;
 }

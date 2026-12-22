@@ -135,7 +135,8 @@ export function openInspector(options: InspectorOptions): void {
   flights.forEach((f, i) => {
     const line = document.createElement("div");
     if (compare) line.append(flightLabel(f) + " · ");
-    if (!root || !f.sources.length) line.append("No matching telemetry in the current library.");
+    if (f.archived) line.append("Archived flight. Use Manage logbooks to look up the original source.");
+    else if (!root || !f.sources.length) line.append("No matching telemetry in the current library.");
     else if (!f.source || f.sources.length > 1) {
       const choice = document.createElement("select");
       choice.dataset.inspectorSource = "";

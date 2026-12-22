@@ -11,7 +11,8 @@ export function sameSensor(a: Sensor, b: Sensor): boolean {
 export function sharedChannels(first: ChannelExtrema[], second?: ChannelExtrema[]): ChannelExtrema[][] {
   if (!second) return first.map(metric => [metric]);
   return first.flatMap(metric => {
-    const matches = second.filter(other => sameSensor(metric, other));
+    if (metric.duplicateHeader) return [];
+    const matches = second.filter(other => !other.duplicateHeader && sameSensor(metric, other));
     return matches.length === 1 && first.filter(other => sameSensor(metric, other)).length === 1
       ? [[metric, matches[0]]] : [];
   });

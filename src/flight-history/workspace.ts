@@ -91,7 +91,7 @@ export function mountHistory(host: HTMLElement, actions: HistoryActions): Histor
   }
 
   function measure() {
-    const model = flightsFor(aircraft, book, snapshot.sources);
+    const model = flightsFor(aircraft, book, snapshot.sources, snapshot.archived);
     flights = model.flights;
     for (const f of flights) if (!f.duplicate) f.event = read("event" + f.key);
     sensors = model.sensors;
@@ -118,7 +118,7 @@ export function mountHistory(host: HTMLElement, actions: HistoryActions): Histor
     try {
       const [saved, data] = await Promise.all([
         hasBook(aircraft) ? flightLogs.read(output, aircraft) : null,
-        root && catalog.aircraft.includes(aircraft)
+        root
           ? historyApi.load(root, output, aircraft).catch(error => ({ sources: [], errors: [describeError(error)] }))
           : { sources: [], errors: [] },
       ]);

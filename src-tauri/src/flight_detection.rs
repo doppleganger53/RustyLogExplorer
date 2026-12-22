@@ -16,7 +16,8 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use self::records::{merge_maximum, normalize_header, Bucket, RangeStats, Stamp};
+pub(crate) use self::records::Stamp;
+use self::records::{merge_maximum, normalize_header, Bucket, RangeStats};
 use self::segments::Classification;
 
 const BUCKET_SECONDS: i64 = 1;
@@ -142,7 +143,7 @@ pub(crate) fn analyze_with_check(
         return Err("Supported telemetry files are .csv and .log".into());
     }
     let bytes = fs::read(path).map_err(|error| format!("Could not read the telemetry: {error}"))?;
-    analyze_bytes_with_check(path, aircraft, policy, &bytes, check)
+    analyze_bytes_with_check(path, aircraft, policy, &bytes, check, None)
 }
 
 pub(crate) fn sha256(bytes: &[u8]) -> String {
@@ -159,7 +160,21 @@ pub(crate) fn analyze_bytes(
     policy: &MetricPolicy,
     bytes: &[u8],
 ) -> Result<Analysis, String> {
-    analyze_bytes_with_check(path, aircraft, policy, bytes, &|| Ok(()))
+    analyze_bytes_with_check(path, aircraft, policy, bytes, &|| Ok(()), None)
+}
+
+// Only Flight History needs the detector's exact per-row clock. Other callers
+// retain the bucket-only memory footprint.
+pub(crate) fn analyze_with_clock(
+    path: &Path,
+    aircraft: &str,
+    policy: &MetricPolicy,
+    bytes: &[u8],
+) -> Result<(Analysis, Vec<Option<Stamp>>), String> {
+    let mut clock = Vec::new();
+    let analysis =
+        analyze_bytes_with_check(path, aircraft, policy, bytes, &|| Ok(()), Some(&mut clock))?;
+    Ok((analysis, clock))
 }
 
 fn analyze_bytes_with_check(
@@ -168,6 +183,7 @@ fn analyze_bytes_with_check(
     policy: &MetricPolicy,
     bytes: &[u8],
     check: &impl Fn() -> Result<(), String>,
+    clock: Option<&mut Vec<Option<Stamp>>>,
 ) -> Result<Analysis, String> {
     check()?;
     let excluded: HashSet<_> = policy
@@ -184,7 +200,7 @@ fn analyze_bytes_with_check(
         .filter(|sensor| !excluded.contains(&normalize_header(sensor)) && seen.insert(*sensor))
         .map(String::as_str)
         .collect();
-    let recording = records::load(bytes, policy, &max_sensors, &excluded, check)?;
+    let recording = records::load(bytes, policy, &max_sensors, &excluded, check, clock)?;
     check()?;
     let mut analysis = Analysis {
         sha256: sha256(bytes),

@@ -12,6 +12,7 @@ export interface HistorySource {
 
 export interface HistorySnapshot {
   sources: HistorySource[];
+  archived?: { displayStart: string; duration: string }[];
   errors: string[];
 }
 
@@ -44,6 +45,7 @@ export interface HistoryFlight {
   number: number | null;
   notes: string;
   event: string;
+  archived?: boolean;
   sources: HistorySource[];
   source: HistorySource | null;
 }

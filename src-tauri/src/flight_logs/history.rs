@@ -1,5 +1,5 @@
 //! Passive Flight Logs reads. Never replace the active review or a Telemetry slot.
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -8,7 +8,7 @@ use serde::Serialize;
 use tauri::AppHandle;
 
 use super::{blocking, data_dir, decision_db, sources, stored_decisions, Decision};
-use crate::flight_detection::{self, Candidate, MetricPolicy};
+use crate::flight_detection::{self, Candidate, MetricPolicy, Stamp};
 use crate::library::{self, state};
 use crate::logbook;
 use crate::telemetry::{
@@ -18,7 +18,16 @@ use crate::telemetry::{
 #[derive(Serialize, Default)]
 pub(crate) struct HistorySnapshot {
     sources: Vec<HistorySource>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    archived: BTreeSet<ArchivedKey>,
     errors: Vec<String>,
+}
+
+#[derive(Serialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "camelCase")]
+struct ArchivedKey {
+    display_start: String,
+    duration: String,
 }
 
 #[derive(Serialize)]
@@ -55,28 +64,22 @@ struct Cached {
 static CACHE: Mutex<VecDeque<Cached>> = Mutex::new(VecDeque::new());
 const MAX_FILES: usize = 256;
 
-// Detector buckets are chronological but CSV rows need not be. Match the
-// detector's microsecond precision and reject mixed dated/offset timelines.
-fn flight_times(recording: &Recording, flight: &Candidate) -> Result<Vec<Option<i64>>, String> {
+// Detector buckets are chronological but CSV rows need not be. Use the same
+// accepted stamps even when Telemetry picked a different clock for plotting.
+fn flight_times(clock: &[Option<Stamp>], flight: &Candidate) -> Result<Vec<Option<i64>>, String> {
     let invalid = "Cannot align flight timestamps with this recording.";
     let start = parse_timestamp(&flight.start).ok_or(invalid)?;
-    let offset = start.offset.is_some();
     let from = start.utc_nanos().ok_or(invalid)?.div_euclid(1000);
     let to = parse_timestamp(&flight.end)
         .and_then(|stamp| stamp.utc_nanos())
         .ok_or(invalid)?
         .div_euclid(1000);
-    let times: Vec<_> = recording
-        .timestamps
+    let times: Vec<_> = clock
         .get(flight.start_source_row..=flight.end_source_row)
         .ok_or(invalid)?
         .iter()
-        .map(|raw| {
-            let stamp = parse_timestamp(raw.as_deref()?)?;
-            if stamp.offset.is_some() != offset {
-                return None;
-            }
-            let time = stamp.utc_nanos()?.div_euclid(1000);
+        .map(|&stamp| {
+            let time = stamp?.absolute_microseconds();
             (from..=to).contains(&time).then_some(time - from)
         })
         .collect();
@@ -106,12 +109,12 @@ fn measure(
     {
         return Ok(hit.flights.clone());
     }
-    let analysis = flight_detection::analyze_bytes(path, aircraft, policy, bytes)?;
+    let (analysis, clock) = flight_detection::analyze_with_clock(path, aircraft, policy, bytes)?;
     let mut flights = Vec::new();
     if !analysis.candidates.is_empty() {
         let recording = Recording::parse(&decode_text(bytes))?;
         for flight in analysis.candidates {
-            let times = flight_times(&recording, &flight)?;
+            let times = flight_times(&clock, &flight)?;
             let start = flight.start_source_row;
             let mut interval = recording
                 .interval_where(start, flight.end_source_row, |row| {
@@ -159,12 +162,38 @@ fn history(
     database: &Path,
 ) -> Result<HistorySnapshot, String> {
     let db = decision_db(database)?;
-    let policy = state::archive_policy_for_db(root, &db)?;
+    let mut result = HistorySnapshot::default();
+    let policy = {
+        let _lease = state::lock_library(database)?;
+        let key = default_case_fold_str(aircraft);
+        // Frozen keys are sufficient to protect matching Markdown rows.
+        // Never open historical files during a passive refresh.
+        for source in state::archived_sources(root, &db)? {
+            if default_case_fold_str(&flight_detection::infer_aircraft(&source.original, root))
+                == key
+            {
+                for flight in source.flights.into_iter().flatten() {
+                    result.archived.insert(ArchivedKey {
+                        display_start: flight.display_start,
+                        duration: flight.duration,
+                    });
+                }
+            }
+        }
+        state::archive_policy_for_db(root, &db)?
+    };
     let mut groups = sources(root, &logbook::list(output)?, &policy, || Ok(()))?;
-    let paths = groups.remove(aircraft).unwrap_or_default();
+    let mut paths = groups.remove(aircraft).unwrap_or_default();
+    if paths.len() > MAX_FILES {
+        // Read hits before misses. Otherwise an ordered scan just over capacity
+        // can evict every cached file immediately before looking it up.
+        let cached = CACHE.lock().map_err(|error| error.to_string())?;
+        let known: std::collections::HashSet<_> =
+            cached.iter().map(|entry| entry.path.as_path()).collect();
+        paths.sort_by_key(|path| !known.contains(path.as_path()));
+    }
     let settings = logbook::load_settings(output, aircraft)?;
     let decisions = stored_decisions(&db, output).map_err(|error| error.to_string())?;
-    let mut result = HistorySnapshot::default();
     let verify_policy = || {
         if state::archive_policy_for_db(root, &db)? != policy {
             return Err("Library archive membership changed. Refresh flight history.".to_string());
@@ -270,7 +299,7 @@ impl TraceRequest {
             );
         }
         // Metric settings change Markdown columns and decision IDs, never bounds.
-        let analysis = flight_detection::analyze_bytes(
+        let (analysis, clock) = flight_detection::analyze_with_clock(
             &self.path,
             &self.aircraft,
             &MetricPolicy::default(),
@@ -289,7 +318,7 @@ impl TraceRequest {
             .get(self.channel)
             .and_then(Option::as_ref)
             .ok_or("Unknown numeric telemetry channel.")?;
-        let times = flight_times(&recording, flight)?;
+        let times = flight_times(&clock, flight)?;
         // Preserve invalid rows as gaps at the preceding time, like Telemetry.
         let mut last = 0;
         let mut rows: Vec<_> = times
@@ -314,7 +343,7 @@ impl TraceRequest {
             trace.x.push(micros as f64 / 1_000_000.0);
             trace.source_rows.push(row);
             trace.timestamps.push(if valid {
-                recording.timestamps[row].clone()
+                clock[row].map(Stamp::isoformat)
             } else {
                 None
             });
@@ -457,6 +486,63 @@ mod tests {
     }
 
     #[test]
+    fn split_detector_clock_wins_over_a_conflicting_elapsed_time_column() {
+        let files = tempfile::tempdir().unwrap();
+        let root = files.path();
+        let path = root.join("Falcon-2026-08-01.csv");
+        let database = root.join("state.sqlite3");
+        let mut text = String::new();
+        for (index, line) in synthetic().lines().enumerate() {
+            let (stamp, readings) = line.split_once(';').unwrap();
+            if index == 0 {
+                writeln!(text, "Date;Elapsed time;Time;{readings}").unwrap();
+            } else {
+                let (_, clock) = stamp.split_once('T').unwrap_or_default();
+                let row = index - 1;
+                writeln!(
+                    text,
+                    "2026-08-01;10:{:02}:{:02};{clock};{readings}",
+                    row / 60,
+                    row % 60
+                )
+                .unwrap();
+            }
+        }
+        fs::write(&path, text).unwrap();
+        let snapshot = history(root, &root.join("books"), "Falcon", &database).unwrap();
+        assert_eq!(snapshot.sources.len(), 1, "{:?}", snapshot.errors);
+        let source = &snapshot.sources[0];
+        let load = source
+            .interval
+            .metrics
+            .iter()
+            .find(|m| m.label == "Load(A)")
+            .unwrap();
+        assert_eq!(load.max.source_row, 65);
+        assert_eq!(load.max.value, 123.0);
+        let trace = TraceRequest {
+            root: root.to_owned(),
+            path,
+            aircraft: "Falcon".into(),
+            digest: source.digest.clone(),
+            start: source.candidate.start_source_row,
+            end: source.candidate.end_source_row,
+            channel: load.channel_id,
+        }
+        .read(&database)
+        .unwrap();
+        let at = |row| trace.source_rows.iter().position(|&id| id == row).unwrap();
+        assert_eq!(trace.x[at(65)], 36.0);
+        assert_eq!(
+            trace.timestamps[at(65)].as_deref(),
+            Some("2026-08-01T09:01:06")
+        );
+        assert_eq!(trace.values[at(65)], Some(123.0));
+        assert_eq!(trace.values[at(63)], None);
+        assert_eq!(trace.values[at(64)], None);
+    }
+
+    #[test]
     fn cached_duplicates_respect_current_decisions_and_active_library() {
         let files = tempfile::tempdir().unwrap();
         let root = files.path().join("library");
@@ -483,6 +569,44 @@ mod tests {
         let scope = crate::site_data::root_key(&root);
         let key = crate::site_data::path_key(original.strip_prefix(&root).unwrap());
         db.execute("INSERT INTO library_recordings(library,relative,model,membership) VALUES (?1,?2,'Falcon',1)",[&scope,&key]).unwrap();
+        // Freeze only the old timing. A different active backup with the same
+        // rounded Markdown key must not override the historical source.
+        let flight = &source.candidate;
+        let summary = serde_json::json!({
+            "path": original, "classification": "flight", "hasGps": false,
+            "flightCount": 1, "canMoveNonFlight": false,
+            "flights": [{
+                "id": flight.id, "displayStart": flight.display_start, "duration": flight.duration,
+                "confidence": flight.confidence, "evidence": flight.evidence,
+                "startSourceRow": flight.start_source_row, "endSourceRow": flight.end_source_row,
+                "startTimestamp": flight.start, "endTimestamp": flight.end,
+                "startSeconds": flight.start_seconds, "endSeconds": flight.end_seconds
+            }]
+        });
+        db.execute(
+            "INSERT INTO library_catalog(library,relative,original_path,model,size,version,summary)
+             VALUES (?1,?2,'Falcon-2026-08-01.csv','Falcon',1,1,?3)",
+            rusqlite::params![scope, key, summary.to_string()],
+        )
+        .unwrap();
+        fs::write(&original, "archived content no longer readable").unwrap();
+        fs::write(&duplicate, synthetic().replace(";123;", ";124;")).unwrap();
+        let collision = history(&root, &books, "Falcon", &database).unwrap();
+        assert!(collision.errors.is_empty());
+        assert_eq!(collision.sources.len(), 1);
+        assert_ne!(collision.sources[0].digest, source.digest);
+        let active = &collision.sources[0].candidate;
+        assert_eq!(
+            serde_json::to_value(&collision.archived).unwrap(),
+            serde_json::json!([
+                {"displayStart": active.display_start, "duration": active.duration}
+            ])
+        );
+        assert!(history(&root, &books, "Other", &database)
+            .unwrap()
+            .archived
+            .is_empty());
+        fs::write(&original, synthetic()).unwrap();
         fs::remove_file(&duplicate).unwrap();
         assert!(history(&root, &books, "Falcon", &database)
             .unwrap()

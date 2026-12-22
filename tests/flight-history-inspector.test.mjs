@@ -14,6 +14,10 @@ test("comparison uses exact label and unit, resolving channel IDs per recording"
   assert.deepEqual(sharedChannels([voltage], wrong), []);
   assert.deepEqual(sharedChannels([voltage], [other, voltage]), []);
   assert.deepEqual(sharedChannels([voltage, other], [voltage]), []);
+  const duplicate = { ...other, duplicateHeader: true };
+  assert.deepEqual(sharedChannels([duplicate]), [[duplicate]]);
+  assert.deepEqual(sharedChannels([voltage], [duplicate]), []);
+  assert.deepEqual(sharedChannels([duplicate], [voltage]), []);
 });
 
 test("extrema navigate by original row, even at tied times and reordered rows", () => {

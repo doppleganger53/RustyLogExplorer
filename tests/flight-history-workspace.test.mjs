@@ -35,6 +35,26 @@ test("matches both time and duration, preserving history and stable event identi
   assert.equal(flightsFor("Glider", null, [source()]).flights[0].key, flights[0].key);
 });
 
+test("an active recording cannot take over the matching archived entry", () => {
+  const archived = [{ displayStart: time, duration }];
+  const { flights, sensors } = flightsFor("Glider", book, [source()], archived);
+  assert.equal(flights.length, 1);
+  assert.equal(flights[0].notes, "First flight");
+  assert.match(status(flights[0]), /Archived/);
+  assert.deepEqual(flights[0].sources, []);
+  assert.deepEqual(sensors, []);
+  assert.equal(flightsFor("Glider", null, [source()], archived).sensors.length, 1);
+});
+
+test("repeated sensor headers are available individually without contributing to records", () => {
+  const a = source();
+  a.interval.metrics = [altitude, { ...altitude, label: "Probe", duplicateHeader: true },
+    { ...altitude, label: "Probe.1", duplicateHeader: true }];
+  const { flights, sensors } = flightsFor("Glider", book, [a]);
+  assert.equal(flights[0].source.interval.metrics.length, 3);
+  assert.deepEqual(sensors.map(s => s.label), ["Altitude"]);
+});
+
 test("identical copies count once, conflicting intervals and duplicate book times stay unmeasured", () => {
   const a = source(), b = source();
   const snapshot = flightsFor("Glider", book, [a, b]);

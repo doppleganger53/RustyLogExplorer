@@ -214,18 +214,20 @@ export function mountFlightLogs(
       setReview(null);
     },
     refreshBackups(aircraft) {
-      handle(async () => {
-        if (!root || !output) return;
-        const revision = contextRevision;
-        const latest = await flightLogs.catalog(root, output);
-        if (revision !== contextRevision) return;
-        const active = latest.aircraft.includes(aircraft) ? aircraft : latest.aircraft[0];
-        if (!active) { notice("No active aircraft recordings to review."); return; }
-        const checked = new Set(active === aircraft ? [active] : []);
-        await startReview(false, latest.aircraft, { catalog: latest, active, checked });
-      }, "Checking backups…");
+      handle(() => reviewBackups(aircraft, new Set([aircraft])), "Checking backups…");
     },
   });
+
+  async function reviewBackups(aircraft: string, selection: Set<string>) {
+    if (!root || !output) return;
+    const revision = contextRevision;
+    const latest = await flightLogs.catalog(root, output);
+    if (revision !== contextRevision) return;
+    const active = latest.aircraft.includes(aircraft) ? aircraft : latest.aircraft[0];
+    if (!active) { notice("No active aircraft recordings to review."); return; }
+    const checked = new Set(latest.aircraft.filter(name => selection.has(name)));
+    await startReview(false, latest.aircraft, { catalog: latest, active, checked });
+  }
 
   function currentCatalog() {
     return catalog && catalogRoot === root && catalog.outputDir === output;
@@ -787,8 +789,12 @@ export function mountFlightLogs(
           history.setContext(root, catalog);
         }
         refresh = preview;
-        selected.clear();
-        for (const name of aircraft) selected.add(name);
+        if (!preview) {
+          selected.clear();
+          for (const name of aircraft) selected.add(name);
+        } else {
+          for (const name of selected) if (!aircraft.includes(name)) selected.delete(name);
+        }
         renderAircraft();
         if (preview) pendingOnly.checked = false;
         setReview(next, !preview);
@@ -827,7 +833,16 @@ export function mountFlightLogs(
       } catch (error) {
         if (!isStaleReviewError(error)) throw error;
         if (review?.revision === current.revision) {
+          const retry = refresh;
           setReview(null);
+          if (retry) {
+            // A stale selective save must never turn into a whole-fleet append.
+            showHome(true);
+            notice(error.message + " Checking backups again…");
+            await reviewBackups(retry.active, retry.checked);
+            if (refresh) notice(error.message + " Check the updated preview before saving.");
+            return;
+          }
           const action = rebuild ? "Review rebuild again" : "Review flights again";
           setReviewRecovery({ rebuild, message: `${error.message} Select ${action} to use the latest changes.` });
         }
