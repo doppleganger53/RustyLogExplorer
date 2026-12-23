@@ -7,6 +7,7 @@ interface Extreme {
 
 export interface ChannelExtrema {
   channelId: number;
+  duplicateHeader?: boolean;
   label: string;
   unit: string | null;
   min: Extreme;

@@ -39,6 +39,13 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(self.route("src-tauri/src/voice_synthesis/new_engine.rs"),
                          {"desktop", "packaged-voice-pack"})
 
+    def test_flight_history_and_shared_recordings(self):
+        for path in ("src/flight-history/workspace.ts", "src-tauri/src/flight_logs/history.rs"):
+            with self.subTest(path=path):
+                self.assertEqual(self.route(path), {"desktop", "packaged-flight-logs"})
+                self.assertEqual(self.route(path, "src-tauri/src/telemetry.rs"),
+                                 self.full | {"release-preview"})
+
     def test_qa_fixtures_and_helpers_select_their_consumers(self):
         self.assertEqual(self.route("tools/qa/chart/check.ps1"), {"desktop", "packaged-chart"})
         self.assertEqual(self.route("tools/qa/library/fixtures.py"),

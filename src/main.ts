@@ -386,6 +386,7 @@ async function setRoute(): Promise<void> {
       }, library.refresh);
       logbookView.setLibrary(libraryRoot);
     }
+    if (route === "flight-logs") logbookView?.show();
     if (route === "flight-logs" && returnTarget) {
       logbookView?.returnToSource(returnTarget);
       returnTarget = null;

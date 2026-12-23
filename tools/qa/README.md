@@ -8,7 +8,7 @@ Use the [Windows workflow](../../.github/workflows/windows.yml) to exercise the 
 | Library, comparison and Flight Map | Library layouts, search, filters and sort, flight preview and summary jumps, display units across recordings and restarts, archive moves and restore, comparison, GPS replay, altitude, measurement and legacy import | [Library check](library/check.mjs) |
 | Map tiles | Requests and attribution in Flight Map and Site maps, cache reuse, revalidation and offline behavior | [Map tile check](map-tiles/check.mjs) |
 | Site maps | Index refresh, ground cells and height bands, grid changes during generation, progress, cancellation, history and cache reuse | [Site map check](site-maps/check.mjs) |
-| Flight logs and archive | Review and cancel, append and rebuild, notes and CSV export, reopening sources, archive moves and junction exclusions | [Flight log check](flight-logs/check.mjs) |
+| Flight logs and archive | [Aircraft history](flight-logs/history.mjs), trends, coverage, sample inspection, comparison, selected refresh, review and cancel, append and rebuild, notes and CSV export, reopening sources, archive moves and junction exclusions | [Flight log check](flight-logs/check.mjs) |
 | Voice packs | CSV editing, native dialogs, filename validation, generated WAV contents, progress, cancellation and retry | [Voice pack check](voice-pack/check.mjs) |
 | Models | Decoded settings and ZIP comparisons, graph and list navigation, keyboard focus and scaling, health, fleet lookup, backup history, verified copy export and telemetry isolation with simulated file picker responses | [Model check](models/check.mjs) |
 

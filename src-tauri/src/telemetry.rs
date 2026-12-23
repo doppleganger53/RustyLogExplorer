@@ -12,6 +12,7 @@ use serde::Serialize;
 
 use crate::gps::{self, AltitudeSource, Fix, GpsReader};
 
+pub(crate) use self::quality::{radio_inputs, sensor_header};
 use self::quality::{RadioLayout, Reading};
 use self::time::{parse_split_timestamp, parse_timestamp, Timestamp};
 
@@ -55,7 +56,7 @@ pub(crate) struct IntervalTiming {
     pub(crate) duration_seconds: Option<f64>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RecordingInterval {
     #[serde(flatten)]
@@ -65,10 +66,11 @@ pub(crate) struct RecordingInterval {
     pub(crate) metrics: Vec<ChannelExtrema>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ChannelExtrema {
     pub(crate) channel_id: usize,
+    pub(crate) duplicate_header: bool,
     pub(crate) label: String,
     pub(crate) unit: Option<String>,
     pub(crate) min: Extremum,
@@ -112,6 +114,7 @@ pub(crate) struct SampleData {
 
 pub(crate) struct Channel {
     pub(crate) info: ChannelInfo,
+    duplicate_header: bool,
     // Non-finite input and missing fields both use NaN internally. IPC exposes null.
     pub(crate) values: Vec<f64>,
 }
@@ -136,8 +139,29 @@ impl Recording {
     }
 
     pub(crate) fn parse(text: &str) -> Result<Self, String> {
+        Self::parse_columns(text, |_| HashSet::new())
+    }
+
+    pub(crate) fn parse_sensors(text: &str) -> Result<Self, String> {
+        Self::parse_columns(text, radio_inputs)
+    }
+
+    fn parse_columns(
+        text: &str,
+        skip: impl FnOnce(&StringRecord) -> HashSet<usize>,
+    ) -> Result<Self, String> {
         let (header, mut reader) = open_table(text.as_bytes())?;
+        let names: Vec<_> = header.iter().map(str::to_ascii_lowercase).collect();
+        let mut layout = RadioLayout::new(&names);
+        let skipped = skip(&header);
+        let header = if skipped.is_empty() {
+            header
+        } else {
+            sensor_header(&header, &skipped)
+        };
         let labels = unique_labels(&header);
+        let mut seen = HashSet::new();
+        let duplicates: HashSet<_> = header.iter().filter(|name| !seen.insert(*name)).collect();
         let mut columns: Vec<_> = header
             .iter()
             .zip(labels)
@@ -145,6 +169,7 @@ impl Recording {
             .map(|(id, (name, label))| InputColumn {
                 reading: Reading::for_header(name),
                 channel: Channel {
+                    duplicate_header: duplicates.contains(name),
                     info: ChannelInfo {
                         id,
                         label,
@@ -159,11 +184,15 @@ impl Recording {
             })
             .collect();
 
-        let names: Vec<_> = header.iter().map(str::to_ascii_lowercase).collect();
-        let mut layout = RadioLayout::new(&names);
         let mut rows_with_exclusions = Vec::new();
         let mut gps = GpsReader::new(&names);
         let mut gps_text_candidates = vec![false; header.len()];
+        // Keep the original CSV width and IDs for row validation and source
+        // jumps, but don't parse or allocate sample arrays for skipped fields.
+        let mut sampled: Vec<_> = columns
+            .iter_mut()
+            .filter(|column| !column.channel.info.label.is_empty())
+            .collect();
         let mut row_count = 0;
         let mut row = StringRecord::new();
         while reader.read_record(&mut row).map_err(csv_error)? {
@@ -172,10 +201,7 @@ impl Recording {
                 .map_or(0..0, |radio| radio.unreliable_columns(&row));
             let mut excluded = !unreliable.is_empty();
             gps.push(&row);
-            for column in &mut columns {
-                if column.channel.info.label.is_empty() {
-                    continue;
-                }
+            for column in &mut sampled {
                 let index = column.channel.info.id;
                 let field = row.get(index).unwrap_or_default();
                 let value = number(field).filter(|&value| {
@@ -374,21 +400,37 @@ impl Recording {
     }
 
     pub(crate) fn interval(&self, start: usize, end: usize) -> Option<RecordingInterval> {
+        self.interval_where(start, end, |_| true)
+    }
+
+    pub(crate) fn interval_where(
+        &self,
+        start: usize,
+        end: usize,
+        include: impl Fn(usize) -> bool,
+    ) -> Option<RecordingInterval> {
+        let timing = self.timing(start, end)?;
+        let mut excluded = self
+            .rows_with_exclusions
+            .partition_point(|&row| row < start);
+        let mut excluded_rows = 0;
+        let mut has_gps = false;
+        for row in start..=end {
+            let quality_gap = self.rows_with_exclusions.get(excluded) == Some(&row);
+            excluded += usize::from(quality_gap);
+            let included = include(row);
+            excluded_rows += usize::from(quality_gap || !included);
+            has_gps |= included && self.gps_fixes.get(row).is_some_and(Option::is_some);
+        }
         Some(RecordingInterval {
-            timing: self.timing(start, end)?,
-            has_gps: self
-                .gps_fixes
-                .get(start..=end)
-                .is_some_and(|fixes| fixes.iter().any(Option::is_some)),
-            excluded_rows: self.rows_with_exclusions.partition_point(|&row| row <= end)
-                - self
-                    .rows_with_exclusions
-                    .partition_point(|&row| row < start),
+            timing,
+            has_gps,
+            excluded_rows,
             metrics: self
                 .channels
                 .iter()
                 .flatten()
-                .filter_map(|channel| channel.extrema(start, end))
+                .filter_map(|channel| channel.extrema(start, end, &include))
                 .collect(),
         })
     }
@@ -448,13 +490,20 @@ impl Recording {
 }
 
 impl Channel {
-    fn extrema(&self, start: usize, end: usize) -> Option<ChannelExtrema> {
+    fn extrema(
+        &self,
+        start: usize,
+        end: usize,
+        include: impl Fn(usize) -> bool,
+    ) -> Option<ChannelExtrema> {
         let values = &self.values[start..=end];
         let mut samples = values.iter().copied().enumerate().filter_map(|(i, value)| {
-            finite(value).map(|value| Extremum {
-                value,
-                source_row: start + i,
-            })
+            finite(value)
+                .filter(|_| include(start + i))
+                .map(|value| Extremum {
+                    value,
+                    source_row: start + i,
+                })
         });
         let mut min = samples.next()?;
         let mut max = min;
@@ -472,6 +521,7 @@ impl Channel {
         }
         Some(ChannelExtrema {
             channel_id: self.info.id,
+            duplicate_header: self.duplicate_header,
             label: self.info.label.clone(),
             unit: self.info.unit.clone(),
             min,
@@ -862,6 +912,54 @@ mod tests {
     use chrono::NaiveDate;
 
     #[test]
+    fn flight_logs_skip_radio_banks_without_shifting_or_hiding_sensors() {
+        for (extras, outputs) in [("", false), (",Ext1,Ext2", true), ("", true)] {
+            let mut header = format!(
+                "Date,Time,TxBat(V),CH1(V),SA,Rx VFR(%),Rudder,Elevator,Throttle,Aileron,Pot1,Pot2,Pot3{extras},Slider left,Slider right,SA,SB,SC,SD,SE,SF,SG,SH,SI,SJ"
+            );
+            if outputs {
+                header.push_str(",SK,SL,LS1,LS19");
+                for i in 1..=64 {
+                    header.push_str(&format!(",CH{i}"));
+                }
+            }
+            let after = header.split(',').count();
+            let row = format!("2026-01-01,12:00:00,8,4,2,84,{}7,", "0,".repeat(after - 6));
+            let text = format!("{header},Servo current(A),\n{row}\n{row}\n");
+            let log = Recording::parse_sensors(&text).unwrap();
+            assert!(log.channels[6..after].iter().all(Option::is_none));
+            let metrics = log.whole_interval().metrics;
+            assert_eq!(
+                metrics.iter().map(|m| m.channel_id).collect::<Vec<_>>(),
+                [2, 3, 4, 5, after]
+            );
+            assert_eq!(metrics[2].label, "SA");
+            assert!(!metrics[2].duplicate_header);
+            assert_eq!(metrics[3].min.value, 84.0);
+            assert_eq!(metrics[4].max.value, 7.0);
+            let full = Recording::parse(&text).unwrap();
+            assert!(full.channels[6..after].iter().all(Option::is_some));
+        }
+    }
+
+    #[test]
+    fn switches_without_sticks_leave_servo_telemetry_and_sensor_names_intact() {
+        let text = concat!(
+            "Date,Time,TxBat(V),SRV2 curr(A),SA,SB,SC,SD,SE,SF,SG,SH,SI,SJ,LS1,LS2,CH1,SB,\n",
+            "2026-01-01,12:00:00,8,4,1,0,1,0,1,0,1,0,1,0,1,0,3,2,\n"
+        );
+        let metrics = Recording::parse_sensors(text)
+            .unwrap()
+            .whole_interval()
+            .metrics;
+        assert_eq!(
+            metrics.iter().map(|m| m.label.as_str()).collect::<Vec<_>>(),
+            ["TxBat(V)", "SRV2 curr(A)", "CH1", "SB"]
+        );
+        assert!(!metrics[3].duplicate_header);
+    }
+
+    #[test]
     fn preview_clocks_keep_source_offsets_and_scope_gps_to_the_interval() {
         let log = Recording::parse(concat!(
             "Date,Time,RxBatt(V),GPS Lat,GPS Lon\n",
@@ -1226,6 +1324,16 @@ mod tests {
             assert_eq!(plot.x, [0.0, 1.0]);
             assert_eq!(plot.series[0].values, [Some(16.787), Some(16.741)]);
         }
+    }
+
+    #[test]
+    fn repeated_headers_remain_distinct_from_an_explicit_numbered_sensor() {
+        let log = Recording::parse("Probe(A),Probe(A),Probe(A).1\n1,2,3\n4,5,6\n").unwrap();
+        let metrics = log.whole_interval().metrics;
+        assert!(metrics[0].duplicate_header);
+        assert!(metrics[1].duplicate_header);
+        assert!(!metrics[2].duplicate_header);
+        assert_eq!(metrics[1].label, "Probe(A).2");
     }
 
     #[test]

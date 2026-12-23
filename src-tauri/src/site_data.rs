@@ -65,7 +65,7 @@ pub(crate) fn distance_m(a: [f64; 2], b: [f64; 2]) -> f64 {
 
 impl SiteData {
     pub(crate) fn parse(text: &str) -> Result<Self, String> {
-        let log = Recording::parse(text)?;
+        let log = Recording::parse_sensors(text)?;
         let length = log.x.len();
         let channels: Vec<_> = log
             .channels

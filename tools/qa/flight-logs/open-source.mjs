@@ -110,7 +110,7 @@ async function readSample(waitUi, row, timestamp) {
   }, row, timestamp);
 }
 
-export async function verifyOpenSource({ browser, waitUi, directory }) {
+export async function verifyOpenSource({ browser, waitUi, directory, chooseOutput }) {
   const { library, logbooks, baseline, source, duplicates } = await createFixture(directory);
   const labels = ['RSSI.2', 'RSSI.1'];
   await browser.click('[data-nav="telemetry"]');
@@ -132,13 +132,7 @@ export async function verifyOpenSource({ browser, waitUi, directory }) {
     !document.querySelector('[data-library-refresh]').disabled &&
     document.querySelector('[data-library-path]').textContent.endsWith(name), basename(library));
   await browser.click('[data-nav="flight-logs"]');
-  try {
-    await browser.pick('Choose output folder…', logbooks);
-  } catch (error) {
-    if (!error.stderr?.includes('exact fixture directory in the native address field')) throw error;
-    await waitUi('output dialog cancellation', () => !document.querySelector('[data-log-workspace]').disabled);
-    await browser.pick('Choose output folder…', logbooks);
-  }
+  await chooseOutput(logbooks);
   await waitUi('compatibility logbook catalog', () => [...document.querySelector('[data-logbook-select]').options]
     .some((option) => option.text === 'Compat'));
   await browser.select('[data-logbook-select]', 'Compat');

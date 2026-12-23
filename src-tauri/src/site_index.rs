@@ -271,7 +271,8 @@ pub(crate) fn scan(
         for source in group {
             check_cancel(cancel).map_err(Failure::message)?;
             let previous = previous.get(&source.key).filter(|entry| {
-                entry.fingerprint == source.fingerprint
+                entry.version == store::INDEX_VERSION
+                    && entry.fingerprint == source.fingerprint
                     && (!retry_errors || entry.summary.status != Status::IoError)
             });
             let mut hash = previous.and_then(|entry| entry.summary.hash);

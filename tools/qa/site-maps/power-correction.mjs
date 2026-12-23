@@ -8,14 +8,19 @@ const receivedPower = 'RSSI (dBm)';
 const milliwatts = 'Tx Power(mW)';
 const watts = 'Tx Power (W)';
 const voltage = 'Voltage(V)';
+const controls = [
+  'Rudder', 'Elevator', 'Throttle', 'Aileron', 'Pot1', 'Pot2', 'Ext1', 'Ext2', 'Pot3',
+  'Slider left', 'Slider right', 'SA', 'SB', 'SC', 'SD', 'SE', 'SF', 'SG', 'SH', 'SI', 'SJ', 'LS1',
+  ...Array.from({ length: 64 }, (_, i) => 'CH' + (i + 1)),
+];
 
 async function makeRecording(root) {
   const aircraft = join(root, 'Power Correction Test');
   await mkdir(aircraft, { recursive: true });
-  const header = ['Date', 'Time', 'GPS Lat', 'GPS Lon', 'GPS Alt(m)', rssi, receivedPower, milliwatts, watts, voltage];
+  const header = ['Date', 'Time', 'GPS Lat', 'GPS Lon', 'GPS Alt(m)', rssi, receivedPower, milliwatts, watts, voltage, ...controls];
   const samples = [[-70, 10, 0.01], [-60, 100, 0.1], [-70, 0, 0], [-70, -1, -0.001], [-70, '', '']];
   const rows = samples.map(([signal, mw, w], i) =>
-    ['2026-02-03', '10:00:0' + i, 0.125, -140.25, 8, signal, signal, mw, w, 12]);
+    ['2026-02-03', '10:00:0' + i, 0.125, -140.25, 8, signal, signal, mw, w, 12, ...controls.map(() => i % 2)]);
   await writeFile(join(aircraft, 'flight-2026-02-03.csv'), [header, ...rows].map(row => row.join(',')).join('\n') + '\n');
 }
 
@@ -24,6 +29,8 @@ export async function checkPowerCorrection(browser, invoke, root) {
   const snapshot = await invoke('site_index', { path: root });
   assert.equal(snapshot.sites.length, 1);
   const [site] = snapshot.sites;
+  const indexed = site.records[0].channels;
+  assert.deepEqual(indexed, ['GPS Alt(m)', rssi, receivedPower, milliwatts, watts, voltage]);
   const combined = (channel, reference, heightSource) => invoke('site_combined', {
     revision: snapshot.revision, siteId: site.id,
     query: { dateFrom: '2026-02-03', dateTo: '2026-02-03', channel, reference, mode: 'db_power', edge: 5, heightSource },
@@ -61,6 +68,12 @@ export async function checkPowerCorrection(browser, invoke, root) {
     await click('[data-site-normalize]');
   }
   await select('[data-site-reference]', voltage);
+  const choices = await dom(() => ['[data-site-channel]', '[data-site-reference]'].map(selector =>
+    [...document.querySelector(selector).options].map(option => option.value)));
+  for (const options of choices) {
+    assert(options.includes(milliwatts));
+    assert.deepEqual(options.filter(name => controls.includes(name)), []);
+  }
   await select('[data-site-normalization-mode]', 'db_power');
   await select('[data-site-grid]', '5');
   const invalidStatus = await dom(() => {
@@ -90,5 +103,5 @@ export async function checkPowerCorrection(browser, invoke, root) {
   await click('[data-site-display-settings] summary');
   assert.equal(await dom(() => document.querySelector('[data-site-result-normalization]').innerText), legend.label);
   await screenshot('combined-power-corrected-db');
-  return { native, visible: { invalidStatus, legend } };
+  return { indexed, native, visible: { choices, invalidStatus, legend } };
 }

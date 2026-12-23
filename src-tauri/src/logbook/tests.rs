@@ -33,6 +33,27 @@ fn initial() -> String {
     format!("{PREFIX}{HEADER}{ROW}{SUFFIX_PROSE}")
 }
 
+#[test]
+fn filtered_export_preserves_numbers_and_cannot_replace_telemetry() {
+    let workspace = Workspace::new();
+    let target = workspace.0.join("history.csv");
+    let records = vec![
+        vec!["Temperature (°C)".into(), "Pilot notes".into()],
+        vec!["-12.3456789123".into(), " =SUM(1,2)".into()],
+    ];
+    assert!(export_history(&workspace.book(), records.clone()).is_err());
+    assert!(export_history(&target, vec![vec!["Sensor".into()], vec![]]).is_err());
+    assert!(!target.exists());
+    export_history(&target, records.clone()).unwrap();
+    let before = fs::read(&target).unwrap();
+    assert_eq!(
+        String::from_utf8(before.clone()).unwrap(),
+        "\u{feff}Temperature (°C),Pilot notes\r\n-12.3456789123,\"' =SUM(1,2)\"\r\n"
+    );
+    assert!(export_history(&target, records).is_err());
+    assert_eq!(fs::read(&target).unwrap(), before);
+}
+
 fn candidate(day: u32, name: &str) -> Candidate {
     Candidate {
         id: name.into(),

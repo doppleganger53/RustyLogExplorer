@@ -82,6 +82,7 @@ async function verifyBooks(session, root) {
   await button('Flight Logs');
   const ready = () => waitFor(() => dom(() => !document.querySelector('[data-log-workspace]').disabled), 'idle Flight Logs');
   await ready();
+  await click('[data-history-manage]');
   await pick('Choose output folder…', output);
   await waitFor(() => dom(path => document.querySelector('[data-log-output-path]').textContent === path, output), 'test books loaded');
   await ready();

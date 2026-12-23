@@ -6,7 +6,7 @@ use csv::StringRecord;
 use regex::Regex;
 
 use crate::telemetry::{
-    decode_text, open_table,
+    decode_text, open_table, radio_inputs, sensor_header,
     time::{parse_split_timestamp, parse_timestamp},
     unique_labels,
 };
@@ -17,7 +17,7 @@ const CONTROL_NAMES: [&str; 4] = ["rudder", "elevator", "aileron", "throttle"];
 const THROTTLE: usize = 3;
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Stamp {
+pub(crate) struct Stamp {
     pub(super) local: NaiveDateTime,
     offset: Option<i32>,
 }
@@ -32,7 +32,7 @@ impl Stamp {
         }
     }
 
-    fn absolute_microseconds(self) -> i64 {
+    pub(crate) fn absolute_microseconds(self) -> i64 {
         self.local.and_utc().timestamp_micros() - i64::from(self.offset.unwrap_or(0)) * 1_000_000
     }
 
@@ -44,7 +44,7 @@ impl Stamp {
         self.microseconds_since(earlier) as f64 / 1_000_000.0
     }
 
-    pub(super) fn isoformat(self) -> String {
+    pub(crate) fn isoformat(self) -> String {
         let mut result = self.local.format("%Y-%m-%dT%H:%M:%S").to_string();
         if self.local.nanosecond() != 0 {
             result.push_str(&self.local.format("%.6f").to_string());
@@ -234,15 +234,27 @@ pub(super) fn load(
     max_sensors: &[&str],
     excluded: &HashSet<String>,
     check: &impl Fn() -> Result<(), String>,
+    mut clock: Option<&mut Vec<Option<Stamp>>>,
 ) -> Result<Telemetry, String> {
     let text = decode_text(bytes);
     if text.trim_start_matches('\u{feff}').trim().is_empty() {
         return Ok(Telemetry::unusable(Vec::new(), "empty file"));
     }
     let (header, mut reader) = open_table(text.as_bytes())?;
-    let headers = deduplicate_headers(&header);
+    let inputs = radio_inputs(&header);
+    let headers = if inputs.is_empty() {
+        deduplicate_headers(&header)
+    } else {
+        let mut labels = deduplicate_headers(&sensor_header(&header, &inputs));
+        // Preserve the original controls for flight detection only.
+        for &i in &inputs {
+            labels[i] = header[i].to_owned();
+        }
+        labels
+    };
     let normalized: Vec<_> = headers.iter().map(|name| normalize_header(name)).collect();
-    let columns = classify_columns(&normalized, policy, max_sensors, excluded);
+    let mut columns = classify_columns(&normalized, policy, max_sensors, excluded);
+    columns.maxima.retain(|index| !inputs.contains(index));
     if columns.date.is_none() && columns.time.is_none() && columns.timestamp.is_none() {
         return Ok(Telemetry::unusable(headers, "no usable timestamp column"));
     }
@@ -271,6 +283,9 @@ pub(super) fn load(
         check()?;
         let source_row = rows_read;
         rows_read += 1;
+        if let Some(clock) = &mut clock {
+            clock.push(None);
+        }
         complete &= row.len() == headers.len();
         let Some(stamp) = timestamp(&row, &columns) else {
             complete = false;
@@ -281,6 +296,9 @@ pub(super) fn load(
         if stamp.offset.is_some() != first.offset.is_some() || elapsed < 0 {
             complete = false;
             continue;
+        }
+        if let Some(clock) = &mut clock {
+            clock[source_row] = Some(stamp);
         }
         let index = elapsed / (1_000_000 * BUCKET_SECONDS);
         let bucket = buckets

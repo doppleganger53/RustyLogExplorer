@@ -1,6 +1,7 @@
 //! Protect numeric readings when an ETHOS log changes its list of sensors
 //! mid-recording. Never infer a new sensor name from the value in its slot.
 
+use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::LazyLock;
 
@@ -9,6 +10,70 @@ use regex::Regex;
 
 use super::time::parse_split_timestamp;
 use super::{header_unit, InputColumn};
+
+fn switch_start(names: &[String]) -> Option<usize> {
+    names
+        .windows(8)
+        .position(|block| block == ["sa", "sb", "sc", "sd", "se", "sf", "sg", "sh"])
+}
+
+// ETHOS can log sticks, switches and outputs independently. Anchor on
+// banks, not isolated names such as SA or CH1 that can also be telemetry.
+pub(crate) fn radio_inputs(header: &StringRecord) -> HashSet<usize> {
+    static CONTROL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?:pot[1-3]|ext[12]|slider (?:left|right)|s[a-l]|ls[1-9][0-9]*)$").unwrap()
+    });
+    let names: Vec<_> = header.iter().map(str::to_ascii_lowercase).collect();
+    let sticks = names.windows(4).position(|block| {
+        block == ["rudder", "elevator", "throttle", "aileron"]
+            || block == ["rudder", "elevator", "aileron", "throttle"]
+    });
+    let mut inputs = HashSet::new();
+    if let Some(start) = sticks.or_else(|| switch_start(&names)) {
+        let mut end = sticks.map_or(start, |i| i + 4);
+        while names.get(end).is_some_and(|name| CONTROL.is_match(name)) {
+            end += 1;
+        }
+        inputs.extend(start..end);
+    }
+    let output_start = names.windows(64).position(|bank| {
+        bank[0] == "ch1"
+            && bank
+                .iter()
+                .enumerate()
+                .all(|(i, name)| *name == format!("ch{}", i + 1))
+    });
+    if let Some(start) = output_start {
+        inputs.extend(start..start + 64);
+    }
+    for (i, name) in names.iter().enumerate() {
+        if name == "ls1" && !inputs.contains(&i) {
+            let count = names[i..]
+                .iter()
+                .enumerate()
+                .take_while(|(offset, label)| **label == format!("ls{}", offset + 1))
+                .count();
+            let end = i + count;
+            // A sensor named LS1 before the sticks is not part of the
+            // logical switch tail. Only outputs can follow that tail.
+            if (count > 1 && names[end..].iter().all(String::is_empty)) || output_start == Some(end)
+            {
+                inputs.extend(i..end);
+            }
+        }
+    }
+    inputs
+}
+
+// Keep original source IDs, but assign sensor labels and duplicate flags
+// without interference from a switch or stick that shares a sensor name.
+pub(crate) fn sensor_header(header: &StringRecord, inputs: &HashSet<usize>) -> StringRecord {
+    header
+        .iter()
+        .enumerate()
+        .map(|(i, name)| if inputs.contains(&i) { "" } else { name })
+        .collect()
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Reading {
@@ -76,16 +141,13 @@ impl RadioLayout {
         {
             return None;
         }
-        let switches = names
-            .windows(8)
-            .position(|block| block == ["sa", "sb", "sc", "sd", "se", "sf", "sg", "sh"])
-            .map(|first| {
-                let count = names[first..]
-                    .iter()
-                    .take_while(|name| matches!(name.as_bytes(), [b's', b'a'..=b'z']))
-                    .count();
-                first..first + count
-            });
+        let switches = switch_start(names).map(|first| {
+            let count = names[first..]
+                .iter()
+                .take_while(|name| matches!(name.as_bytes(), [b's', b'a'..=b'z']))
+                .count();
+            first..first + count
+        });
         let controls = names
             .windows(4)
             .position(|block| block == ["rudder", "elevator", "throttle", "aileron"])

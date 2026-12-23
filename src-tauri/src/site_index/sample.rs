@@ -108,6 +108,8 @@ pub(super) struct Rows {
     spaced: BTreeMap<usize, Row>,
     gps: FixRows,
     resolved: FixRows,
+    labels: Vec<String>,
+    unobserved: Vec<usize>,
     numeric: Vec<Option<String>>,
 }
 
@@ -126,9 +128,18 @@ impl Rows {
                 || name.contains("position")
                 || name.contains("coord")
         });
+        // Keep the source layout in sampled rows for the shared radio quality
+        // checks. Only look for numeric evidence in actual sensor columns.
+        let inputs = telemetry::radio_inputs(&header);
+        let labels = telemetry::unique_labels(&telemetry::sensor_header(&header, &inputs));
+        let unobserved = (0..labels.len())
+            .filter(|&i| !labels[i].is_empty())
+            .collect();
         let numeric = vec![None; header.len()];
         Self {
             header,
+            labels,
+            unobserved,
             positions,
             text_gps,
             numeric,
@@ -145,11 +156,14 @@ impl Rows {
     }
 
     pub fn push(&mut self, row: &StringRecord) {
-        for (observed, field) in self.numeric.iter_mut().zip(row.iter()) {
-            if observed.is_none() && field.parse::<f64>().is_ok_and(f64::is_finite) {
-                *observed = Some(field.to_owned());
+        self.unobserved.retain(|&i| {
+            let field = row.get(i).unwrap_or_default();
+            if field.parse::<f64>().is_ok_and(f64::is_finite) {
+                self.numeric[i] = Some(field.to_owned());
+                return false;
             }
-        }
+            true
+        });
         let coord = self.signature(row);
         let position = self.count;
         self.count += 1;
@@ -209,7 +223,7 @@ impl Rows {
         if has_resolved {
             rows.extend(self.resolved.samples());
         }
-        let labels = telemetry::unique_labels(&self.header);
+        let labels = self.labels;
         let mut observed_in_sample = vec![false; labels.len()];
         for (row, point) in rows.values() {
             let partial = has_resolved && point.is_some_and(|point| !fully_resolved(point));
@@ -221,7 +235,9 @@ impl Rows {
                     if partial && self.positions.contains(&index) {
                         return "";
                     }
-                    observed_in_sample[index] |= cell.parse::<f64>().is_ok_and(f64::is_finite);
+                    if !labels[index].is_empty() {
+                        observed_in_sample[index] |= cell.parse::<f64>().is_ok_and(f64::is_finite);
+                    }
                     cell
                 });
             writer.write_record(values).map_err(csv_failure)?;

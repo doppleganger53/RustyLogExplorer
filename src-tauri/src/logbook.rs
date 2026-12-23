@@ -626,6 +626,19 @@ pub(crate) fn export_csv(
     destination: &Path,
 ) -> Result<(), String> {
     let document = read(output_dir, aircraft)?;
+    check_csv_destination(destination)?;
+    if fs::canonicalize(destination)
+        .is_ok_and(|path| fs::canonicalize(&document.path).is_ok_and(|source| source == path))
+    {
+        return Err("Choose a different filename from the maintained Markdown log".into());
+    }
+    let rows = std::iter::once(&document.headers).chain(&document.rows);
+    let contents = encode_csv(destination, rows)?;
+    let expected = read_bytes(destination)?.as_deref().map(digest);
+    atomic_write(destination, &contents, expected.as_deref())
+}
+
+fn check_csv_destination(destination: &Path) -> Result<(), String> {
     if !destination
         .extension()
         .and_then(|ext| ext.to_str())
@@ -633,27 +646,56 @@ pub(crate) fn export_csv(
     {
         return Err("Choose a filename with the .csv extension".into());
     }
-    if fs::canonicalize(destination)
-        .is_ok_and(|path| fs::canonicalize(&document.path).is_ok_and(|source| source == path))
-    {
-        return Err("Choose a different filename from the maintained Markdown log".into());
-    }
+    Ok(())
+}
+
+fn encode_csv<'a>(
+    destination: &Path,
+    rows: impl IntoIterator<Item = &'a Vec<String>>,
+) -> Result<Vec<u8>, String> {
     let mut writer = csv::WriterBuilder::new()
         .terminator(csv::Terminator::CRLF)
         .from_writer(vec![0xef, 0xbb, 0xbf]);
-    writer
-        .write_record(&document.headers)
-        .map_err(|error| file_error(destination, error))?;
-    for row in &document.rows {
+    for row in rows {
         writer
             .write_record(row)
             .map_err(|error| file_error(destination, error))?;
     }
-    let contents = writer
+    writer
         .into_inner()
-        .map_err(|error| file_error(destination, error))?;
-    let expected = read_bytes(destination)?.as_deref().map(digest);
-    atomic_write(destination, &contents, expected.as_deref())
+        .map_err(|error| file_error(destination, error))
+}
+
+#[tauri::command]
+pub(crate) async fn flight_history_export(
+    destination: PathBuf,
+    rows: Vec<Vec<String>>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || export_history(&destination, rows))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+fn export_history(destination: &Path, mut rows: Vec<Vec<String>>) -> Result<(), String> {
+    check_csv_destination(destination)?;
+    if rows.len() < 2 || rows[0].is_empty() {
+        return Err("Select at least one flight to export.".into());
+    }
+    // A telemetry recording itself can be a CSV. Never replace one with a filtered view.
+    if destination
+        .try_exists()
+        .map_err(|e| file_error(destination, e))?
+    {
+        return Err("Choose a new CSV filename. The existing file was left unchanged.".into());
+    }
+    for field in rows.iter_mut().flatten() {
+        // Treat pilot-entered text and sensor names as data when opened in a spreadsheet.
+        let text = field.trim_start();
+        if text.starts_with(['=', '+', '-', '@']) && text.parse::<f64>().is_err() {
+            field.insert(0, '\'');
+        }
+    }
+    atomic_write(destination, &encode_csv(destination, &rows)?, None)
 }
 
 fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {

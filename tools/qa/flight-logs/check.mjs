@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { createPackagedSession, waitFor } from '../shared/packaged-session.mjs';
 import { verifyOpenSource } from './open-source.mjs';
 import { verifyLogbookUnits } from './display-units.mjs';
+import { verifyHistory } from './history.mjs';
 
 const [executableArg, frozenArg, outputArg, revision, expectationsArg] = process.argv.slice(2);
 assert(executableArg && frozenArg && outputArg && revision,
@@ -53,6 +54,21 @@ function ready() {
     const panel = document.querySelector(selector);
     return panel && !panel.disabled && panel.getClientRects().length;
   }, workspace);
+}
+
+async function chooseOutput(logbooks) {
+  await ready();
+  try {
+    await browser.pick('Choose output folder…', logbooks);
+  } catch (error) {
+    // The native helper cancels this dialog if its address does not read back
+    // exactly. Wait for that cancellation before opening it once more.
+    if (!error.stderr?.includes('exact fixture directory in the native address field')) throw error;
+    evidence.outputPickerRetried = true;
+    await ready();
+    await browser.pick('Choose output folder…', logbooks);
+  }
+  await ready();
 }
 
 async function selectAircraft(names) {
@@ -102,19 +118,28 @@ async function displayedBook(aircraft) {
   }, table);
 }
 
-async function exportBook(defaultExport, filename) {
+async function exportCsv(defaultExport, filename, title, status) {
   const csvPath = join(output, filename);
-  await browser.click('[data-logbook-export]');
   await exec('powershell.exe', ['-NoProfile', '-Sta', '-File', join(tools, '../shared/save-dialog.ps1'),
-    '-Executable', executable, '-ExpectedDestination', defaultExport, '-EvidenceDirectory', output],
+    '-Executable', executable, '-ExpectedDestination', defaultExport, '-EvidenceDirectory', output, '-Title', title],
   { timeout: 30000 });
-  await ready();
-  const notice = await browser.dom(() => document.querySelector('[data-log-status]').textContent);
-  assert.equal(notice, 'Exported ' + basename(defaultExport) + '.');
+  const notice = await waitUi('CSV export completed', selector => {
+    if (document.querySelector('[data-log-workspace]').disabled) return false;
+    const text = document.querySelector(selector).textContent;
+    return text.startsWith('Exported ') && text;
+  }, status);
   await rename(defaultExport, csvPath);
   const csvRows = await exec('python', ['-c',
     'import csv,json,sys; print(json.dumps(list(csv.reader(open(sys.argv[1],encoding="utf-8-sig",newline="")))))', csvPath]);
   return { rows: JSON.parse(csvRows.stdout), notice, hash: await hash(csvPath) };
+}
+
+async function exportBook(defaultExport, filename) {
+  await browser.click('[data-logbook-export]');
+  const csv = await exportCsv(defaultExport, filename, 'Export flight log to CSV', '[data-log-status]');
+  await ready();
+  assert.equal(csv.notice, 'Exported ' + basename(defaultExport) + '.');
+  return csv;
 }
 
 function readCandidates() {
@@ -242,18 +267,8 @@ try {
   });
   assert.equal(await hash(legacy), legacyBefore, 'Import preserved its source database');
   await browser.click('[data-nav="flight-logs"]');
-  await ready();
-  try {
-    await browser.pick('Choose output folder…', logbooks);
-  } catch (error) {
-    // The native helper cancels this dialog if its address does not read back
-    // exactly. Wait for that cancellation before opening it once more.
-    if (!error.stderr?.includes('exact fixture directory in the native address field')) throw error;
-    evidence.outputPickerRetried = true;
-    await ready();
-    await browser.pick('Choose output folder…', logbooks);
-  }
-  await ready();
+  await browser.click('[data-history-manage]');
+  await chooseOutput(logbooks);
   evidence.defaults = await browser.dom(() => [...document.querySelectorAll('[data-log-aircraft] label')]
     .filter((label) => label.querySelector('input').checked).map((label) => label.textContent.trim()).sort());
   assert.deepEqual(evidence.defaults, expected.controls.defaultAircraft.slice().sort());
@@ -392,7 +407,7 @@ try {
       cancelledControlHidden: document.querySelector('[data-cancel-review]').hidden,
     };
   });
-  assert.match(evidence.reviewCancellation.progress, /Analyzing recording \d+ of \d+/);
+  assert.match(evidence.reviewCancellation.progress, /Analyzing recording \d+ of \d+ · Falcon · .+/);
   assert(evidence.reviewCancellation.progress.startsWith('Analyzing recording ' + evidence.reviewCancellation.count + ' ·'));
   assert(evidence.reviewCancellation.progressHidden);
   assert.match(evidence.reviewCancellation.result, /cancelled.*previous review is still open/i);
@@ -556,6 +571,7 @@ try {
   }, 'the first packaged process to exit', 15);
   await startSession('restart', profile);
   await browser.click('[data-nav="flight-logs"]');
+  await browser.click('[data-history-manage]');
   await waitUi('restored library and output directory', (libraryName, outputName) =>
     document.querySelector('[data-log-library]')?.textContent.endsWith(libraryName) &&
     document.querySelector('[data-log-output-path]').textContent.endsWith(outputName),
@@ -774,7 +790,16 @@ try {
   complete();
 
   phase = 'source compatibility';
-  evidence.sourceCompatibility = await verifyOpenSource({ browser, waitUi, directory: run });
+  evidence.sourceCompatibility = await verifyOpenSource({ browser, waitUi, directory: run, chooseOutput });
+  complete();
+
+  phase = 'aircraft history, selected refresh and exact flight samples';
+  evidence.history = await verifyHistory({
+    browser, waitUi, chooseOutput, hashTree, compactMetrics, desktopMetrics, exportCsv,
+    openDialog, closeDialog, staged: join(frozen, manifest.staged),
+    directory: run, flight: join(frozen, manifest.library, paths.existing),
+    uncertain: join(frozen, manifest.library, paths.accept),
+  });
   complete();
 } catch (error) {
   evidence.error = { phase, message: error.stack ?? String(error) };
