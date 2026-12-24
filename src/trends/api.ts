@@ -103,7 +103,16 @@ export type Edit =
   | {kind: "quality"; id: string; omitted: string[]}
   | {kind: "resetReference"; id: string};
 
+export interface ReadingRequest {
+  snapshot: TrendSnapshot;
+  series: Series;
+  flight: TrendFlight;
+  point: Point;
+  isCurrent(): boolean;
+}
+
 export interface TrendActions {
+  openReading: (request: ReadingRequest) => Promise<boolean>;
   /** Apply publishes the snapshot to the app, including Trends, before resolving. */
   edit: (snapshot: TrendSnapshot, edit: Edit, preview: boolean) => Promise<TrendSnapshot>;
   updates: () => void;
@@ -136,6 +145,6 @@ export interface EvidenceContext {
   control: (kind: ControlKind, flightId?: string) => void;
   undoEquipment: () => void;
   toggleReview: () => void;
-  error: (message: string) => void;
+  openReading: TrendActions["openReading"];
   isCurrent: () => boolean;
 }

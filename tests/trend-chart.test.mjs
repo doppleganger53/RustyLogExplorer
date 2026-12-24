@@ -57,17 +57,33 @@ test("gaps break the path without skewing the numeric scale, and guides remain v
 test("inspection requires the exact recording, flight bounds, sensor and extremum", () => {
   const flight = { id: "second", digest: "source", aircraft: "Trainer", startSourceRow: 30, endSourceRow: 45 };
   const point = { flightId: "second", value: 1.34 };
-  const metric = { label: current.label, unit: "A", max: { value: 1.34 } };
+  const metric = { channelId: 9, label: current.label, unit: "A", max: { value: 1.34, sourceRow: 41 } };
   const source = { digest: "source", candidate: flight, decision: "accept", interval: { metrics: [metric] } };
   const invalid = [
     { ...source, digest: "replaced" },
     { ...source, candidate: { ...flight, startSourceRow: 1, endSourceRow: 20 } },
     { ...source, interval: { metrics: [metric, metric] } },
     { ...source, interval: { metrics: [{ ...metric, unit: "mA" }] } },
-    { ...source, interval: { metrics: [{ ...metric, max: { value: 1.344 } }] } },
+    { ...source, interval: { metrics: [{ ...metric, duplicateHeader: true }] } },
+    { ...source, interval: { metrics: [{ ...metric, max: { value: 1.34, sourceRow: 46 } }] } },
+    { ...source, interval: { metrics: [{ ...metric, max: { value: 1.344, sourceRow: 41 } }] } },
     { ...source, decision: "reject" },
     { ...source, decision: "pending" },
   ];
   assert.equal(sourceFor(current, flight, point, invalid), undefined);
-  assert.equal(sourceFor(current, flight, point, [...invalid, source]), source);
+  assert.deepEqual(sourceFor(current, flight, point, [...invalid, source]), {
+    candidate: flight, target: { channelId: 9, sourceRow: 41 },
+  });
+});
+
+test("Telemetry inspection targets the original minimum row and never substitutes another flight for a gap", () => {
+  const series = { aircraft: "Trainer", label: "Rx VFR(%)", unit: "%", peak: false };
+  const flight = { id: "first", digest: "source", aircraft: "Trainer", startSourceRow: 0, endSourceRow: 12 };
+  const point = { flightId: flight.id, value: 0 };
+  const metric = { channelId: 4, label: series.label, unit: series.unit,
+    min: { value: 0, sourceRow: 0 }, max: { value: 96, sourceRow: 7 } };
+  const sources = [{ digest: flight.digest, candidate: flight, decision: "accept", interval: { metrics: [metric] } }];
+  assert.deepEqual(sourceFor(series, flight, point, sources)?.target, { channelId: 4, sourceRow: 0 });
+  assert.equal(sourceFor(series, flight, { ...point, value: null }, sources), undefined);
+  assert.equal(sourceFor(series, flight, { ...point, flightId: "second" }, sources), undefined);
 });

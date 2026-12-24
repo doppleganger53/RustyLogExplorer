@@ -44,7 +44,25 @@ enum Role {
     Compare,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SourceCheck {
+    root: PathBuf,
+    aircraft: String,
+    digest: String,
+    previous_log_id: Option<String>,
+}
+
 impl Session {
+    fn release_primary(&self, id: &str) -> Result<(), String> {
+        self.primary
+            .lock()
+            .map_err(|_| "Cannot access the open recording")?
+            .open
+            .remove(id);
+        Ok(())
+    }
+
     fn slot(&self, role: Role) -> &Mutex<Slot> {
         match role {
             Role::Primary => &self.primary,
@@ -131,24 +149,50 @@ impl Slot {
         id: &str,
         recording: Recording,
     ) -> Result<(), String> {
+        Self::store_retaining(slot, request, id, recording, None)
+    }
+
+    fn store_retaining(
+        slot: &Mutex<Self>,
+        request: u64,
+        id: &str,
+        recording: Recording,
+        previous: Option<&str>,
+    ) -> Result<(), String> {
         let mut current = slot
             .lock()
             .map_err(|_| "Cannot replace the open recording")?;
         if request != current.generation {
             return Err("A newer open request replaced this one".into());
         }
-        current.open.clear();
+        // Trends validates the exact selection in the UI before releasing one of the two.
+        current.open.retain(|key, _| Some(key.as_str()) == previous);
         current.open.insert(id.to_owned(), Arc::new(recording));
         Ok(())
     }
 }
 
-fn read_log(path: &Path, id: &str) -> Result<(Recording, LogInfo), String> {
+fn read_log(
+    path: &Path,
+    id: &str,
+    check: Option<(&SourceCheck, &Path)>,
+) -> Result<(Recording, LogInfo), String> {
     let name = path
         .file_name()
         .ok_or("Choose a telemetry file")?
         .to_string_lossy();
-    let recording = Recording::open(path)?;
+    let recording = if let Some((source, database)) = check {
+        let bytes = flight_logs::history::checked_recording_bytes(
+            database,
+            &source.root,
+            &source.aircraft,
+            path,
+            &source.digest,
+        )?;
+        Recording::parse(&telemetry::decode_text(&bytes))?
+    } else {
+        Recording::open(path)?
+    };
     let info = recording.info(id, &name);
     Ok((recording, info))
 }
@@ -157,20 +201,40 @@ fn read_log(path: &Path, id: &str) -> Result<(Recording, LogInfo), String> {
 async fn open_log(
     path: PathBuf,
     role: Option<Role>,
+    source_check: Option<SourceCheck>,
+    app: tauri::AppHandle,
     state: State<'_, Session>,
 ) -> Result<LogInfo, String> {
     let role = role.unwrap_or_default();
+    if source_check.is_some() && !matches!(role, Role::Primary) {
+        return Err("A Trends source can only open as the primary recording.".into());
+    }
     let slot = state.slot(role);
     let request = Slot::begin(slot)?;
     let id = match role {
         Role::Primary => format!("primary-{request}"),
         Role::Compare => format!("compare-{request}"),
     };
-    let (recording, info) = tauri::async_runtime::spawn_blocking(move || read_log(&path, &id))
-        .await
-        .map_err(|error| format!("Log reader stopped: {error}"))??;
-    Slot::store(slot, request, &info.log_id, recording)?;
+    let previous = source_check
+        .as_ref()
+        .and_then(|source| source.previous_log_id.clone());
+    let (recording, info) = tauri::async_runtime::spawn_blocking(move || {
+        if let Some(source) = source_check {
+            let database = library::state::data_dir(&app)?.join("rusty-state.sqlite3");
+            read_log(&path, &id, Some((&source, &database)))
+        } else {
+            read_log(&path, &id, None)
+        }
+    })
+    .await
+    .map_err(|error| format!("Log reader stopped: {error}"))??;
+    Slot::store_retaining(slot, request, &info.log_id, recording, previous.as_deref())?;
     Ok(info)
+}
+
+#[tauri::command]
+fn release_log(log_id: String, state: State<'_, Session>) -> Result<(), String> {
+    state.release_primary(&log_id)
 }
 
 fn read_comparison(
@@ -190,7 +254,8 @@ fn read_comparison(
             } else {
                 format!("compare-{compare}-{index}")
             };
-            read_log(path, &id).map_err(|err| format!("Could not open {}. {err}", path.display()))
+            read_log(path, &id, None)
+                .map_err(|err| format!("Could not open {}. {err}", path.display()))
         })
         .collect()
 }
@@ -244,6 +309,32 @@ fn hidden_test_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Co
     let mut command = std::process::Command::new(program);
     command.creation_flags(CREATE_NO_WINDOW);
     command
+}
+
+#[cfg(test)]
+#[test]
+fn trends_open_keeps_only_the_prior_primary_until_the_ui_commits_or_rolls_back() {
+    let session = Session::default();
+    let slot = &session.primary;
+    let publish = |id: &str, previous: Option<&str>| {
+        let log = Recording::parse("Time,Voltage(V)\n0,5\n1,4").unwrap();
+        Slot::store_retaining(slot, Slot::begin(slot).unwrap(), id, log, previous).unwrap();
+    };
+    publish("primary-1", None);
+    publish("primary-2", Some("primary-1"));
+    publish("primary-3", Some("primary-1"));
+    assert!(session.recording("primary-2").is_err());
+    assert!(session.recording("primary-3").is_ok());
+    session.release_primary("primary-3").unwrap();
+    assert!(session.recording("primary-3").is_err());
+    assert!(session.recording("primary-1").is_ok());
+    publish("primary-4", Some("primary-1"));
+    session.release_primary("primary-1").unwrap();
+    session.release_primary("primary-2").unwrap();
+    assert!(session.recording("primary-1").is_err());
+    assert!(session.recording("primary-4").is_ok());
+    publish("primary-5", None);
+    assert!(session.recording("primary-4").is_err());
 }
 
 #[cfg(test)]
@@ -310,7 +401,7 @@ fn comparison_sets_publish_together_and_keep_independent_sources() {
 
     let stale = read_comparison(&paths, request).unwrap();
     let replacement = Slot::begin(&session.compare).unwrap();
-    let (log, _) = read_log(&paths[1], "compare-new").unwrap();
+    let (log, _) = read_log(&paths[1], "compare-new", None).unwrap();
     Slot::store(&session.compare, replacement, "compare-new", log).unwrap();
     assert!(session.publish_comparison(request, stale).is_err());
     assert!(session.recording(&infos[0].log_id).is_ok());
@@ -389,6 +480,7 @@ fn main() {
         .manage(Arc::new(voice_pack::VoiceSession::default()))
         .invoke_handler(tauri::generate_handler![
             open_log,
+            release_log,
             open_log_set,
             map_diagnostics_enabled,
             plot_channels,

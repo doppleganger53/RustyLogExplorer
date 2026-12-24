@@ -54,9 +54,20 @@ export function sameLogPath(left: string, right: string): boolean {
   return key(left) === key(right);
 }
 
-export async function openLogPath(path: string, role: RecordingRole = "primary"): Promise<FlightLog> {
-  const log = await invoke<Omit<FlightLog, "sourcePath">>("open_log", { path, role });
+interface SourceCheck {
+  root: string;
+  aircraft: string;
+  digest: string;
+  previousLogId: string | null;
+}
+
+export async function openLogPath(path: string, role: RecordingRole = "primary", sourceCheck?: SourceCheck): Promise<FlightLog> {
+  const log = await invoke<Omit<FlightLog, "sourcePath">>("open_log", { path, role, sourceCheck });
   return { ...log, sourcePath: path };
+}
+
+export function releaseLog(logId: string): Promise<void> {
+  return invoke("release_log", { logId });
 }
 
 export async function openLogSet(paths: string[]): Promise<FlightLog[]> {

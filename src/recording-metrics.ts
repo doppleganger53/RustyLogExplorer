@@ -29,6 +29,7 @@ export interface RecordingInterval extends SourceInterval {
 export interface SampleTarget {
   channelId: number;
   sourceRow: number;
+  onlyChannel?: boolean;
 }
 
 export function exclusionNotice({ excludedRows }: RecordingInterval): string {

@@ -1,39 +1,27 @@
-import { historyApi } from "../flight-history/api";
-import { openInspector } from "../flight-history/inspector";
 import { esc } from "../flight-history/workspace-views";
 import { describeError, required } from "../ui";
 import type { EvidenceContext, Point, Series, TrendFlight } from "./api";
-import { flightLabel, formatReading, sourceFor } from "./chart-model";
+import { flightLabel, formatReading } from "./chart-model";
 
 export async function inspect(ctx: EvidenceContext, point: Point, flight: TrendFlight,
   button: HTMLButtonElement, warning: HTMLElement) {
-  const { snapshot, series } = ctx;
-  const stale = "This reading has changed. Reopen Flight readings to inspect the latest data.";
+  const dialog = button.closest("dialog");
   const panel = button.closest("[data-evidence]");
-  warning.textContent = "Finding source…";
+  warning.textContent = "Opening in Telemetry…";
   button.disabled = true;
   try {
-    const history = await historyApi.load(snapshot.root, snapshot.output, series.aircraft);
-    if (!button.isConnected) {
-      // A passive update may have replaced the panel while the source loaded.
-      const replacement = panel?.querySelector<HTMLButtonElement>("[data-trend-inspect]");
-      if (!replacement || !ctx.isCurrent() || !replacement.getClientRects().length) return;
-      button = replacement;
-      warning = required<HTMLElement>(panel!, "[role=alert]");
-    }
-    const source = sourceFor(series, flight, point, history.sources);
-    if (!ctx.isCurrent() || !source) throw new Error(stale);
-    warning.textContent = "";
-    button.disabled = false;
-    button.focus({ preventScroll: true });
-    openInspector({
-      root: snapshot.root, sensor: series, statistic: series.peak ? "max" : "min",
-      flight: { ...flight, key: flight.id, notes: "", event: "", sources: [source], source },
-      isCurrent: ctx.isCurrent,
-      close() { if (button.isConnected) button.focus({ preventScroll: true }); },
+    const opened = await ctx.openReading({
+      snapshot: ctx.snapshot, series: ctx.series, flight, point,
+      isCurrent: () => ctx.isCurrent() && document.querySelector("dialog[open]") === dialog,
     });
+    warning.textContent = "";
+    if (!opened) return;
+    dialog?.close();
+    // A readings row can refer to a different flight than the chart cursor.
+    ctx.selectFlight(point.flightId);
   } catch (error) {
-    warning.textContent = describeError(error);
+    const activeWarning = warning.isConnected ? warning : panel?.querySelector("[role=alert]");
+    if (activeWarning && ctx.isCurrent()) activeWarning.textContent = describeError(error);
   } finally {
     button.disabled = false;
   }

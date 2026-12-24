@@ -6,6 +6,7 @@ import { statusLabel } from "./list-model";
 import "./monitor.css";
 
 interface Hooks {
+  openReading: TrendActions["openReading"];
   settled: (root: string) => Promise<boolean>;
   reconcile: (root: string) => void;
   publish: (snapshot: TrendSnapshot) => void;
@@ -116,6 +117,7 @@ export function monitorFleet(app: HTMLElement, hooks: Hooks) {
     if (!report.open) report.showModal();
   }
   const actions: TrendActions = {
+    openReading: hooks.openReading,
     async edit(base, edit, preview) {
       if (snapshot?.revision !== base.revision) throw new Error("Flight history changed. Reopen the panel to try again.");
       const result = await invoke<TrendSnapshot>("trend_edit", { revision: base.revision, edit, preview });

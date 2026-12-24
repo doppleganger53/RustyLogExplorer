@@ -91,7 +91,9 @@ Use **Customize** for fleet settings and **Edit rule** to override one sensor. P
 
 **Data quality** lists suspect flights with their duration and the reason for review. A short flight lasts less than 30 seconds or less than half the aircraft’s median flight duration. Sample row exclusions can affect other channels while this sensor still has a usable reading. An unchecked suspect flight counts toward coverage. Check it to preview omitting that flight for this sensor, then Apply or Cancel. Expand missing flights to see which readings were already unavailable.
 
-Select a chart point or reading to inspect its flight. After replacing equipment, select the first flight with the new setup and choose **Mark Equip. Change**. Preview the new reference and apply it to that sensor. **Since change** rescales the chart and **Lifetime** keeps earlier flights visible. Rules, reference membership, markers and reviewed state stay local to the library and logbook folder. Distinct sensor labels and recorded units keep independent histories.
+Choose **Inspect** on a chart point or in **Flight readings** to open **Telemetry** at that flight. Only the contributing sensor is selected, with its peak or minimum pinned to the original sample. Your saved channel choices stay unchanged unless you change them yourself. **Back to Trends** returns to the reading and your filters.
+
+After replacing equipment, select the first flight with the new setup and choose **Mark Equip. Change**. Preview the new reference and apply it to that sensor. **Since change** rescales the chart and **Lifetime** keeps earlier flights visible. Rules, reference membership, markers and reviewed state stay local to the library and logbook folder. Distinct sensor labels and recorded units keep independent histories.
 
 #### Automatic library updates
 

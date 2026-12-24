@@ -67,6 +67,51 @@ function readableTicks() {
   });
 }
 
+function savedChannels() {
+  return JSON.parse(localStorage.getItem('rusty-log-explorer.selected-columns') ?? 'null');
+}
+
+async function checkTrendSource(browser, waitUi, { trigger, flight, row, interval, screenshot }) {
+  const { click, dom } = browser;
+  const saved = await dom(savedChannels);
+  await click(trigger);
+  await waitUi('Telemetry pinned to day6.csv row ' + row, (row, interval) => {
+    const range = document.querySelector('[data-range].is-zoomed');
+    return document.querySelector('[data-nav=telemetry][aria-current=page]') &&
+      document.querySelector('[data-file-title]')?.textContent === 'day6.csv' &&
+      range?.textContent === interval &&
+      document.querySelector('[data-inspector-status]')?.textContent === 'Pinned' &&
+      document.querySelector('[data-inspector-row]')?.textContent === 'Source row ' + row &&
+      !!document.querySelector('[data-tracks] .track-cursor.is-pinned:not([hidden])');
+  }, row, interval);
+  assert(!await dom(showing, 'dialog[data-inspector][open], dialog[data-trend-flights][open]'));
+  assert.deepEqual(await dom(() => [...document.querySelectorAll('[data-channel-list] input[aria-label^="Show "]:checked')]
+    .map(input => input.getAttribute('aria-label'))), ['Show ELE L curr (A)']);
+  assert.deepEqual(await dom(savedChannels), saved, 'Inspect preserves saved channels');
+  await browser.screenshot(screenshot);
+
+  // Make an explicit choice on the first visit. The other flight in this
+  // same recording must temporarily override it without saving the peak sensor.
+  if (flight === 6) {
+    await click('[data-clear]');
+    await click('[data-channel-list] input[aria-label="Show Rx VFR (%)"]');
+    assert.deepEqual(await dom(savedChannels), ['Rx VFR(%)']);
+  }
+  const back = '[data-flight-origin-return]';
+  assert.equal(await dom(s => document.querySelector(s).textContent.trim(), back), 'Back to Trends');
+  await click(back);
+  await waitUi('returned to Trends chart', showing, chart);
+  await waitUi('returned to flight ' + flight, selected, flight, 8);
+  assert(!await dom(showing, 'dialog[data-trend-flights][open]'));
+  assert(await dom(showing, kestrel + '[aria-expanded=true]'));
+  assert(await dom(showing, '.trend-tabs [data-tab=Changes][aria-pressed=true]'));
+  assert(await dom(showing, '[data-trend-range=last15][aria-pressed=true]'));
+  assert.match(await dom(() => document.querySelector('.trend-evidence h2').textContent), /ELE L curr/);
+  assert.deepEqual(await dom(() => [...document.querySelectorAll('.trend-filters input, .trend-filters select')]
+    .map(input => input.value)), ['ELE L', 'Kestrel', '']);
+  assert.deepEqual(await dom(savedChannels), ['Rx VFR(%)']);
+}
+
 async function checkInbox(browser, options) {
   const { click, dom, select, screenshot, cdp } = browser;
   const { waitUi, pressKey, compactMetrics, desktopMetrics } = options;
@@ -131,25 +176,30 @@ async function checkInbox(browser, options) {
   await click(current);
   await waitUi('eight flights on the chart', showing, chart);
   await cdp('Emulation.setDeviceMetricsOverride', { ...desktopMetrics, width: 1280, height: 720 });
+  await click('[data-trend-range=last15]');
   await click('[data-trend-readings]');
   const hits = await waitUi('three hits in flight readings', () =>
     document.querySelectorAll('dialog[data-trend-flights] tr[data-trend-hit=true]').length);
   assert.equal(hits, 3);
   await screenshot('fleet-readings');
-  await click('dialog[data-trend-flights] [data-trend-close]');
+  // Newest first. Pick the earlier of the two July 6 peaks, not the
+  // current chart selection, to check that list inspection updates it.
+  const earlier = 'dialog[data-trend-flights][open] tr[data-index="2"][aria-current=false]';
+  assert.match(await dom(s => document.querySelector(s).textContent, earlier), /09:01/);
+  await checkTrendSource(browser, waitUi, {
+    trigger: earlier + ' [data-trend-inspect]', flight: 6, row: 120,
+    interval: '01:00 – 03:00 elapsed', screenshot: 'fleet-readings-source',
+  });
   await dom(s => document.querySelector(s).focus(), chart);
   await pressKey('End', 35);
   await dom(s => document.querySelector(s).focus(), chart);
   await pressKey('ArrowLeft', 37);
   await waitUi('historical flight seven', selected, 7, 8);
-  await click('[data-trend-inspect]');
-  await waitUi('second in-flight maximum at source row 420', () =>
-    document.querySelector('[data-inspector] [data-inspector-row]')?.dataset.inspectorRow === '420');
-  await screenshot('fleet-source');
-  await click('[data-inspector-close]');
-  await waitUi('returned to same flight', selected, 7, 8);
-  assert(await dom(showing, kestrel + '[aria-expanded=true]'));
-  assert.equal(await dom(() => document.querySelector('.trend-filters [data-aircraft]').value), 'Kestrel');
+  await checkTrendSource(browser, waitUi, {
+    trigger: '.trend-evidence [data-trend-inspect]', flight: 7, row: 420,
+    interval: '06:00 – 08:00 elapsed', screenshot: 'fleet-source',
+  });
+  await click('[data-trend-range=lifetime]');
   await waitUi('paired historical temperature in original units', () =>
     [...document.querySelectorAll('[data-trend-related]')].some(button => button.textContent.includes('°F')));
   await click('[data-trend-related]');

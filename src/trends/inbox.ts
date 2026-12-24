@@ -193,7 +193,7 @@ export function mountTrends(host: HTMLElement, actions: TrendActions): TrendsVie
       isCurrent: () => selection === current && (snapshot === data ||
         (snapshot?.root === data.root && snapshot.output === data.output &&
           JSON.stringify(selected()) === JSON.stringify(series))),
-      error: actions.error, control,
+      openReading: actions.openReading, control,
       selectFlight(flight) {
         selection = { ...current, flight };
         renderPoint();

@@ -65,8 +65,8 @@ export interface InspectorOptions {
   previous?: () => void;
   next?: () => void;
   isCurrent(): boolean;
-  // Omit save for read-only trace inspection. Notes require a numbered row.
-  save?(notes: string, event: string): Promise<void>;
+  // Notes are editable only on numbered rows. Events stay local.
+  save(notes: string, event: string): Promise<void>;
   close(): void;
 }
 

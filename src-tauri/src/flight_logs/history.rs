@@ -281,26 +281,45 @@ pub(crate) async fn flight_log_trace(
     .await
 }
 
-impl TraceRequest {
-    fn read(&self, database: &Path) -> Result<HistoryTrace, String> {
-        let bytes = {
-            let _lease = state::lock_library(database)?;
-            let policy = state::archive_policy(&self.root, database)?;
-            if default_case_fold_str(&flight_detection::infer_aircraft(&self.path, &self.root))
-                != default_case_fold_str(&self.aircraft)
-                || !library::active_recording_paths(&self.root, &policy, || Ok(()))
-                    .map_err(|error| error.to_string())?
-                    .contains(&self.path)
-            {
-                return Err("Source is no longer active in this aircraft's library. Refresh flight history.".into());
-            }
-            read_recording_bytes(&self.path)?
-        };
-        if flight_detection::sha256(&bytes) != self.digest {
+pub(crate) fn checked_recording_bytes(
+    database: &Path,
+    root: &Path,
+    aircraft: &str,
+    path: &Path,
+    digest: &str,
+) -> Result<Vec<u8>, String> {
+    let bytes = {
+        let _lease = state::lock_library(database)?;
+        let policy = state::archive_policy(root, database)?;
+        if default_case_fold_str(&flight_detection::infer_aircraft(path, root))
+            != default_case_fold_str(aircraft)
+            || !library::active_recording_paths(root, &policy, || Ok(()))
+                .map_err(|error| error.to_string())?
+                .iter()
+                .any(|entry| entry == path)
+        {
             return Err(
-                "Source changed. Refresh flight history before inspecting this flight.".into(),
+                "Source is no longer active in this aircraft's library. Refresh flight history."
+                    .into(),
             );
         }
+        read_recording_bytes(path)?
+    };
+    if flight_detection::sha256(&bytes) != digest {
+        return Err("Source changed. Refresh flight history before inspecting this flight.".into());
+    }
+    Ok(bytes)
+}
+
+impl TraceRequest {
+    fn read(&self, database: &Path) -> Result<HistoryTrace, String> {
+        let bytes = checked_recording_bytes(
+            database,
+            &self.root,
+            &self.aircraft,
+            &self.path,
+            &self.digest,
+        )?;
         // Metric settings change Markdown columns and decision IDs, never bounds.
         let (analysis, clock) = flight_detection::analyze_with_clock(
             &self.path,
@@ -399,6 +418,30 @@ pub(super) mod tests {
             .unwrap();
         }
         text
+    }
+
+    #[test]
+    fn checked_telemetry_keeps_radio_channels_and_rejects_a_replaced_source() {
+        let files = tempfile::tempdir().unwrap();
+        let root = files.path();
+        let path = root.join("Falcon-2026-08-01.csv");
+        let database = root.join("state.sqlite3");
+        fs::write(&path, synthetic()).unwrap();
+        let snapshot = history(root, &root.join("books"), "Falcon", &database).unwrap();
+        let check = crate::SourceCheck {
+            root: root.to_owned(),
+            aircraft: "Falcon".into(),
+            digest: snapshot.sources[0].digest.clone(),
+            previous_log_id: None,
+        };
+        let open = || crate::read_log(&path, "primary-2", Some((&check, &database)));
+        let (recording, _) = open().unwrap();
+        assert_eq!(
+            recording.sample(65, &[4, 7]).unwrap().values,
+            [Some(200.0), Some(123.0)]
+        );
+        fs::write(&path, synthetic().replace(";123;", ";124;")).unwrap();
+        assert!(open().err().unwrap().contains("Source changed"));
     }
 
     #[test]
@@ -652,6 +695,18 @@ pub(super) mod tests {
             .unwrap()
             .sources
             .is_empty());
+        let check = crate::SourceCheck {
+            root: root.clone(),
+            aircraft: "Falcon".into(),
+            digest: source.digest.clone(),
+            previous_log_id: None,
+        };
+        assert!(
+            crate::read_log(&original, "primary-2", Some((&check, &database)))
+                .err()
+                .unwrap()
+                .contains("no longer active")
+        );
         let request = TraceRequest {
             root,
             aircraft: "Falcon".into(),

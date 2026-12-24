@@ -48,15 +48,19 @@ export function relatedSeries(series: Series, fleet: Series[], flightId: string)
 }
 
 export function sourceFor(series: Series, flight: TrendFlight, point: Point, sources: HistorySource[]) {
-  return sources.find(({ candidate, interval, digest, decision }) => {
-    if (point.value === null || point.flightId !== flight.id || digest !== flight.digest ||
-        candidate.aircraft !== series.aircraft || flight.aircraft !== series.aircraft ||
+  if (point.value === null || point.flightId !== flight.id || flight.aircraft !== series.aircraft) return;
+  for (const { candidate, interval, digest, decision } of sources) {
+    if (digest !== flight.digest || candidate.aircraft !== series.aircraft ||
         candidate.startSourceRow !== flight.startSourceRow || candidate.endSourceRow !== flight.endSourceRow ||
-        decision !== "accept") return false;
+        decision !== "accept") continue;
     const columns = interval.metrics.filter(m => m.label === series.label && m.unit === series.unit);
-    return columns.length === 1 && !columns[0].duplicateHeader
-      && columns[0][series.peak ? "max" : "min"].value === point.value;
-  });
+    if (columns.length !== 1 || columns[0].duplicateHeader) continue;
+    const column = columns[0];
+    const { value, sourceRow } = column[series.peak ? "max" : "min"];
+    if (value === point.value && sourceRow >= flight.startSourceRow && sourceRow <= flight.endSourceRow) {
+      return { candidate, target: { channelId: column.channelId, sourceRow } };
+    }
+  }
 }
 
 export function chartGeometry(points: Point[], fixed: number | null, threshold: number | null) {
