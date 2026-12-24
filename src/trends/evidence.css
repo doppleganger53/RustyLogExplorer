@@ -52,7 +52,7 @@
 .trend-evidence .te-chart {
   position: relative;
   cursor: crosshair;
-  margin: 6px 20px 24px 62px;
+  margin: 6px 20px 24px var(--axis-room, 62px);
   height: clamp(112px, 19dvh, 245px);
   background: var(--surface);
   color: var(--tone);
@@ -62,6 +62,9 @@
 .te-chart > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .te-chart .te-axis, .te-chart .te-gap {
   position: absolute;
+  width: max-content;
+  white-space: nowrap;
+  overflow-wrap: normal;
   right: calc(100% + 8px);
   transform: translateY(-50%);
   font: 11px monospace;

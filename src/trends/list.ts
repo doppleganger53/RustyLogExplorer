@@ -7,7 +7,7 @@ import {
 } from "./list-model";
 
 function sensor(s: Series) {
-  return esc(s.label + (s.unit ? " · " + s.unit : ""));
+  return esc(s.label);
 }
 
 function row(s: Series, selected: string | null, repeat: number) {

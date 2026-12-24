@@ -48,12 +48,28 @@ function oneUnread() {
   return badge?.getClientRects().length && badge.textContent.trim() === '1';
 }
 
+// Measure rendered text, including at high DPI. An absolutely positioned
+// tick can collapse to a single character when it inherits overflow wrapping.
+function readableTicks() {
+  const plot = document.querySelector('[data-trend-chart]');
+  const edge = plot.closest('.trend-detail').getBoundingClientRect().left;
+  const labels = [...plot.querySelectorAll('.te-axis')];
+  const rectangles = labels.map(label => label.getBoundingClientRect());
+  return labels.length === 5 && rectangles.every((box, i) => {
+    const range = document.createRange();
+    range.selectNodeContents(labels[i]);
+    return range.getClientRects().length === 1 && box.left >= edge &&
+      box.right < plot.getBoundingClientRect().left && (!i || rectangles[i - 1].bottom < box.top);
+  });
+}
+
 async function checkInbox(browser, options) {
   const { click, dom, select, screenshot, cdp } = browser;
   const { waitUi, pressKey, compactMetrics, desktopMetrics } = options;
   await click('[data-trend-shortcut]');
   await waitUi('new current change in the inbox', showing, current + ' .trend-unread');
   await screenshot('fleet-inbox');
+  assert(await dom(readableTicks), 'desktop axis labels fit without wrapping or overlap');
   await click('[data-flags]');
   const flags = await waitUi('fleet flags', () => {
     const rows = document.querySelectorAll('.trend-dialog[open] tbody tr');
@@ -120,6 +136,7 @@ async function checkInbox(browser, options) {
   });
   assert(point, 'Equipment action is reachable at 150% scale');
   await screenshot('fleet-compact');
+  assert(await dom(readableTicks), 'compact axis labels fit without wrapping or overlap');
   for (const type of ['mousePressed', 'mouseReleased']) {
     await cdp('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
   }

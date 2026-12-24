@@ -25,7 +25,12 @@ export function chart(s: Series, points: Point[], flights: Map<string, TrendFlig
   const guide = (value: number | null, klass: string) => value === null ? "" :
     `<span class="te-grid ${klass}" style="left:${left(start)}%;width:${100 - left(start)}%;top:${y(value)}%"></span>`;
   const ticks = Math.min(points.length, 4);
+  const labels = empty ? [] : [0, 25, 50, 75, 100].map(top => ({
+    top, tick: formatReading(s, hi - (hi - lo) * top / 100).split(" ")[0],
+  }));
+  const axisRoom = Math.max(62, ...labels.map(({ tick }) => tick.length * 7 + 12));
   return `<div class="te-chart${gaps ? " te-gaps" : ""}" data-trend-chart data-trend-focus="chart"
+    style="--axis-room:${axisRoom}px"
     role="slider" tabindex="0" aria-label="Flight readings. Use arrows to select a flight."
     aria-valuemin="1" aria-valuemax="${points.length}" aria-valuenow="${cursor + 1}"
     aria-valuetext="${outside ? "Selection outside this range. Use arrows to select a flight." : label(selected)}">
@@ -36,8 +41,7 @@ export function chart(s: Series, points: Point[], flights: Map<string, TrendFlig
       return (kind ? `<span class="te-shade ${kind}" style="left:${left(i)}%;width:${end - left(i)}%"></span>` : "")
         + (s.markers.includes(flightId) ? `<span class="te-equip" style="left:${x(i)}%" title="${label(points[i])}"></span>` : "");
     }).join("")}
-    ${empty ? "" : [0, 25, 50, 75, 100].map(top => {
-      const tick = formatReading(s, hi - (hi - lo) * top / 100).split(" ")[0];
+    ${labels.map(({ top, tick }) => {
       return `<span class="te-grid" style="top:${top}%"></span><span class="te-axis" style="top:${top}%">${tick}</span>`;
     }).join("")}
     ${guide(s.fixed, "te-fixed")}${guide(limit, "te-limit")}

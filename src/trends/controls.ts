@@ -72,7 +72,7 @@ function ruleRow(metric: Metric, rule: Rule, unit?: string) {
 }
 
 function sensorName(series: Series) {
-  return [series.aircraft, series.label, series.unit].filter(Boolean).join(" · ");
+  return [series.aircraft, series.label].join(" · ");
 }
 
 function referenceInputs(series: Series, flights: Map<string, Flight>) {
@@ -171,7 +171,7 @@ function previewChanges(host: HTMLElement, before: Series[], after: Series[]) {
       list.append(element("li", sensorName(next) + " — " + change));
     }
   }
-  host.append(element("p", recalculated + " sensors changed · " + list.childElementCount + " status changes"));
+  host.append(element("p", "Sensors changed · " + recalculated + " · Status changes · " + list.childElementCount));
   if (list.childElementCount) {
     const details = element("details");
     details.open = list.childElementCount <= 5;
@@ -278,9 +278,11 @@ function showPreview(host: HTMLElement, ctx: ControlContext, result: TrendSnapsh
   if (!series || kind === "customize") return summary;
   const next = result.series.find(s => s.id === series.id);
   if (!next) throw new Error("Sensor unavailable. Close and reopen to refresh.");
-  const coverage = next.points.filter(p => p.value !== null).length;
+  const start = next.points.findIndex(p => p.flightId === next.markers.at(-1));
+  const period = next.points.slice(Math.max(0, start));
+  const coverage = period.filter(p => p.value !== null).length;
   host.prepend(
-    element("strong", "Proposed · " + statusLabel(next.status) + " · " + coverage + "/" + next.points.length + " valid flights"),
+    element("strong", "Proposed · " + statusLabel(next.status) + " · " + coverage + "/" + period.length + " valid flights in this setup"),
     element("p", "Fixed " + formatReading(series, series.fixed) + " → " + formatReading(next, next.fixed) +
       " · " + next.reference.length + "/5 reference · " + next.recent.length + " recent follow-ups · " +
       next.hits + "/" + result.rules.repeat + " required hits"),

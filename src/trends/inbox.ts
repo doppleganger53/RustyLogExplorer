@@ -219,9 +219,11 @@ export function mountTrends(host: HTMLElement, actions: TrendActions): TrendsVie
 
   function heading() {
     const { series, fleet, checkedAt } = snapshot ?? {};
+    const alerts = series?.filter(active).length ?? 0;
+    const unread = series?.filter(s => s.unread).length ?? 0;
     get("[data-totals]").textContent = series && fleet ?
-      `${fleet.aircraft.length} aircraft · ${fleet.flights.length} flights · ${series.filter(active).length} active alerts · ` +
-      `${series.filter(s => s.unread).length} unread changes` : "";
+      `${fleet.aircraft.length} aircraft · ${fleet.flights.length} flights · ${alerts} active alert${alerts === 1 ? "" : "s"} · ` +
+      `${unread} unread change${unread === 1 ? "" : "s"}` : "";
     get("[data-checked]").textContent = checkedAt ? "Last checked " + new Date(checkedAt).toLocaleString() : "";
     const incomplete = fleet && (fleet.errors.length || fleet.pending) ?
       `Incomplete analysis · ${fleet.pending} pending · ${fleet.errors.length} issues` : "";
