@@ -74,11 +74,11 @@ The viewer remembers explicit channel selections locally. When a new file contai
 
 #### Monitor the fleet
 
-Open **Trends** from the navigation bar or the Telemetry start screen. The badge counts unread changes. The inbox groups **New**, **Ongoing** and **Back in range**. Filter by aircraft or measurement, search by sensor name or open **All flags**. **Mark reviewed** clears the unread marker for this change. The sensor keeps monitoring.
+Open **Trends** from the navigation bar or the Telemetry start screen. The badge counts unread changes. Expand an aircraft to see its sensors grouped by **New**, **Ongoing** and **Back in range**. Filter by aircraft or measurement, search by sensor name or open **All flags**. **Mark reviewed** clears the unread marker for this change. The sensor keeps monitoring.
 
 Each sensor starts with a fixed reference, the median of its first five valid in-flight readings on that aircraft. The latest five follow-ups show its current level. The preceding five give short-term context. Earlier imports do not move a locked reference. If a contributing recording becomes unavailable, inspect the gaps and restore it or explicitly rebuild the reference.
 
-By default, three of the last five valid follow-ups must reach the adverse limit. A change can open as early as the eighth usable flight. Each flight counts once. Three consecutive valid readings inside the limit return it to range. A missing reading does not advance either count. **Learning** shows how much history is still needed.
+By default, three of the last five valid follow-ups must reach the adverse limit. A change can open as early as the eighth usable flight. Each flight counts once. Three consecutive valid readings inside the limit return it to range. A missing reading does not advance either count. **Learning** shows only sensors that still need reference or follow-up readings. When none are learning, **Browse sensors** opens **All** for the selected aircraft if it has sensors.
 
 | In-flight reading | Default change from the fixed reference |
 | --- | --- |
@@ -87,13 +87,15 @@ By default, three of the last five valid follow-ups must reach the adverse limit
 | Peak motor RPM / ESC temperature | −10% / +25 °F |
 | Minimum receiver / pack / cell voltage | −0.30 V / −6% / −0.25 V |
 
-Use **Customize** for fleet settings and **Edit rule** to override one sensor. Preview the effect before applying. Thresholds use unrounded readings. A brief minimum or peak says little about duration. Inspect the trace and compare throttle, range, pack, weather and flight duration. **Data quality** lets you preview omitting suspect flights from a sensor without editing the logbook.
+Use **Customize** for fleet settings and **Edit rule** to override one sensor. Preview the effect before applying. Thresholds use unrounded readings. A brief minimum or peak says little about duration. Inspect the trace and compare throttle, range, pack, weather and flight duration.
+
+**Data quality** lists suspect flights with their duration and the reason for review. A short flight lasts less than 30 seconds or less than half the aircraft’s median flight duration. Sample row exclusions can affect other channels while this sensor still has a usable reading. An unchecked suspect flight counts toward coverage. Check it to preview omitting that flight for this sensor, then Apply or Cancel. Expand missing flights to see which readings were already unavailable.
 
 Select a chart point or reading to inspect its flight. After replacing equipment, select the first flight with the new setup and choose **Mark Equip. Change**. Preview the new reference and apply it to that sensor. **Since change** rescales the chart and **Lifetime** keeps earlier flights visible. Rules, reference membership, markers and reviewed state stay local to the library and logbook folder. Distinct sensor labels and recorded units keep independent histories.
 
 #### Automatic library updates
 
-The app checks active recordings on startup and watches the open library for changes. Allow time for files to finish copying. Open the update button beside **Settings** to see progress, skipped duplicates and issues. Use **Refresh** to retry. Newly confirmed or accepted flights appear as **In app** in Flight Logs and contribute to Trends. A duplicate copy adds no flight. Uncertain, conflicting, rejected and archived sources do not contribute.
+The app checks active recordings on startup and watches the open library for changes. Allow time for files to finish copying. Open the update button beside **Settings** to see what triggered the last check, progress, skipped duplicates and issues. A locked file is retried when readable. Conflicting or malformed recordings wait for a change or manual refresh. Use **Refresh** to retry. Newly confirmed or accepted flights appear as **In app** in Flight Logs and contribute to Trends. A duplicate copy adds no flight. Uncertain, conflicting, rejected and archived sources do not contribute.
 
 Use **Review flights** to inspect uncertain intervals and revise decisions. Only an explicit save writes Markdown. **Saved** identifies entries already in a book. Automatic analysis does not move files, overwrite notes or replace a pending save plan.
 

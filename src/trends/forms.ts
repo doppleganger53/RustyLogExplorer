@@ -1,5 +1,35 @@
 import { displayScale } from "../display-units.js";
-import type { Metric } from "./api";
+import type { Metric, Point, Series, TrendFlight } from "./api";
+
+export function qualitySummary(points: Point[], flights: Map<string, TrendFlight>, omitted: Set<string>) {
+  let rows = 0, excluded = 0, affected = 0, valid = 0, missing = 0, includedSuspects = 0;
+  for (const point of points) {
+    const flight = flights.get(point.flightId);
+    // A saved gap has no interval. Its default row bounds (0, 0) are placeholders.
+    if (flight && !flight.reason) {
+      rows += flight.endSourceRow - flight.startSourceRow + 1;
+      excluded += flight.excludedRows;
+      if (flight.excludedRows) affected++;
+    }
+    if (point.value !== null) {
+      valid++;
+      if (point.suspect) includedSuspects++;
+    } else if (!omitted.has(point.flightId)) missing++;
+  }
+  return { rows, excluded, affected, valid, missing, includedSuspects, omitted: points.length - valid - missing };
+}
+
+export function setupPoints(series: Series) {
+  const marker = series.markers.at(-1);
+  if (!marker) return series.points;
+  const start = series.points.findIndex(p => p.flightId === marker);
+  return start < 0 ? [] : series.points.slice(start);
+}
+
+export function coverageChange(before: Point[], after: Point[]) {
+  const coverage = (points: Point[]) => points.filter(p => p.value !== null).length + "/" + points.length;
+  return coverage(before) + " → " + coverage(after) + " valid flights";
+}
 
 export function ruleDirection(metric: Metric) {
   if (metric === "rpm") return "Peak falls by";

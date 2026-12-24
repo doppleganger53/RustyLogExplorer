@@ -28,6 +28,15 @@
 .trend-control .tc-body { overflow: auto; overscroll-behavior: contain; }
 .trend-control .tc-body > * + * { margin-top: 12px; }
 .trend-control .tc-options { flex-wrap: wrap; justify-content: space-between; }
+.trend-control :is(.tc-candidate, .tc-gap) {
+  border-top: 1px solid var(--border);
+  padding: 9px 0;
+}
+.trend-control .tc-candidate input { flex: none; }
+.trend-control .tc-candidate > span { flex: 1; }
+.trend-control .tc-reason { display: block; color: var(--muted); }
+.trend-control .tc-candidate:has(:checked) .tc-inclusion { color: var(--accent); }
+.trend-control .tc-coverage { font-variant-numeric: tabular-nums; }
 .trend-control .tc-field { max-width: 100%; }
 .trend-control label { cursor: pointer; }
 .trend-control :is(select, input[type=number]) {

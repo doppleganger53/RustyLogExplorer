@@ -1,7 +1,7 @@
 import type { ControlContext, ControlKind, Edit, Metric, Rule, Series, TrendFlight as Flight, TrendSnapshot } from "./api";
 import { flightLabel, formatReading, formatDelta } from "./chart-model";
 import { active, metricLabel, statusLabel } from "./list-model";
-import { ruleDirection, ruleScale, limitText, readLimit } from "./forms";
+import { coverageChange, qualitySummary, ruleDirection, ruleScale, limitText, readLimit, setupPoints } from "./forms";
 import "./controls.css";
 
 function element<K extends keyof HTMLElementTagNameMap>(
@@ -117,33 +117,55 @@ function setupChooser(body: HTMLElement, series: Series, flights: Map<string, Fl
 
 function qualityChecks(body: HTMLElement, series: Series, flights: Map<string, Flight>, omitted: string[]) {
   const choices = new Map<string, HTMLInputElement>();
-  const list = element("div");
-  let excluded = 0;
+  const list = element("div", "", "tc-candidates");
+  const gaps = element("details");
   const known = new Set(omitted);
+  const stats = qualitySummary(series.points, flights, known);
+  gaps.append(element("summary", stats.missing + " flights with no usable reading"));
   for (const point of series.points) {
     const id = point.flightId;
     const flight = flights.get(id);
-    if (flight) excluded += flight.excludedRows;
-    if (!point.suspect && !known.has(id)) continue;
-    const label = flight ? datedFlight(flight) : "Unavailable flight";
-    const choice = check(label + " — " + (point.suspect || point.reason || "Previously omitted"), known.has(id));
+    if (!point.suspect && !known.has(id) && point.value !== null) continue;
+    const label = flight ? datedFlight(flight) + " · Duration " + (flight.duration || "unknown") : "Unavailable flight";
+    const heading = element("strong", label, "tc-flight");
+    if (point.value === null && !known.has(id)) {
+      const gap = element("div", "", "tc-gap");
+      gap.append(heading, element("p", point.reason || "No usable reading"));
+      gaps.append(gap);
+      continue;
+    }
+    const choice = check("", known.has(id));
+    choice.node.classList.add("tc-candidate");
+    const detail = element("span");
+    const state = element("strong", "", "tc-inclusion");
+    const update = () => { state.textContent = choice.input.checked ? "Omitted" : "Included"; };
+    update();
+    choice.input.oninput = update;
+    detail.append(heading, element("span", point.suspect || point.reason || "Previously omitted", "tc-reason"));
+    choice.node.append(detail, state);
     choices.set(id, choice.input);
     list.append(choice.node);
   }
   body.append(
-    element("p", "Tick flights to omit from this sensor. Untick to include them again. Recordings and logbooks stay unchanged."),
-    element("h3", choices.size + " suspect or omitted flights · " + excluded + " excluded rows"),
+    element("h3", "Before changes · Lifetime · " + stats.valid + "/" + series.points.length + " valid flights · " +
+      stats.includedSuspects + " suspect included · " + stats.omitted + " omitted · " + stats.missing + " missing"),
+    element("p", stats.excluded + " of " + stats.rows.toLocaleString() + " sample rows had exclusions across " + stats.affected +
+      (stats.affected === 1 ? " flight." : " flights.") + " These can affect any channel. A flight can still have a valid reading for this sensor.", "tc-rows"),
   );
   for (const message of series.warnings) body.append(element("p", message));
   if (choices.size) {
     const actions = element("div", "", "tc-options");
     function setAll(value: boolean) {
-      for (const input of choices.values()) input.checked = value;
+      for (const input of choices.values()) {
+        input.checked = value;
+        input.dispatchEvent(new Event("input"));
+      }
       body.dispatchEvent(new Event("input"));
     }
     actions.append(button("Omit all listed", () => setAll(true)), button("Include all listed", () => setAll(false)));
-    body.append(actions, list);
+    body.append(element("p", "Unchecked flights are included. Check a flight to omit it from this sensor. Apply saves the selection without changing recordings or logbooks."), actions, list);
   }
+  if (stats.missing) body.append(gaps);
   return () => {
     const result = new Set(known);
     for (const [id, input] of choices) {
@@ -163,6 +185,7 @@ function previewChanges(host: HTMLElement, before: Series[], after: Series[]) {
     if (!old) continue;
     const statusChanged = old.status !== next.status || old.opened !== next.opened;
     if (statusChanged || old.hits !== next.hits || old.fixed !== next.fixed ||
+        old.points.some((p, i) => p.value !== next.points[i]?.value) ||
         old.threshold !== next.threshold || old.rule.enabled !== next.rule.enabled ||
         old.rule.limit !== next.rule.limit) recalculated++;
     if (statusChanged) {
@@ -278,17 +301,24 @@ function showPreview(host: HTMLElement, ctx: ControlContext, result: TrendSnapsh
   if (!series || kind === "customize") return summary;
   const next = result.series.find(s => s.id === series.id);
   if (!next) throw new Error("Sensor unavailable. Close and reopen to refresh.");
-  const start = next.points.findIndex(p => p.flightId === next.markers.at(-1));
-  const period = next.points.slice(Math.max(0, start));
-  const coverage = period.filter(p => p.value !== null).length;
+  const coverage = element("div", "", "tc-coverage");
+  if (kind === "quality") {
+    const stats = qualitySummary(next.points, flights, new Set(result.omitted[next.id]));
+    coverage.append(element("div", "Lifetime · " + coverageChange(series.points, next.points)),
+      element("div", stats.includedSuspects + " suspect included · " + stats.omitted + " omitted · " + stats.missing + " missing"));
+  }
+  if (kind !== "quality" || next.markers.length) {
+    coverage.append(element("div", "Current setup · " + coverageChange(setupPoints(series), setupPoints(next))));
+  }
   host.prepend(
-    element("strong", "Proposed · " + statusLabel(next.status) + " · " + coverage + "/" + period.length + " valid flights in this setup"),
+    element("strong", "Proposed · " + statusLabel(next.status)), coverage,
     element("p", "Fixed " + formatReading(series, series.fixed) + " → " + formatReading(next, next.fixed) +
       " · " + next.reference.length + "/5 reference · " + next.recent.length + " recent follow-ups · " +
       next.hits + "/" + result.rules.repeat + " required hits"),
   );
   if (kind !== "rule") host.append(referenceInputs(next, flights));
-  return statusLabel(series.status) + " → " + statusLabel(next.status);
+  const status = statusLabel(series.status) + " → " + statusLabel(next.status);
+  return kind === "quality" ? status + " · " + coverageChange(series.points, next.points) : status;
 }
 
 const titles: Record<ControlKind, string> = {

@@ -57,6 +57,7 @@ export function mountTrends(host: HTMLElement, actions: TrendActions): TrendsVie
   const get = (selector: string) => required<HTMLElement>(host, selector);
   const button = (key: string) => required<HTMLButtonElement>(host, `[data-${key}]`);
   const dialog = required<HTMLDialogElement>(host, ".trend-dialog");
+  const dialogBody = get("[data-body]");
   const detail = get(".trend-detail");
   const evidence = get("[data-evidence]");
   const queueHost = get(".trend-queue");
@@ -68,6 +69,7 @@ export function mountTrends(host: HTMLElement, actions: TrendActions): TrendsVie
   let undo: Undo | null = null;
   let writing = false;
   let lastFocus: HTMLElement | null = null;
+  let flagsScroll = { top: 0, left: 0 };
 
   function selected() {
     return snapshot?.series.find(s => s.id === selection?.id) ?? null;
@@ -86,10 +88,15 @@ export function mountTrends(host: HTMLElement, actions: TrendActions): TrendsVie
   function showDialog(flags: boolean) {
     get("#trend-dialog-heading").textContent = flags ? "All flags" : "How it works";
     dialog.toggleAttribute("data-table", flags);
-    get("[data-body]").innerHTML = flags ? flagTable(snapshot?.series ?? []) : help;
+    dialogBody.innerHTML = flags ? flagTable(snapshot?.series ?? []) : help;
     dialog.showModal();
-    dialog.scrollTop = 0;
+    dialogBody.scrollTo(flags ? flagsScroll : { top: 0, left: 0 });
   }
+  dialogBody.onscroll = () => {
+    if (dialog.open && dialog.hasAttribute("data-table")) {
+      flagsScroll = { top: dialogBody.scrollTop, left: dialogBody.scrollLeft };
+    }
+  };
   button("flags").onclick = () => showDialog(true);
   button("help").onclick = () => showDialog(false);
   button("close").onclick = () => dialog.close();
@@ -105,16 +112,20 @@ export function mountTrends(host: HTMLElement, actions: TrendActions): TrendsVie
   };
 
   function returnToQueue(browse: boolean) {
-    if (browse) queue.reset("All");
+    if (browse) queue.browse(snapshot?.series ?? []);
     const { rows } = inboxRows(snapshot?.series ?? [], queue.filters());
     const target = rows.find(s => s.id === (browse ? selection : previous)?.id) ?? rows[0];
-    if (!target) selection = null;
-    else if (target.id === previous?.id) selection = previous;
-    else if (target.id !== selection?.id) selection = { id: target.id, flight: null, range: "lifetime" };
-    previous = null;
+    // Browsing a different aircraft should not replace a flight under inspection.
+    if (!browse) {
+      if (!target) selection = null;
+      else if (target.id === previous?.id) selection = previous;
+      else if (target.id !== selection?.id) selection = { id: target.id, flight: null, range: "lifetime" };
+      previous = null;
+    }
     if (target) queue.expand(target);
     render();
     const focus = queueHost.querySelector<HTMLElement>('.trend-row[aria-pressed="true"]') ??
+      queueHost.querySelector<HTMLElement>(".trend-row") ??
       required<HTMLElement>(queueHost, "input");
     focus.focus();
   }
@@ -222,11 +233,11 @@ export function mountTrends(host: HTMLElement, actions: TrendActions): TrendsVie
     const alerts = series?.filter(active).length ?? 0;
     const unread = series?.filter(s => s.unread).length ?? 0;
     get("[data-totals]").textContent = series && fleet ?
-      `${fleet.aircraft.length} aircraft · ${fleet.flights.length} flights · ${alerts} active alert${alerts === 1 ? "" : "s"} · ` +
+      `${fleet.aircraft.length} aircraft · ${fleet.flights.length} flight${fleet.flights.length === 1 ? "" : "s"} · ${alerts} active alert${alerts === 1 ? "" : "s"} · ` +
       `${unread} unread change${unread === 1 ? "" : "s"}` : "";
     get("[data-checked]").textContent = checkedAt ? "Last checked " + new Date(checkedAt).toLocaleString() : "";
     const incomplete = fleet && (fleet.errors.length || fleet.pending) ?
-      `Incomplete analysis · ${fleet.pending} pending · ${fleet.errors.length} issues` : "";
+      `Incomplete analysis · ${fleet.pending} pending · ${fleet.errors.length} issue${fleet.errors.length === 1 ? "" : "s"}` : "";
     get("[data-status]").textContent = [status, incomplete].filter(Boolean).join(" · ");
     button("customize").disabled = !snapshot;
     button("flags").disabled = !snapshot;
@@ -255,7 +266,6 @@ export function mountTrends(host: HTMLElement, actions: TrendActions): TrendsVie
   function render() {
     const focused = document.activeElement;
     const hadFocus = !!focused && host.contains(focused) && !dialog.contains(focused);
-    const queueScroll = queueHost.scrollTop;
     const detailScroll = detail.scrollTop;
     const series = snapshot?.series ?? [];
     if (!selection) {
@@ -277,7 +287,6 @@ export function mountTrends(host: HTMLElement, actions: TrendActions): TrendsVie
     else evidence.innerHTML = `<div class="trend-empty"><h2>${!snapshot ? "Waiting for library data" :
       !series.length ? "No sensor data yet" : "No sensor selected"}</h2>
       <p>Monitoring continues automatically as recordings arrive.</p>${series.length ? browseButton : ""}</div>`;
-    queueHost.scrollTop = queueScroll;
     detail.scrollTop = detailScroll;
     if (hadFocus && !focused.isConnected) restoreFocus();
   }
@@ -292,6 +301,7 @@ export function mountTrends(host: HTMLElement, actions: TrendActions): TrendsVie
       }
       if (snapshot && (snapshot.root !== next?.root || snapshot.output !== next.output)) {
         queue.reset("Changes");
+        flagsScroll = { top: 0, left: 0 };
         selection = previous = undo = lastFocus = null;
         detail.scrollTop = 0;
         if (dialog.open) dialog.close();
@@ -301,7 +311,9 @@ export function mountTrends(host: HTMLElement, actions: TrendActions): TrendsVie
       if (dialog.open && dialog.hasAttribute("data-table")) {
         const focused = dialog.contains(document.activeElement);
         const key = (document.activeElement as HTMLElement | null)?.dataset.trendFocus;
-        get("[data-body]").innerHTML = flagTable(next?.series ?? []);
+        const top = dialogBody.scrollTop, left = dialogBody.scrollLeft;
+        dialogBody.innerHTML = flagTable(next?.series ?? []);
+        dialogBody.scrollTo(left, top);
         if (focused && key) {
           const target = Array.from(dialog.querySelectorAll<HTMLElement>("[data-trend-focus]"))
             .find(el => el.dataset.trendFocus === key);

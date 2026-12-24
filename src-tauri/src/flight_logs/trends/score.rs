@@ -229,27 +229,47 @@ fn reading(f: &Flight, label: &str, metric: Metric) -> Result<f64, String> {
     Ok(sample.value)
 }
 
-fn short(f: &Flight, typical: Option<f64>) -> bool {
-    f.interval
-        .as_ref()
-        .and_then(|r| r.timing.duration_seconds)
-        .is_some_and(|duration| duration < 30.0 || typical.is_some_and(|d| duration < d / 2.0))
+fn short_duration(f: &Flight, typical: Option<f64>) -> Option<f64> {
+    let duration = f.interval.as_ref()?.timing.duration_seconds?;
+    (duration < 30.0 || typical.is_some_and(|d| duration < d / 2.0)).then_some(duration)
 }
 
-fn suspect(f: &Flight, typical: Option<f64>, value: f64, last: Option<f64>) -> Option<String> {
+fn suspect(
+    f: &Flight,
+    typical: Option<f64>,
+    value: f64,
+    last: Option<f64>,
+    unit: &str,
+) -> Option<String> {
     let mut reasons = vec![];
     if f.excluded_rows > 0 {
+        let total = f.end_source_row - f.start_source_row + 1;
         reasons.push(format!(
-            "{} rows excluded in this interval",
+            "{} of {total} sample rows had exclusions across channels",
             f.excluded_rows
         ));
     }
-    if short(f, typical) {
-        reasons.push("Short flight".into());
+    if let Some(duration) = short_duration(f, typical) {
+        let seconds = |value: f64| (value * 1000.).round() / 1000.;
+        let limit = match typical {
+            Some(d) if d > 60.0 => format!(
+                "{} s (half the aircraft median of {} s)",
+                seconds(d / 2.0),
+                seconds(d)
+            ),
+            _ => "30 s".into(),
+        };
+        reasons.push(format!(
+            "Short flight · {} s is below {limit}",
+            seconds(duration)
+        ));
     }
-    if last.is_some_and(|old| old > 0.0 && value > 0.0 && (value > old * 5.0 || old > value * 5.0))
-    {
-        reasons.push("Large step in readings. Check source and scale".into());
+    if let Some(old) = last {
+        if old > 0.0 && value > 0.0 && (value > old * 5.0 || old > value * 5.0) {
+            reasons.push(format!(
+                "Large step from previous valid reading · {old} {unit} → {value} {unit} (more than 5× apart). Check source and scale"
+            ));
+        }
     }
     (!reasons.is_empty()).then(|| reasons.join(". "))
 }
@@ -293,7 +313,7 @@ fn score(
                 last = None;
             }
             if let Some(v) = point.value {
-                point.suspect = suspect(f, typical, v, last);
+                point.suspect = suspect(f, typical, v, last, &unit);
                 if omitted.is_some_and(|set| set.contains(&f.id)) {
                     point.reason = Some("Omitted by data quality settings".into());
                     point.value = None;
@@ -360,7 +380,7 @@ fn score(
     let excluded: usize = flights[from..].iter().map(|f| f.excluded_rows).sum();
     if excluded > 0 {
         warnings.push(format!(
-            "{excluded} rows with exclusions across these flight intervals."
+            "{excluded} sample rows with exclusions across channels in this setup."
         ));
     }
     if incomplete {
@@ -407,7 +427,10 @@ fn score(
             );
         }
     }
-    if members.iter().any(|(i, _)| short(flights[*i], typical)) {
+    if members
+        .iter()
+        .any(|(i, _)| short_duration(flights[*i], typical).is_some())
+    {
         warnings.push("Short flights in reference. Compare flight durations.".into());
     }
     let threshold = period

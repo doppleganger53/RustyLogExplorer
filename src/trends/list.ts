@@ -3,7 +3,8 @@ import { icon, required } from "../ui";
 import type { Series } from "./api";
 import { formatDelta, formatReading } from "./chart-model";
 import {
-  flagged, inboxRows, learningProgress, metricLabel, sparkline, statusLabel, statusOrder, tabs, type Filters,
+  browseAircraft, emptyMessage, flagged, inboxRows, learningProgress, metricLabel, sparkline,
+  statusLabel, statusOrder, tabs, type Filters,
 } from "./list-model";
 
 function sensor(s: Series) {
@@ -16,7 +17,7 @@ function row(s: Series, selected: string | null, repeat: number) {
     flagged(s) ? '<span aria-label="Reviewed" title="Reviewed">✓</span>' : "<span></span>";
   return `<button class="trend-row" data-series="${esc(s.id)}" aria-pressed="${selected === s.id}"
       data-trend-focus="row-${esc(s.id)}">
-    ${mark}<span>${esc(s.aircraft)}<small>${sensor(s)}</small></span>
+    ${mark}<span><span class="visually-hidden">${esc(s.aircraft)} · </span>${sensor(s)}</span>
     <svg aria-hidden="true" viewBox="0 0 100 28" preserveAspectRatio="none">
       <path d="${sparkline(s.points.slice(-40))}" fill="none" stroke="currentColor"
         stroke-width="1.8" stroke-linecap="round" vector-effect="non-scaling-stroke"/>
@@ -40,6 +41,31 @@ export function flagTable(series: Series[]) {
 
 export const browseButton = '<button class="trend-browse open-button" data-browse>Browse sensors</button>';
 
+function aircraftGroup(name: string, sensors: Series[], open: boolean, collapsed: Set<string>,
+  selected: string | null, repeat: number) {
+  const unread = sensors.filter(s => s.unread).length;
+  const counts: string[] = [];
+  const sections = statusOrder.map(state => {
+    const group = sensors.filter(s => s.status === state);
+    if (!group.length) return "";
+    counts.push(`<span data-state="${state}">${statusLabel(state)} ${group.length}</span>`);
+    if (!open) return "";
+    const key = esc(state + "-" + name);
+    const closed = collapsed.has(state + "-" + name);
+    return `<section class="trend-group" data-state="${state}">
+      <button class="trend-fold" data-state="${state}" data-fold="${key}" data-trend-focus="fold-${key}" aria-expanded="${!closed}">
+        ${icon("chevronRight")}${statusLabel(state)} <b>${group.length}</b></button>
+      ${closed ? "" : group.map(s => row(s, selected, repeat)).join("")}</section>`;
+  }).join("");
+  return `<section class="trend-aircraft">
+    <button class="trend-fold" data-aircraft-fold="${esc(name)}" data-trend-focus="aircraft-${esc(name)}"
+      aria-expanded="${open}" data-selected="${sensors.some(s => s.id === selected)}">
+      ${icon("chevronRight")}<span>${esc(name)}</span>
+      ${unread ? `<b>${unread} unread</b>` : ""}
+      <span class="trend-breakdown">${counts.join("")}</span>
+    </button>${sections}</section>`;
+}
+
 export function mountQueue(host: HTMLElement, update: () => void, select: (id: string) => void) {
   host.innerHTML = `<div class="trend-tabs" role="group" aria-label="Trend filters">
     ${tabs.map(tab => `<button data-tab="${tab}"></button>`).join("")}</div>
@@ -52,19 +78,28 @@ export function mountQueue(host: HTMLElement, update: () => void, select: (id: s
   const metric = required<HTMLSelectElement>(host, "[data-metric]");
   const search = required<HTMLInputElement>(host, "input");
   const groupsHost = required<HTMLElement>(host, ".trend-groups");
+  const expanded = new Set<string>();
   const collapsed = new Set<string>();
   let tab: Filters["tab"] = "Changes";
   function reset(next: Filters["tab"]) {
     tab = next;
     search.value = aircraft.value = metric.value = "";
+    expanded.clear();
     collapsed.clear();
-    host.scrollTop = 0;
+    groupsHost.scrollTop = 0;
+  }
+  function browse(series: Series[]) {
+    tab = "All";
+    search.value = metric.value = "";
+    aircraft.value = browseAircraft(series, aircraft.value);
+    if (aircraft.value) expanded.add(aircraft.value);
+    groupsHost.scrollTop = 0;
   }
   function filters(): Filters {
     return { tab, aircraft: aircraft.value, metric: metric.value, query: search.value };
   }
   function changed() {
-    host.scrollTop = 0;
+    groupsHost.scrollTop = 0;
     update();
   }
   search.oninput = aircraft.onchange = metric.onchange = changed;
@@ -74,9 +109,12 @@ export function mountQueue(host: HTMLElement, update: () => void, select: (id: s
   groupsHost.onclick = event => {
     const button = (event.target as Element).closest("button");
     if (!button) return;
-    const { state, series } = button.dataset;
-    if (state) {
-      if (!collapsed.delete(state)) collapsed.add(state);
+    const { aircraftFold, fold, series } = button.dataset;
+    if (aircraftFold !== undefined) {
+      if (!expanded.delete(aircraftFold)) expanded.add(aircraftFold);
+      update();
+    } else if (fold) {
+      if (!collapsed.delete(fold)) collapsed.add(fold);
       update();
     } else if (series) select(series);
   };
@@ -97,26 +135,24 @@ export function mountQueue(host: HTMLElement, update: () => void, select: (id: s
     options(metric, "All metrics", new Map(series.map(s => [s.metric, metricLabel(s.metric)])));
   }
   function render(series: Series[], selected: string | null, repeat: number) {
-    const { groups, rows } = inboxRows(series, filters());
+    const { groups, rows, byAircraft } = inboxRows(series, filters());
     for (const key of tabs) {
       const button = required<HTMLButtonElement>(host, `[data-tab="${key}"]`);
       button.textContent = key + " " + groups[key].length;
       button.setAttribute("aria-pressed", String(key === tab));
     }
-    required(host, ".trend-count").textContent = `Showing ${rows.length} of ${series.length} fleet sensors`;
-    const empty = !series.length ? "No sensor readings yet." : search.value || aircraft.value || metric.value ?
-      "No matching sensors." : tab === "Unread" ? "All changes reviewed." :
-      tab === "Learning" ? "No sensors are learning." : "No changes to review.";
-    groupsHost.innerHTML = statusOrder.map(state => {
-      const group = rows.filter(s => s.status === state);
-      if (!group.length) return "";
-      const closed = collapsed.has(state);
-      return `<section class="trend-group" data-state="${state}">
-        <button class="trend-fold" data-state="${state}" data-trend-focus="fold-${state}" aria-expanded="${!closed}">
-          ${icon("chevronRight")}${statusLabel(state)} <b>${group.length}</b></button>
-        ${closed ? "" : group.map(s => row(s, selected, repeat)).join("")}</section>`;
-    }).join("") || `<div class="trend-empty">${empty}${series.length ? browseButton : ""}</div>`;
+    required(host, ".trend-count").textContent =
+      `${byAircraft.size} aircraft · ${rows.length} of ${series.length} fleet sensor${series.length === 1 ? "" : "s"}`;
+    const scroll = groupsHost.scrollTop;
+    groupsHost.innerHTML = [...byAircraft].map(([name, sensors]) =>
+      aircraftGroup(name, sensors, expanded.has(name), collapsed, selected, repeat)
+    ).join("") || `<div class="trend-empty">${esc(emptyMessage(series, filters()))}${series.length ? browseButton : ""}</div>`;
+    groupsHost.scrollTop = scroll;
     return rows;
   }
-  return { reset, render, refresh, filters, expand: (s: Series) => collapsed.delete(s.status) };
+  function expand(s: Series) {
+    expanded.add(s.aircraft);
+    collapsed.delete(s.status + "-" + s.aircraft);
+  }
+  return { reset, browse, render, refresh, filters, expand };
 }

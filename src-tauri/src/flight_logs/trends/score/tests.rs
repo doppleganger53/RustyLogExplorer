@@ -24,6 +24,8 @@ fn flight(id: usize, headers: &str, values: &str) -> Flight {
     Flight {
         id: id.to_string(),
         aircraft: "Trainer".into(),
+        start_source_row: interval.timing.start_source_row,
+        end_source_row: interval.timing.end_source_row,
         interval: Some(interval),
         ..Flight::default()
     }
@@ -248,12 +250,30 @@ fn nine_rules_require_compatible_units_and_keep_distinct_channels() {
 }
 
 #[test]
+fn quality_reasons_explain_strict_duration_and_scale_boundaries() {
+    let mut f = flight(1, "ELE L curr(A)", "1");
+    f.interval.as_mut().unwrap().timing.duration_seconds = Some(30.0);
+    assert!(suspect(&f, Some(60.0), 5.0, Some(1.0), "A").is_none());
+    let reason = suspect(&f, Some(120.0), 9.0, Some(1.5), "A").unwrap();
+    assert!(reason.contains("30 s is below 60 s (half the aircraft median of 120 s)"));
+    assert!(reason.contains("1.5 A → 9 A"));
+    f.interval.as_mut().unwrap().timing.duration_seconds = Some(29.0);
+    let reason = suspect(&f, Some(40.0), 1.5, Some(9.0), "A").unwrap();
+    assert!(reason.contains("29 s is below 30 s"));
+    assert!(reason.contains("9 A → 1.5 A"));
+}
+
+#[test]
 fn quality_exclusions_and_pause_are_reversible() {
     let mut prefs = twenty();
     let mut fleet = servo(&[1., 1., 1., 1., 1., 1.2, 1.2, 1.2]);
     fleet.flights[7].excluded_rows = 2;
     let s = only(&fleet, &mut prefs);
-    assert!(s.points[7].suspect.as_ref().unwrap().contains("2 rows"));
+    assert!(s.points[7]
+        .suspect
+        .as_ref()
+        .unwrap()
+        .contains("2 of 2 sample rows"));
     prefs.omitted.insert(s.id.clone(), ["8".to_string()].into());
     let omitted = only(&fleet, &mut prefs);
     assert_eq!(omitted.status, Status::Learning);

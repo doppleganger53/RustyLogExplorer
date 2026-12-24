@@ -3,7 +3,7 @@ import { required } from "../ui";
 import type { ChartRange, EvidenceContext, Series, TrendFlight } from "./api";
 import { bindChart, chart, description } from "./chart";
 import { flightLabel, formatDelta, formatReading, relatedSeries } from "./chart-model";
-import { limitText, ruleDirection, ruleScale } from "./forms";
+import { limitText, qualitySummary, ruleDirection, ruleScale } from "./forms";
 import { flagged, learningProgress, metricLabel, statusLabel } from "./list-model";
 import { canMark, inspect, showReadings } from "./readings";
 import "./evidence.css";
@@ -45,8 +45,9 @@ export function renderEvidence(host: HTMLElement, ctx: EvidenceContext) {
   const cursor = chosen && points.includes(chosen) ? chosen : latest;
   const current = point && flights.get(point.flightId);
   const related = point ? relatedSeries(s, snapshot.series, point.flightId) : [];
-  const valid = s.points.filter(p => p.value !== null).length;
-  const count = s.points.filter(p => p.suspect).length;
+  const { valid, includedSuspects, omitted, missing } = qualitySummary(s.points, flights, new Set(snapshot.omitted[s.id]));
+  const quality = ["Data quality", includedSuspects && includedSuspects + " suspect included",
+    omitted && omitted + " omitted", missing && missing + " missing"].filter(Boolean).join(" · ");
   const status = statusLabel(s.status);
   const label = (value: number | null) => esc(formatReading(s, value));
   const marker = s.markers.at(-1);
@@ -94,7 +95,7 @@ export function renderEvidence(host: HTMLElement, ctx: EvidenceContext) {
       ${action("undo", "Undo")}</div>` : ""}
     ${reason(s, snapshot.rules.repeat, flights)}
     <div class="te-row">
-      ${action("quality", "Data quality" + (count ? " · " + count + " suspect" : ""))}
+      ${action("quality", quality)}
       ${related.map((r, i) => {
         const gap = r.points.find(p => p.flightId === point?.flightId)?.value === null;
         return `<button data-trend-related="${i}" data-trend-focus="related-${i}">${esc(r.label)}${gap ? " · Gap" : ""} ›</button>`;
