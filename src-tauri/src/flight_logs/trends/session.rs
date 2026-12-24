@@ -1,6 +1,6 @@
 //! One published snapshot per window. Edits replay its measured intervals,
 //! never a flight list submitted by the frontend.
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -37,7 +37,66 @@ struct Live {
 #[derive(Default, Serialize, Deserialize)]
 struct Stored {
     preferences: Preferences,
-    seen: BTreeSet<String>,
+    seen: BTreeMap<String, String>,
+    transitions: BTreeSet<Event>,
+}
+
+// Keep the flight that crossed the rule, even when replay was triggered by
+// an older import. Previously observed events are not new on the next scan.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Event {
+    aircraft: String,
+    series_id: String,
+    flight_id: String,
+    recovered: bool,
+}
+
+impl Stored {
+    fn reconcile(&mut self, fleet: &Fleet, series: &[Series]) -> (Vec<String>, Vec<Event>) {
+        let mut seen: BTreeMap<_, _> = self
+            .seen
+            .iter()
+            .filter(|(_, aircraft)| fleet.incomplete.contains(*aircraft))
+            .map(|(id, aircraft)| (id.clone(), aircraft.clone()))
+            .collect();
+        seen.extend(
+            fleet
+                .flights
+                .iter()
+                .filter(|f| f.reason.is_none())
+                .map(|f| (f.id.clone(), f.aircraft.clone())),
+        );
+        let added = seen
+            .keys()
+            .filter(|id| !self.seen.contains_key(*id))
+            .cloned()
+            .collect();
+        let mut transitions: BTreeSet<_> = self
+            .transitions
+            .iter()
+            .filter(|e| fleet.incomplete.contains(&e.aircraft))
+            .cloned()
+            .collect();
+        let mut changes = Vec::new();
+        for row in series {
+            for step in &row.transitions {
+                let event = Event {
+                    aircraft: row.aircraft.clone(),
+                    series_id: row.id.clone(),
+                    flight_id: step.flight_id.clone(),
+                    recovered: step.status == super::Status::Recovered,
+                };
+                if !self.transitions.contains(&event) {
+                    changes.push(event.clone());
+                }
+                transitions.insert(event);
+            }
+        }
+        self.seen = seen;
+        self.transitions = transitions;
+        (added, changes)
+    }
 }
 
 #[derive(Serialize)]
@@ -53,6 +112,7 @@ pub(crate) struct Snapshot {
     omitted: std::collections::BTreeMap<String, BTreeSet<String>>,
     checked_at: i64,
     added: Vec<String>,
+    changes: Vec<Event>,
 }
 
 #[derive(Deserialize)]
@@ -281,14 +341,7 @@ impl TrendSession {
         let (mut data, version) = load(&db, &scope)?;
         let before = serde_json::to_vec(&data).map_err(|e| e.to_string())?;
         let series = score::evaluate(&fleet, &mut data.preferences);
-        let seen: BTreeSet<_> = fleet
-            .flights
-            .iter()
-            .filter(|f| f.reason.is_none())
-            .map(|f| f.id.clone())
-            .collect();
-        let added = seen.difference(&data.seen).cloned().collect();
-        data.seen = seen;
+        let (added, changes) = data.reconcile(&fleet, &series);
         check()?;
         let unchanged =
             version != 0 && serde_json::to_vec(&data).map_err(|e| e.to_string())? == before;
@@ -328,6 +381,7 @@ impl TrendSession {
             omitted: data.preferences.omitted.clone(),
             checked_at: chrono::Utc::now().timestamp_millis(),
             added,
+            changes,
         });
         *current = Some(Live {
             scope,
@@ -369,13 +423,16 @@ impl TrendSession {
             omitted: prefs.omitted.clone(),
             checked_at: previous.checked_at,
             added: previous.added.clone(),
+            changes: previous.changes.clone(),
         });
         if !preview {
             let db = decision_db(database)?;
-            let data = Stored {
+            let mut data = Stored {
                 preferences: prefs,
                 seen: live.data.seen.clone(),
+                transitions: live.data.transitions.clone(),
             };
+            data.reconcile(&result.fleet, &result.series);
             live.version = save(&db, &live.scope, live.version, &data)?;
             live.data = data;
             live.snapshot = Arc::clone(&result);

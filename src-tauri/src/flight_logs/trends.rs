@@ -20,6 +20,8 @@ struct Fleet {
     manual: usize,
     library_changed: bool,
     updates: Vec<FileUpdate>,
+    #[serde(skip)]
+    incomplete: BTreeSet<String>,
     errors: Vec<String>,
 }
 

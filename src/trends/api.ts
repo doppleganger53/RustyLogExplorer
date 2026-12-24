@@ -82,6 +82,7 @@ export interface TrendSnapshot {
   omitted: Record<string, string[]>;
   checkedAt: number;
   added: string[];
+  changes: { aircraft: string; seriesId: string; flightId: string; recovered: boolean }[];
 }
 export interface FileUpdate {
   path: string;

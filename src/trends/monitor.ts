@@ -42,14 +42,13 @@ function summary(host: HTMLElement, data: TrendSnapshot, batch: TrendSnapshot) {
     text("p", `Last checked ${new Date(data.checkedAt).toLocaleString()} · ${fleet.files} files · ${fleet.analyzed} analyzed this scan`),
     text("h3", `Latest update · ${changed.length} new or changed files · ${additions.length} added flights`), counts,
   );
-  const flights = new Map(additions.map(f => [f.id, f]));
+  const flights = new Map(batch.fleet.flights.map(f => [f.id, f]));
+  const labels = new Map(batch.series.map(s => [s.id, s.label]));
   const changes = text("ul", "");
-  for (const row of batch.series) {
-    for (const step of row.transitions) {
-      const flight = flights.get(step.flightId);
-      if (flight) changes.append(text("li",
-        `${row.aircraft} · ${row.label} · ${flight.displayStart} · ${statusLabel(step.status)}`));
-    }
+  for (const step of batch.changes) {
+    const flight = flights.get(step.flightId);
+    if (flight) changes.append(text("li",
+      `${step.aircraft} · ${labels.get(step.seriesId)} · ${flight.displayStart} · ${statusLabel(step.recovered ? "recovered" : "new")}`));
   }
   if (changes.childElementCount) host.append(text("h3", "Trend changes during this update"), changes);
   if (fleet.errors.length) {
@@ -163,7 +162,7 @@ export function monitorFleet(app: HTMLElement, hooks: Hooks) {
     try {
       const next = await invoke<TrendSnapshot>("trend_refresh", { root: path, output, progress });
       if (request !== epoch) return;
-      if (!batch || next.fleet.libraryChanged || next.added.length) batch = next;
+      if (!batch || next.fleet.libraryChanged || next.added.length || next.changes.length) batch = next;
       snapshot = next;
       output = next.output;
       running = false;

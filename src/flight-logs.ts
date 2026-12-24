@@ -216,6 +216,7 @@ export function mountFlightLogs(
   const back = button("[data-history-home]");
   const pending = button("[data-log-pending]");
   pending.onclick = reviewUpdates;
+  let waitingFiles: string[] = [];
   let fleetKey = "";
   let queuedFleet: TrendSnapshot | null = null;
   let refresh: RefreshSelection | null = null;
@@ -261,6 +262,20 @@ export function mountFlightLogs(
     if (busy) { reviewUpdatesPending = true; return; }
     if (review) {
       showHome(false);
+      const known = new Set(review.candidates.filter(c => c.decision === "pending").map(c => c.relativePath));
+      if (waitingFiles.some(path => !known.has(path))) {
+        if (hasDraftNotes()) {
+          notice("Save or cancel the draft pilot notes before refreshing this review.");
+          pilotNotes.focus();
+          return;
+        }
+        const keep = new Set(refresh?.checked ?? []);
+        const active = refresh?.active ?? "";
+        ask("New recordings need review", "Review latest flights", element("p",
+          "The open review does not cover all pending flights. Refreshing replaces this plan and keeps remembered decisions. Cancel to finish the current plan first."),
+          () => void handle(() => reviewBackups(active, keep), "Finding new flights…")?.then(focusPending));
+        return;
+      }
       focusPending();
       return;
     }
@@ -285,6 +300,7 @@ export function mountFlightLogs(
     }
     if (snapshot.output !== output) return;
     const { fleet } = snapshot;
+    waitingFiles = fleet.updates.filter(f => f.pending > 0).map(f => f.path);
     pending.hidden = !fleet.pending;
     pending.textContent = `Needs review (${fleet.pending})`;
     // Rule and review-state edits also publish snapshots. Re-read history only
@@ -1042,6 +1058,7 @@ export function mountFlightLogs(
     history.invalidate();
     queuedFleet = null;
     pending.hidden = true;
+    waitingFiles = [];
     fleetKey = "";
     output = chosen;
     onChange(output);

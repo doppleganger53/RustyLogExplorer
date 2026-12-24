@@ -171,7 +171,15 @@ pub(super) fn evaluate(fleet: &Fleet, prefs: &mut Preferences) -> Vec<Series> {
                 .collect(),
         );
         for (label, channel) in channels {
-            result.push(score(aircraft, &flights, label, channel, typical, prefs));
+            result.push(score(
+                aircraft,
+                &flights,
+                label,
+                channel,
+                typical,
+                prefs,
+                fleet.incomplete.contains(aircraft),
+            ));
         }
     }
     result
@@ -253,6 +261,7 @@ fn score(
     channel: Channel,
     typical: Option<f64>,
     prefs: &mut Preferences,
+    incomplete: bool,
 ) -> Series {
     let metric = channel.metric;
     let unit = header_unit(&label).unwrap_or_default().to_string();
@@ -354,7 +363,11 @@ fn score(
             "{excluded} rows with exclusions across these flight intervals."
         ));
     }
-    if period.fixed.is_none() && start.is_some() {
+    if incomplete {
+        warnings.push(
+            "Waiting for all recordings to be readable before updating this aircraft.".into(),
+        );
+    } else if period.fixed.is_none() && start.is_some() {
         period.reference = valid
             .iter()
             .take(5)
@@ -369,7 +382,7 @@ fn score(
         .copied()
         .filter(|(i, _)| period.reference.contains(&points[*i].flight_id))
         .collect();
-    let mut invalid = start.is_none();
+    let mut invalid = start.is_none() || incomplete;
     if let Some(fixed) = period.fixed {
         if members.len() != 5 || median(members.iter().map(|(_, v)| *v).collect()) != Some(fixed) {
             warnings.push(

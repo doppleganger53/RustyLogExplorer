@@ -267,6 +267,7 @@ pub(super) fn collect(
                 aircraft.book(book)
             }) {
                 readable = false;
+                fleet.incomplete.insert(name.clone());
                 fleet.errors.push(format!("{name}: {error}"));
             }
         }
@@ -291,6 +292,9 @@ pub(super) fn collect(
                 verify(db)?;
                 read_stable(&path)
             };
+            if bytes.is_err() {
+                fleet.incomplete.insert(name.clone());
+            }
             let result = bytes
                 .map_err(|error| error.to_string())
                 .and_then(|bytes| cache::load(db, scope, &name, &settings.policy, &path, &bytes));
