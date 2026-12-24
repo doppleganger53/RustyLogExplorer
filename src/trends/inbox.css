@@ -44,7 +44,9 @@
   grid-template-rows: auto auto auto minmax(0, 1fr);
 }
 .trend-groups, .trend-detail { overflow: auto; overscroll-behavior: contain; }
-.trend-groups { margin-top: 4px; }
+/* Keep absolutely positioned screen-reader labels in the scrolling list.
+   Otherwise offscreen rows can extend the document past the viewport. */
+.trend-groups { position: relative; margin-top: 4px; }
 .trend-groups button:focus-visible { outline-offset: -2px; }
 .trend-detail { padding: clamp(10px, 1.3vw, 20px); scroll-padding-bottom: 66px; }
 .trend-detail:focus { outline-offset: -3px; }

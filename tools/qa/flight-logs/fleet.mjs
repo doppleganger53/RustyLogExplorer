@@ -406,6 +406,8 @@ async function checkScrolling(browser, { root, waitUi, compactMetrics, pressKey 
   await click('[data-aircraft-fold=Swift]');
   await waitUi('all Swift alerts visible', count =>
     document.querySelectorAll('.trend-group[data-state=new] .trend-row').length === count, channels.length);
+  assert(await dom(() => document.scrollingElement.scrollHeight <= innerHeight + 1),
+    'Expanding a long aircraft group does not create blank space below the inbox');
   await cdp('Emulation.setDeviceMetricsOverride', compactMetrics);
   assert(await dom(() => {
     const list = document.querySelector('.trend-groups');
@@ -413,7 +415,9 @@ async function checkScrolling(browser, { root, waitUi, compactMetrics, pressKey 
     const before = filters.getBoundingClientRect().top;
     list.scrollTop = list.scrollHeight;
     const bounds = list.getBoundingClientRect();
-    return list.scrollTop > 0 && list.clientHeight > 0 && bounds.bottom <= innerHeight + 1 &&
+    return document.scrollingElement.scrollHeight <= innerHeight + 1 &&
+      getComputedStyle(list).overscrollBehaviorY === 'contain' &&
+      list.scrollTop > 0 && list.clientHeight > 0 && bounds.bottom <= innerHeight + 1 &&
       filters.getBoundingClientRect().top === before && filters.getBoundingClientRect().bottom <= bounds.top + 1;
   }), 'Fleet sensors scroll within the viewport while filters stay put');
   await screenshot('fleet-scrolled');
