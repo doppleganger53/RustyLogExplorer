@@ -72,7 +72,7 @@ async function checkInbox(browser, options) {
   assert(await dom(readableTicks), 'desktop axis labels fit without wrapping or overlap');
   // The wordmark and keyboard hint return at different widths. Check the
   // space available for the last tab with a real unread count present.
-  for (const width of [760, 1281, 1300, 1401, 1420, 1440]) {
+  for (const width of [681, 720, 750, 760, 1281, 1300, 1401, 1420, 1440]) {
     await cdp('Emulation.setDeviceMetricsOverride', { ...desktopMetrics, width });
     await waitUi('unread badge and all tabs fit at ' + width, target => {
       const nav = document.querySelector('.app-nav');

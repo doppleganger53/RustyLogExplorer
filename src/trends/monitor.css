@@ -74,7 +74,7 @@
   #app .app-actions .open-button svg, #app .app-actions .settings-link svg { display: none; }
 }
 @media (min-width: 681px) and (max-width: 750px) {
-  #app .app-bar { grid-template-columns: minmax(0, 1fr) auto; }
+  #app header.app-bar { grid-template-columns: minmax(0, 1fr) auto; padding-inline: 6px; gap: 4px; }
   #app .app-bar .product { display: none; }
 }
 @media (max-width: 680px) {
