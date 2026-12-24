@@ -115,10 +115,14 @@ export function mountPreview(
   async function select(file: LibraryPreviewSelection | null, explicit: boolean) {
     const previous = selection;
     selection = file;
+    // A passive catalog scan allocates fresh groups. Preserve the inspected
+    // row and channel unless the actual selection or visible metrics changed.
+    const sameMetrics = file && previous &&
+      JSON.stringify(file.settings.previewMetrics) === JSON.stringify(previous.settings.previewMetrics);
     if (file && previous && file.root === previous.root && file.path === previous.path &&
         file.modifiedMs === previous.modifiedMs && file.sizeBytes === previous.sizeBytes &&
-        (!file.archived || (file.settings === previous.settings && (!explicit || read.hidden)))) {
-      if (preview && previous.settings !== file.settings) renderMetrics();
+        (!file.archived || (sameMetrics && (!explicit || read.hidden)))) {
+      if (preview && !sameMetrics) renderMetrics();
       return;
     }
     const request = ++revision;

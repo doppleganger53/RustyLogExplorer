@@ -31,7 +31,7 @@ async function write(root, relative, text) {
 
 async function catalog(root) {
   const key = (await realpath(root)).toLowerCase();
-  const db = new DatabaseSync(database(), { readOnly: true });
+  const db = new DatabaseSync(database(), { readOnly: true, timeout: 5000 });
   try {
     const rows = db.prepare('SELECT relative, summary FROM library_catalog WHERE library = ?').all(key);
     const parsed = Object.fromEntries(rows.map(row => [row.relative.replaceAll('\\', '/'), JSON.parse(row.summary)]));
