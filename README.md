@@ -72,9 +72,34 @@ The viewer remembers explicit channel selections locally. When a new file contai
 
 ### Aircraft logbooks and non-flight archives
 
+#### Monitor the fleet
+
+Open **Trends** from the navigation bar or the Telemetry start screen. The badge counts unread changes. The inbox groups **New**, **Ongoing** and **Back in range**. Filter by aircraft or measurement, search by sensor name or open **All flags**. **Mark reviewed** clears the unread marker for this change. The sensor keeps monitoring.
+
+Each sensor starts with a fixed reference, the median of its first five valid in-flight readings on that aircraft. The latest five follow-ups show its current level. The preceding five give short-term context. Earlier imports do not move a locked reference. If a contributing recording becomes unavailable, inspect the gaps and restore it or explicitly rebuild the reference.
+
+By default, three of the last five valid follow-ups must reach the adverse limit. A change can open as early as the eighth usable flight. Each flight counts once. Three consecutive valid readings inside the limit return it to range. A missing reading does not advance either count. **Learning** shows how much history is still needed.
+
+| In-flight reading | Default change from the fixed reference |
+| --- | --- |
+| Peak servo current / temperature | +40% / +20 °F |
+| Minimum VFR / RSSI per link | −8 percentage points / −7 dB |
+| Peak motor RPM / ESC temperature | −10% / +25 °F |
+| Minimum receiver / pack / cell voltage | −0.30 V / −6% / −0.25 V |
+
+Use **Customize** for fleet settings and **Edit rule** to override one sensor. Preview the effect before applying. Thresholds use unrounded readings. A brief minimum or peak says little about duration. Inspect the trace and compare throttle, range, pack, weather and flight duration. **Data quality** lets you preview omitting suspect flights from a sensor without editing the logbook.
+
+Select a chart point or reading to inspect its flight. After replacing equipment, select the first flight with the new setup and choose **Mark Equip. Change**. Preview the new reference and apply it to that sensor. **Since change** rescales the chart and **Lifetime** keeps earlier flights visible. Rules, reference membership, markers and reviewed state stay local to the library and logbook folder. Distinct sensor labels and recorded units keep independent histories.
+
+#### Automatic library updates
+
+The app checks active recordings on startup and watches the open library for changes. Allow time for files to finish copying. Open the update button beside **Settings** to see progress, skipped duplicates and issues. Use **Refresh** to retry. Newly confirmed or accepted flights appear as **In app** in Flight Logs and contribute to Trends. A duplicate copy adds no flight. Uncertain, conflicting, rejected and archived sources do not contribute.
+
+Use **Review flights** to inspect uncertain intervals and revise decisions. Only an explicit save writes Markdown. **Saved** identifies entries already in a book. Automatic analysis does not move files, overwrite notes or replace a pending save plan.
+
 #### Explore an aircraft
 
-Open **Flight Logs** and select an aircraft. **History** shows maintained flights, or previews detected flights when there is no book yet. Use **Preview unlogged** to include active recordings that have not been logged. Choosing a sensor does not change the Markdown columns.
+Open **Flight Logs** and select an aircraft. **History** includes saved flights and accepted additions. The optional preview includes unresolved candidates for inspection. Choosing a sensor does not change the Markdown columns.
 
 - To find a low link reading, choose the VFR channel, **Min**, **Below** and a threshold, then sort lowest first. Select a value to inspect its first occurrence in that flight. Use the arrow keys on the chart to step through samples. Average is the arithmetic mean of usable samples. The inspector also identifies the range for the whole recording.
 - Select two rows to compare a shared sensor by elapsed percentage of each flight. The first flight controls the cursor. Matching names and source units are required. A gap means a reading is unavailable. If different recordings match one entry, open it and choose a source to inspect. Ambiguous readings do not contribute to aggregate results.
@@ -87,9 +112,9 @@ Only active recordings contribute readings. Open **Manage logbooks** to look up 
 
 #### Refresh from backups
 
-Choose **Refresh flight logs** after copying recordings into the library. The progress bar shows elapsed time and, during analysis, the current aircraft, recording and file count. **Cancel review** stops analysis without writing logbooks.
+Choose **Refresh flight logs** to review changes for saving. The progress bar shows elapsed time and, during analysis, the current aircraft, recording and file count. **Cancel review** stops analysis without writing logbooks.
 
-Select a name to inspect its proposed changes. Check the aircraft to update, then choose **Save ready aircraft**. Only the checked, ready books are appended. Resolve uncertain flights or leave those aircraft on hold. Accept and Reject choices are remembered immediately, independently of saving the logbook. Pending clears the remembered decision.
+Select a name to inspect its proposed changes. Check the aircraft to update, then choose **Save ready aircraft**. Only the checked, ready books are appended. Resolve uncertain flights or leave those aircraft on hold. Choices are remembered immediately, independently of saving the logbook. Pending keeps the flight on hold until you decide.
 
 An earlier flight or new metric column can require a rebuild. Review that aircraft separately, check the changes to rows, columns and notes, and approve only if the proposed replacement is correct. If a source or book changed during review, refresh again before saving.
 

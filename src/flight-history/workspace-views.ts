@@ -1,11 +1,11 @@
 import type { Statistic } from "./api";
 import { headerUnit } from "../display-units";
-import { reading, statistics, status, type Flight, type Sensor } from "./workspace-model";
+import { logbookState, reading, statistics, status, type Flight, type Sensor } from "./workspace-model";
 
 export const esc = (s: string) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;")
   .replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 export const headings = { min: "Minimum", max: "Maximum", average: "Average" };
-const number = (f: Flight) => f.number === null ? "Preview" : "#" + f.number;
+const number = (f: Flight) => f.number === null ? logbookState(f) : "#" + f.number;
 const format = (v: number) => String(+v.toPrecision(6));
 const pretty = (sensor: Sensor, raw: number) => esc(format(sensor.scale.convert(raw)) + " " + sensor.scale.unit);
 export const name = (s: Sensor) => esc(s.label + (s.unit && headerUnit(s.label) !== s.unit ? " · " + s.unit : "") +
@@ -30,17 +30,17 @@ export function historyTable(rows: Row[], sensor: Sensor | undefined, stat: Stat
       <th>Notes &amp; flags</th><th></th></tr></thead>
     <tbody>${rows.map(f => {
       const selected = pairs.has(f.key);
-      return `<tr data-history-row="${f.id}"><td><input type="checkbox" data-history-pair="${f.id}"
+      return `<tr data-history-row="${f.id}" data-history-state="${logbookState(f)}"><td><input type="checkbox" data-history-pair="${f.id}"
         aria-label="Compare ${esc(f.displayStart)}" ${selected ? "checked" : ""}
         ${!f.source || !selected && pairs.size >= 2 ? "disabled" : ""}></td>
-        <td class="${f.number === null ? "fh-gold" : ""}">${number(f)}</td>
+        <td>${number(f)}${f.number === null ? "" : " · Saved"}</td>
         <td>${esc(f.displayStart)}</td><td>${esc(f.duration)}</td>
         ${statistics.map(s => {
           const value = reading(f, sensor, s);
           return `<td class="fh-right">${value === null || !sensor ? "—" :
             open(f, format(sensor.scale.convert(value)), `data-history-sample="${s}" class="${stat === s ? "fh-teal" : ""}"`)}</td>`;
         }).join("")}
-        <td class="fh-notes">${[status(f) && `<span class="fh-gold">${status(f)}</span>`,
+        <td class="fh-notes">${[status(f) && `<span class="fh-gold">${esc(status(f))}</span>`,
           f.event && `<mark>${esc(f.event)}</mark>`, esc(f.notes)].filter(Boolean).join(" ")}</td>
         <td>${open(f, "Open", 'class="fh-teal"')}</td></tr>`;
     }).join("")}</tbody></table></div>`;
@@ -74,12 +74,12 @@ export function plot(rows: Row[], sensor: Sensor | undefined, stat: Statistic, t
         const marker = f.event ? `<span class="fh-marker" style="left:${x}%" title="${esc(f.event)}"></span>` : "";
         const text = esc(number(f) + " · " + f.displayStart + " · ") + (f.value === null ? "No data" : pretty(sensor, f.value)) +
           (f.event ? " · " + esc(f.event) : "");
-        return marker + `<button class="fh-dot ${f.number === null ? "fh-preview" : ""} ${f === best ? "fh-best" : ""} ${f.value === null ? "fh-gap" : ""}"
+        return marker + `<button class="fh-dot ${logbookState(f) === "Preview" ? "fh-preview" : ""} ${f === best ? "fh-best" : ""} ${f.value === null ? "fh-gap" : ""}"
           style="left:${x}%;top:${f.value === null ? 106 : y}%" data-history-open="${f.id}" aria-label="${text}" title="${text}"></button>`;
       }).join("")}</div>
       <div class="fh-bar fh-axis"><span>${esc(rows[0].date)}</span>${rows.length > 1 ? esc(rows.at(-1)!.date) : ""}</div>
-      <div class="fh-bar"><span><b class="fh-teal">●</b> Logged
-        ${rows.some(f => f.number === null) ? '<b class="fh-gold">●</b> Preview' : ""}
+      <div class="fh-bar"><span><b class="fh-teal">●</b> Saved / In app
+        ${rows.some(f => logbookState(f) === "Preview") ? '<b class="fh-gold">●</b> Preview' : ""}
         ${rows.some(f => f.event) ? "<mark>│ Event</mark>" : ""} ${rows.length > valid.length ? "○ Missing" : ""}</span>
         Select a flight to inspect</div></div>
     <aside><strong>${title}${ties > 1 ? " · " + ties + " tied" : ""}</strong>

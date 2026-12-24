@@ -52,7 +52,7 @@ pub(crate) struct HistoryTrace {
 
 // Only reusable summaries live here. Always check active membership and hash the
 // bytes again, even if a backup retained the original file size and mtime.
-type Measurements = Vec<(Candidate, RecordingInterval)>;
+pub(super) type Measurements = Vec<(Candidate, RecordingInterval)>;
 struct Cached {
     path: PathBuf,
     aircraft: String,
@@ -89,7 +89,7 @@ fn flight_times(clock: &[Option<Stamp>], flight: &Candidate) -> Result<Vec<Optio
     Ok(times)
 }
 
-fn measure(
+pub(super) fn measure(
     path: &Path,
     aircraft: &str,
     policy: &MetricPolicy,
@@ -110,6 +110,9 @@ fn measure(
         return Ok(hit.flights.clone());
     }
     let (analysis, clock) = flight_detection::analyze_with_clock(path, aircraft, policy, bytes)?;
+    if analysis.headers.len() < 2 {
+        return Err(analysis.detail);
+    }
     let mut flights = Vec::new();
     if !analysis.candidates.is_empty() {
         let recording = Recording::parse_sensors(&decode_text(bytes))?;
@@ -356,12 +359,12 @@ impl TraceRequest {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::fmt::Write;
     use std::fs;
 
-    fn synthetic() -> String {
+    pub(in crate::flight_logs) fn synthetic() -> String {
         let mut text = "Timestamp;Rudder;Elevator;Aileron;Throttle;Rx VFR(%);GPS speed(mph);Load(A);RxBatt(V)\n".to_owned();
         for row in 0..240 {
             let time = match row {

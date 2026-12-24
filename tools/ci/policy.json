@@ -5,6 +5,8 @@
   "packaged": {
     "packaged-chart": ["tools/qa/chart/"],
     "packaged-library": [
+      "src/trends/",
+      "src-tauri/src/library/watch.rs",
       "src/sites/",
       "tools/qa/library/",
       "src-tauri/src/site_index/",
@@ -20,6 +22,8 @@
       "src-tauri/src/site_aggregate/"
     ],
     "packaged-flight-logs": [
+      "src/trends/",
+      "src-tauri/src/library/watch.rs",
       "tools/qa/flight-logs/",
       "src/flight-history/",
       "src-tauri/src/flight_logs/",

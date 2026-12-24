@@ -6,6 +6,7 @@ export const libraryMarkup = `
       <div class="library-heading">
         <h1>Log library</h1>
         <div class="library-actions">
+          <a href="#trends">Trends</a>
           <button type="button" class="open-button" data-library-pick>${icon("folder")} Open library</button>
           <button type="button" class="group-action" data-library-refresh disabled aria-label="Refresh" title="Refresh">${icon("reset")}</button>
         </div>
@@ -16,6 +17,8 @@ export const libraryMarkup = `
           <p id="library-status" role="status" data-library-status>Choose a folder to browse its recordings.</p>
           <progress aria-labelledby="library-status" data-library-progress hidden></progress>
         </div>
+        <p data-library-monitor role="status" hidden></p>
+        <p data-library-passive-error role="status" hidden></p>
       </div>
       <div data-library-navigation hidden>
         <div class="library-controls">

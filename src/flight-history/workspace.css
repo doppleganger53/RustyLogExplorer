@@ -42,9 +42,16 @@
 .fh-main nav { border-bottom: 1px solid var(--border); gap: 3px; }
 .fh-main nav button { background: transparent; border-color: transparent; padding: 9px 14px; }
 .fh-main nav button[aria-pressed=true] { background: transparent; border: 1px solid transparent; border-bottom: 2px solid var(--accent); border-radius: 0; }
-.fh-main nav label { margin-left: auto; color: #f3c581; }
+.fh-main nav label { margin-left: auto; color: var(--accent); }
+.fh-main nav label + label { margin-left: 8px; color: #f3c581; }
+.fh [data-history-state="In app"] { background: #193633; }
+.fh [data-history-state="In app"] td:nth-child(2) { color: var(--accent); }
+.fh [data-history-state="Preview"] td:nth-child(2) { color: #f3c581; }
 .fh-fleet input { margin-top: 10px; width: 100%; }
 .fh-list button { width: 100%; text-align: left; background: transparent; border-color: transparent; }
+.fh-list button span { float: right; margin-left: 6px; }
+.fh [data-history-banner] { border: 1px solid #36786c; padding: 6px 10px; border-radius: 6px; background: #142b2e; }
+.fh [data-history-message] { flex: 1 1 240px; }
 .fh [data-history-sensor] { width: min(275px, 70%); flex: 1 1 180px; }
 .fh [data-history-search] { flex: 1 1 150px; }
 .fh [data-history-threshold] { width: 85px; }

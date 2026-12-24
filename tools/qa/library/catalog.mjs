@@ -214,4 +214,22 @@ export async function catalogRestartChecks(session, inputs, evidence) {
   assert.equal(scan.cached, 6);
   assert.equal(scan.inspected, 0);
   assert.match(scan.site, /\b0 scanned · 6 cached\b/);
+
+  // No Refresh button or site-index invocation. The open list and the
+  // persisted catalog must follow both arrival and in-place replacement.
+  await session.button('List');
+  const arrival = 'Trainer/arrival.csv';
+  await write(root, arrival, recording(27, true));
+  await waitFor(() => session.dom(selector => document.querySelector(selector)?.getClientRects().length,
+    fileRow('arrival.csv')), 'new recording appears in the open Library list', 30);
+  const added = await settled(session, root);
+  const previous = (await catalog(root)).parsed[arrival.toLowerCase()];
+  assert.equal(previous.flights.length, 2);
+  await write(root, arrival, recording(28, true));
+  const replaced = await waitFor(async () => {
+    const current = (await catalog(root)).parsed[arrival.toLowerCase()];
+    return current?.recordedDate === '2026-07-28' && current;
+  }, 'replacement with the same name and size reanalyzed automatically', 30);
+  assert.equal(replaced.flights.length, 2);
+  evidence.checks.catalog.passive = { added, before: previous.recordedDate, after: replaced.recordedDate };
 }

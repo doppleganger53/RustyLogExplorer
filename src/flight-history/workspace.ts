@@ -2,13 +2,14 @@ import { save } from "@tauri-apps/plugin-dialog";
 import { flightLogs, type Catalog, type Logbook } from "../flight-log-api";
 import { describeError, required } from "../ui";
 import { commonMetrics } from "../recording-metrics";
+import type { TrendFlight } from "../trends/api";
 import { historyApi, type HistoryActions, type HistorySnapshot, type HistoryWorkspace, type Statistic } from "./api";
 import { openInspector } from "./inspector";
-import { clearFilters, csvRows, flightsFor, matches, reading, statistics, type Flight, type Sensor } from "./workspace-model";
+import { clearFilters, csvRows, flightsFor, logbookState, matches, reading, statistics, visibleInHistory, type Flight, type Sensor } from "./workspace-model";
 import { duration, esc, historyTable, name, plot, records, type Row } from "./workspace-views";
 import "./workspace.css";
 
-const refresh = '<button data-history-refresh>Refresh flight logs</button>';
+const refresh = '<button data-history-refresh title="Review recordings and choose which logbooks to save">Refresh flight logs</button>';
 const retry = '<button data-history-retry>Reload history</button>';
 const tabs = ["History", "Trends", "Statistics"];
 
@@ -22,12 +23,14 @@ export function mountHistory(host: HTMLElement, actions: HistoryActions): Histor
   const main = required<HTMLElement>(host, ".fh-main");
   const get = <T extends HTMLElement = HTMLElement>(key: string) => required<T>(main, "[data-history-" + key + "]");
   let generation = 0, dirty = false, ready = false;
+  let inspecting = false;
+  let accepted: TrendFlight[] | undefined;
   let root: string | null = null, catalog: Catalog, book: Logbook | null;
   let aircraft = "", scope = "", tab = "History", query = "", split = "", sort = "recent";
   let names: string[] = [], favorites: string[] = [];
   let flights: Flight[] = [], sensors: Sensor[] = [], rows: Row[] = [];
   let snapshot: HistorySnapshot, sensor: Sensor | undefined, stat: Statistic = "min";
-  let filters = clearFilters(), preview = false, reset = true;
+  let filters = clearFilters(), inApp = true, unresolved = false, reset = true;
   const pairs = new Set<string>();
 
   function read(key: string) {
@@ -42,13 +45,20 @@ export function mountHistory(host: HTMLElement, actions: HistoryActions): Histor
   function hasBook(a: string) { return catalog.logs.some(entry => entry.aircraft === a); }
 
   function renderFleet() {
+    const focused = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.historyAircraft : undefined;
     const visible = names.filter(a => a.toLowerCase().includes(search.value.trim().toLowerCase()));
+    const additions = new Map<string, number>();
+    for (const f of accepted ?? []) {
+      if (f.number === null && !f.reason) additions.set(f.aircraft, (additions.get(f.aircraft) ?? 0) + 1);
+    }
     required(host, ".fh-fleet span").textContent = names.length + " total";
     fleet.innerHTML = [true, false].map(saved => {
       const group = visible.filter(a => hasBook(a) === saved);
       return !group.length ? "" : `<h4>${saved ? "Logbooks" : "Available in backups"}</h4>` +
-        group.map(a => `<button data-history-aircraft="${esc(a)}" aria-pressed="${a === aircraft}">${esc(a)}</button>`).join("");
+        group.map(a => `<button data-history-aircraft="${esc(a)}" aria-pressed="${a === aircraft}">${esc(a)}${additions.has(a)
+          ? `<span class="fh-teal" title="In app, not saved">+${additions.get(a)}</span>` : ""}</button>`).join("");
     }).join("") || "<p>No aircraft found.</p>";
+    if (focused) [...fleet.querySelectorAll("button")].find(b => b.dataset.historyAircraft === focused)?.focus({ preventScroll: true });
   }
   search.oninput = renderFleet;
 
@@ -58,7 +68,8 @@ export function mountHistory(host: HTMLElement, actions: HistoryActions): Histor
       to <input type="date" aria-label="Through date" data-history-to>
       <button data-history-clear>Clear filters</button></div></div>
       <nav aria-label="Flight history" class="fh-tools">${tabs.map(t => `<button data-history-tab="${t}">${t}</button>`).join("")}
-      <label><input type="checkbox" data-history-preview> Preview ${flights.filter(f => f.number === null).length} unlogged</label></nav>
+      <label><input type="checkbox" data-history-preview> In app (<span data-history-added></span>)</label>
+      <label><input type="checkbox" data-history-unresolved> Preview unresolved (<span data-history-held></span>)</label></nav>
       <div class="fh-tools">
         <select data-history-sensor aria-label="Measurement"></select>
         <button data-history-favorite aria-label="Favorite this sensor" title="Pin sensor to top"></button>
@@ -70,9 +81,9 @@ export function mountHistory(host: HTMLElement, actions: HistoryActions): Histor
         <button data-history-export title="Matching flights in original units">Export CSV</button>
       </div>
       <div data-history-notice role="status"></div>
-      ${snapshot.errors.length ? `<details class="fh-gold"><summary>Incomplete history · ${snapshot.errors.length} issues</summary>
-        ${snapshot.errors.map(e => `<p>${esc(e)}</p>`).join("")}${retry}</details>` : ""}
-      <div data-history-banner class="fh-gold"></div>
+      <div data-history-errors></div>
+      <div class="fh-tools" data-history-banner hidden><span data-history-message></span>
+        <button data-history-save>Review &amp; save to logbooks…</button></div>
       <div data-history-chart></div>
       <div class="fh-bar" data-history-table-tools><h3 data-history-count></h3><div class="fh-tools">
         <button data-history-compare></button><select data-history-sort aria-label="Sort flights">
@@ -80,8 +91,8 @@ export function mountHistory(host: HTMLElement, actions: HistoryActions): Histor
         <option value="low">Lowest first</option><option value="high">Highest first</option></select></div></div>
       <div data-history-results></div>`;
     get<HTMLButtonElement>("refresh").disabled = !root;
-    get("preview").parentElement!.hidden = !flights.some(f => f.number === null);
-    get<HTMLInputElement>("preview").checked = preview;
+    get<HTMLInputElement>("preview").checked = inApp;
+    get<HTMLInputElement>("unresolved").checked = unresolved;
     get<HTMLSelectElement>("sort").value = sort;
     syncFilters();
   }
@@ -91,7 +102,7 @@ export function mountHistory(host: HTMLElement, actions: HistoryActions): Histor
   }
 
   function measure() {
-    const model = flightsFor(aircraft, book, snapshot.sources, snapshot.archived);
+    const model = flightsFor(aircraft, book, snapshot.sources, snapshot.archived, accepted);
     flights = model.flights;
     for (const f of flights) if (!f.duplicate) f.event = read("event" + f.key);
     sensors = model.sensors;
@@ -105,15 +116,47 @@ export function mountHistory(host: HTMLElement, actions: HistoryActions): Histor
       sensors.find(s => s.label === common[0]?.label && s.unit === common[0].channel?.unit) ?? sensors[0];
   }
 
-  async function load() {
+  // A late import changes chart/table indexes. Restore the corresponding
+  // control by the original flight, never by its previous row position.
+  function preserveFocus() {
+    const control = document.activeElement;
+    if (!(control instanceof HTMLElement) || !main.contains(control)) return;
+    const d = control.dataset;
+    if (d.historyFind !== undefined || d.historyCut !== undefined) {
+      const field = d.historyFind !== undefined ? "find" : "cut";
+      const cursor = field === "find" ? (control as HTMLInputElement).selectionStart : null;
+      return () => {
+        const input = main.querySelector<HTMLInputElement>(`[data-history-${field}]`);
+        input?.focus({ preventScroll: true });
+        if (cursor !== null) input?.setSelectionRange(cursor, cursor);
+      };
+    }
+    const id = d.historyPair ?? d.historyOpen;
+    const key = rows.find(row => row.id === Number(id))?.key;
+    if (!key) return;
+    const section = control.closest("[data-history-results]") ? "results" : "chart";
+    const action = d.historyPair !== undefined ? "pair" : "open";
+    return () => {
+      const row = rows.find(candidate => candidate.key === key);
+      if (!row) return;
+      const controls = get(section).querySelectorAll<HTMLElement>(`[data-history-${action}="${row.id}"]`);
+      [...controls].find(c => c.dataset.historySample === d.historySample &&
+        c.classList.contains("fh-dot") === control.classList.contains("fh-dot"))?.focus({ preventScroll: true });
+    };
+  }
+
+  async function load(background = false) {
     const request = ++generation;
-    dirty = ready = false;
-    renderFleet();
+    dirty = false;
+    if (!background) {
+      ready = false;
+      renderFleet();
+    }
     if (!aircraft) {
       main.innerHTML = "<h2>No aircraft yet</h2><p>Open a telemetry library or choose an output folder in Manage logbooks.</p>";
       return;
     }
-    main.innerHTML = `<h2>${esc(aircraft)}</h2><p role="status">Loading flights and checking recordings…</p>`;
+    if (!background) main.innerHTML = `<h2>${esc(aircraft)}</h2><p role="status">Loading flights and checking recordings…</p>`;
     const output = catalog.outputDir;
     try {
       const [saved, data] = await Promise.all([
@@ -123,11 +166,14 @@ export function mountHistory(host: HTMLElement, actions: HistoryActions): Histor
           : { sources: [], errors: [] },
       ]);
       if (request !== generation) return;
+      if (inspecting) { dirty = true; return; }
+      const restore = background ? preserveFocus() : undefined;
       book = saved;
       snapshot = data;
       if (reset) {
         filters = clearFilters();
-        preview = !book?.rows.length;
+        inApp = true;
+        unresolved = false;
         pairs.clear();
         split = query = "";
         sort = "recent";
@@ -140,14 +186,21 @@ export function mountHistory(host: HTMLElement, actions: HistoryActions): Histor
       }
       const previous = sensor;
       measure();
-      if (!reset && (sensor?.key !== previous?.key || sensor?.scale.unit !== previous?.scale.unit)) clearThreshold();
-      controls();
+      if (!reset && (sensor?.key !== previous?.key || sensor?.scale.unit !== previous?.scale.unit)) {
+        clearThreshold();
+        if (background) syncFilters();
+      }
+      if (!background) controls();
+      get("errors").innerHTML = snapshot.errors.length ? `<details class="fh-gold"><summary>Incomplete history · ${snapshot.errors.length} issues</summary>
+        ${snapshot.errors.map(e => `<p>${esc(e)}</p>`).join("")}${retry}</details>` : "";
       ready = true;
       reset = false;
       remember("aircraft", aircraft);
       render();
+      restore?.();
     } catch (error) {
       if (request !== generation) return;
+      if (inspecting) { dirty = true; return; }
       ready = false;
       main.innerHTML = `<h2>${esc(aircraft)}</h2><p role="alert">${esc(describeError(error))}</p>${retry} ${root ? refresh : ""}`;
     }
@@ -172,11 +225,17 @@ export function mountHistory(host: HTMLElement, actions: HistoryActions): Histor
   }
 
   function render() {
-    const scoped = flights.filter(f => preview || f.number !== null);
+    const added = flights.filter(f => logbookState(f) === "In app").length;
+    const held = flights.filter(f => logbookState(f) === "Preview").length;
+    get("added").textContent = String(added);
+    get("held").textContent = String(held);
+    get("preview").parentElement!.hidden = !added;
+    get("unresolved").parentElement!.hidden = !held;
+    const scoped = flights.filter(f => visibleInHistory(f, inApp, unresolved));
     const dated = scoped.filter(f => (!filters.from || f.date >= filters.from) && (!filters.to || f.date <= filters.to));
     const selected = scoped.filter(f => matches(f, filters, sensor, stat));
     const total = selected.reduce((sum, f) => sum + f.seconds, 0);
-    get("summary").textContent = `${book?.rows.length ?? 0} logged · ${new Set(selected.map(f => f.date)).size} days in view · ${duration(total)} flight time`;
+    get("summary").textContent = `${book?.rows.length ?? 0} saved · ${added} in app · ${new Set(selected.map(f => f.date)).size} days in view · ${duration(total)} flight time`;
     for (const b of main.querySelectorAll<HTMLElement>("[data-history-tab],[data-history-stat]")) {
       b.setAttribute("aria-pressed", String(b.dataset.historyTab === tab || b.dataset.historyStat === stat));
     }
@@ -193,9 +252,11 @@ export function mountHistory(host: HTMLElement, actions: HistoryActions): Histor
     get("threshold").hidden = filters.op === "all";
     get<HTMLInputElement>("threshold").placeholder = sensor?.scale.unit || "Value";
     get<HTMLButtonElement>("export").disabled = !selected.length;
-    const pending = selected.filter(f => f.number === null);
-    get("banner").textContent = pending.length ? `Includes ${pending.length} unlogged flights${pending.some(f =>
-      f.sources.some(s => s.decision === "pending")) ? " including uncertain detections" : ""}.` : "";
+    get("banner").hidden = !added && !held;
+    get("message").textContent = [
+      added ? "In-app flights count in Trends before you save to Markdown." : "",
+      held ? `${held} unresolved · ${unresolved ? "Included in this preview only." : "Review before including in Trends."}` : "",
+    ].filter(Boolean).join(" ");
     const chronological = selected.map((f, id) => ({ ...f, id, value: reading(f, sensor, stat) }));
     rows = [...chronological];
     if (sort === "recent") rows.reverse();
@@ -214,7 +275,7 @@ export function mountHistory(host: HTMLElement, actions: HistoryActions): Histor
     get("chart").innerHTML = rows.length && tab !== "Statistics" ? plot(chronological, sensor, stat, tab === "Trends", split) : "";
     if (!rows.length) {
       const message = filters.from && filters.to && filters.from > filters.to ? "Start date must be on or before the end date." :
-        !scoped.length ? "No logged flights. Preview unlogged flights or refresh from backups." : "Try a different date, search or threshold.";
+        !scoped.length ? "Check the flight filters or refresh from backups." : "Try a different date, search or threshold.";
       results.innerHTML = `<div class="fh-card"><h3>No matching flights</h3><p>${message}</p></div>`;
     } else if (tab === "Statistics") {
       results.innerHTML = records(rows, sensors, total);
@@ -225,6 +286,7 @@ export function mountHistory(host: HTMLElement, actions: HistoryActions): Histor
   }
 
   function inspect(flight: Row, statistic = stat, measurement = sensor, compare?: Row) {
+    inspecting = true;
     const request = generation;
     const current = () => ready && request === generation;
     const index = rows.indexOf(flight);
@@ -233,7 +295,11 @@ export function mountHistory(host: HTMLElement, actions: HistoryActions): Histor
     openInspector({
       root, flight, compare, statistic, sensor: measurement,
       isCurrent: current, previous: navigate(index - 1), next: navigate(index + 1),
-      close() { if (current() && changed) render(); },
+      close() {
+        inspecting = false;
+        if (current() && changed) render();
+        show();
+      },
       async save(notes, event) {
         if (!current()) throw new Error("History changed. Reopen the flight.");
         if (flight.duplicate && event !== flight.event) throw new Error("Events require a unique logbook time and duration.");
@@ -288,7 +354,7 @@ export function mountHistory(host: HTMLElement, actions: HistoryActions): Histor
       return;
     }
     if (d.historyRetry !== undefined) return void load();
-    if (d.historyRefresh !== undefined) return actions.refreshBackups(aircraft);
+    if (d.historyRefresh !== undefined || d.historySave !== undefined) return actions.refreshBackups(aircraft);
     if (!ready) return;
     if (d.historyExport !== undefined) return void exportFiltered();
     if (d.historyOpen !== undefined) {
@@ -342,7 +408,8 @@ export function mountHistory(host: HTMLElement, actions: HistoryActions): Histor
     else if (d.historyOp !== undefined) filters.op = t.value;
     else if (d.historyFrom !== undefined) filters.from = t.value;
     else if (d.historyTo !== undefined) filters.to = t.value;
-    else if (t instanceof HTMLInputElement && d.historyPreview !== undefined) preview = t.checked;
+    else if (t instanceof HTMLInputElement && d.historyPreview !== undefined) inApp = t.checked;
+    else if (t instanceof HTMLInputElement && d.historyUnresolved !== undefined) unresolved = t.checked;
     else if (t instanceof HTMLInputElement && d.historyPair !== undefined) {
       const row = rows.find(f => f.id === Number(d.historyPair))!;
       if (t.checked) pairs.add(row.key);
@@ -355,17 +422,30 @@ export function mountHistory(host: HTMLElement, actions: HistoryActions): Histor
   });
 
   function show() {
-    if (dirty && catalog) void load();
+    if (!dirty || !catalog || inspecting) return;
+    if (!names.includes(aircraft)) {
+      aircraft = names[0] ?? "";
+      reset = true;
+    }
+    void load(ready && !reset);
   }
   return {
+    updateFleet(active) {
+      names = [...new Set([...catalog.logs.map(l => l.aircraft), ...active.aircraft])];
+      accepted = active.flights;
+      renderFleet();
+      dirty = true;
+      if (!host.closest("[hidden]")) show();
+    },
     invalidate() {
       generation++;
+      accepted = undefined;
       ready = false;
       dirty = true;
       main.replaceChildren();
       fleet.replaceChildren();
     },
-    setContext(path, next, preferred) {
+    setContext(path, next, initialFleet) {
       generation++;
       ready = false;
       dirty = true;
@@ -373,8 +453,9 @@ export function mountHistory(host: HTMLElement, actions: HistoryActions): Histor
       catalog = next;
       root = path;
       scope = "flight-history:" + JSON.stringify([root, catalog.outputDir]);
-      names = [...new Set([...catalog.logs.map(l => l.aircraft), ...catalog.aircraft])];
-      const selected = [preferred, previous === scope ? aircraft : "", read("aircraft")].find(a => a && names.includes(a)) ?? names[0] ?? "";
+      if (initialFleet || previous !== scope) accepted = initialFleet?.flights;
+      names = [...new Set([...catalog.logs.map(l => l.aircraft), ...catalog.aircraft, ...(initialFleet?.aircraft ?? [])])];
+      const selected = [previous === scope ? aircraft : "", read("aircraft")].find(a => a && names.includes(a)) ?? names[0] ?? "";
       if (scope !== previous || selected !== aircraft) {
         reset = true;
         search.value = "";

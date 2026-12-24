@@ -35,6 +35,8 @@
 .logbook-sidebar, .logbook-content, .logbook-section, .logbook-notes, .logbook-sidebar form, .logbook-dialog-inner { display: grid; gap: 11px; min-width: 0; }
 .logbook-sidebar h2, .logbook-section h2, .logbook-dialog h2 { font-size: 16px; }
 .logbook-page a.group-action { text-decoration: none; }
+.logbook-heading [data-log-pending] { color: #f3c581; border-color: #81643c; }
+[data-review-candidates] tr:focus-within { background: #193633; }
 .logbook-aircraft { display: grid; gap: 7px; overflow-wrap: anywhere; max-height: 260px; overflow: auto; }
 .logbook-aircraft label { display: flex; min-width: 0; align-items: start; gap: 6px; }
 .logbook-page input[type=checkbox], .logbook-dialog input[type=checkbox] { accent-color: var(--accent); }

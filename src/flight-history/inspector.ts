@@ -11,7 +11,8 @@ function seriesScale(metrics: Series["metric"][]) {
 }
 
 function flightLabel(flight: HistoryFlight) {
-  return [flight.number === null ? "Preview" : "Flight " + flight.number, flight.displayStart, flight.duration].join(" · ");
+  const unsaved = !flight.held && flight.source?.decision === "accept" ? "In app" : "Preview";
+  return [flight.number === null ? unsaved : "Flight " + flight.number, flight.displayStart, flight.duration].join(" · ");
 }
 
 export function openInspector(options: InspectorOptions): void {
@@ -75,7 +76,7 @@ export function openInspector(options: InspectorOptions): void {
   get("h2").textContent = flight.aircraft + " · " + (compare ? "Compare flights" : flightLabel(flight));
   get(".fi-hint").textContent = (compare ? "Nearest sample by elapsed flight percentage · First flight controls cursor"
     : "Elapsed time · In-flight samples") + " · Click or use ← → to inspect";
-  prev.hidden = next.hidden = get(".fi-edit").hidden = save.hidden = !!compare;
+  prev.hidden = next.hidden = get(".fi-edit").hidden = save.hidden = !!compare || !options.save;
   prev.disabled = !options.previous;
   next.disabled = !options.next;
   notes.value = flight.notes;
@@ -118,6 +119,7 @@ export function openInspector(options: InspectorOptions): void {
   dialog.oncancel = e => { e.preventDefault(); leave(); };
 
   save.onclick = async () => {
+    if (!options.save || compare) return;
     if (!options.isCurrent()) { warning.textContent = stale; return; }
     keep.hidden = discard.hidden = true;
     saving = save.disabled = notes.disabled = event.disabled = true;

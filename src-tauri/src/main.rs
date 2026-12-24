@@ -383,6 +383,8 @@ fn main() {
         .manage(Arc::new(models::ModelSession::default()))
         .manage(models::discovery::HistorySession::default())
         .manage(Arc::new(flight_logs::FlightLogSession::default()))
+        .manage(Arc::new(flight_logs::trends::TrendSession::default()))
+        .manage(library::watch::LibraryWatch::default())
         .manage(Arc::new(sites::SiteSession::default()))
         .manage(Arc::new(voice_pack::VoiceSession::default()))
         .invoke_handler(tauri::generate_handler![
@@ -406,6 +408,7 @@ fn main() {
             models::discovery::models_trace,
             gps::flight_map_track,
             library::scan_library,
+            library::watch::poll_library_changes,
             library::analysis::library_recording_summaries,
             library::analysis::library_recording_preview,
             library::state::library_action,
@@ -413,6 +416,9 @@ fn main() {
             legacy::import_legacy,
             flight_logs::flight_log_catalog,
             flight_logs::history::flight_log_history,
+            flight_logs::trends::session::trend_refresh,
+            flight_logs::trends::session::trend_edit,
+            flight_logs::trends::session::trend_cancel,
             flight_logs::history::flight_log_trace,
             logbook::flight_history_export,
             flight_logs::flight_log_review,

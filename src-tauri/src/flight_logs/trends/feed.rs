@@ -1,0 +1,367 @@
+//! Passive snapshot. Only derived summaries are cached. Membership, decisions
+//! and Markdown matches are resolved afresh, without opening a Review.
+mod cache;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::OpenOptions;
+use std::io::{self, Read};
+use std::path::Path;
+
+use caseless::default_case_fold_str as fold;
+use rusqlite::Connection;
+
+use super::{FileUpdate, Fleet, Flight};
+use crate::flight_detection::{infer_aircraft, sha256, Candidate};
+use crate::flight_logs::{fingerprint, sources, stored_decisions, Decision};
+use crate::library::state;
+use crate::logbook;
+use crate::site_data::{path_key, root_key};
+use crate::telemetry::{time::parse_timestamp, RecordingInterval};
+
+#[cfg(test)]
+mod tests;
+
+type Key = (String, String);
+
+#[derive(Default)]
+struct Slot {
+    numbers: Vec<u64>,
+    archived: bool,
+    seen: BTreeSet<String>,
+    pending: bool,
+    accepted: Vec<(Flight, usize)>,
+}
+
+#[derive(Default)]
+struct Aircraft {
+    slots: BTreeMap<Key, Slot>,
+}
+
+impl Aircraft {
+    fn book(&mut self, document: logbook::Document) -> Result<(), String> {
+        let column = |name: &str| {
+            document
+                .headers
+                .iter()
+                .position(|header| header == name)
+                .ok_or_else(|| format!("Missing logbook column {name}"))
+        };
+        let number = column("Flight number")?;
+        let start = column("Date/time")?;
+        let duration = column("Flight duration")?;
+        for row in document.rows {
+            let key = (row[start].clone(), row[duration].clone());
+            self.slots.entry(key).or_default().numbers.push(
+                row[number]
+                    .parse::<u64>()
+                    .map_err(|error| error.to_string())?,
+            );
+        }
+        Ok(())
+    }
+
+    fn observe(
+        &mut self,
+        fleet: &mut Fleet,
+        digest: &str,
+        candidate: Candidate,
+        interval: RecordingInterval,
+        decision: Option<Decision>,
+    ) {
+        let key = (candidate.display_start.clone(), candidate.duration.clone());
+        let slot = self.slots.entry(key).or_default();
+        // The detector decision ID includes logbook column preferences. Use
+        // only physical interval identity within this library/output scope.
+        let id = sha256(
+            &serde_json::to_vec(&(
+                fold(&candidate.aircraft),
+                digest,
+                &candidate.start,
+                &candidate.end,
+                candidate.start_source_row,
+                candidate.end_source_row,
+            ))
+            .expect("primitive identity fields"),
+        );
+        if !slot.seen.insert(id.clone()) {
+            fleet.duplicates += 1;
+            return;
+        }
+        let manual = matches!(decision, Some(Decision::Accept | Decision::Reject));
+        fleet.manual += usize::from(manual);
+        match decision.unwrap_or(if candidate.confidence == "confirmed" {
+            Decision::Accept
+        } else {
+            Decision::Pending
+        }) {
+            Decision::Reject => return,
+            Decision::Pending => {
+                slot.pending = true;
+                fleet.pending += 1;
+                return;
+            }
+            Decision::Accept => {}
+        }
+        let flight = Flight {
+            id,
+            aircraft: candidate.aircraft,
+            display_start: candidate.display_start,
+            duration: candidate.duration,
+            digest: digest.to_owned(),
+            start_source_row: candidate.start_source_row,
+            end_source_row: candidate.end_source_row,
+            excluded_rows: interval.excluded_rows,
+            manual,
+            interval: Some(interval),
+            ..Flight::default()
+        };
+        slot.accepted.push((flight, fleet.updates.len()));
+    }
+
+    fn finish(self, name: &str, fleet: &mut Fleet) {
+        let first = fleet.flights.len();
+        // A conflicting source can have the same start but a different end.
+        let mut starts = BTreeMap::<_, usize>::new();
+        for ((start, _), slot) in &self.slots {
+            if slot.pending || !slot.accepted.is_empty() || !slot.numbers.is_empty() {
+                *starts.entry(start.clone()).or_default() += 1;
+            }
+        }
+        for ((start, duration), mut slot) in self.slots {
+            let reason = if slot.archived && !slot.numbers.is_empty() {
+                "Archived flight"
+            } else if slot.numbers.len() > 1
+                || slot.accepted.len() + usize::from(slot.pending) > 1
+                || starts.get(&start).is_some_and(|count| *count > 1)
+            {
+                fleet.errors.push(format!(
+                    "{name} · {start} · {duration} — Conflicting flight sources or logbook rows"
+                ));
+                "Conflicting flight sources or logbook rows"
+            } else if let Some((mut flight, file)) = slot.accepted.pop() {
+                flight.number = slot.numbers.first().copied();
+                if !flight.manual {
+                    fleet.updates[file].automatic += 1;
+                }
+                fleet.flights.push(flight);
+                continue;
+            } else if slot.pending {
+                "Awaiting a decision"
+            } else {
+                "No accepted active source"
+            };
+            for (_, file) in slot.accepted {
+                fleet.updates[file].error = Some(reason.into());
+            }
+            for (index, number) in slot.numbers.into_iter().enumerate() {
+                let key = serde_json::to_vec(&(fold(name), &start, &duration, index))
+                    .expect("primitive gap key");
+                fleet.flights.push(Flight {
+                    id: format!("gap-{}", sha256(&key)),
+                    aircraft: name.to_owned(),
+                    display_start: start.clone(),
+                    duration: duration.clone(),
+                    number: Some(number),
+                    reason: Some(reason.into()),
+                    ..Flight::default()
+                });
+            }
+        }
+        fleet.flights[first..].sort_by_key(|flight| {
+            let stamp = flight
+                .interval
+                .as_ref()
+                .and_then(|interval| interval.timing.start_timestamp.as_deref())
+                .unwrap_or(&flight.display_start);
+            parse_timestamp(stamp).and_then(|time| time.utc_nanos())
+        });
+    }
+}
+
+fn read_stable(path: &Path) -> io::Result<Vec<u8>> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ};
+        options.share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE);
+    }
+    let mut file = options.open(path)?;
+    let before = file.metadata()?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    let after = path.metadata()?;
+    if bytes.len() as u64 != after.len()
+        || before.len() != after.len()
+        || before.modified().ok() != after.modified().ok()
+    {
+        return Err(io::Error::other("Recording changed during read"));
+    }
+    Ok(bytes)
+}
+
+pub(super) fn collect(
+    root: &Path,
+    output: &Path,
+    database: &Path,
+    db: &mut Connection,
+    scope: &str,
+    check: impl Fn() -> Result<(), String>,
+    progress: impl Fn(usize, usize),
+) -> Result<Fleet, String> {
+    check()?;
+    cache::prepare(db)?;
+    let library = root_key(root);
+    let previous = cache::inventory(db, &library).map_err(|error| error.to_string())?;
+    let mut current = cache::Files::new();
+    let (policy, archived) = {
+        let _lease = state::lock_library(database)?;
+        (
+            state::archive_policy_for_db(root, db)?,
+            state::archived_sources(root, db)?,
+        )
+    };
+    let mut protected = BTreeMap::<String, Vec<Key>>::new();
+    for source in archived {
+        let name = fold(&infer_aircraft(&source.original, root));
+        for flight in source.flights.into_iter().flatten() {
+            protected
+                .entry(name.clone())
+                .or_default()
+                .push((flight.display_start, flight.duration));
+        }
+    }
+    let logs = logbook::list(output)?;
+    let mut groups = sources(root, &logs, &policy, || check().map_err(io::Error::other))?;
+    let mut fleet = Fleet {
+        files: groups.values().map(Vec::len).sum(),
+        ..Fleet::default()
+    };
+    let mut books = BTreeSet::new();
+    for log in logs {
+        books.insert(log.aircraft.clone());
+        groups.entry(log.aircraft).or_default();
+    }
+    let decisions = stored_decisions(db, output).map_err(|error| error.to_string())?;
+    let settings_path = output.join(".flight-log-settings.json");
+    let settings_digest = fingerprint(&settings_path).map_err(|error| error.to_string())?;
+    let verify = |connection: &Connection| {
+        check()?;
+        if state::archive_policy_for_db(root, connection)? != policy {
+            return Err("Archive membership changed during analysis. Refresh Trends.".into());
+        }
+        Ok::<_, String>(())
+    };
+    let mut completed = 0;
+    let mut book_digests = Vec::new();
+    progress(0, fleet.files);
+    for (name, mut paths) in groups {
+        check()?;
+        fleet.aircraft.push(name.clone());
+        let mut aircraft = Aircraft::default();
+        let mut readable = true;
+        if books.contains(&name) {
+            if let Err(error) = logbook::read(output, &name).and_then(|book| {
+                book_digests.push((book.path.clone(), book.digest.clone()));
+                aircraft.book(book)
+            }) {
+                readable = false;
+                fleet.errors.push(format!("{name}: {error}"));
+            }
+        }
+        for key in protected.remove(&fold(&name)).into_iter().flatten() {
+            if let Some(slot) = aircraft.slots.get_mut(&key) {
+                slot.archived = true;
+            }
+        }
+        let settings = logbook::load_settings(output, &name)?;
+        if settings.digest != settings_digest {
+            return Err("Flight-log settings changed during analysis. Refresh Trends.".into());
+        }
+        // Give existing sources priority when a new copy sorts ahead of them.
+        paths.sort_by_cached_key(|path| {
+            !previous.contains_key(&path_key(path.strip_prefix(root).unwrap_or(path)))
+        });
+        for path in paths {
+            let relative = path.strip_prefix(root).map_err(|error| error.to_string())?;
+            let key = path_key(relative);
+            let bytes = {
+                let _lease = state::lock_library(database)?;
+                verify(db)?;
+                read_stable(&path)
+            };
+            let result = bytes
+                .map_err(|error| error.to_string())
+                .and_then(|bytes| cache::load(db, scope, &name, &settings.policy, &path, &bytes));
+            let mut update = FileUpdate {
+                path: relative.to_string_lossy().into_owned(),
+                aircraft: name.clone(),
+                ..FileUpdate::default()
+            };
+            let digest = match result {
+                Ok(summary) => {
+                    fleet.analyzed += usize::from(!summary.reused);
+                    let (manual, duplicates, pending) =
+                        (fleet.manual, fleet.duplicates, fleet.pending);
+                    for (candidate, interval) in summary.flights {
+                        let decision = decisions.get(&candidate.id).copied();
+                        aircraft.observe(
+                            &mut fleet,
+                            &summary.digest,
+                            candidate,
+                            interval,
+                            decision,
+                        );
+                    }
+                    update.manual = fleet.manual - manual;
+                    update.duplicates = fleet.duplicates - duplicates;
+                    update.pending = fleet.pending - pending;
+                    summary.digest
+                }
+                Err(error) => {
+                    fleet
+                        .errors
+                        .push(format!("{}: {error}", relative.display()));
+                    update.error = Some(error);
+                    String::new()
+                }
+            };
+            update.changed = previous.get(&key) != Some(&digest);
+            current.insert(key, digest);
+            fleet.updates.push(update);
+            completed += 1;
+            progress(completed, fleet.files);
+        }
+        if readable {
+            aircraft.finish(&name, &mut fleet);
+        }
+    }
+    fleet.updates.retain(|update| {
+        update.changed || update.pending != 0 || update.manual != 0 || update.error.is_some()
+    });
+    for (path, digest) in book_digests {
+        check()?;
+        if fingerprint(&path).map_err(|error| error.to_string())? != Some(digest) {
+            return Err("A logbook changed during analysis. Refresh Trends.".into());
+        }
+    }
+    if logbook::list(output)?
+        .into_iter()
+        .map(|log| log.aircraft)
+        .collect::<BTreeSet<_>>()
+        != books
+    {
+        return Err("The list of logbooks changed during analysis. Refresh Trends.".into());
+    }
+    let _lease = state::lock_library(database)?;
+    verify(db)?;
+    if stored_decisions(db, output).map_err(|error| error.to_string())? != decisions
+        || fingerprint(&settings_path).map_err(|error| error.to_string())? != settings_digest
+    {
+        return Err("Flight-log decisions or settings changed. Refresh Trends.".into());
+    }
+    fleet.library_changed = previous != current;
+    cache::publish(db, &library, scope, &previous, &current).map_err(|error| error.to_string())?;
+    Ok(fleet)
+}
