@@ -70,6 +70,19 @@ async function checkInbox(browser, options) {
   await waitUi('new current change in the inbox', showing, current + ' .trend-unread');
   await screenshot('fleet-inbox');
   assert(await dom(readableTicks), 'desktop axis labels fit without wrapping or overlap');
+  // The wordmark and keyboard hint return at different widths. Check the
+  // space available for the last tab with a real unread count present.
+  for (const width of [760, 1281, 1300, 1401, 1420, 1440]) {
+    await cdp('Emulation.setDeviceMetricsOverride', { ...desktopMetrics, width });
+    await waitUi('unread badge and all tabs fit at ' + width, target => {
+      const nav = document.querySelector('.app-nav');
+      const badge = nav.querySelector('[data-trend-badge]');
+      return innerWidth === target && badge.getClientRects().length > 0 &&
+        nav.scrollWidth <= nav.clientWidth &&
+        nav.lastElementChild.getBoundingClientRect().right <= nav.getBoundingClientRect().right + 1;
+    }, width);
+  }
+  await cdp('Emulation.setDeviceMetricsOverride', desktopMetrics);
   await click('[data-flags]');
   const flags = await waitUi('fleet flags', () => {
     const rows = document.querySelectorAll('.trend-dialog[open] tbody tr');

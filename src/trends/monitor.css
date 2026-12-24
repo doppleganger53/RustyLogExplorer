@@ -43,8 +43,19 @@
 .trend-stats { padding: 10px; background: var(--surface); font-size: 12px; }
 .trend-stats strong { display: block; font-size: 18px; color: var(--accent); }
 #app .app-bar { grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; }
-#app .app-nav { justify-content: safe center; }
+#app .app-nav { justify-content: safe center; container: app-tabs / inline-size; }
 #app .app-nav a { padding-inline: clamp(6px, .75vw, 14px); }
+/* The wordmark, shortcut and badge each change the space left for tabs.
+   Collapse the decoration based on actual space, including between breakpoints. */
+@container app-tabs (max-width: 920px) {
+  #app .app-nav a svg { display: none; }
+}
+@container app-tabs (max-width: 705px) {
+  #app .app-bar .app-nav a { padding-inline: 5px; font-size: 12px; }
+}
+@container app-tabs (max-width: 570px) {
+  #app .app-bar .app-nav a { padding-inline: 2px; gap: 2px; }
+}
 @media (max-width: 1400px) {
   #app .app-actions kbd { display: none; }
   #app .app-nav a { padding-inline: 7px; }
