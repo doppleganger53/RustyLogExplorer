@@ -184,7 +184,7 @@ fn superseded_scan_does_not_publish_the_inventory() {
         },
         |count, _| superseded.set(count > 0),
     );
-    assert_eq!(result.unwrap_err(), "cancelled");
+    assert!(matches!(result, Err(logbook::ReadError::Other { message }) if message == "cancelled"));
     let retry = scan(root);
     assert!(retry.library_changed);
     assert_eq!(retry.updates[0].automatic, 1);

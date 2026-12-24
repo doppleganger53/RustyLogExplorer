@@ -191,7 +191,10 @@ fn open_recording(path: &Path) -> io::Result<std::fs::File> {
 }
 
 pub(super) fn can_read(path: &Path) -> bool {
-    open_recording(path).is_ok()
+    // Opening can succeed while a byte range is still locked.
+    open_recording(path)
+        .and_then(|mut file| io::copy(&mut file, &mut io::sink()))
+        .is_ok()
 }
 
 fn read_stable(path: &Path) -> io::Result<Vec<u8>> {
@@ -217,7 +220,7 @@ pub(super) fn collect(
     scope: &str,
     check: impl Fn() -> Result<(), String>,
     progress: impl Fn(usize, usize),
-) -> Result<Fleet, String> {
+) -> Result<Fleet, logbook::ReadError> {
     check()?;
     cache::prepare(db)?;
     let library = root_key(root);
@@ -240,20 +243,23 @@ pub(super) fn collect(
                 .push((flight.display_start, flight.duration));
         }
     }
-    let logs = logbook::list(output)?;
+    let logs = logbook::list_detailed(output)?;
     let mut groups = sources(root, &logs, &policy, || check().map_err(io::Error::other))?;
     let mut fleet = Fleet {
         files: groups.values().map(Vec::len).sum(),
         ..Fleet::default()
     };
-    let mut books = BTreeSet::new();
+    let mut books = BTreeMap::new();
     for log in logs {
-        books.insert(log.aircraft.clone());
+        books.insert(log.aircraft.clone(), log.path);
         groups.entry(log.aircraft).or_default();
     }
     let decisions = stored_decisions(db, output).map_err(|error| error.to_string())?;
     let settings_path = output.join(".flight-log-settings.json");
-    let settings_digest = fingerprint(&settings_path).map_err(|error| error.to_string())?;
+    let settings_fingerprint = || {
+        fingerprint(&settings_path).map_err(|error| logbook::ReadError::file(&settings_path, error))
+    };
+    let settings_digest = settings_fingerprint()?;
     let verify = |connection: &Connection| {
         check()?;
         if state::archive_policy_for_db(root, connection)? != policy {
@@ -269,14 +275,22 @@ pub(super) fn collect(
         fleet.aircraft.push(name.clone());
         let mut aircraft = Aircraft::default();
         let mut readable = true;
-        if books.contains(&name) {
-            if let Err(error) = logbook::read(output, &name).and_then(|book| {
+        if let Some(path) = books.get(&name) {
+            let target = logbook::LogInfo {
+                aircraft: name.clone(),
+                path: path.clone(),
+            };
+            match logbook::read_listed(target).and_then(|book| {
                 book_digests.push((book.path.clone(), book.digest.clone()));
-                aircraft.book(book)
+                aircraft.book(book).map_err(Into::into)
             }) {
-                readable = false;
-                fleet.incomplete.insert(name.clone());
-                fleet.errors.push(format!("{name}: {error}"));
+                Ok(()) => {}
+                Err(blocked @ logbook::ReadError::Blocked { .. }) => return Err(blocked),
+                Err(logbook::ReadError::Other { message }) => {
+                    readable = false;
+                    fleet.incomplete.insert(name.clone());
+                    fleet.errors.push(format!("{name}: {message}"));
+                }
             }
         }
         for key in protected.remove(&fold(&name)).into_iter().flatten() {
@@ -284,7 +298,7 @@ pub(super) fn collect(
                 slot.archived = true;
             }
         }
-        let settings = logbook::load_settings(output, &name)?;
+        let settings = logbook::load_settings_detailed(output, &name)?;
         if settings.digest != settings_digest {
             return Err("Flight-log settings changed during analysis. Refresh Trends.".into());
         }
@@ -356,14 +370,16 @@ pub(super) fn collect(
     });
     for (path, digest) in book_digests {
         check()?;
-        if fingerprint(&path).map_err(|error| error.to_string())? != Some(digest) {
+        if fingerprint(&path).map_err(|error| logbook::ReadError::file(&path, error))?
+            != Some(digest)
+        {
             return Err("A logbook changed during analysis. Refresh Trends.".into());
         }
     }
-    if logbook::list(output)?
+    if logbook::list_detailed(output)?
         .into_iter()
-        .map(|log| log.aircraft)
-        .collect::<BTreeSet<_>>()
+        .map(|log| (log.aircraft, log.path))
+        .collect::<BTreeMap<_, _>>()
         != books
     {
         return Err("The list of logbooks changed during analysis. Refresh Trends.".into());
@@ -371,7 +387,7 @@ pub(super) fn collect(
     let _lease = state::lock_library(database)?;
     verify(db)?;
     if stored_decisions(db, output).map_err(|error| error.to_string())? != decisions
-        || fingerprint(&settings_path).map_err(|error| error.to_string())? != settings_digest
+        || settings_fingerprint()? != settings_digest
     {
         return Err("Flight-log decisions or settings changed. Refresh Trends.".into());
     }

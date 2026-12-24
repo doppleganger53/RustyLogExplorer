@@ -11,6 +11,7 @@ use tauri::{ipc::Channel, AppHandle, State};
 
 use super::{feed, score, Fleet, Period, Preferences, Rules, Series};
 use crate::flight_logs::{blocking, data_dir, decision_db};
+use crate::logbook::{self, ReadError};
 use crate::site_data::root_key;
 
 #[cfg(test)]
@@ -23,6 +24,7 @@ const VERSION: i32 = 1;
 pub(crate) struct TrendSession {
     generation: AtomicU64,
     worker: Mutex<()>,
+    blocked_book: Mutex<Option<(u64, PathBuf)>>,
     current: Mutex<Option<Live>>,
     revision: AtomicU64,
 }
@@ -313,6 +315,30 @@ fn apply(prefs: &mut Preferences, previous: &Snapshot, edit: Edit) -> Result<(),
 }
 
 impl TrendSession {
+    fn retry_ready(&self, revision: Option<u64>) -> Result<bool, String> {
+        // A blocked book can prevent the very first snapshot. Only probe
+        // a path discovered by the current scan, never a frontend path.
+        let Some(revision) = revision else {
+            let blocked = self.blocked_book.lock().map_err(|e| e.to_string())?.clone();
+            return Ok(blocked.is_some_and(|(generation, path)| {
+                generation == self.generation.load(Ordering::Acquire) && logbook::read_ready(&path)
+            }));
+        };
+        let snapshot = self
+            .current
+            .lock()
+            .map_err(|e| e.to_string())?
+            .as_ref()
+            .filter(|live| live.snapshot.revision == revision)
+            .map(|live| Arc::clone(&live.snapshot));
+        Ok(snapshot.is_some_and(|data| {
+            data.fleet
+                .updates
+                .iter()
+                .any(|file| file.retryable && feed::can_read(&data.root.join(&file.path)))
+        }))
+    }
+
     fn refresh(
         &self,
         root: PathBuf,
@@ -320,7 +346,7 @@ impl TrendSession {
         database: &Path,
         generation: u64,
         progress: impl Fn(usize, usize),
-    ) -> Result<Arc<Snapshot>, String> {
+    ) -> Result<Arc<Snapshot>, ReadError> {
         let check = || {
             if generation == self.generation.load(Ordering::Acquire) {
                 Ok(())
@@ -330,13 +356,19 @@ impl TrendSession {
         };
         let _worker = self.worker.lock().map_err(|e| e.to_string())?;
         check()?;
+        *self.blocked_book.lock().map_err(|e| e.to_string())? = None;
         let scope = serde_json::to_string(&(root_key(&root), root_key(&output)))
             .map_err(|e| e.to_string())?;
         let mut db = decision_db(database)?;
-        let fleet = Arc::new(feed::collect(
-            &root, &output, database, &mut db, &scope, check, progress,
-        )?);
+        let fleet = feed::collect(&root, &output, database, &mut db, &scope, check, progress);
         check()?;
+        if let Err(ReadError::Blocked { path, .. }) = &fleet {
+            *self.blocked_book.lock().map_err(|e| e.to_string())? =
+                Some((generation, path.clone()));
+        }
+        // Do not publish partial membership or change a locked reference
+        // while a logbook is unavailable.
+        let fleet = Arc::new(fleet?);
         let mut current = self.current.lock().map_err(|e| e.to_string())?;
         let (mut data, version) = load(&db, &scope)?;
         let before = serde_json::to_vec(&data).map_err(|e| e.to_string())?;
@@ -448,7 +480,7 @@ pub(crate) async fn trend_refresh(
     progress: Channel<(usize, usize)>,
     app: AppHandle,
     session: State<'_, Arc<TrendSession>>,
-) -> Result<Arc<Snapshot>, String> {
+) -> Result<Arc<Snapshot>, ReadError> {
     let dir = data_dir(&app)?;
     let database = dir.join("rusty-state.sqlite3");
     let session = Arc::clone(&session);
@@ -475,29 +507,14 @@ pub(crate) fn trend_cancel(session: State<'_, Arc<TrendSession>>) {
 }
 
 // A writer can release a file lock without changing the directory metadata.
-// Probe only failed reads, using paths from the native snapshot.
+// Probe only failed reads, using paths from the native scan.
 #[tauri::command]
 pub(crate) async fn trend_retry_ready(
-    revision: u64,
+    revision: Option<u64>,
     session: State<'_, Arc<TrendSession>>,
 ) -> Result<bool, String> {
     let session = Arc::clone(&session);
-    blocking(move || {
-        let snapshot = session
-            .current
-            .lock()
-            .map_err(|e| e.to_string())?
-            .as_ref()
-            .filter(|live| live.snapshot.revision == revision)
-            .map(|live| Arc::clone(&live.snapshot));
-        Ok(snapshot.is_some_and(|data| {
-            data.fleet
-                .updates
-                .iter()
-                .any(|file| file.retryable && feed::can_read(&data.root.join(&file.path)))
-        }))
-    })
-    .await
+    blocking(move || session.retry_ready(revision)).await
 }
 
 #[tauri::command]

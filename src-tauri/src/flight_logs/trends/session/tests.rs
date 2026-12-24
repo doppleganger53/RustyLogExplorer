@@ -2,6 +2,147 @@ use super::*;
 use crate::flight_logs::trends::{Flight, Metric, Status};
 use crate::telemetry::Recording;
 
+#[cfg(windows)]
+#[test]
+fn external_logbook_unlock_recovers_on_startup_and_mid_scan_without_recording_changes() {
+    use crate::flight_logs::history::tests::synthetic;
+    use std::{cell::RefCell, fs, os::windows::fs::OpenOptionsExt};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("library");
+    let output = dir.path().join("external");
+    let db = dir.path().join("state.sqlite3");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&output).unwrap();
+    for day in 1..=5 {
+        let date = format!("2026-08-{day:02}");
+        fs::write(
+            root.join(format!("Swift-{date}.csv")),
+            synthetic().replace("2026-08-01", &date),
+        )
+        .unwrap();
+    }
+    // The heading, not the filename, determines which aircraft owns the book.
+    let path = output.join("custom-flight-log.md");
+    let text = "# Swift Flight Log\n| Flight number | Date/time | Flight duration | Notes |\n|---|---|---|---|\n";
+    fs::write(&path, text).unwrap();
+    let lock = || {
+        fs::OpenOptions::new()
+            .write(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap()
+    };
+    let session = TrendSession::default();
+    let scan = |progress: &dyn Fn(usize, usize)| {
+        let generation = session.generation.fetch_add(1, Ordering::AcqRel) + 1;
+        session.refresh(root.clone(), output.clone(), &db, generation, progress)
+    };
+    let idle = |_, _| {};
+    let held = lock();
+    let error = scan(&idle).err().unwrap();
+    assert_eq!(serde_json::to_value(error).unwrap()["kind"], "blocked");
+    assert!(session.current.lock().unwrap().is_none());
+    assert!(!session.retry_ready(None).unwrap());
+    drop(held);
+    assert!(session.retry_ready(None).unwrap());
+    let first = scan(&idle).unwrap();
+    assert_eq!(first.added.len(), 5);
+    let reference = &first
+        .series
+        .iter()
+        .find(|s| s.metric == Metric::Vfr)
+        .unwrap()
+        .reference;
+    assert_eq!(reference.len(), 5);
+    assert!(!session.retry_ready(None).unwrap());
+
+    // Lock after the catalog has read the heading, then again during final
+    // digest verification. Neither failure should replace the last good fleet.
+    for when in [0, 5] {
+        let held = RefCell::new(None);
+        let result = scan(&|done, _| {
+            if done == when {
+                held.replace(Some(lock()));
+            }
+        });
+        assert!(matches!(result, Err(ReadError::Blocked { .. })));
+        assert_eq!(
+            session
+                .current
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .snapshot
+                .revision,
+            first.revision
+        );
+        assert!(!session.retry_ready(None).unwrap());
+        drop(held);
+        assert!(session.retry_ready(None).unwrap());
+        let restored = scan(&idle).unwrap();
+        assert!(restored.added.is_empty() && restored.changes.is_empty());
+        assert!(restored.fleet.errors.is_empty() && !restored.fleet.library_changed);
+        assert_eq!(restored.fleet.flights.len(), 5);
+        assert_eq!(
+            &restored
+                .series
+                .iter()
+                .find(|s| s.metric == Metric::Vfr)
+                .unwrap()
+                .reference,
+            reference
+        );
+        assert!(!session.retry_ready(None).unwrap());
+    }
+    assert_eq!(fs::read_to_string(&path).unwrap(), text);
+    // The settings file is in the same unwatched directory. Deletion after
+    // a lock is released should load defaults instead of polling forever.
+    let settings = output.join(".flight-log-settings.json");
+    fs::write(&settings, "{}").unwrap();
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&settings)
+        .unwrap();
+    assert!(matches!(scan(&idle), Err(ReadError::Blocked { .. })));
+    assert!(!session.retry_ready(None).unwrap());
+    drop(held);
+    fs::remove_file(settings).unwrap();
+    assert!(session.retry_ready(None).unwrap());
+    assert!(scan(&idle).unwrap().added.is_empty());
+    assert!(!session.retry_ready(None).unwrap());
+}
+
+#[test]
+fn malformed_book_is_reported_without_a_retry_probe() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("library");
+    let output = dir.path().join("external");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(&output).unwrap();
+    std::fs::write(
+        output.join("Swift-flight-log.md"),
+        "# Swift Flight Log\nBroken table",
+    )
+    .unwrap();
+    let session = TrendSession::default();
+    let snapshot = session
+        .refresh(
+            root,
+            output,
+            &dir.path().join("state.sqlite3"),
+            0,
+            |_, _| {},
+        )
+        .unwrap();
+    assert_eq!(snapshot.fleet.errors.len(), 1);
+    assert!(snapshot.fleet.incomplete.contains("Swift"));
+    assert!(!session.retry_ready(None).unwrap());
+    assert!(!session.retry_ready(Some(snapshot.revision)).unwrap());
+}
+
 #[test]
 fn incomplete_reads_do_not_lock_a_partial_reference_or_lose_the_update_history() {
     let mut state = Stored::default();

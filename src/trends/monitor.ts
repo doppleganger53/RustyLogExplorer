@@ -179,7 +179,7 @@ export function monitorFleet(app: HTMLElement, hooks: Hooks) {
       if (verifying && snapshot?.revision === next.revision) {
         // An unrelated write caused a native notification. No changed
         // recording, so do not flash progress or redraw the pilot's view.
-        if (next.fleet.updates.some(file => file.retryable)) retryLater(path, true);
+        if (next.fleet.updates.some(file => file.retryable)) retryLater(path, "recording");
         return;
       }
       if (!batch || next.fleet.libraryChanged || next.added.length || next.changes.length) batch = next;
@@ -191,16 +191,18 @@ export function monitorFleet(app: HTMLElement, hooks: Hooks) {
       paint();
       hooks.publish(next);
       if (trigger === "files" || next.fleet.libraryChanged) hooks.reconcile(path);
-      if (next.fleet.updates.some(file => file.retryable)) retryLater(path, true);
+      if (next.fleet.updates.some(file => file.retryable)) retryLater(path, "recording");
       else retries = 0;
     } catch (error) {
       if (request !== epoch) return;
       running = false;
       status = "Automatic update incomplete. " + describeError(error);
-      status += retries < 3 ? " Retrying…" : " Use Refresh to try again.";
+      const blocked = error && typeof error === "object" && "kind" in error && error.kind === "blocked";
+      status += blocked ? " Waiting for logbook access…" : retries < 3 ? " Retrying…" : " Use Refresh to try again.";
       paint();
       if (trigger === "files") hooks.reconcile(path);
-      if (retries < 3) retryLater(path, false);
+      if (blocked) retryLater(path, "book");
+      else if (retries < 3) retryLater(path, null);
     } finally {
       if (request === epoch) {
         verifying = false;
@@ -212,17 +214,18 @@ export function monitorFleet(app: HTMLElement, hooks: Hooks) {
     }
   }
 
-  function retryLater(path: string, probeFiles: boolean) {
+  function retryLater(path: string, probe: "recording" | "book" | null) {
     const request = epoch;
     const delay = Math.min(300000, 5000 * 3 ** Math.min(retries, 4));
     timer = window.setTimeout(async () => {
       if (request !== epoch) return;
-      if (probeFiles && snapshot) {
-        const ready = await invoke<boolean>("trend_retry_ready", { revision: snapshot.revision }).catch(() => false);
+      if (probe) {
+        const revision = probe === "book" ? null : snapshot?.revision;
+        const ready = await invoke<boolean>("trend_retry_ready", { revision }).catch(() => false);
         if (request !== epoch) return;
         if (!ready) {
           retries++;
-          retryLater(path, true);
+          retryLater(path, probe);
           return;
         }
       }

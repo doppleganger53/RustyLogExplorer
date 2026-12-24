@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { waitFor } from '../shared/packaged-session.mjs';
 
 const books = join(process.env.APPDATA, 'io.github.doppleganger53.rustylogexplorer', 'flight-logs');
 const search = '.trend-filters input[type=search]';
@@ -71,10 +74,17 @@ async function checkInbox(browser, options) {
   await waitUi('collapsed aircraft in the inbox', showing, kestrel + '[aria-expanded=false]');
   assert.match(await dom(s => document.querySelector(s).textContent, kestrel), /1 unread\s*New 1/);
   assert(!await dom(showing, '.trend-queue .trend-row'));
-  await dom(s => document.querySelector(s).focus(), kestrel);
-  await pressKey('Enter', 13);
+  assert(await dom(s => {
+    const button = document.querySelector(s);
+    button.focus();
+    return document.activeElement === button;
+  }, kestrel), 'Kestrel can receive keyboard focus');
+  // WebView2 needs the character event for native Enter activation.
+  const enterKey = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 };
+  await cdp('Input.dispatchKeyEvent', { ...enterKey, type: 'keyDown', text: '\r', unmodifiedText: '\r' });
+  await cdp('Input.dispatchKeyEvent', { ...enterKey, type: 'keyUp' });
   await waitUi('new current change in the inbox', showing, current + ' .trend-unread');
-  assert(await dom(showing, kestrel + '[aria-expanded=true]'));
+  assert(await dom(showing, kestrel + '[aria-expanded=true]:focus'));
   await screenshot('fleet-inbox');
   assert(await dom(readableTicks), 'desktop axis labels fit without wrapping or overlap');
   // The wordmark and keyboard hint return at different widths. Check the
@@ -383,12 +393,13 @@ async function checkScrolling(browser, { root, waitUi, compactMetrics, pressKey 
   // Populate both scroll areas with real scored rows after the single-alert checks.
   const channels = Array.from({ length: 18 }, (_, i) => 'Servo ' + (i + 1) + ' curr(A)');
   await mkdir(join(root, 'Swift'));
-  for (let day = 1; day <= 8; day++) {
+  async function addSwift(day) {
     const lines = recording(template, day, 1).trimEnd().split('\r\n');
-    const values = channels.map(() => day <= 5 ? 1 : 1.5).join(',');
+    const values = channels.map(() => day >= 6 && day <= 8 ? 1.5 : 1).join(',');
     const csv = lines.map((line, i) => line + ',' + (i ? values : channels.join(',')));
     await writeFile(join(root, 'Swift', 'day' + day + '.csv'), csv.join('\r\n') + '\r\n');
   }
+  for (let day = 1; day <= 8; day++) await addSwift(day);
   await waitUi('new aircraft collapsed alongside expanded Kestrel', showing,
     '[data-aircraft-fold=Swift][aria-expanded=false]');
   assert(await dom(showing, kestrel + '[aria-expanded=true]'));
@@ -406,6 +417,32 @@ async function checkScrolling(browser, { root, waitUi, compactMetrics, pressKey 
       filters.getBoundingClientRect().top === before && filters.getBoundingClientRect().bottom <= bounds.top + 1;
   }), 'Fleet sensors scroll within the viewport while filters stay put');
   await screenshot('fleet-scrolled');
+  const recovered = kestrel + ' ~ .trend-group[data-state=recovered] .trend-row';
+  // Kestrel is below all 18 Swift rows. Scroll away from keyboard focus
+  // deliberately before Swift's first in-range flight arrives.
+  assert(await dom(s => {
+    const list = document.querySelector('.trend-groups');
+    const row = document.querySelector(s);
+    row.focus();
+    list.scrollTop = 0;
+    return document.activeElement === row && row.getBoundingClientRect().top >= list.getBoundingClientRect().bottom;
+  }, recovered));
+  await addSwift(9);
+  await waitUi('Swift alerts still ongoing', showing, '[data-aircraft-fold=Swift] ~ .trend-group[data-state=ongoing]');
+  assert(await dom(s => document.activeElement === document.querySelector(s) &&
+    document.querySelector('.trend-groups').scrollTop === 0, recovered), 'Background update respects deliberate scroll');
+  await dom(s => document.querySelector(s).scrollIntoView({ block: 'end' }), recovered);
+  // When Swift also recovers, alphabetic order moves Kestrel to the top.
+  await addSwift(10);
+  await addSwift(11);
+  await waitUi('Kestrel precedes recovered Swift', showing,
+    '.trend-aircraft:has(> [data-aircraft-fold=Kestrel]) + .trend-aircraft > [data-aircraft-fold=Swift] ~ .trend-group[data-state=recovered]');
+  assert(await dom(s => {
+    const list = document.querySelector('.trend-groups').getBoundingClientRect();
+    const row = document.querySelector(s);
+    const bounds = row.getBoundingClientRect();
+    return document.activeElement === row && bounds.top >= list.top - 1 && bounds.bottom <= list.bottom + 1;
+  }, recovered), 'Visible keyboard focus follows its sensor when aircraft reorder');
   await click('[data-flags]');
   assert(await dom(() => {
     const body = document.querySelector('.trend-dialog[open] [data-body]');
@@ -417,6 +454,42 @@ async function checkScrolling(browser, { root, waitUi, compactMetrics, pressKey 
   }), 'All flags column headings remain pinned above scrolled readings');
   await screenshot('fleet-flags-scrolled');
   await pressKey('Escape', 27);
+}
+
+async function checkLockedBook(browser, { waitUi, hashTree, root }) {
+  const { click, dom } = browser;
+  const original = await hashTree(root);
+  // The default book is outside the watched library. Release a read-only
+  // exclusive handle without modifying either the book or a recording.
+  const holder = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `
+    $ErrorActionPreference = 'Stop'
+    $book = [IO.File]::Open($env:QA_BOOK, 'Open', 'Read', 'None')
+    try { [Console]::WriteLine('held'); [void][Console]::ReadLine() } finally { $book.Dispose() }
+  `], { windowsHide: true, env: { ...process.env, QA_BOOK: join(books, 'Kestrel-flight-log.md') },
+    stdio: ['pipe', 'pipe', 'inherit'], timeout: 45000 });
+  const closed = once(holder, 'close');
+  let output = '';
+  holder.stdout.on('data', chunk => { output += chunk; });
+  try {
+    await waitFor(() => output.includes('held'), 'exclusive logbook lock');
+    await click('.trend-inbox [data-refresh]');
+    await waitUi('waiting for the external logbook', () =>
+      document.querySelector('.trend-inbox [data-status]').textContent.includes('Waiting for logbook access'));
+    assert(await dom(showing, current + ' [aria-label=Reviewed]'));
+  } finally {
+    holder.stdin.end();
+    assert.equal((await closed)[0], 0);
+  }
+  await click('.trend-inbox [data-updates]');
+  await waitUi('automatic recovery after unlock', () => {
+    const report = document.querySelector('[data-report-body]');
+    return report.innerText.includes('Retry after a read failure') &&
+      !report.innerText.includes('Automatic update incomplete') &&
+      report.querySelector('[data-trend-errors]')?.textContent === '0';
+  });
+  await click('[data-trend-report] form button');
+  assert(await dom(showing, current + ' [aria-label=Reviewed]'));
+  assert.deepEqual(await hashTree(root), original);
 }
 
 export async function verifyFleetRestart(browser, options, evidence) {
@@ -434,6 +507,8 @@ export async function verifyFleetRestart(browser, options, evidence) {
   await waitUi('persisted sensor override', () =>
     document.querySelector('dialog.trend-control[open] .tc-rule input[type=number]')?.valueAsNumber === 20);
   await click(control + ' [data-cancel]');
+  await checkLockedBook(browser, options);
+  evidence.externalLogbookRecovered = true;
   const template = await readFile(flight, 'utf8');
   for (const day of [9, 10, 11]) {
     await writeFile(join(root, 'Kestrel', 'day' + day + '.csv'), recording(template, day, 1));

@@ -154,5 +154,12 @@ export function mountQueue(host: HTMLElement, update: () => void, select: (id: s
     expanded.add(s.aircraft);
     collapsed.delete(s.status + "-" + s.aircraft);
   }
-  return { reset, browse, render, refresh, filters, expand };
+  function focusInView() {
+    const focused = document.activeElement;
+    if (!focused || !groupsHost.contains(focused)) return false;
+    const bounds = groupsHost.getBoundingClientRect();
+    const item = focused.getBoundingClientRect();
+    return item.bottom > bounds.top && item.top < bounds.bottom;
+  }
+  return { reset, browse, render, refresh, filters, expand, focusInView };
 }

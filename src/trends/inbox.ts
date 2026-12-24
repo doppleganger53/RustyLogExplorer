@@ -246,13 +246,14 @@ export function mountTrends(host: HTMLElement, actions: TrendActions): TrendsVie
     get(".trend-notice").hidden = !status && !incomplete && !undo;
   }
 
-  function restoreFocus() {
+  function restoreFocus(keepInView = false) {
     if (!lastFocus || !host.getClientRects().length) return;
     const key = lastFocus.dataset.trendFocus;
     const replacement = key && Array.from(host.querySelectorAll<HTMLElement>("[data-trend-focus]"))
       .find(el => el.dataset.trendFocus === key);
     const target = lastFocus.isConnected ? lastFocus : replacement || detail;
     target.focus({ preventScroll: true });
+    if (keepInView && queueHost.contains(target)) target.scrollIntoView({ block: "nearest" });
   }
   host.addEventListener("focusin", event => {
     if (event.target instanceof HTMLElement && !dialog.contains(event.target)) lastFocus = event.target;
@@ -266,6 +267,9 @@ export function mountTrends(host: HTMLElement, actions: TrendActions): TrendsVie
   function render() {
     const focused = document.activeElement;
     const hadFocus = !!focused && host.contains(focused) && !dialog.contains(focused);
+    // Aircraft can change rank during a scan. Follow visible focus only, so
+    // scrolling away from a focused button still leaves the pilot in place.
+    const keepInView = queue.focusInView();
     const detailScroll = detail.scrollTop;
     const series = snapshot?.series ?? [];
     if (!selection) {
@@ -288,7 +292,7 @@ export function mountTrends(host: HTMLElement, actions: TrendActions): TrendsVie
       !series.length ? "No sensor data yet" : "No sensor selected"}</h2>
       <p>Monitoring continues automatically as recordings arrive.</p>${series.length ? browseButton : ""}</div>`;
     detail.scrollTop = detailScroll;
-    if (hadFocus && !focused.isConnected) restoreFocus();
+    if (hadFocus && !focused.isConnected) restoreFocus(keepInView);
   }
 
   render();
