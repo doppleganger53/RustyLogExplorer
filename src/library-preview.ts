@@ -252,6 +252,7 @@ export function mountPreview(
     const channels = [...new Set(readings.flatMap(({ channel }) => channel ? [channel.channelId] : []))];
     chart.clear();
     if (!channels.length) return;
+    chart.prepare(readings, clockMinutes);
     const key = channels.join(",");
     if (plot?.key !== key) plot = { key, data: plotChannels(logId, channels) };
     void plot.data.then(data => {
@@ -259,7 +260,7 @@ export function mountPreview(
     }).catch(error => {
       if (request !== chartRevision) return;
       plot = null;
-      message("Could not plot the selected readings. " + describeError(error));
+      chart.fail("Could not plot the selected readings. " + describeError(error));
     });
   }
 

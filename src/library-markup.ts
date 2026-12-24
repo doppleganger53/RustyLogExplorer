@@ -6,7 +6,6 @@ export const libraryMarkup = `
       <div class="library-heading">
         <h1>Log library</h1>
         <div class="library-actions">
-          <a href="#trends">Trends</a>
           <button type="button" class="open-button" data-library-pick>${icon("folder")} Open library</button>
           <button type="button" class="group-action" data-library-refresh disabled aria-label="Refresh" title="Refresh">${icon("reset")}</button>
         </div>

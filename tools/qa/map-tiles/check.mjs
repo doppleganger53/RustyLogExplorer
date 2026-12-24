@@ -49,13 +49,17 @@ async function createFixtureOrigin() {
   const imageryTile = Buffer.from(tileGray, 'base64');
   let maxAge = 3600;
   let gibsAvailable = false;
-  const server = createHttpsServer({ cert, key }, (request, response) => {
+  let releaseGibs;
+  const gibsReady = new Promise(resolve => { releaseGibs = resolve; });
+  const server = createHttpsServer({ cert, key }, async (request, response) => {
     const { headers, method, url } = request;
     const entry = { method, url, host: headers.host, userAgent: headers['user-agent'],
       referer: headers.referer, cacheControl: headers['cache-control'], pragma: headers.pragma,
       ifNoneMatch: headers['if-none-match'], maxAge };
     evidence.originRequests.push(entry);
     if (headers.host === gibs && url.endsWith('.jpeg')) {
+      await gibsReady;
+      if (response.destroyed) return;
       entry.status = 200;
       response.writeHead(200, { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store',
         'Content-Type': 'image/png', 'Content-Length': imageryTile.length }).end(imageryTile);
@@ -129,6 +133,7 @@ async function createFixtureOrigin() {
       ' --ignore-certificate-errors-spki-list=' + fingerprint,
     useStaleTiles: () => { maxAge = 0; },
     restoreGibs: () => { gibsAvailable = true; },
+    releaseGibs,
     async close() {
       for (const socket of sockets) socket.destroy();
       await Promise.all([close(proxy), close(server)]);
@@ -217,6 +222,10 @@ async function checkImageryOutage(browser, origin, requests) {
   await browser.button('Flight Map');
   await browser.click('[data-camera-mode=top]');
   const notice = '[data-map-imagery-notice]';
+  const loading = () => browser.dom(() => {
+    const status = document.querySelector('[data-map-loading]');
+    return status?.getClientRects().length ? status.textContent : null;
+  });
   const visibleNotice = () => browser.dom(selector => {
     const status = document.querySelector(selector);
     return status && !status.hidden ? status.querySelector('[role=status]').textContent : null;
@@ -237,6 +246,7 @@ async function checkImageryOutage(browser, origin, requests) {
   await waitFor(() => browser.dom(selector => document.querySelector(selector)?.innerText === 'Offline grid', flight.attribution),
     'offline grid selected by the outage action');
   assert.equal(await visibleNotice(), null);
+  assert.equal(await loading(), null, 'Offline grid has no pending tile status');
   await browser.select('[data-map-color]', 'RSSI(dB)');
   await waitFor(() => browser.dom(() => {
     const legend = document.querySelector('[data-map-legend]');
@@ -267,11 +277,24 @@ async function checkImageryOutage(browser, origin, requests) {
 
   evidence.phase = 'flight-imagery-gibs-available';
   origin.restoreGibs();
-  await browser.select(flight.basemap, 'imagery');
+  try {
+    await browser.select(flight.basemap, 'imagery');
+    await waitFor(() => evidence.originRequests.some(entry => entry.host === gibs), 'held GIBS request');
+    evidence.loadingStatus = await waitFor(async () => {
+      const value = await loading();
+      return value?.includes('NASA GIBS') && value;
+    }, 'loading status identifies the delayed imagery source');
+    assert.match(evidence.loadingStatus, /Loading map tiles/);
+    assert.equal(await visibleNotice(), null, 'Pending imagery is not an outage');
+    await browser.screenshot('flight-imagery-loading');
+  } finally {
+    origin.releaseGibs();
+  }
   await waitFor(() => requests().some(({ phase, url, status, finished }) => phase === evidence.phase &&
     new URL(url).hostname === gibs && status === 200 && finished), 'GIBS provides imagery while NAIP is still down');
   await waitFor(async () => (await mapPixels(browser, flight.map))
     .filter(([r, g, b]) => r === 10 && g === 10 && b === 10).length >= 5, 'rendered GIBS imagery', 20);
+  await waitFor(async () => !(await loading()), 'loading status clears when tiles settle');
   assert.equal(await visibleNotice(), null);
 }
 
