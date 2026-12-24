@@ -338,7 +338,7 @@ fn remember(
     decision: Decision,
 ) -> rusqlite::Result<()> {
     let scope = crate::site_data::root_key(output);
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let aliases = {
         let mut query =
             tx.prepare("SELECT output_dir FROM review_decisions WHERE candidate_id=?1")?;

@@ -141,7 +141,10 @@ fn import(source_path: &Path, destination: &Path) -> Result<Imported, Box<dyn Er
     }
 
     let mut target = Connection::open(destination)?;
-    let tx = target.transaction()?;
+    // Reserve the writer before schema inspection. A deferred read-to-write
+    // upgrade can fail immediately while automatic library indexing is active.
+    target.busy_timeout(std::time::Duration::from_secs(5))?;
+    let tx = target.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     ensure_flying_sites(&tx)?;
     tx.execute_batch(
         "CREATE TABLE IF NOT EXISTS review_decisions (

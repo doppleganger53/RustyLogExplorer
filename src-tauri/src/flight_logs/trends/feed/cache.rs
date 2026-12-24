@@ -41,7 +41,7 @@ pub(super) fn publish(
     previous: &Files,
     current: &Files,
 ) -> rusqlite::Result<()> {
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let catalog: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='library_catalog')",
         [],

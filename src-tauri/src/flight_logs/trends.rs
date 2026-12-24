@@ -80,7 +80,7 @@ struct Rule {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-struct Rules {
+pub(crate) struct Rules {
     repeat: usize,
     defaults: BTreeMap<Metric, Rule>,
     overrides: BTreeMap<String, Rule>,
