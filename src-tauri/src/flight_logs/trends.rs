@@ -35,6 +35,8 @@ struct FileUpdate {
     duplicates: usize,
     pending: usize,
     error: Option<String>,
+    // Conflicting sources and malformed data need a changed input, not a retry.
+    retryable: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]

@@ -178,7 +178,7 @@ impl Aircraft {
     }
 }
 
-fn read_stable(path: &Path) -> io::Result<Vec<u8>> {
+fn open_recording(path: &Path) -> io::Result<std::fs::File> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(windows)]
@@ -187,7 +187,15 @@ fn read_stable(path: &Path) -> io::Result<Vec<u8>> {
         use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ};
         options.share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE);
     }
-    let mut file = options.open(path)?;
+    options.open(path)
+}
+
+pub(super) fn can_read(path: &Path) -> bool {
+    open_recording(path).is_ok()
+}
+
+fn read_stable(path: &Path) -> io::Result<Vec<u8>> {
+    let mut file = open_recording(path)?;
     let before = file.metadata()?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
@@ -292,7 +300,8 @@ pub(super) fn collect(
                 verify(db)?;
                 read_stable(&path)
             };
-            if bytes.is_err() {
+            let retryable = bytes.is_err();
+            if retryable {
                 fleet.incomplete.insert(name.clone());
             }
             let result = bytes
@@ -301,6 +310,7 @@ pub(super) fn collect(
             let mut update = FileUpdate {
                 path: relative.to_string_lossy().into_owned(),
                 aircraft: name.clone(),
+                retryable,
                 ..FileUpdate::default()
             };
             let digest = match result {

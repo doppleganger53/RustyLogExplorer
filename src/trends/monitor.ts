@@ -13,6 +13,16 @@ interface Hooks {
   error: (text: string) => void;
 }
 
+const triggers = {
+  library: "Library opened",
+  refresh: "Manual refresh or archive update",
+  files: "Recordings changed",
+  signal: "Library activity",
+  history: "Logbooks or decisions changed",
+  retry: "Retry after a read failure",
+};
+type Trigger = keyof typeof triggers;
+
 function text<K extends keyof HTMLElementTagNameMap>(tag: K, content: string) {
   const el = document.createElement(tag);
   el.textContent = content;
@@ -37,10 +47,10 @@ function summary(host: HTMLElement, data: TrendSnapshot, batch: TrendSnapshot) {
   count("duplicates", batch.fleet.duplicates, "Duplicate intervals");
   count("manual", fleet.manual, "Manual decisions");
   count("pending", fleet.pending, "Need review");
-  count("errors", fleet.errors.length, "Issues");
+  count("errors", fleet.errors.length, fleet.errors.length === 1 ? "Issue" : "Issues");
   host.replaceChildren(
-    text("p", `Last checked ${new Date(data.checkedAt).toLocaleString()} · ${fleet.files} files · ${fleet.analyzed} analyzed this scan`),
-    text("h3", `Latest update · ${changed.length} new or changed files · ${additions.length} added flights`), counts,
+    text("p", `Last checked ${new Date(data.checkedAt).toLocaleString()} · ${fleet.files} file${fleet.files === 1 ? "" : "s"} · ${fleet.analyzed} analyzed this scan`),
+    text("h3", `Latest update · ${changed.length} new or changed file${changed.length === 1 ? "" : "s"} · ${additions.length} added flight${additions.length === 1 ? "" : "s"}`), counts,
   );
   const flights = new Map(batch.fleet.flights.map(f => [f.id, f]));
   const labels = new Map(batch.series.map(s => [s.id, s.label]));
@@ -65,7 +75,7 @@ function summary(host: HTMLElement, data: TrendSnapshot, batch: TrendSnapshot) {
     for (const item of files.values()) {
       const outcome = [
         item.automatic && `${item.automatic} automatic`, item.manual && `${item.manual} manual`,
-        item.pending && `${item.pending} pending`, item.duplicates && `${item.duplicates} duplicates`,
+        item.pending && `${item.pending} pending`, item.duplicates && `${item.duplicates} duplicate${item.duplicates === 1 ? "" : "s"}`,
         item.error,
       ].filter(Boolean).join(" · ");
       list.append(text("li", `${item.aircraft} · ${item.path} — ${outcome || "No eligible flight"}`));
@@ -90,14 +100,17 @@ export function monitorFleet(app: HTMLElement, hooks: Hooks) {
   const report = required<HTMLDialogElement>(app, "[data-trend-report]");
   const body = required<HTMLElement>(report, "[data-report-body]");
   let root: string | null = null, output = readOutput();
-  let epoch = 0, timer = 0, delay = 5000;
+  let epoch = 0, timer = 0, retries = 0;
   let snapshot: TrendSnapshot | null = null, batch: TrendSnapshot | null = null;
   let status = "Open a library to start monitoring.";
+  let lastTrigger = "";
   let running = false;
+  let verifying = false, deferredSignal = false;
 
   function showReport() {
     if (snapshot) summary(body, snapshot, batch ?? snapshot);
     else body.replaceChildren();
+    if (snapshot && lastTrigger) body.prepend(text("p", lastTrigger));
     if (status) body.prepend(text("p", status));
     required<HTMLButtonElement>(report, "[data-trend-review]").disabled = !snapshot;
     if (!report.open) report.showModal();
@@ -114,7 +127,7 @@ export function monitorFleet(app: HTMLElement, hooks: Hooks) {
       return result;
     },
     updates: showReport,
-    retry: () => { if (root) schedule(root, false); else location.hash = "library"; },
+    retry: () => { if (root) schedule(root, "refresh"); else location.hash = "library"; },
     error: hooks.error,
   };
   const inbox = mountTrends(host, actions);
@@ -145,81 +158,120 @@ export function monitorFleet(app: HTMLElement, hooks: Hooks) {
     updates.dataset.ready = String(!!snapshot && !running);
     updates.classList.toggle("is-busy", running);
     updates.classList.toggle("has-issues", !running && !!(snapshot?.fleet.errors.length || snapshot?.fleet.pending || (root && status)));
-    updates.title = status || `Library updates · ${snapshot?.fleet.pending || 0} pending · ${snapshot?.fleet.errors.length || 0} issues`;
+    const issues = snapshot?.fleet.errors.length ?? 0;
+    updates.title = status || `Library updates · ${snapshot?.fleet.pending || 0} pending · ${issues} issue${issues === 1 ? "" : "s"}`;
     updates.setAttribute("aria-label", updates.title);
     inbox.setSnapshot(snapshot, status);
     if (report.open) showReport();
   }
 
-  async function scan(path: string, request: number, passive: boolean) {
+  async function scan(path: string, request: number, trigger: Trigger) {
     if (!await hooks.settled(path) || request !== epoch) return;
     const progress = new Channel<[number, number]>();
     progress.onmessage = ([done, total]) => {
       if (request !== epoch || !running) return;
-      status = `Checking recordings · ${done} of ${total}`;
+      status = `${triggers[trigger]} · Checking recordings · ${done} of ${total}`;
       paint();
     };
     try {
       const next = await invoke<TrendSnapshot>("trend_refresh", { root: path, output, progress });
       if (request !== epoch) return;
+      if (verifying && snapshot?.revision === next.revision) {
+        // An unrelated write caused a native notification. No changed
+        // recording, so do not flash progress or redraw the pilot's view.
+        if (next.fleet.updates.some(file => file.retryable)) retryLater(path, true);
+        return;
+      }
       if (!batch || next.fleet.libraryChanged || next.added.length || next.changes.length) batch = next;
       snapshot = next;
       output = next.output;
       running = false;
+      lastTrigger = triggers[trigger];
       status = "";
       paint();
       hooks.publish(next);
-      if (passive || next.fleet.libraryChanged) hooks.reconcile(path);
-      // Retry transient read failures without tight loops on damaged files.
-      if (next.fleet.updates.some(file => file.error)) retryLater(path);
-      else delay = 5000;
+      if (trigger === "files" || next.fleet.libraryChanged) hooks.reconcile(path);
+      if (next.fleet.updates.some(file => file.retryable)) retryLater(path, true);
+      else retries = 0;
     } catch (error) {
       if (request !== epoch) return;
       running = false;
-      status = "Automatic update incomplete. Retrying… " + describeError(error);
+      status = "Automatic update incomplete. " + describeError(error);
+      status += retries < 3 ? " Retrying…" : " Use Refresh to try again.";
       paint();
-      if (passive) hooks.reconcile(path);
-      retryLater(path);
+      if (trigger === "files") hooks.reconcile(path);
+      if (retries < 3) retryLater(path, false);
+    } finally {
+      if (request === epoch) {
+        verifying = false;
+        if (deferredSignal) {
+          deferredSignal = false;
+          schedule(path, "signal");
+        }
+      }
     }
   }
 
-  function retryLater(path: string) {
-    timer = window.setTimeout(() => schedule(path, false), delay);
-    delay = Math.min(300000, delay * 3);
+  function retryLater(path: string, probeFiles: boolean) {
+    const request = epoch;
+    const delay = Math.min(300000, 5000 * 3 ** Math.min(retries, 4));
+    timer = window.setTimeout(async () => {
+      if (request !== epoch) return;
+      if (probeFiles && snapshot) {
+        const ready = await invoke<boolean>("trend_retry_ready", { revision: snapshot.revision }).catch(() => false);
+        if (request !== epoch) return;
+        if (!ready) {
+          retries++;
+          retryLater(path, true);
+          return;
+        }
+      }
+      retries++;
+      schedule(path, "retry");
+    }, delay);
   }
 
   function invalidate() {
     epoch++;
     window.clearTimeout(timer);
-    if (running && isTauri()) void invoke("trend_cancel").catch(() => {});
+    if ((running || verifying) && isTauri()) void invoke("trend_cancel").catch(() => {});
     running = false;
+    verifying = deferredSignal = false;
+    lastTrigger = "";
     snapshot = batch = null;
     if (report.open) report.close();
     status = "Waiting for the active library…";
     paint();
   }
 
-  function schedule(path: string, passive: boolean, folder = output) {
+  function schedule(path: string, trigger: Trigger, folder = output) {
     if (!isTauri()) return;
+    if (trigger === "signal" && root === path && (running || verifying)) {
+      deferredSignal = true;
+      return;
+    }
     if (path !== root || folder !== output) {
       invalidate();
-      delay = 5000;
     }
+    if (trigger !== "retry" && trigger !== "signal") retries = 0;
     root = path;
     output = folder;
     window.clearTimeout(timer);
     const request = ++epoch;
-    running = true;
-    status = "Checking flight history…";
-    paint();
-    timer = window.setTimeout(() => void scan(path, request, passive), 150);
+    verifying = trigger === "signal" && !!snapshot && !status;
+    running = !verifying;
+    if (running) {
+      status = triggers[trigger] + " · Checking flight history…";
+      paint();
+    }
+    timer = window.setTimeout(() => void scan(path, request, trigger), 150);
   }
   paint();
   return {
     invalidate,
     schedule,
     onChange(folder: string | null) {
-      if (root) schedule(root, false, folder);
+      if (root) schedule(root, "history", folder);
       else output = folder;
     },
     snapshot: () => snapshot,

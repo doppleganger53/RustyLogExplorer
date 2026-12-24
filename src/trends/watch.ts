@@ -1,11 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { describeError } from "../ui";
 
-type Poll = "idle" | "settling" | "changed";
+type Poll = "idle" | "settling" | "changed" | "probe";
 
 // One outstanding native request per active watch. Discard a completed
 // request if the user switched folders or manually refreshed in the meantime.
-export function libraryMonitor(changed: (path: string) => void, status: HTMLElement) {
+export function libraryMonitor(changed: (path: string, probe: boolean) => void, status: HTMLElement) {
   let generation = 0;
   let timer: number | undefined;
   let path: string | null = null;
@@ -41,7 +41,7 @@ export function libraryMonitor(changed: (path: string) => void, status: HTMLElem
           message("");
           const pending = waiters.length > 0;
           finish(true);
-          if (result === "changed" && !pending) changed(root);
+          if ((result === "changed" || result === "probe") && !pending) changed(root, result === "probe");
         }
       } catch (error) {
         if (current !== generation) return;

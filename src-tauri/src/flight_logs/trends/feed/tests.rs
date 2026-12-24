@@ -80,6 +80,8 @@ fn replay_save_and_renumber_keep_exact_in_flight_identity() {
     assert_ne!(changed.flights[0].id, flight.id);
     fs::write(&original, synthetic()).unwrap();
     let conflict = scan(root);
+    assert!(conflict.updates.iter().any(|file| file.error.is_some()));
+    assert!(conflict.updates.iter().all(|file| !file.retryable));
     assert_eq!(conflict.flights.len(), 1);
     assert!(conflict.flights[0].interval.is_none());
     assert!(conflict.flights[0]
@@ -136,6 +138,7 @@ fn multiple_intervals_are_ordered_and_archived_files_are_not_read() {
     fs::write(root.join("Wren-2026-08-01.csv"), "bad input").unwrap();
     let first = scan(root);
     assert_eq!(first.errors.len(), 1);
+    assert!(first.updates.iter().all(|file| !file.retryable));
     assert_eq!(first.flights.len(), 2);
     assert_ne!(first.flights[0].id, first.flights[1].id);
     assert!(first.flights[0].end_source_row < first.flights[1].start_source_row);
@@ -185,4 +188,29 @@ fn superseded_scan_does_not_publish_the_inventory() {
     let retry = scan(root);
     assert!(retry.library_changed);
     assert_eq!(retry.updates[0].automatic, 1);
+}
+
+#[cfg(windows)]
+#[test]
+fn exclusive_copy_waits_for_read_access_even_without_a_second_timestamp_change() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    let path = root.join("Swift-2026-08-01.csv");
+    fs::write(&path, synthetic()).unwrap();
+    let writer = fs::OpenOptions::new()
+        .write(true)
+        .share_mode(0)
+        .open(&path)
+        .unwrap();
+    let held = scan(root);
+    assert_eq!(held.pending, 0);
+    assert!(held.updates.iter().any(|file| file.retryable));
+    assert!(!can_read(&path));
+    drop(writer);
+    assert!(can_read(&path));
+    let ready = scan(root);
+    assert_eq!(ready.flights.len(), 1);
+    assert!(ready.updates.iter().all(|file| !file.retryable));
 }

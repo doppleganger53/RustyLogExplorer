@@ -93,6 +93,7 @@ export interface FileUpdate {
   duplicates: number;
   pending: number;
   error: string | null;
+  retryable: boolean;
 }
 export type Edit =
   | {kind: "rules"; rules: Rules}

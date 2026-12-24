@@ -26,7 +26,7 @@ interface LibraryOptions {
   mountPreview: (host: HTMLElement, onSummary: (file: LibraryPreviewSelection, summary: LibraryRecordingMetadata) => void) =>
     { select: (selection: LibraryPreviewSelection | null, explicit: boolean) => void; refreshUnits: () => void };
   invalidateMembership: () => void;
-  onPassiveChange: (path: string) => void;
+  onPassiveChange: (path: string, probe: boolean) => void;
   getFlyingSites: () => readonly LibraryFlyingSite[];
   matchSite: (metadata: LibraryRecordingMetadata, file: LibraryPreviewSelection) => string | number | null;
 }

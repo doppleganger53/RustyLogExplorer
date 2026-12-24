@@ -35,7 +35,7 @@ struct Watch {
     settling: bool,
     dirty: bool,
     last_check: Instant,
-    last_content_check: Instant,
+    signal: bool,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -44,26 +44,29 @@ pub(crate) enum Poll {
     Idle,
     Settling,
     Changed,
+    Probe,
 }
 
 impl Watch {
     fn observe(&mut self, files: Snapshot, notified: bool, now: Instant) -> Poll {
         self.last_check = now;
-        // A replacement may preserve both length and modification time. Even
-        // an identical listing needs a content check after a native signal.
-        self.dirty |= notified;
-        if files != self.files || (notified && !self.settling) {
+        // Elapsed time alone isn't evidence of a change. A native signal
+        // can also be an unrelated write or a same-metadata replacement.
+        self.signal |= notified;
+        if files != self.files {
             self.files = files;
             self.settling = true;
             self.dirty = true;
             return Poll::Settling;
         }
         self.settling = false;
-        if std::mem::take(&mut self.dirty)
-            || now.duration_since(self.last_content_check) >= Duration::from_secs(600)
-        {
-            self.last_content_check = now;
+        if std::mem::take(&mut self.dirty) {
+            self.signal = false;
             return Poll::Changed;
+        }
+        if self.signal && !notified {
+            self.signal = false;
+            return Poll::Probe;
         }
         Poll::Idle
     }
@@ -77,12 +80,12 @@ impl Watch {
             signal => signal.flatten().unwrap_or(false),
         };
         let fallback = Duration::from_secs(if self.changes.is_some() { 30 } else { 5 });
-        if !self.settling && !notified && self.last_check.elapsed() < fallback {
+        if !self.settling && !self.signal && !notified && self.last_check.elapsed() < fallback {
             return Ok(Poll::Idle);
         }
         // Retry after a disconnected drive or failed enumeration, even when
         // the consumed notification was the only evidence of a replacement.
-        self.dirty |= notified;
+        self.signal |= notified;
         let files = active_snapshot(&self.root, &self.database)?;
         Ok(self.observe(files, notified, Instant::now()))
     }
@@ -105,7 +108,7 @@ pub(super) fn scan_and_watch(
         settling: true,
         dirty: false,
         last_check: now,
-        last_content_check: now,
+        signal: false,
     };
     *app.state::<LibraryWatch>()
         .inner()
@@ -244,7 +247,7 @@ mod tests {
             settling: true,
             dirty: false,
             last_check: now,
-            last_content_check: now,
+            signal: false,
         };
         let mut files = Snapshot::new();
         assert_eq!(watch.observe(files.clone(), false, now), Poll::Idle);
@@ -255,11 +258,11 @@ mod tests {
         assert_eq!(watch.observe(files.clone(), false, now), Poll::Settling);
         assert_eq!(watch.observe(files.clone(), false, now), Poll::Changed);
         assert_eq!(watch.observe(files.clone(), false, now), Poll::Idle);
-        assert_eq!(watch.observe(files.clone(), true, now), Poll::Settling);
-        assert_eq!(watch.observe(files.clone(), false, now), Poll::Changed);
+        assert_eq!(watch.observe(files.clone(), true, now), Poll::Idle);
+        assert_eq!(watch.observe(files.clone(), false, now), Poll::Probe);
         assert_eq!(
             watch.observe(files.clone(), false, now + Duration::from_secs(600)),
-            Poll::Changed
+            Poll::Idle
         );
         files.clear();
         assert_eq!(

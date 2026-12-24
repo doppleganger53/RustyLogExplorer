@@ -224,7 +224,6 @@ export function mountFlightLogs(
     onBookSaved(book) {
       if (bookSelect.value === book.aircraft) setDocument(book);
       setReview(null);
-      onChange(output);
     },
     refreshBackups(aircraft) {
       handle(() => reviewBackups(aircraft, new Set([aircraft])), "Finding aircraft in your backups…");
@@ -763,9 +762,9 @@ export function mountFlightLogs(
     catalog = result;
     const initial = queuedFleet?.output === catalog.outputDir && queuedFleet.root === root ? queuedFleet : null;
     history.setContext(root, catalog, initial?.fleet);
-    const outputChanged = output !== catalog.outputDir;
+    // Opening Flight Logs resolves the same default output already used by
+    // the background monitor. Only the folder picker changes that scope.
     output = catalog.outputDir;
-    if (outputChanged) onChange(output);
     if (resetAircraft || catalogRoot !== currentRoot || hadAllSelected) {
       selected.clear();
       for (const aircraft of catalog.aircraft) selected.add(aircraft);
@@ -1038,7 +1037,6 @@ export function mountFlightLogs(
       const selection = [...items].filter(([input]) => input.checked).map(([, path]) => path);
       const result = await flightLogs.archive(current.revision, selection);
       setReview(null);
-      onChange(output);
       if (result.moved.length) refreshLibrary();
       notice([`Archived ${result.moved.length} of ${selection.length} recordings.`, ...result.errors].join(" "));
     }, "Archiving selected recordings…") : undefined);
@@ -1101,7 +1099,6 @@ export function mountFlightLogs(
     handle(async () => {
       if (!output) return;
       setDocument(await flightLogs.notes(output, book.aircraft, row, pilotNotes.value, book.digest));
-      onChange(output);
       setReview(null);
       if (catalog) history.setContext(root, catalog);
       notice("Pilot notes saved.");

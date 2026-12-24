@@ -474,6 +474,32 @@ pub(crate) fn trend_cancel(session: State<'_, Arc<TrendSession>>) {
     session.generation.fetch_add(1, Ordering::AcqRel);
 }
 
+// A writer can release a file lock without changing the directory metadata.
+// Probe only failed reads, using paths from the native snapshot.
+#[tauri::command]
+pub(crate) async fn trend_retry_ready(
+    revision: u64,
+    session: State<'_, Arc<TrendSession>>,
+) -> Result<bool, String> {
+    let session = Arc::clone(&session);
+    blocking(move || {
+        let snapshot = session
+            .current
+            .lock()
+            .map_err(|e| e.to_string())?
+            .as_ref()
+            .filter(|live| live.snapshot.revision == revision)
+            .map(|live| Arc::clone(&live.snapshot));
+        Ok(snapshot.is_some_and(|data| {
+            data.fleet
+                .updates
+                .iter()
+                .any(|file| file.retryable && feed::can_read(&data.root.join(&file.path)))
+        }))
+    })
+    .await
+}
+
 #[tauri::command]
 pub(crate) async fn trend_edit(
     revision: u64,

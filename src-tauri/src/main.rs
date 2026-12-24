@@ -419,6 +419,7 @@ fn main() {
             flight_logs::trends::session::trend_refresh,
             flight_logs::trends::session::trend_edit,
             flight_logs::trends::session::trend_cancel,
+            flight_logs::trends::session::trend_retry_ready,
             flight_logs::history::flight_log_trace,
             logbook::flight_history_export,
             flight_logs::flight_log_review,

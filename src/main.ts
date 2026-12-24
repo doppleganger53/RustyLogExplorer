@@ -144,10 +144,10 @@ const library = mountLibrary(required(libraryPage, "[data-library-content]"), as
   }
 }, showError, (path, retryErrors) => {
   logbookView?.setLibrary(path, retryErrors);
-  monitor.schedule(path, false);
+  monitor.schedule(path, retryErrors ? "refresh" : "library");
   void refreshSites(path, retryErrors);
 }, {
-  onPassiveChange: path => monitor.schedule(path, true),
+  onPassiveChange: (path, probe) => monitor.schedule(path, probe ? "signal" : "files"),
   mountPreview: (host, onSummary) => mountPreview(host, openPreview, onSummary),
   invalidateMembership() {
     // Retire pending UI callbacks as well as the native readers. A failed
@@ -165,7 +165,7 @@ const library = mountLibrary(required(libraryPage, "[data-library-content]"), as
 });
 mountLegacyImport(required(libraryPage, "[data-import]"), showError, () => {
   logbookView?.invalidateReview();
-  if (libraryRoot) monitor.schedule(libraryRoot, false);
+  if (libraryRoot) monitor.schedule(libraryRoot, "history");
   if (libraryRoot) void refreshSites(libraryRoot, false);
 });
 openButton.addEventListener("click", () => void browse());
