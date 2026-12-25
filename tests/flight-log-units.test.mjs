@@ -13,7 +13,7 @@ test("logbook metric headers and numbers change together without mutating export
   const original = structuredClone({ headers, rows });
   const projected = metricColumns(headers, rows);
   assert.deepEqual(projected.map(c => [c.heading, ...c.values]), [
-    ["Maximum GPS Alt(ft)", "100", ""], ["Maximum Temp2(°F)", "13.7778", "n/a"],
+    ["Maximum GPS Alt(ft)", "100", ""], ["Maximum Temp2(°F)", "13.8", "n/a"],
     ["Maximum Airspeed(mph)", "22.3694", "26.8432"], ["Maximum VSpd(ft/s)", "-10", "0"],
     ["Maximum Pressure(PSI)", "14.6959", "—"],
   ]);

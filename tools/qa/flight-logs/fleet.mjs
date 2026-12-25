@@ -16,7 +16,7 @@ const ready = '[data-trend-updates][data-ready=true]';
 // Reuse the detector-confirmed frozen input. Give each airborne interval a
 // single known peak, an even higher ground value, and a paired temperature.
 // The July 6 file has two intervals, peaking at source rows 120 and 420.
-function recording(template, day, peak, twice = false) {
+function recording(template, day, peak, { twice = false, suspect = false } = {}) {
   const [header, ...lines] = template.trimEnd().split(/\r?\n/);
   const date = '2026-07-' + String(day).padStart(2, '0');
   const fahrenheit = day <= 6;
@@ -25,6 +25,8 @@ function recording(template, day, peak, twice = false) {
     const t = second % 300;
     const time = new Date(Date.UTC(2026, 6, day, 9, 0, second)).toISOString().slice(11, 19);
     const sensors = lines[Math.min(t, 259)].split(',').slice(2);
+    // An impossible VFR sample flags the flight without changing its servo peak.
+    if (suspect && t === 100) sensors[0] = 101;
     const amps = t < 60 || t > 180 ? 99 : t === 120 ? peak : 0.5;
     result.push([date, time, ...sensors, amps, fahrenheit ? 104 : 40].join(','));
   }
@@ -237,6 +239,99 @@ async function checkInbox(browser, options) {
   return flags;
 }
 
+// Delay delivery of a real Rust proposal so we can aim while the dialog is
+// still calculating, even on a fast runner. Always restore the IPC transport.
+async function holdQualityPreview({ dom }, trigger, whilePending) {
+  await dom(() => {
+    const endpoint = window.__TAURI_INTERNALS__.convertFileSrc('trend_edit', 'ipc');
+    const original = window.fetch;
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const held = window.__qualityPreview = {
+      finish() {
+        window.fetch = original;
+        release();
+        delete window.__qualityPreview;
+      },
+    };
+    window.fetch = async (url, init) => {
+      if (url !== endpoint) return original(url, init);
+      const response = await original(url, init);
+      held.received = true;
+      await gate;
+      return response;
+    };
+  });
+  try {
+    await trigger();
+    await waitFor(() => dom(() => window.__qualityPreview.received), 'packaged quality proposal held');
+    assert(await dom(() => {
+      const dialog = document.querySelector('dialog.trend-control[open]');
+      return dialog.querySelector('.tc-status').textContent.includes('Calculating preview') &&
+        dialog.querySelector('[data-apply]').disabled;
+    }), 'A pending preview cannot be applied');
+    return await whilePending();
+  } finally {
+    await dom(() => window.__qualityPreview.finish());
+  }
+}
+
+function qualityTargets() {
+  const dialog = document.querySelector('dialog.trend-control[open]');
+  const center = element => {
+    const { x, y, width, height } = element.getBoundingClientRect();
+    return { x: x + width / 2, y: y + height / 2 };
+  };
+  return {
+    boxes: [...dialog.querySelectorAll('.tc-candidate input')].map(center),
+    cancel: center(dialog.querySelector('[data-cancel]')),
+    apply: center(dialog.querySelector('[data-apply]')),
+  };
+}
+
+async function checkDelayedQuality(browser, waitUi) {
+  const { click, dom, cdp, screenshot } = browser;
+  const pending = await holdQualityPreview(browser, () => click('[data-trend-quality]'), async () => {
+    const positions = await dom(qualityTargets);
+    assert.equal(positions.boxes.length, 3);
+    assert(await dom(({ x, y }) => document.elementFromPoint(x, y) ===
+      document.querySelector('.tc-candidate input'), positions.boxes[0]));
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', ...positions.boxes[0] });
+    await screenshot('fleet-quality-pending');
+    return positions;
+  });
+  await waitUi('initial quality proposal ready', showing, control + ' [data-apply]:enabled');
+  assert.deepEqual(await dom(qualityTargets), pending, 'Proposal arrival keeps controls stationary');
+  await screenshot('fleet-quality-ready');
+  await holdQualityPreview(browser, async () => {
+    // Use the original coordinates, without re-querying or clicking a DOM node.
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await cdp('Input.dispatchMouseEvent', { type, ...pending.boxes[0], button: 'left', clickCount: 1 });
+    }
+  }, async () => {
+    assert.deepEqual(await dom(qualityTargets), pending, 'Recalculation keeps controls stationary');
+    const omitted = await dom(() => [...document.querySelectorAll('.tc-candidate:has(:checked) .tc-flight')]
+      .map(el => el.textContent));
+    assert.equal(omitted.length, 1);
+    assert.match(omitted[0], /2026-07-02/);
+  });
+  await waitUi('omission proposal ready', showing, control + ' [data-apply]:enabled');
+  const settled = await dom(qualityTargets);
+  assert.deepEqual(settled, pending, 'A changed proposal keeps controls stationary');
+  await click(control + ' [data-apply]');
+  await waitUi('only the intended flight was omitted', () => {
+    const gaps = document.querySelectorAll('[data-trend-chart] .te-missing');
+    return gaps.length === 1 && gaps[0].title.includes('2026-07-02') &&
+      document.querySelector('.trend-evidence h2')?.textContent.includes('ELE L curr') &&
+      document.querySelector('.trend-inbox [data-undo]')?.textContent === 'Undo exclusions';
+  });
+  await waitUi('selection retained after applying the omission', selected, 7, 8);
+  await click('.trend-inbox [data-undo]');
+  await waitUi('undo restored the reviewed alert', showing, current + ' [aria-label=Reviewed]');
+  await waitUi('undo kept the selected flight', selected, 7, 8);
+  return { pending, settled, omittedDay: 2 };
+}
+
 async function checkControls(browser, { waitUi }) {
   const { click, dom, screenshot } = browser;
   await click('[data-trend-reviewed]');
@@ -263,6 +358,7 @@ async function checkControls(browser, { waitUi }) {
     document.querySelector('dialog.trend-control .tc-preview')?.innerText.includes('ELE L curr'));
   await screenshot('fleet-rules');
   await click(control + ' [data-cancel]');
+  const delayedQuality = await checkDelayedQuality(browser, waitUi);
   await click('[data-trend-quality]');
   const suspect = control + ' .tc-candidate';
   await waitUi('quality report', showing, suspect);
@@ -304,6 +400,7 @@ async function checkControls(browser, { waitUi }) {
   await waitUi('mark unread', oneUnread);
   await click('[data-trend-reviewed]');
   await waitUi('review state restored', showing, current + ' [aria-label=Reviewed]');
+  return delayedQuality;
 }
 
 async function checkDecisions(browser, { waitUi }) {
@@ -350,7 +447,8 @@ export async function verifyFleet(browser, options) {
   await mkdir(books, { recursive: true });
   assert.deepEqual(await hashTree(books), {}, 'isolated runner starts with no default books');
   for (let day = 1; day <= 5; day++) {
-    await writeFile(join(root, 'Kestrel', 'day' + day + '.csv'), recording(template, day, 1));
+    await writeFile(join(root, 'Kestrel', 'day' + day + '.csv'),
+      recording(template, day, 1, { suspect: day === 2 || day === 4 }));
   }
   await click('[data-nav=library]');
   await pick('Open library', root);
@@ -361,7 +459,7 @@ export async function verifyFleet(browser, options) {
   await waitUi('Telemetry start screen', showing, '[data-trend-shortcut]');
   assert(!await dom(showing, '[data-trend-badge]'));
 
-  const two = recording(template, 6, 1.5, true);
+  const two = recording(template, 6, 1.5, { twice: true });
   const target = join(root, 'Kestrel', 'day6.csv');
   const last = join(root, 'Kestrel', 'day8.csv');
   // Leave one complete interval in the unfinished file until the watcher
@@ -416,7 +514,7 @@ export async function verifyFleet(browser, options) {
   assert.match(await dom(() => document.querySelector('[data-report-body]').innerText), /\b0 analyzed this scan/);
   await pressKey('Escape', 27);
   const flags = await checkInbox(browser, options);
-  await checkControls(browser, options);
+  const delayedQuality = await checkControls(browser, options);
   await checkDecisions(browser, options);
   assert.deepEqual(await hashTree(root), original, 'passive analysis and decisions preserved recordings');
   assert.deepEqual(await hashTree(books), {}, 'no books written without explicit approval');
@@ -435,7 +533,7 @@ export async function verifyFleet(browser, options) {
   assert.equal([...text.matchAll(/\| 2026-07-\d\d /g)].length, 8);
   await click('[data-nav=trends]');
   await waitUi('reviewed after save', showing, current + ' [aria-label=Reviewed]');
-  return { flags, update, saved };
+  return { flags, update, saved, delayedQuality };
 }
 
 async function checkScrolling(browser, { root, waitUi, compactMetrics, pressKey }, template) {

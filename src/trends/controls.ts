@@ -330,6 +330,7 @@ export function openControl(kind: ControlKind, ctx: ControlContext): void {
   const { snapshot, actions } = ctx;
   const flights = new Map(snapshot.fleet.flights.map(f => [f.id, f]));
   const dialog = element("dialog", "", "trend-control");
+  if (kind === "quality") dialog.classList.add("tc-quality");
   dialog.setAttribute("aria-label", titles[kind]);
   const header = element("header");
   const close = button("×", () => dialog.close());
@@ -363,7 +364,12 @@ export function openControl(kind: ControlKind, ctx: ControlContext): void {
     window.clearTimeout(timer);
     ready = null;
     apply.disabled = true;
-    preview.hidden = true;
+    // Removing the old proposal can clamp scrollTop and move the checkbox
+    // under the pointer. Keep its space, but never show stale results.
+    if (kind === "quality" && preview.childElementCount) {
+      preview.style.minHeight = preview.getBoundingClientRect().height + "px";
+    }
+    preview.hidden = kind !== "quality";
     preview.replaceChildren();
     status.setAttribute("role", "status");
     status.textContent = "Calculating preview…";

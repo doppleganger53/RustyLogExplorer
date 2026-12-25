@@ -27,6 +27,13 @@
 .trend-control strong { color: var(--ink); }
 .trend-control .tc-body { overflow: auto; overscroll-behavior: contain; }
 .trend-control .tc-body > * + * { margin-top: 12px; }
+/* Preview height, the scrollbar and wrapping status text must not move a
+   flight choice between aiming at it and clicking it. */
+.trend-control.tc-quality { height: min(50rem, 94dvh); }
+.tc-quality .tc-body { flex: 1; scrollbar-gutter: stable; overflow-anchor: none; }
+.tc-quality .tc-preview:empty { visibility: hidden; }
+.tc-quality .tc-status { height: 2lh; align-content: center; }
+.tc-quality .tc-inclusion { flex: 0 0 5em; text-align: right; }
 .trend-control .tc-options { flex-wrap: wrap; justify-content: space-between; }
 .trend-control :is(.tc-candidate, .tc-gap) {
   border-top: 1px solid var(--border);

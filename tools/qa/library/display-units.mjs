@@ -34,8 +34,8 @@ export async function displayUnitChecks(session, inputs, evidence) {
   const fixture = [
     'Date,Time,Altitude(ft),VSpd(ft/s),GPS speed(mph),Tank pressure(bar),Motor Temp(°F)',
     '2026-08-01,12:00:00,0,0,0,1.1234567890123,-4',
-    '2026-08-01,12:00:01,100,-10,10,1,32',
-    '2026-08-01,12:00:02,50,10,20,2,86',
+    '2026-08-01,12:00:01,100,-10,10,1,286',
+    '2026-08-01,12:00:02,50,10,20,2,300',
   ].join('\n');
   const folder = 'Unit fixtures';
   const create = async (folder, name) => {
@@ -50,11 +50,11 @@ export async function displayUnitChecks(session, inputs, evidence) {
   await openPreviewLibrary(session, inputs, folder, 1);
   await choose(session, 'Trainer.csv');
   const card = '[data-preview-metrics] [data-metric="max:Altitude(ft)"]';
-  const preview = () => dom(card => [
-    document.querySelector(card + ' [data-value]').textContent,
-    document.querySelector('[data-plot-markers] [data-extreme="max:Altitude(ft)"]').textContent,
+  const preview = (key = 'max:Altitude(ft)') => dom(key => [
+    document.querySelector(`[data-preview-metrics] [data-metric="${key}"] [data-value]`).textContent,
+    document.querySelector(`[data-plot-markers] [data-extreme="${key}"]`).textContent,
     document.querySelector('[data-plot-reading]').textContent.trim(),
-  ], card);
+  ], key);
   await click(card);
   const result = evidence.checks.units = { original: await preview() };
   assert.deepEqual(result.original.slice(0, 2), ['100 ft', '100 ft']);
@@ -70,6 +70,7 @@ export async function displayUnitChecks(session, inputs, evidence) {
   result.before = await pinned(session);
   assert.equal(result.before.values.Altitude, '100 ft');
   assert.equal(result.before.values.VSpd, '-10 ft/s');
+  assert.equal(result.before.values['Motor Temp'], '286 °F');
   await settings(session);
   assert.deepEqual(await selected(session), defaults);
   for (const [i, key] of ['distance', 'altitude', 'speed', 'pressure', 'temperature'].entries()) {
@@ -83,7 +84,7 @@ export async function displayUnitChecks(session, inputs, evidence) {
   assert.deepEqual(result.after.channels, result.before.channels);
   assert.deepEqual(result.after.values, {
     Altitude: '30.48 m', VSpd: '-3.048 m/s', 'GPS speed': '16.0934 km/h',
-    'Tank pressure': '100 kPa', 'Motor Temp': '0 °C',
+    'Tank pressure': '100 kPa', 'Motor Temp': '141.1 °C',
   });
   await screenshot('telemetry-display-units');
   await button('Library');
@@ -91,6 +92,15 @@ export async function displayUnitChecks(session, inputs, evidence) {
   result.converted = await preview();
   assert.deepEqual(result.converted.slice(0, 2), ['30.48 m', '30.48 m']);
   assert.match(result.converted[2], /30\.48 m$/);
+  await click('[data-edit-metrics]');
+  await select('[data-metric-choices] select:first-child', 'max:Motor Temp(°F)');
+  await click('[data-save-metrics]');
+  await waitFor(() => dom(() => document.querySelector('[data-preview-settings]').hidden &&
+    document.querySelector('[data-plot-markers] [data-extreme="max:Motor Temp(°F)"]') !== null), 'temperature peak loaded');
+  await click('[data-preview-metrics] [data-metric="max:Motor Temp(°F)"]');
+  result.temperature = await preview('max:Motor Temp(°F)');
+  assert.deepEqual(result.temperature.slice(0, 2), ['148.9 °C', '148.9 °C']);
+  assert.match(result.temperature[2], /148\.9 °C$/);
   await openPreviewLibrary(session, inputs, 'Another library', 1);
   await choose(session, 'Glider.csv');
   await click(card);

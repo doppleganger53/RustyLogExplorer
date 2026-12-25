@@ -35,6 +35,7 @@ Open **Settings** beside **Open log** to change the units for all aircraft and l
 
 - Automatic distance uses feet through 1,000 ft and miles above that, or meters through 1,000 m and kilometers above that. A plotted scale keeps one unit across its range.
 - Altitude stays in feet or meters at every height. Vertical speed follows it in ft/s or m/s. Speed controls horizontal ground and air speeds.
+- Library cards and plot markers show converted temperatures to at most one decimal place. A narrow chart range may show extra digits on the axis to distinguish its endpoints.
 - **As recorded** keeps the source unit. Unknown measurements and unsupported units stay as logged. Map calculations use their original geometry. Generated logbooks and CSV exports keep the source measurements regardless of display settings.
 
 ### Browse, compare and replay

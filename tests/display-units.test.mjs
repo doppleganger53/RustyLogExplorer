@@ -1,6 +1,6 @@
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { channelScale, defaults, displayScale, headerUnit, options, setDisplayUnits, validUnits } from '../test-results/js/display-units.js';
+import { axisBounds, channelScale, defaults, displayScale, headerUnit, options, setDisplayUnits, validUnits } from '../test-results/js/display-units.js';
 
 beforeEach(() => setDisplayUnits(defaults));
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, a + ' ≈ ' + b);
@@ -76,6 +76,28 @@ test('temperature offsets, pressure and duplicate channel suffixes', () => {
   assert.equal(channelScale({ label: 'EGT(Fahrenheit)', unit: 'Fahrenheit' }).format(212), '100');
   close(displayScale('pressure', 'hPa').convert(1013.25), 29.921252401895);
   assert.equal(sensor.label, 'Motor Temp[°C].1');
+});
+
+test('converted temperature labels round to tenths without changing readings or explicit precision', () => {
+  assert.equal(displayScale('temperature', '°C').format(20.12), '68.2');
+  setDisplayUnits({ ...defaults, temperature: '°C' });
+  const scale = channelScale({ label: 'Motor Temp(°F)', unit: '°F' });
+  assert.equal(scale.format(300), '148.9');
+  assert.equal(scale.format(286), '141.1');
+  assert.equal(scale.format(32), '0');
+  assert.equal(scale.format(31.99), '0');
+  assert.equal(scale.format(30), '-1.1');
+  assert.equal(scale.format(300, 3), '148.889');
+  assert.equal(scale.formatDisplay(scale.convert(286)), '141.1');
+  assert.equal(scale.formatDisplay(10, 3), '10.000');
+  assert.deepEqual(axisBounds(scale, 286, 300), ['141.1', '148.9']);
+  assert.deepEqual(axisBounds(scale, 32, 32.02), ['0.00', '0.01']);
+  assert.deepEqual(axisBounds(scale, 32, 32), ['0', '0']);
+  close(scale.convert(300), 1340 / 9);
+  close(scale.invert(scale.convert(286)), 286);
+  assert.equal(displayScale('temperature', '°C').format(20.123456789), '20.123456789');
+  setDisplayUnits({ ...defaults, temperature: 'recorded' });
+  assert.equal(displayScale('temperature', '°F').format(300.123456789), '300.123456789');
 });
 
 test('unknown, mismatched, missing, same-unit and as-recorded readings retain their source values', () => {

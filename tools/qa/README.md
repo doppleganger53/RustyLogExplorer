@@ -28,6 +28,8 @@ The fleet check uses a fresh WebView profile and the disposable runner's empty d
 
 Inspect from Flight readings and from the chart opens two different flights in the same recording in Telemetry. The check verifies each interval, the single selected sensor, pinned rows 120 and 420, saved channel preferences and the return to the same Trends reading. It previews how excluding the 9 A reading changes coverage and status, edits a rule, undoes an equipment change and checks that only an explicit save writes Markdown. After restart, it checks recovery from a locked book, then adds three recovery readings and a second aircraft with 18 flags to check scrolling and pinned headings at 150% scale.
 
+Two additional flights contain an invalid VFR sample. The Data quality check holds back the native proposal, records the three checkbox positions and clicks the first position after the response arrives. It verifies that only the intended flight is omitted and that Apply and Undo retain the selected sensor and flight. The units checks compare converted temperature labels with the original values saved to Markdown and CSV.
+
 Check a changed expectation against the synthetic input. When investigating compatibility with SloppyLogExplorer, run both apps with the same inputs and starting state, then record both revisions and the observed difference. The [completed rewrite record](../../ROADMAP.md#compatibility-records) links the original comparisons.
 
 For a performance question, use the [benchmark guide](benchmarks/README.md) to select a workload and a verified package.

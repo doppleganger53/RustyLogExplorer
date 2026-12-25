@@ -3,7 +3,7 @@ import type { ChannelExtrema, MetricChoice, RecordingInterval, SampleTarget } fr
 import { metricName } from "./recording-metrics";
 import { lowerBound } from "./chart-extrema";
 import { clockLabel, durationLabel } from "./library-format";
-import { channelScale, type DisplayScale } from "./display-units";
+import { axisBounds, channelScale, type DisplayScale } from "./display-units";
 import { icon, required } from "./ui";
 
 const colors = ["#76e1ca", "#92bcff", "#deb1fd", "#f3c488"];
@@ -328,9 +328,9 @@ export function mountPreviewPlot(host: HTMLElement, cards: HTMLElement, inspect:
         ctx.fillStyle = "#a1b5c1";
         ctx.fillText(track.scale.unit, 6, y + step / 2 + 14, left - 16);
         ctx.textAlign = "right";
-        const axis = (n: number) => track.scale.changed ? track.scale.format(n) : String(Number(n.toPrecision(5)));
-        ctx.fillText(axis(channel.max.value), left - 7, y + 12, left - 16);
-        if (channel.min.value !== channel.max.value) ctx.fillText(axis(channel.min.value), left - 7, y + step - 5, left - 16);
+        const [low, high] = axisBounds(track.scale, channel.min.value, channel.max.value);
+        ctx.fillText(high, left - 7, y + 12, left - 16);
+        if (channel.min.value !== channel.max.value) ctx.fillText(low, left - 7, y + step - 5, left - 16);
         ctx.strokeStyle = color;
         ctx.lineWidth = 1.5;
         ctx.lineJoin = ctx.lineCap = "round";
