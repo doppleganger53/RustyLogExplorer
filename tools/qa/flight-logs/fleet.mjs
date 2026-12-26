@@ -16,13 +16,13 @@ const ready = '[data-trend-updates][data-ready=true]';
 // Reuse the detector-confirmed frozen input. Give each airborne interval a
 // single known peak, an even higher ground value, and a paired temperature.
 // The July 6 file has two intervals, peaking at source rows 120 and 420.
-function recording(template, day, peak, { twice = false, suspect = false } = {}) {
+function recording(template, day, peak, { twice = false, suspect = false, seconds = twice ? 560 : 260 } = {}) {
   const [header, ...lines] = template.trimEnd().split(/\r?\n/);
   const date = '2026-07-' + String(day).padStart(2, '0');
   const fahrenheit = day <= 6;
   const result = [header + ',ELE L curr(A),ELE L temp(' + (fahrenheit ? '°F' : '°C') + ')'];
-  for (let second = 0; second < (twice ? 560 : 260); second++) {
-    const t = second % 300;
+  for (let second = 0; second < seconds; second++) {
+    const t = twice ? second % 300 : second;
     const time = new Date(Date.UTC(2026, 6, day, 9, 0, second)).toISOString().slice(11, 19);
     const sensors = lines[Math.min(t, 259)].split(',').slice(2);
     // An impossible VFR sample flags the flight without changing its servo peak.
@@ -728,15 +728,60 @@ async function checkLockedBook(browser, { waitUi, hashTree, root }) {
   assert.deepEqual(await hashTree(root), original);
 }
 
+// Switch from a cold scan on the first nonzero native progress event. Only
+// the destination picker is simulated, so the OS dialog cannot outlast the scan.
+async function switchDuringScan({ dom, pick, click }, waitUi, source, destination, template) {
+  await mkdir(join(source, 'Osprey'), { recursive: true });
+  for (let day = 1; day <= 20; day++) {
+    await writeFile(join(source, 'Osprey', 'day' + day + '.csv'), recording(template, day, 1, { seconds: 12000 }));
+  }
+  await dom((source, destination) => {
+    const endpoint = command => window.__TAURI_INTERNALS__.convertFileSrc(command, 'ipc');
+    const original = window.fetch;
+    const status = document.querySelector('.trend-inbox [data-status]');
+    const state = window.__fleetSwitch = {};
+    const observer = new MutationObserver(() => {
+      if (!state.started || !status.textContent.includes('10 of 20')) return;
+      observer.disconnect();
+      state.progress = status.textContent;
+      document.querySelector('[data-library-pick]').click();
+    });
+    observer.observe(status, { childList: true });
+    window.fetch = async (url, init) => {
+      if (state.progress && url === endpoint('plugin:dialog|open')) {
+        window.fetch = original;
+        return Response.json(destination, { headers: { 'Tauri-Response': 'ok' } });
+      }
+      if (url !== endpoint('trend_refresh') || document.querySelector('[data-library-path]').textContent !== source) {
+        return original(url, init);
+      }
+      state.started = true;
+      const response = await original(url, init);
+      state.result = response.headers.get('Tauri-Response') === 'ok' ? 'completed' : (await response.clone().json()).message;
+      return response;
+    };
+  }, source, destination);
+  await pick('Open library', source);
+  const result = await waitUi('native source scan returned', () => window.__fleetSwitch.result && window.__fleetSwitch);
+  assert.match(result.progress, /10 of 20/);
+  assert.match(result.result, /Flight history changed/);
+  await waitUi('destination library settled', (path, s) =>
+    document.querySelector('[data-library-path]')?.textContent === path && !!document.querySelector(s), destination, ready);
+  await click('[data-trend-updates]');
+  const report = await dom(() => document.querySelector('[data-report-body]').textContent);
+  assert.match(report, /Raven.*ground\.csv/);
+  assert.doesNotMatch(report, /Osprey|Flight history changed/);
+  await click('[data-trend-report] form button');
+  return result;
+}
+
 async function checkCachedReopen(browser, { root, waitUi, ground, pressKey }, template) {
   const { click, pick, dom, screenshot } = browser;
   const other = join(root, '..', 'Other Fleet');
   await mkdir(join(other, 'Raven'), { recursive: true });
   await copyFile(ground, join(other, 'Raven', 'ground.csv'));
   await click('[data-nav=library]');
-  await pick('Open library', other);
-  await waitUi('second library settled', (path, s) =>
-    document.querySelector('[data-library-path]')?.textContent === path && !!document.querySelector(s), other, ready);
+  const midScan = await switchDuringScan(browser, waitUi, join(root, '..', 'Cold Fleet'), other, template);
   assert(!await dom(s => !!document.querySelector(s), kestrel), 'No Kestrel alert in the other library');
 
   // Add a flight while this library is inactive, outside the watcher.
@@ -760,7 +805,7 @@ async function checkCachedReopen(browser, { root, waitUi, ground, pressKey }, te
   await pressKey('Escape', 27);
   if (await dom(showing, kestrel + '[aria-expanded=false]')) await click(kestrel);
   await waitUi('Kestrel open after reconciliation', showing, kestrel + '[aria-expanded=true]');
-  return { cachedFlights, addedReads };
+  return { midScan, cachedFlights, addedReads };
 }
 
 export async function verifyFleetRestart(browser, options, evidence) {

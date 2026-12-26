@@ -1,6 +1,6 @@
 # Reviewing desktop third-party notices
 
-The 0.1.5 inventory uses the locks from `0dc379b7a619fa5c3e70f9398f0161dbdb8da67a` with only the application version changed. The [Windows inventory](../licenses/third-party.txt) and [Apple silicon supplement](../licenses/macOS.txt) are reviewed snapshots. Repeat this review when dependencies, features or production imports change.
+The 0.1.6 release uses the same runtime packages and versions as 0.1.5. The updated Cargo features and Unix test dependency leave both inventories unchanged. The [Windows inventory](../licenses/third-party.txt) and [Apple silicon supplement](../licenses/macOS.txt) are reviewed snapshots. Repeat this review when dependencies, features or production imports change.
 
 ## Inventory from a clean checkout
 

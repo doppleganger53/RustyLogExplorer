@@ -283,6 +283,8 @@ jobs:
           test "$(uname -m)" = arm64
           npm ci
           npm run tauri -- build --ci --bundles app -- --locked
+      - name: Verify the desktop tests compile on macOS
+        run: cargo test --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol --no-run
       - name: Sign locally and verify the archived app
         shell: bash
         run: |
