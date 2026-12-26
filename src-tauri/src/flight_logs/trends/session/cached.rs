@@ -11,7 +11,7 @@ pub(super) fn scope(root: &Path, output: &Path) -> String {
 }
 
 pub(super) fn publish(
-    db: &Connection,
+    db: &mut Connection,
     scope: &str,
     version: i64,
     changed: Option<&Stored>,
@@ -19,7 +19,9 @@ pub(super) fn publish(
 ) -> Result<i64, String> {
     // Snapshot serialization intentionally omits the parsed intervals.
     let bytes = serde_json::to_vec(snapshot).map_err(|e| e.to_string())?;
-    let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
     tx.execute_batch(
         "CREATE TABLE IF NOT EXISTS trend_snapshots (
             scope TEXT PRIMARY KEY, display_version INTEGER NOT NULL,

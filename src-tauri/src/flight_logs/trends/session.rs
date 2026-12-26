@@ -295,16 +295,21 @@ fn apply(prefs: &mut Preferences, previous: &Snapshot, edit: Edit) -> Result<(),
             }
             // A user-requested preview can replace affected inputs. Ordinary
             // refresh (including older imports) must never shift a locked set.
+            let first_in_period = match &period.start {
+                Some(start) => series.points.iter().position(|p| &p.flight_id == start),
+                None => Some(0),
+            };
             let last_member = series
                 .points
                 .iter()
                 .rposition(|p| period.reference.contains(&p.flight_id));
+            let reference_span = first_in_period
+                .zip(last_member)
+                .and_then(|(first, last)| series.points.get(first..=last));
             if before.symmetric_difference(&omitted).any(|f| {
                 period.reference.contains(f)
                     || before.contains(f)
-                        && last_member.is_some_and(|last| {
-                            series.points[..=last].iter().any(|p| &p.flight_id == f)
-                        })
+                        && reference_span.is_some_and(|span| span.iter().any(|p| &p.flight_id == f))
             }) {
                 period.reference.clear();
                 period.fixed = None;
@@ -424,7 +429,7 @@ impl TrendSession {
             version
         } else {
             cached::publish(
-                &db,
+                &mut db,
                 &scope,
                 version,
                 (!unchanged).then_some(&data),
@@ -474,14 +479,15 @@ impl TrendSession {
             changes: previous.changes.clone(),
         });
         if !preview {
-            let db = decision_db(database)?;
+            let mut db = decision_db(database)?;
             let mut data = Stored {
                 preferences: prefs,
                 seen: live.data.seen.clone(),
                 transitions: live.data.transitions.clone(),
             };
             data.reconcile(&result.fleet, &result.series);
-            live.version = cached::publish(&db, &live.scope, live.version, Some(&data), &result)?;
+            live.version =
+                cached::publish(&mut db, &live.scope, live.version, Some(&data), &result)?;
             live.data = data;
             live.snapshot = Arc::clone(&result);
         }

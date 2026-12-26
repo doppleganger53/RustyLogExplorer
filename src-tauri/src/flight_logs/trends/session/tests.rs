@@ -422,3 +422,151 @@ fn preview_is_read_only_and_equipment_undo_recovers_reviewed_episode() {
     assert!(!restored.series[0].unread);
     assert!(!dir.path().join("books").exists());
 }
+
+#[test]
+fn publish_waits_for_a_concurrent_sqlite_writer_instead_of_failing_on_lock_upgrade() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.sqlite3");
+    let mut db = decision_db(&path).unwrap();
+    let (stored, v) = load(&db, "scope").unwrap();
+    let snap = Snapshot {
+        root: dir.path().to_owned(),
+        output: dir.path().join("books"),
+        revision: 1,
+        fleet: Arc::new(Fleet::default()),
+        series: vec![],
+        rules: Rules::default(),
+        factory: Rules::default(),
+        omitted: Default::default(),
+        checked_at: 0,
+        added: vec![],
+        changes: vec![],
+    };
+    let version = cached::publish(&mut db, "scope", v, Some(&stored), &snap).unwrap();
+
+    let (ready_tx, ready_rx) = mpsc::channel();
+    let writer_path = path.clone();
+    let writer = std::thread::spawn(move || {
+        let mut other = decision_db(&writer_path).unwrap();
+        let tx = other
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .unwrap();
+        ready_tx.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(150));
+        tx.commit().unwrap();
+    });
+
+    ready_rx.recv().unwrap();
+    let next = cached::publish(&mut db, "scope", version, Some(&stored), &snap).unwrap();
+    writer.join().unwrap();
+    assert_eq!(next, version + 1);
+}
+
+#[test]
+fn unomitting_an_earlier_equipment_period_flight_preserves_the_current_locked_reference() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.sqlite3");
+    let mut db = decision_db(&path).unwrap();
+    let (mut stored, v) = load(&db, "scope").unwrap();
+    let make_flight = |id: &str, value: &str, excluded_rows: usize| {
+        let csv = format!("Time;Rx VFR(%)\n00:00:00;{value}\n00:02:00;{value}\n");
+        Flight {
+            id: id.into(),
+            aircraft: "Glider".into(),
+            excluded_rows,
+            interval: Some(Recording::parse_sensors(&csv).unwrap().whole_interval()),
+            ..Default::default()
+        }
+    };
+    let mut fleet = Fleet::default();
+    for n in 0..6 {
+        fleet
+            .flights
+            .push(make_flight(&n.to_string(), "95", usize::from(n == 1)));
+    }
+    for n in 6..12 {
+        fleet
+            .flights
+            .push(make_flight(&n.to_string(), "80", usize::from(n == 7)));
+    }
+    let initial = score::evaluate(&fleet, &mut stored.preferences);
+    let id = initial[0].id.clone();
+    stored.preferences.omitted.insert(
+        id.clone(),
+        ["1".to_string(), "7".to_string()].into_iter().collect(),
+    );
+    stored
+        .preferences
+        .periods
+        .get_mut(&id)
+        .unwrap()
+        .push(Period {
+            start: Some("6".into()),
+            ..Period::default()
+        });
+    let locked = score::evaluate(&fleet, &mut stored.preferences);
+    assert_eq!(locked[0].reference, ["6", "8", "9", "10", "11"]);
+    assert_eq!(locked[0].fixed, Some(80.0));
+
+    // A late-imported earlier flight inside Period 1 must not shift the locked
+    // reference when an omitted flight from Period 0 is restored.
+    fleet.flights.insert(7, make_flight("6b", "99", 0));
+    let series = score::evaluate(&fleet, &mut stored.preferences);
+    assert_eq!(series[0].reference, ["6", "8", "9", "10", "11"]);
+    let snap = Snapshot {
+        root: dir.path().to_owned(),
+        output: dir.path().join("books"),
+        revision: 1,
+        fleet: Arc::new(fleet),
+        series,
+        rules: Rules::default(),
+        factory: Rules::default(),
+        omitted: stored.preferences.omitted.clone(),
+        checked_at: 0,
+        added: vec![],
+        changes: vec![],
+    };
+    let version = cached::publish(&mut db, "scope", v, Some(&stored), &snap).unwrap();
+    let session = TrendSession::default();
+    session.revision.store(1, Ordering::Relaxed);
+    *session.current.lock().unwrap() = Some(Live {
+        scope: "scope".into(),
+        data: stored,
+        version,
+        snapshot: Arc::new(snap),
+    });
+
+    // Restore Period 0 flight "1" while keeping Period 1 flight "7" omitted.
+    let kept = session
+        .edit(
+            &path,
+            1,
+            Edit::Quality {
+                id: id.clone(),
+                omitted: ["7".to_string()].into_iter().collect(),
+            },
+            false,
+        )
+        .unwrap();
+    assert_eq!(kept.series[0].reference, ["6", "8", "9", "10", "11"]);
+    assert_eq!(kept.series[0].fixed, Some(80.0));
+    assert_eq!(kept.series[0].points[1].value, Some(95.0));
+
+    // Restoring Period 1 flight "7" (inside Period 1's reference span) still
+    // rebuilds Period 1's reference as expected.
+    let rebuilt = session
+        .edit(
+            &path,
+            kept.revision,
+            Edit::Quality {
+                id,
+                omitted: BTreeSet::new(),
+            },
+            false,
+        )
+        .unwrap();
+    assert_eq!(rebuilt.series[0].reference, ["6", "6b", "7", "8", "9"]);
+}
