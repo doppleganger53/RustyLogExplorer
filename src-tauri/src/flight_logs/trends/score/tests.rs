@@ -337,3 +337,74 @@ fn uses_only_interval_peaks_and_minima() {
     assert_eq!(s[0].points[0].value, Some(5.8));
     assert_eq!(s[1].points[0].value, Some(2.0));
 }
+
+#[test]
+fn relative_delta_rejects_non_positive_base_while_absolute_allows_it() {
+    for metric in [Metric::ServoCurrent, Metric::Rpm, Metric::PackVoltage] {
+        assert_eq!(metric.delta(1.0, -2.0), None);
+        assert_eq!(metric.delta(-1.0, -2.0), None);
+        assert_eq!(metric.delta(1.0, 0.0), None);
+        assert_eq!(metric.delta(1.0, -0.0), None);
+        assert!((metric.delta(1.5, 1.0).unwrap() - 50.0).abs() < 1e-10);
+        assert!((metric.delta(-1.0, 1.0).unwrap() - (-200.0)).abs() < 1e-10);
+    }
+
+    for metric in [
+        Metric::ServoTemperature,
+        Metric::Vfr,
+        Metric::ReceiverVoltage,
+        Metric::EscTemperature,
+        Metric::CellVoltage,
+        Metric::Rssi,
+    ] {
+        assert_eq!(metric.delta(5.0, -5.0), Some(10.0));
+        assert_eq!(metric.delta(10.0, 0.0), Some(10.0));
+        assert_eq!(metric.delta(8.0, 10.0), Some(-2.0));
+    }
+
+    // End-to-end replay: positive fixed reference, negative or zero previous
+    // follow-up window on a relative metric must yield None for previous_change
+    // instead of an inverted-sign percentage.
+    for previous_value in [-1.0, 0.0] {
+        let fleet = servo(&[
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            previous_value,
+            previous_value,
+            previous_value,
+            previous_value,
+            previous_value,
+            1.5,
+            1.5,
+            1.5,
+            1.5,
+            1.5,
+        ]);
+        let s = only(&fleet, &mut twenty());
+        assert_eq!(s.fixed, Some(1.0));
+        assert_eq!(s.current, Some(1.5));
+        assert!((s.change.unwrap() - 50.0).abs() < 1e-10);
+        assert_eq!(s.previous_change, None);
+    }
+
+    // Non-relative metrics still compute signed absolute deltas across negative/zero bases.
+    let temps = Fleet {
+        aircraft: vec!["Trainer".into()],
+        flights: [
+            10.0, 10.0, 10.0, 10.0, 10.0, -5.0, -5.0, -5.0, -5.0, -5.0, 5.0, 5.0, 5.0, 5.0, 5.0,
+        ]
+        .iter()
+        .enumerate()
+        .map(|(i, v)| flight(i + 1, "ESC Temp(°C)", &v.to_string()))
+        .collect(),
+        ..Fleet::default()
+    };
+    let s = only(&temps, &mut Preferences::default());
+    assert_eq!(s.fixed, Some(10.0));
+    assert_eq!(s.current, Some(5.0));
+    assert_eq!(s.change, Some(-5.0));
+    assert_eq!(s.previous_change, Some(10.0));
+}
