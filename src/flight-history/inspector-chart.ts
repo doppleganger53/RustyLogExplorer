@@ -1,4 +1,4 @@
-import type { DisplayScale } from "../display-units";
+import { axisTicks, type DisplayScale } from "../display-units";
 import type { ChannelExtrema } from "../recording-metrics";
 import type { HistoryTrace } from "./api";
 import { nearest } from "./inspector-model";
@@ -35,14 +35,15 @@ export function drawChart(canvas: HTMLCanvasElement, series: Series[], indices: 
   ctx.fillStyle = "#b4c5d0";
   ctx.font = "12px Segoe UI, sans-serif";
   ctx.textAlign = "right";
-  for (let i = 0; i <= (low === high ? 0 : 4); i++) {
-    const value = low + (high - low) * i / 4;
+  const rawTicks = Array.from({ length: low === high ? 1 : 5 }, (_, i) => low + (high - low) * i / 4);
+  const tickLabels = axisTicks(scale, rawTicks, 5);
+  rawTicks.forEach((value, i) => {
     const y = Y(value);
-    ctx.fillText(String(Number(scale.convert(value).toPrecision(5))), left - 9, y + 4, left - 14);
+    ctx.fillText(tickLabels[i], left - 9, y + 4, left - 14);
     ctx.fillStyle = grid;
     ctx.fillRect(left, y, plotWidth, 1);
     ctx.fillStyle = "#b4c5d0";
-  }
+  });
   const ticks = Math.max(1, Math.floor(plotWidth / 115));
   for (let i = 0; i <= ticks; i++) {
     const p = start + i / ticks / zoom;

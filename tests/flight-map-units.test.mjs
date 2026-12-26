@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { afterEach } from "node:test";
 import { channelScale, defaults, setDisplayUnits } from "../test-results/js/display-units.js";
-import { differenceScale, heightBand, mapChannelLabels, mapDistance, replayAltitude } from "../test-results/js/flight-map-units.js";
+import { differenceScale, heightBand, mapChannelLabels, mapDistance, mapReading, replayAltitude } from "../test-results/js/flight-map-units.js";
 
 afterEach(() => setDisplayUnits(defaults));
 
@@ -53,12 +53,17 @@ test("replay uses the selected source channel, including duplicate names, feet a
   assert.equal(altitude(9, 1), "30.48 custom");
   assert.equal(altitude(10, 1), "100 ft");
   assert.equal(altitude(12, 1), "100 ft");
+  assert.equal(replayAltitude({ externalAltitudeSource: { column: 1, metersPerUnit: 1 } }, channels, 0, 35.4), "116.1 ft");
   setDisplayUnits({ ...defaults, altitude: "m" });
-  assert.equal(altitude(11, 0.3048), "30.48 m");
-  assert.equal(altitude(4, 0.3048), "30.48 m");
+  assert.equal(altitude(11, 0.3048), "30.5 m");
+  assert.equal(altitude(4, 0.3048), "30.5 m");
   setDisplayUnits({ ...defaults, altitude: "recorded" });
   assert.equal(altitude(1, 1), "30.48 m");
   assert.equal(altitude(4, 0.3048), "100 ft");
+  setDisplayUnits({ ...defaults, speed: "km/h" });
+  assert.equal(mapReading(channelScale({ label: "GPS speed(mph)", unit: "mph" }), 65), "104.6");
+  setDisplayUnits({ ...defaults, speed: "recorded" });
+  assert.equal(mapReading(channelScale({ label: "GPS speed(mph)", unit: "mph" }), 65), "65");
 });
 
 test("mixed packed GPS readings keep their own units and never assume a missing one", () => {

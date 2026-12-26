@@ -83,6 +83,9 @@ impl Metric {
     }
 
     fn delta(self, current: f64, base: f64) -> Option<f64> {
+        if self.relative() && base <= 0.0 {
+            return None;
+        }
         let diff = current - base;
         let change = if self.relative() {
             100.0 * diff / base

@@ -365,11 +365,209 @@ fn exclusive_copy_waits_for_read_access_even_without_a_second_timestamp_change()
         .unwrap();
     let held = scan(root);
     assert_eq!(held.pending, 0);
+    assert!(held.incomplete.contains("Swift"));
+    assert!(!held.library_changed);
     assert!(held.updates.iter().any(|file| file.retryable));
     assert!(!can_read(&path));
+    let db = decision_db(&root.join("state.sqlite3")).unwrap();
+    let cached_files: i64 = db
+        .query_row("SELECT COUNT(*) FROM trend_files", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(cached_files, 0);
     drop(writer);
     assert!(can_read(&path));
     let ready = scan(root);
     assert_eq!(ready.flights.len(), 1);
+    assert!(ready.library_changed);
     assert!(ready.updates.iter().all(|file| !file.retryable));
+}
+
+#[cfg(windows)]
+#[test]
+fn transient_lock_preserves_cached_summary_and_reuses_cache_after_unlock() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    let path = root.join("Falcon-2026-08-01.csv");
+    fs::write(&path, synthetic()).unwrap();
+    let first = scan(root);
+    assert_eq!(first.flights.len(), 1);
+    assert_eq!(first.read_count, 1);
+    assert_eq!(first.analyzed, 1);
+
+    let db = decision_db(&root.join("state.sqlite3")).unwrap();
+    db.execute_batch(
+        "CREATE TABLE library_catalog AS SELECT library, relative, 'cached-summary' AS summary FROM trend_files;",
+    )
+    .unwrap();
+    let saved_digest: String = db
+        .query_row("SELECT digest FROM trend_files", [], |row| row.get(0))
+        .unwrap();
+    let saved_stamp: String = db
+        .query_row("SELECT stamp FROM trend_file_stamps", [], |row| row.get(0))
+        .unwrap();
+    assert!(!saved_digest.is_empty());
+
+    // Exclusively lock the previously cached recording without modifying it.
+    let writer = fs::OpenOptions::new()
+        .write(true)
+        .share_mode(0)
+        .open(&path)
+        .unwrap();
+    for mode in [Scan::Incremental, Scan::Full] {
+        let held = scan_mode(root, mode);
+        assert!(held.incomplete.contains("Falcon"));
+        assert!(!held.library_changed);
+        assert!(held.flights.is_empty());
+        assert_eq!(held.errors.len(), 1);
+        assert_eq!(held.updates.len(), 1);
+        assert!(held.updates[0].retryable);
+        assert!(!held.updates[0].changed);
+        assert!(held.updates[0].error.is_some());
+
+        let digest: String = db
+            .query_row("SELECT digest FROM trend_files", [], |row| row.get(0))
+            .unwrap();
+        let stamp: String = db
+            .query_row("SELECT stamp FROM trend_file_stamps", [], |row| row.get(0))
+            .unwrap();
+        let measurements: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM trend_measurements WHERE digest=?1",
+                [&saved_digest],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let summary: Option<String> = db
+            .query_row("SELECT summary FROM library_catalog", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(digest, saved_digest);
+        assert_eq!(stamp, saved_stamp);
+        assert_eq!(measurements, 1);
+        assert_eq!(summary.as_deref(), Some("cached-summary"));
+    }
+
+    drop(writer);
+
+    // Once the lock clears without content changes, the preserved cache is reused cleanly.
+    let resumed = scan(root);
+    assert_eq!(resumed.read_count, 0);
+    assert_eq!(resumed.analyzed, 0);
+    assert!(resumed.incomplete.is_empty());
+    assert!(resumed.errors.is_empty());
+    assert!(!resumed.library_changed);
+    assert_eq!(resumed.flights.len(), 1);
+    assert_eq!(resumed.flights[0].id, first.flights[0].id);
+    let summary: Option<String> = db
+        .query_row("SELECT summary FROM library_catalog", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(summary.as_deref(), Some("cached-summary"));
+
+    // If a file is modified while locked and then released, the next scan detects
+    // the new content, updates the cache, and invalidates the Library summary.
+    {
+        let mut writer = fs::OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        use std::io::Write;
+        writer
+            .write_all(synthetic().replace(";123;", ";124;").as_bytes())
+            .unwrap();
+        writer.flush().unwrap();
+        let held = scan(root);
+        assert!(held.incomplete.contains("Falcon"));
+        assert!(!held.library_changed);
+    }
+    let updated = scan(root);
+    assert_eq!(updated.read_count, 1);
+    assert_eq!(updated.analyzed, 1);
+    assert!(updated.incomplete.is_empty());
+    assert!(updated.library_changed);
+    assert_ne!(updated.flights[0].id, first.flights[0].id);
+    let summary: Option<String> = db
+        .query_row("SELECT summary FROM library_catalog", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(summary, None);
+    let old_measurements: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM trend_measurements WHERE digest=?1",
+            [&saved_digest],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(old_measurements, 0);
+}
+
+#[cfg(windows)]
+#[test]
+fn removal_still_reports_library_changed_while_a_new_file_is_locked() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    let old_path = root.join("Falcon-2026-08-01.csv");
+    let new_path = root.join("Swift-2026-08-01.csv");
+    fs::write(&old_path, synthetic()).unwrap();
+    assert_eq!(scan(root).flights.len(), 1);
+
+    fs::remove_file(&old_path).unwrap();
+    fs::write(&new_path, synthetic()).unwrap();
+    let writer = fs::OpenOptions::new()
+        .write(true)
+        .share_mode(0)
+        .open(&new_path)
+        .unwrap();
+    let scan_result = scan(root);
+    assert!(scan_result.library_changed);
+    assert!(scan_result.incomplete.contains("Swift"));
+    assert!(scan_result.updates.iter().any(|file| file.retryable));
+    drop(writer);
+}
+
+#[test]
+fn non_retryable_corruption_still_updates_cache_and_invalidates_catalog() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    let path = root.join("Falcon-2026-08-01.csv");
+    fs::write(&path, synthetic()).unwrap();
+    assert_eq!(scan(root).flights.len(), 1);
+
+    let db = decision_db(&root.join("state.sqlite3")).unwrap();
+    db.execute_batch(
+        "CREATE TABLE library_catalog AS SELECT library, relative, 'cached-summary' AS summary FROM trend_files;",
+    )
+    .unwrap();
+    let old_digest: String = db
+        .query_row("SELECT digest FROM trend_files", [], |row| row.get(0))
+        .unwrap();
+
+    fs::write(&path, "corrupted input").unwrap();
+    let broken = scan(root);
+    assert!(broken.library_changed);
+    assert!(broken.incomplete.is_empty());
+    assert_eq!(broken.errors.len(), 1);
+    assert_eq!(broken.updates.len(), 1);
+    assert!(!broken.updates[0].retryable);
+    assert!(broken.updates[0].changed);
+
+    let new_digest: String = db
+        .query_row("SELECT digest FROM trend_files", [], |row| row.get(0))
+        .unwrap();
+    assert_ne!(new_digest, old_digest);
+    let summary: Option<String> = db
+        .query_row("SELECT summary FROM library_catalog", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(summary, None);
+    let old_measurements: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM trend_measurements WHERE digest=?1",
+            [&old_digest],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(old_measurements, 0);
 }
