@@ -23,12 +23,46 @@ function Write-Stage([string] $Name) {
     $state.step = $Name
     Add-Content -LiteralPath $log -Value ("{0:u} {1}" -f [datetime]::UtcNow, $Name) -Encoding UTF8
 }
-function Get-RuntimeVersion {
-    foreach ($hive in 'HKLM:\Software\WOW6432Node','HKCU:\Software') {
+function Initialize-GuestWebView {
+    $roots = [ordered]@{
+        'HKLM:\Software\WOW6432Node' = [Environment]::GetFolderPath('ProgramFilesX86')
+        'HKCU:\Software' = $env:LOCALAPPDATA
+    }
+    $versionPattern = '\A[0-9]+(?:\.[0-9]+){3}\z'
+    $stale = $null
+    foreach ($hive in $roots.Keys) {
         $key = "$hive\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
         $v = (Get-ItemProperty -LiteralPath $key -Name pv -ErrorAction SilentlyContinue).pv
-        if ($v -and $v -ne '0.0.0.0') { return $v }
+        if ($v -notmatch $versionPattern -or !($v -as [version]) -or $v -eq '0.0.0.0') { continue }
+        $root = Join-Path $roots[$hive] 'Microsoft\EdgeWebView\Application'
+        if (Test-Path -LiteralPath "$root\$v\msedgewebview2.exe" -PathType Leaf) { return $v }
+        if ($hive -like 'HKLM:*') { $stale = $v; $machineRoot = $root }
     }
+    if (!$stale) { throw 'No usable WebView2 registration. Use an updated Windows Sandbox image.' }
+
+    # Some Sandbox images retain an older machine registration after a runtime update.
+    $state.registeredWebview = $stale
+    $candidate = Get-ChildItem -LiteralPath $machineRoot -Directory -ErrorAction SilentlyContinue |
+        Where-Object {
+            $_.Name -match $versionPattern -and ($_.Name -as [version]) -and $_.Name -ne '0.0.0.0' -and
+            (Test-Path -LiteralPath "$($_.FullName)\msedgewebview2.exe" -PathType Leaf)
+        } | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
+    if (!$candidate) { throw "WebView2 $stale is missing and no installed machine runtime was found. Update the Sandbox image." }
+    $app = 'rusty-log-explorer.exe'
+    $policy = 'Software\Policies\Microsoft\Edge\WebView2\BrowserExecutableFolder'
+    foreach ($path in "HKCU:\$policy","HKLM:\$policy") {
+        if (Test-Path -LiteralPath $path) {
+            $names = (Get-Item -LiteralPath $path).Property
+            if ($names -contains $app -or $names -contains '*') {
+                throw "Existing WebView2 BrowserExecutableFolder policy for $app in the guest."
+            }
+        }
+    }
+    $path = "HKLM:\$policy"
+    if (!(Test-Path -LiteralPath $path)) { New-Item -Path $path -Force | Out-Null }
+    New-ItemProperty -LiteralPath $path -Name $app -PropertyType String -Value $candidate.FullName | Out-Null
+    Write-Stage "Registered WebView2 $stale is missing. Using $($candidate.Name) for $app"
+    return $candidate.Name
 }
 try {
     Write-Stage 'Check guest session'
@@ -61,10 +95,7 @@ try {
     $exe = "$work\app\rusty-log-explorer.exe"
     $state.sha256 = (Get-FileHash -LiteralPath $exe).Hash
     if ($state.sha256 -ne $run.sha256) { throw 'Unexpected executable digest.' }
-    $state.webview = Get-RuntimeVersion
-    if (!$state.webview) {
-        throw 'WebView2 is missing from the Sandbox image. Use an updated Windows Sandbox with WebView2.'
-    }
+    $state.webview = Initialize-GuestWebView
     if ($trusted) {
         Write-Stage 'Check trusted-build isolation'
         if ($state.sha256 -ne $TrustedBuildSha256) { throw 'The executable is not the authorized build.' }

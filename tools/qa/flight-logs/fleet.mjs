@@ -339,8 +339,60 @@ async function checkDelayedQuality(browser, waitUi) {
   return { pending, settled, omittedDay: 2 };
 }
 
+async function checkDialogRoutes({ click, dom, cdp }, waitUi, path) {
+  await click('[data-trend-readings]');
+  await waitUi('Flight readings before Ctrl+O', showing, 'dialog[data-trend-flights][open]');
+  // Simulate just the next picker reply. Opening the recording still uses native IPC.
+  await dom(path => {
+    const endpoint = window.__TAURI_INTERNALS__.convertFileSrc('plugin:dialog|open', 'ipc');
+    const original = window.fetch;
+    window.fetch = (url, init) => {
+      if (url !== endpoint) return original(url, init);
+      window.fetch = original;
+      return Promise.resolve(Response.json(path, { headers: { 'Tauri-Response': 'ok' } }));
+    };
+  }, path);
+  for (const type of ['keyDown', 'keyUp']) {
+    await cdp('Input.dispatchKeyEvent', { type, key: 'o', code: 'KeyO', modifiers: 2, windowsVirtualKeyCode: 79 });
+  }
+  await waitUi('Ctrl+O opened the selected log and closed Flight readings', () =>
+    !!document.querySelector('[data-nav=telemetry][aria-current=page]') &&
+    document.querySelector('[data-file-title]')?.textContent === 'day8.csv' &&
+    !document.querySelector('dialog[data-trend-flights][open]'));
+  await click('[data-nav=trends]');
+  await click('[data-trend-rule]');
+  await waitUi('rule editor before Back', showing, control);
+  await dom(() => history.back());
+  await waitUi('Back closed the rule editor', () =>
+    !!document.querySelector('[data-nav=telemetry][aria-current=page]') && !document.querySelector('dialog.trend-control[open]'));
+  await click('[data-nav=trends]');
+  await waitUi('returned to the same reading', selected, 7, 8);
+}
+
+async function checkRebuild({ click, dom }, waitUi) {
+  const rebuild = '[data-trend-reference]';
+  assert.equal(await dom(s => document.querySelector(s).textContent.trim(), rebuild), 'Rebuild Reference');
+  // The five 1 A readings already form the reference. Only Apply should replace the chart.
+  await dom(s => { document.querySelector(s).dataset.beforeRebuild = ''; }, chart);
+  await click(rebuild);
+  await waitUi('direct rebuild preview', showing, control + ' [data-apply]:enabled');
+  assert(!await dom(showing, control + ' select[name=start]'));
+  assert.match(await dom(s => document.querySelector(s).innerText, control), /cannot be undone/i);
+  assert.deepEqual(await dom(s => [...document.querySelectorAll(s)].map(el => el.textContent),
+    control + ' .tc-preview .tc-readings strong'), Array(5).fill('1 A'));
+  await click(control + ' [data-cancel]');
+  assert(await dom(showing, chart + '[data-before-rebuild]'));
+  assert(await dom(selected, 7, 8));
+  await click(rebuild);
+  await click(control + ' [data-apply]');
+  await waitUi('rebuild applied without starting a new period', showing, chart + ':not([data-before-rebuild])');
+  assert(await dom(selected, 7, 8));
+  assert(await dom(showing, '[data-trend-range=since]:disabled'));
+}
+
 async function checkControls(browser, { waitUi }) {
   const { click, dom, screenshot } = browser;
+  await checkRebuild(browser, waitUi);
   await click('[data-trend-reviewed]');
   await waitUi('reviewed alert remains active', showing, current + ' [aria-label=Reviewed]');
   assert(!await dom(showing, '[data-trend-badge]'));
@@ -352,6 +404,22 @@ async function checkControls(browser, { waitUi }) {
   await click(control + ' [data-apply]');
   await waitUi('inclusive new period with only two readings', () =>
     document.querySelector('[data-trend-chart]')?.getAttribute('aria-valuemax') === '2');
+  assert(await dom(selected, 1, 2));
+  assert(await dom(showing, '[data-trend-range=since][aria-pressed=true]'));
+  await click('[data-trend-equip]');
+  await waitUi('marker flight leaves only the later flight eligible', () => {
+    const start = document.querySelector('dialog.trend-control[open] select[name=start]');
+    return start?.selectedIndex === 0 && start.options[0].text === 'Choose first flight…' &&
+      start.options.length === 2 && start.options[1].text.includes('2026-07-08');
+  });
+  await click(control + ' [data-cancel]');
+  await click('[data-trend-related]');
+  await waitUi('unmarked temperature uses lifetime', selected, 7, 8);
+  assert.match(await dom(() => document.querySelector('.trend-evidence h2').textContent), /ELE L temp.*°F/);
+  assert(await dom(showing, '[data-trend-range=lifetime][aria-pressed=true]'));
+  assert(await dom(showing, '[data-trend-range=since][aria-pressed=false]:disabled'));
+  await click('[data-trend-related]');
+  await waitUi('returned to marked current sensor', showing, '[data-trend-undo]');
   await click('[data-trend-range=lifetime]');
   await waitUi('retained previous period', selected, 7, 8);
   await click('.trend-inbox [data-undo]');
@@ -530,6 +598,7 @@ export async function verifyFleet(browser, options) {
   await pressKey('Escape', 27);
   const flags = await checkInbox(browser, options);
   const delayedQuality = await checkControls(browser, options);
+  await checkDialogRoutes(browser, waitUi, last);
   await checkDecisions(browser, options);
   assert.deepEqual(await hashTree(root), original, 'passive analysis and decisions preserved recordings');
   assert.deepEqual(await hashTree(books), {}, 'no books written without explicit approval');

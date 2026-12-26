@@ -3,9 +3,9 @@ import { required } from "../ui";
 import type { ChartRange, EvidenceContext, Series, TrendFlight } from "./api";
 import { bindChart, chart, description } from "./chart";
 import { flightLabel, formatDelta, formatReading, relatedSeries } from "./chart-model";
-import { limitText, qualitySummary, ruleDirection, ruleScale } from "./forms";
+import { equipmentPoints, limitText, qualitySummary, ruleDirection, ruleScale } from "./forms";
 import { flagged, learningProgress, metricLabel, statusLabel } from "./list-model";
-import { canMark, inspect, showReadings } from "./readings";
+import { inspect, showReadings } from "./readings";
 import "./evidence.css";
 
 const ranges: Record<ChartRange, string> = { lifetime: "Lifetime", last15: "Last 15", since: "Since change" };
@@ -34,11 +34,8 @@ function action(key: string, text: string) {
 }
 
 export function renderEvidence(host: HTMLElement, ctx: EvidenceContext) {
-  const { series: s, snapshot, range, selectedId } = ctx;
+  const { series: s, snapshot, range, points, sinceAvailable, selectedId } = ctx;
   const flights = new Map(snapshot.fleet.flights.map(f => [f.id, f]));
-  const start = s.points.findIndex(p => p.flightId === s.markers.at(-1));
-  const points = range === "last15" ? s.points.slice(-15) :
-    range === "since" && start >= 0 ? s.points.slice(start) : s.points;
   const chosen = s.points.find(p => p.flightId === selectedId);
   const latest = points.slice().reverse().find(p => p.value !== null) ?? points.at(-1);
   const point = selectedId === null ? latest : chosen;
@@ -54,7 +51,7 @@ export function renderEvidence(host: HTMLElement, ctx: EvidenceContext) {
   const change = marker && flights.get(marker);
   const controls = (Object.keys(ranges) as ChartRange[]).map(key =>
     `<button data-trend-range="${key}" data-trend-focus="range-${key}" aria-pressed="${key === range}"
-       ${key === "since" && start < 0 ? "disabled" : ""}>${ranges[key]}</button>`).join("");
+       ${key === "since" && !sinceAvailable ? "disabled" : ""}>${ranges[key]}</button>`).join("");
   host.innerHTML = `<div class="trend-evidence" data-status="${status}">
     <div class="te-row te-spread">
       <div class="te-flex">
@@ -89,7 +86,6 @@ export function renderEvidence(host: HTMLElement, ctx: EvidenceContext) {
       ${action("readings", "Flight readings ›")}
     </div>
     <div role="alert"></div>
-    ${!chosen && cursor ? '<div class="te-muted">Click a point or use the arrow keys to mark an equipment change.</div>' : ""}
     ${marker ? `<div>Equipment change · ${change ? esc(flightLabel(change)) +
       (change.number === null ? "" : " · " + esc(change.displayStart)) : "Flight unavailable"}
       ${action("undo", "Undo")}</div>` : ""}
@@ -102,8 +98,8 @@ export function renderEvidence(host: HTMLElement, ctx: EvidenceContext) {
       }).join("")}
     </div>
     <div class="te-actions">
-      ${action("reference", "Reference")}${action("rule", "Edit rule")}
-      ${chosen && canMark(s, chosen) ? action("equip", "+ Mark Equip. Change") : ""}
+      ${action("reference", "Rebuild Reference")}${action("rule", "Edit rule")}
+      ${equipmentPoints(s).length ? action("equip", "+ Mark Equip. Change") : ""}
       ${flagged(s) ? action("reviewed", s.unread ? "Mark reviewed" : "Mark unread") : ""}
     </div>
   </div>`;
@@ -111,7 +107,7 @@ export function renderEvidence(host: HTMLElement, ctx: EvidenceContext) {
   const plot = host.querySelector<HTMLElement>("[data-trend-chart]");
   if (snapshot.revision === 0) {
     for (const button of host.querySelectorAll<HTMLButtonElement>(
-      "[data-trend-inspect], [data-trend-readings], [data-trend-quality], .te-actions button"
+      "[data-trend-inspect], [data-trend-readings], [data-trend-quality], [data-trend-undo], .te-actions button"
     )) button.disabled = true;
   }
   if (plot && cursor) bindChart(plot, points, cursor, ctx.selectFlight);

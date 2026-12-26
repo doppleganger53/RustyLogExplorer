@@ -52,6 +52,8 @@ Only the staged input folder (read-only) and that run's evidence folder (writabl
 
 ## Results and troubleshooting
 
+The guest prefers a registered WebView2 runtime with an executable. If the machine registration points to a missing executable and no registered user runtime works, the guest selects the newest installed machine runtime under `Program Files (x86)\Microsoft\EdgeWebView\Application`. It sets `BrowserExecutableFolder` for `rusty-log-explorer.exe` only, leaves existing policies intact and downloads nothing. On fallback, `result.json` records the original `registeredWebview` and selected `webview` versions.
+
 - Check the command exit code and printed run directory under `%LOCALAPPDATA%\RustyLogExplorer-QA\sandbox\runs`. The input manifest records the revision and hashes. The evidence folder contains guest and process logs, screenshots, a suite report and a final receipt. Trust a pass only when the host verifier exits successfully. Nothing is uploaded.
 - For a trusted-build run, the receipt records the guest policy state before and after the request, the policy refresh result, the executable and payload digests, and the isolation checks. Check `guest.log` and `result.json` if the digest, guest protections or policy refresh checks stop the run. Models evidence also includes input and exported copy hashes in `models.json`.
 - If no receipt appears, check `guest.log` and the client. A missing guest WebView2 runtime requires an updated Sandbox image. Use `--timeout 900` for a slower machine (default 600 seconds). The launcher stops its own guest on success, failure or timeout. After a forced interruption, compare `wsb list` with the ID in `input/run.json` and stop only that ID with `wsb stop --id <id>`.
