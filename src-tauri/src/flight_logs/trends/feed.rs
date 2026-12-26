@@ -269,6 +269,7 @@ pub(super) fn collect(
     let library = root_key(root);
     let previous = cache::inventory(db, &library).map_err(|error| error.to_string())?;
     let mut current = cache::Files::new();
+    let mut verified = BTreeMap::<String, Option<String>>::new();
     let (policy, archived) = {
         let _lease = state::lock_library(database)?;
         (
@@ -424,8 +425,18 @@ pub(super) fn collect(
                     update.error = Some(error);
                 }
             };
-            update.changed = old.is_none_or(|old| old.digest != entry.digest);
-            current.insert(key, entry);
+            if retryable {
+                // Preserve any prior cache entry while a recording is temporarily
+                // unreadable; fleet.incomplete still protects scoring and replay.
+                verified.insert(key.clone(), None);
+                if let Some(old) = old {
+                    current.insert(key, old.clone());
+                }
+            } else {
+                update.changed = old.is_none_or(|old| old.digest != entry.digest);
+                verified.insert(key.clone(), entry.stamp.clone());
+                current.insert(key, entry);
+            }
             fleet.updates.push(update);
             completed += 1;
             progress(completed, fleet.files);
@@ -446,15 +457,15 @@ pub(super) fn collect(
     for path in active {
         check()?;
         let relative = path.strip_prefix(root).map_err(|error| error.to_string())?;
-        let entry = current
+        let stamp = verified
             .get(&path_key(relative))
             .ok_or_else(|| stale.to_owned())?;
-        if entry.stamp.is_some() && signature(&path).ok().flatten() != entry.stamp {
+        if stamp.is_some() && &signature(&path).ok().flatten() != stamp {
             return Err(stale.into());
         }
     }
-    fleet.library_changed =
-        previous.len() != current.len() || fleet.updates.iter().any(|update| update.changed);
+    fleet.library_changed = previous.keys().any(|path| !current.contains_key(path))
+        || fleet.updates.iter().any(|update| update.changed);
     fleet.updates.retain(|update| {
         update.changed || update.pending != 0 || update.manual != 0 || update.error.is_some()
     });

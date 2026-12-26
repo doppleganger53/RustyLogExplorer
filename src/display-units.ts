@@ -95,6 +95,9 @@ export function channelScale(channel: Reading, maxAbs = 0): DisplayScale {
   return quantity ? displayScale(quantity, unit, maxAbs) : original(unit);
 }
 
+const tenthsQuantities = new Set<Quantity>(["altitude", "speed", "verticalSpeed", "temperature"]);
+const tenthsScales = new WeakSet<DisplayScale>();
+
 export function displayScale(quantity: Quantity, unit: string, maxAbs = 0): DisplayScale {
   const key = unit.toLowerCase().replace(/\s+/gu, "");
   const source = aliases.get(key) ?? key;
@@ -117,13 +120,14 @@ export function displayScale(quantity: Quantity, unit: string, maxAbs = 0): Disp
   const to = target === "°F" ? 32 : 0;
   const convert = source === target ? (x: number) => x : (x: number) => (x - from) * ratio + to;
   const invert = source === target ? (x: number) => x : (x: number) => (x - to) / ratio + from;
+  const tenths = tenthsQuantities.has(quantity) && source !== target;
   const formatDisplay = (x: number, decimals?: number) => {
     if (fixed !== undefined) return distanceFormats[fixed - 1].format(x);
-    if (decimals !== undefined) return x.toFixed(decimals);
-    if (quantity === "temperature" && source !== target) return String(Number(x.toFixed(1)));
+    if (decimals !== undefined) return (Object.is(Number(x.toFixed(decimals)), -0) ? 0 : x).toFixed(decimals);
+    if (tenths) return String(Number(x.toFixed(1)));
     return String(Number(x.toPrecision(6)));
   };
-  return {
+  const scale: DisplayScale = {
     unit: target, changed: true, convert, invert, formatDisplay,
     format: (x, decimals) => formatDisplay(convert(x), decimals),
     label: text => {
@@ -134,19 +138,38 @@ export function displayScale(quantity: Quantity, unit: string, maxAbs = 0): Disp
           ? bracket[0] + target + bracket.at(-1) + (duplicate ?? "") : match);
     },
   };
+  if (tenths) tenthsScales.add(scale);
+  return scale;
 }
 
 export function axisBounds(scale: DisplayScale, min: number, max: number): [string, string] {
   const axis = (n: number) => scale.changed ? scale.format(n) : String(Number(n.toPrecision(5)));
   let low = axis(min), high = axis(max);
-  // A narrow temperature range can put both ends in the same tenth.
-  if (scale.changed && (scale.unit === "°C" || scale.unit === "°F") && min !== max) {
+  // A narrow range on a tenths-rounded scale can put both ends in the same tenth.
+  if (tenthsScales.has(scale) && min !== max) {
     for (let digits = 2; low === high && digits <= 15; digits++) {
       low = scale.format(min, digits);
       high = scale.format(max, digits);
     }
   }
   return [low, high];
+}
+
+export function axisTicks(scale: DisplayScale, values: readonly number[], precision = 5): string[] {
+  if (!scale.changed) return values.map(n => String(Number(n.toPrecision(precision))));
+  let labels = values.map(n => scale.format(n));
+  const distinct = new Set(values).size;
+  if (distinct > 1 && new Set(labels).size < distinct) {
+    if (tenthsScales.has(scale)) {
+      for (let digits = 2; new Set(labels).size < distinct && digits <= 15; digits++) {
+        labels = values.map(n => scale.format(n, digits));
+      }
+    }
+    if (new Set(labels).size < distinct) {
+      return values.map(n => String(Number(scale.convert(n).toPrecision(precision))));
+    }
+  }
+  return labels;
 }
 
 export function maxMagnitude(values: readonly (number | null)[]): number {

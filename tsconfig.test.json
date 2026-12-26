@@ -24,6 +24,7 @@
     "src/telemetry-units.ts",
     "src/flight-log-units.ts",
     "src/flight-history/workspace-model.ts",
+    "src/flight-history/workspace-views.ts",
     "src/flight-history/inspector-model.ts",
     "src/models/diagram-layout.ts",
     "src/models/overview-model.ts",

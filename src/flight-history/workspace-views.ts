@@ -1,13 +1,15 @@
 import type { Statistic } from "./api";
-import { headerUnit } from "../display-units";
-import { logbookState, reading, statistics, status, type Flight, type Sensor } from "./workspace-model";
+import { axisTicks, headerUnit } from "../display-units.js";
+import { logbookState, reading, statistics, status, type Flight, type Sensor } from "./workspace-model.js";
 
 export const esc = (s: string) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;")
   .replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 export const headings = { min: "Minimum", max: "Maximum", average: "Average" };
 const number = (f: Flight) => f.number === null ? logbookState(f) : "#" + f.number;
 const format = (v: number) => String(+v.toPrecision(6));
-const pretty = (sensor: Sensor, raw: number) => esc(format(sensor.scale.convert(raw)) + " " + sensor.scale.unit);
+const display = (sensor: Sensor, raw: number) =>
+  sensor.scale.changed ? sensor.scale.format(raw) : format(raw);
+const pretty = (sensor: Sensor, raw: number) => esc((display(sensor, raw) + " " + sensor.scale.unit).trim());
 export const name = (s: Sensor) => esc(s.label + (s.unit && headerUnit(s.label) !== s.unit ? " · " + s.unit : "") +
   (s.scale.changed && s.scale.unit !== s.unit ? " → " + s.scale.unit : ""));
 const mean = (values: number[]) => values.reduce((a, b) => a + b / values.length, 0);
@@ -38,7 +40,7 @@ export function historyTable(rows: Row[], sensor: Sensor | undefined, stat: Stat
         ${statistics.map(s => {
           const value = reading(f, sensor, s);
           return `<td class="fh-right">${value === null || !sensor ? "—" :
-            open(f, format(sensor.scale.convert(value)), `data-history-sample="${s}" class="${stat === s ? "fh-teal" : ""}"`)}</td>`;
+            open(f, display(sensor, value), `data-history-sample="${s}" class="${stat === s ? "fh-teal" : ""}"`)}</td>`;
         }).join("")}
         <td class="fh-notes">${[status(f) && `<span class="fh-gold">${esc(status(f))}</span>`,
           f.event && `<mark>${esc(f.event)}</mark>`, esc(f.notes)].filter(Boolean).join(" ")}</td>
@@ -61,11 +63,13 @@ export function plot(rows: Row[], sensor: Sensor | undefined, stat: Statistic, t
     const y = f.value === null || !span ? 50 : 100 - (f.value - low) / span * 100;
     return { f, x, y };
   });
+  const grid = span ? [0, 25, 50, 75, 100] : [50];
+  const ticks = axisTicks(sensor.scale, grid.map(y => low + span * (1 - y / 100)), 6);
   const chart = `<section class="fh-card fh-chart">
     <div><div class="fh-bar"><h3>${headings[stat]} ${name(sensor)} · In flight</h3>${coverage}</div>
       <div class="fh-graph ${tall ? "fh-tall" : ""}">
-      ${(span ? [0, 25, 50, 75, 100] : [50]).map(y =>
-        `<div class="fh-grid" style="top:${y}%"><span>${format(sensor.scale.convert(low + span * (1 - y / 100)))}</span></div>`).join("")}
+      ${grid.map((y, i) =>
+        `<div class="fh-grid" style="top:${y}%"><span>${ticks[i]}</span></div>`).join("")}
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
         <path vector-effect="non-scaling-stroke" d="${dots.map(({ f, x, y }, i) =>
           f.value === null ? "" : (i && dots[i - 1].f.value !== null ? "L" : "M") + x + " " + y).join("")}"/>

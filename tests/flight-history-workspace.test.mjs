@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { defaults, setDisplayUnits } from "../test-results/js/display-units.js";
 import { clearFilters, csvRows, flightsFor, logbookState, matches, reading, status, visibleInHistory } from "../test-results/js/flight-history/workspace-model.js";
+import { historyTable, plot, records } from "../test-results/js/flight-history/workspace-views.js";
 
 const time = "2026-06-01 14:25:00";
 const duration = "00:03:21";
@@ -138,4 +140,50 @@ test("only an exact accepted interval can join in-app history, with unresolved e
   assert.deepEqual(conflict.flights.map(logbookState), ["Saved", "Preview"]);
   assert.equal(conflict.flights[0].readings.size, 0);
   assert.match(status(conflict.flights[0]), /Conflicting/);
+});
+
+test("history views round converted speed and altitude to tenths while CSV export keeps source precision", () => {
+  try {
+    setDisplayUnits({ ...defaults, speed: "km/h", altitude: "ft" });
+    const speedMetric = {
+      channelId: 8, label: "GPS speed(mph)", unit: "mph", average: 40,
+      min: { value: 0, sourceRow: 11 }, max: { value: 65, sourceRow: 13 },
+    };
+    const altMetric = {
+      channelId: 9, label: "GPS alt(m)", unit: "m", average: 17.7,
+      min: { value: 0, sourceRow: 11 }, max: { value: 35.4, sourceRow: 13 },
+    };
+    const second = source({ displayStart: "2026-06-02 09:00:00" });
+    const first = source();
+    first.interval.metrics = [speedMetric, altMetric];
+    second.interval.metrics = [
+      { ...speedMetric, max: { value: 100, sourceRow: 13 } },
+      { ...altMetric, max: { value: 35.41, sourceRow: 13 } },
+    ];
+    const { flights, sensors } = flightsFor("Glider", book, [first, second]);
+    const speed = sensors.find(s => s.label === "GPS speed(mph)");
+    const alt = sensors.find(s => s.label === "GPS alt(m)");
+    const speedRows = flights.map((f, id) => ({ ...f, id, value: reading(f, speed, "max") }));
+    const tableHtml = historyTable(speedRows, speed, "max", new Set());
+    assert.match(tableHtml, />104\.6<\/button>/);
+    assert.match(tableHtml, />160\.9<\/button>/);
+    assert.doesNotMatch(tableHtml, /104\.607/);
+    const chartHtml = plot(speedRows, speed, "max", true, "");
+    assert.match(chartHtml, /160\.9 km\/h/);
+    assert.doesNotMatch(chartHtml, /160\.934/);
+    const recordsHtml = records(speedRows, sensors, 402);
+    assert.match(recordsHtml, /160\.9 km\/h/);
+    assert.match(recordsHtml, /116\.2 ft/);
+    assert.doesNotMatch(recordsHtml, /116\.175/);
+    // Narrow altitude range across flights still produces distinct grid tick labels.
+    const altRows = flights.map((f, id) => ({ ...f, id, value: reading(f, alt, "max") }));
+    const narrowPlot = plot(altRows, alt, "max", false, "");
+    const gridTicks = [...narrowPlot.matchAll(/class="fh-grid"[^>]*><span>([^<]+)<\/span>/g)].map(m => m[1]);
+    assert.equal(new Set(gridTicks).size, gridTicks.length);
+    // CSV export stays in original units with full source precision.
+    const [, exported] = csvRows(flights, alt);
+    assert.deepEqual(exported.slice(5, 9), ["m", "0", "35.4", "17.7"]);
+  } finally {
+    setDisplayUnits(defaults);
+  }
 });

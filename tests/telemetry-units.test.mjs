@@ -100,3 +100,18 @@ test('manual distance groups use one unit without changing unrelated charts', ()
   assert.equal(scales.get(7).format(1000), '0.19');
   assert.equal(scales.get(8).format(1609.344), '1.00');
 });
+
+test('converted speed and altitude round display labels while preserving plot geometry and raw samples', () => {
+  setDisplayUnits({ ...defaults, speed: 'km/h', altitude: 'ft' });
+  const log = recording(['GPS speed(mph)', 'mph', [0, 65, 100]], ['GPS alt(m)', 'm', [0, 35.4, 100]]);
+  const { scales } = telemetryUnits(log);
+  const plot = displayPlot(log.data, scales);
+  near(plot.series[0].values[1], 65 * 1.609344);
+  near(plot.series[1].values[1], 35.4 / 0.3048);
+  assert.equal(scales.get(7).formatDisplay(plot.series[0].values[1]), '104.6');
+  assert.equal(scales.get(7).formatDisplay(plot.series[0].values[2]), '160.9');
+  assert.equal(scales.get(8).formatDisplay(plot.series[1].values[1]), '116.1');
+  assert.equal(scales.get(8).formatDisplay(plot.series[1].values[2]), '328.1');
+  assert.deepEqual(log.data.series[0].values, [0, 65, 100]);
+  assert.deepEqual(log.data.series[1].values, [0, 35.4, 100]);
+});

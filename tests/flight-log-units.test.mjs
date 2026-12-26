@@ -14,12 +14,23 @@ test("logbook metric headers and numbers change together without mutating export
   const projected = metricColumns(headers, rows);
   assert.deepEqual(projected.map(c => [c.heading, ...c.values]), [
     ["Maximum GPS Alt(ft)", "100", ""], ["Maximum Temp2(°F)", "13.8", "n/a"],
-    ["Maximum Airspeed(mph)", "22.3694", "26.8432"], ["Maximum VSpd(ft/s)", "-10", "0"],
+    ["Maximum Airspeed(mph)", "22.4", "26.8"], ["Maximum VSpd(ft/s)", "-10", "0"],
     ["Maximum Pressure(PSI)", "14.6959", "—"],
   ]);
   assert.deepEqual({ headers, rows }, original);
   setDisplayUnits({ ...defaults, temperature: "recorded" });
   assert.deepEqual(metricColumns(headers, rows)[1].values, ["-10.123456789", "n/a"]);
+  setDisplayUnits({ ...defaults, speed: "km/h", altitude: "ft" });
+  const speedAlt = metricColumns(["Maximum GPS speed(mph)", "Maximum GPS alt(m)", "Maximum VSpd(m/s)"], [["65", "35.4", "1.2"]]);
+  assert.deepEqual(speedAlt.map(c => [c.heading, ...c.values]), [
+    ["Maximum GPS speed(km/h)", "104.6"], ["Maximum GPS alt(ft)", "116.1"], ["Maximum VSpd(ft/s)", "3.9"],
+  ]);
+  setDisplayUnits({ ...defaults, speed: "recorded", altitude: "recorded" });
+  assert.deepEqual(
+    metricColumns(["Maximum GPS speed(mph)", "Maximum GPS alt(m)", "Maximum VSpd(m/s)"], [["65", "35.4", "1.2"]])
+      .map(c => [c.heading, ...c.values]),
+    [["Maximum GPS speed(mph)", "65"], ["Maximum GPS alt(m)", "35.4"], ["Maximum VSpd(m/s)", "1.2"]],
+  );
 });
 
 test("each flight uses its own unrounded distance and mixed columns keep units beside the values", () => {

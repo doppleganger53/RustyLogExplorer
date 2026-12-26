@@ -1,6 +1,6 @@
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { axisBounds, channelScale, defaults, displayScale, headerUnit, options, setDisplayUnits, validUnits } from '../test-results/js/display-units.js';
+import { axisBounds, axisTicks, channelScale, defaults, displayScale, headerUnit, options, setDisplayUnits, validUnits } from '../test-results/js/display-units.js';
 
 beforeEach(() => setDisplayUnits(defaults));
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, a + ' ≈ ' + b);
@@ -98,6 +98,83 @@ test('converted temperature labels round to tenths without changing readings or 
   assert.equal(displayScale('temperature', '°C').format(20.123456789), '20.123456789');
   setDisplayUnits({ ...defaults, temperature: 'recorded' });
   assert.equal(displayScale('temperature', '°F').format(300.123456789), '300.123456789');
+});
+
+test('converted speed labels round to tenths without changing readings or explicit precision', () => {
+  setDisplayUnits({ ...defaults, speed: 'km/h' });
+  const mphToKmh = channelScale({ label: 'GPS speed(mph)', unit: 'mph' });
+  assert.equal(mphToKmh.format(65), '104.6');
+  assert.equal(mphToKmh.format(100), '160.9');
+  assert.equal(mphToKmh.format(10), '16.1');
+  assert.equal(mphToKmh.format(0), '0');
+  assert.equal(mphToKmh.format(-0.01), '0');
+  assert.equal(mphToKmh.format(100, 3), '160.934');
+  assert.equal(mphToKmh.formatDisplay(mphToKmh.convert(65)), '104.6');
+  assert.equal(mphToKmh.formatDisplay(mphToKmh.convert(65), 3), '104.607');
+  assert.deepEqual(axisBounds(mphToKmh, 0, 65), ['0', '104.6']);
+  assert.deepEqual(axisBounds(mphToKmh, 10, 10.01), ['16.09', '16.11']);
+  assert.deepEqual(axisBounds(mphToKmh, 65, 65), ['104.6', '104.6']);
+  assert.deepEqual(axisTicks(mphToKmh, [0, 16.25, 32.5, 48.75, 65]), ['0', '26.2', '52.3', '78.5', '104.6']);
+  assert.deepEqual(axisTicks(mphToKmh, [10, 10.01, 10.02]), ['16.09', '16.11', '16.13']);
+  close(mphToKmh.convert(65), 65 * 1.609344);
+  close(mphToKmh.invert(mphToKmh.convert(65)), 65);
+  // Same-unit aliases normalize labels without rounding unconverted readings.
+  assert.equal(channelScale({ label: 'GPS speed(kph)', unit: 'kph' }).format(12.345), '12.345');
+
+  setDisplayUnits({ ...defaults, speed: 'knots' });
+  assert.equal(displayScale('speed', 'mph').format(100), '86.9');
+  setDisplayUnits({ ...defaults, speed: 'm/s' });
+  assert.equal(displayScale('speed', 'mph').format(10), '4.5');
+  assert.equal(displayScale('speed', 'mph').format(100), '44.7');
+  setDisplayUnits({ ...defaults, speed: 'mph' });
+  assert.equal(displayScale('speed', 'm/s').format(10), '22.4');
+  assert.equal(displayScale('speed', 'km/h').format(160.9344), '100');
+  assert.equal(displayScale('speed', 'km/h').format(100), '62.1');
+  assert.equal(displayScale('speed', 'mph').format(65.123456789), '65.123456789');
+  setDisplayUnits({ ...defaults, speed: 'recorded' });
+  assert.equal(displayScale('speed', 'mph').format(65.123456789), '65.123456789');
+});
+
+test('converted altitude and vertical speed labels round to tenths without changing readings or explicit precision', () => {
+  const mToFt = channelScale({ label: 'GPS alt(m)', unit: 'm' });
+  assert.equal(mToFt.format(35.4), '116.1');
+  assert.equal(mToFt.format(100), '328.1');
+  assert.equal(mToFt.format(30.48), '100');
+  assert.equal(mToFt.format(0.1), '0.3');
+  assert.equal(mToFt.format(-0.01), '0');
+  assert.equal(mToFt.format(35.4, 3), '116.142');
+  assert.equal(mToFt.formatDisplay(mToFt.convert(35.4)), '116.1');
+  assert.deepEqual(axisBounds(mToFt, 0, 35.4), ['0', '116.1']);
+  assert.deepEqual(axisBounds(mToFt, 10, 10.01), ['32.81', '32.84']);
+  assert.deepEqual(axisBounds(mToFt, -0.001, 0), ['-0.003', '0.000']);
+  assert.deepEqual(axisBounds(mToFt, 35.4, 35.4), ['116.1', '116.1']);
+  assert.deepEqual(axisTicks(mToFt, [0, 8.85, 17.7, 26.55, 35.4]), ['0', '29', '58.1', '87.1', '116.1']);
+  close(mToFt.convert(35.4), 35.4 / 0.3048);
+  close(mToFt.invert(mToFt.convert(35.4)), 35.4);
+
+  const vspdToFps = channelScale({ label: 'VSpd(m/s)', unit: 'm/s' });
+  assert.equal(vspdToFps.format(1.2), '3.9');
+  assert.equal(vspdToFps.format(-3.048), '-10');
+  close(vspdToFps.convert(1.2), 1.2 / 0.3048);
+
+  setDisplayUnits({ ...defaults, altitude: 'm' });
+  const ftToM = channelScale({ label: 'GPS alt(ft)', unit: 'ft' });
+  assert.equal(ftToM.format(100), '30.5');
+  assert.equal(ftToM.format(50), '15.2');
+  assert.equal(ftToM.format(1000), '304.8');
+  assert.equal(ftToM.format(100, 2), '30.48');
+  close(ftToM.convert(100), 30.48);
+  assert.equal(channelScale({ label: 'GPS alt(meters)', unit: 'meters' }).format(35.45), '35.45');
+  assert.equal(channelScale({ label: 'VSpd(ft/s)', unit: 'ft/s' }).format(-10), '-3');
+  assert.equal(channelScale({ label: 'Vario(ft/min)', unit: 'ft/min' }).format(-600), '-3');
+  assert.equal(displayScale('altitude', 'm').format(35.4123456), '35.4123456');
+
+  setDisplayUnits({ ...defaults, altitude: 'recorded' });
+  assert.equal(displayScale('altitude', 'm').format(35.4123456), '35.4123456');
+  assert.equal(displayScale('verticalSpeed', 'm/s').format(1.23456), '1.23456');
+  // Pressure and explicit distance keep full significant-digit formatting.
+  assert.equal(displayScale('pressure', 'hPa').format(1013.25), '14.6959');
+  assert.deepEqual(axisTicks(displayScale('distance', 'ft', 5280), [1001, 1002], 5), ['0.18958', '0.18977']);
 });
 
 test('unknown, mismatched, missing, same-unit and as-recorded readings retain their source values', () => {

@@ -337,7 +337,7 @@ async function compareChecks() {
       const after = await readings();
       assert.deepEqual(after, {
         'Motor Temp': ['20 °C', '10 °C', '+10.000 °C'],
-        'GPS Alt': ['30.48 m', '15.24 m', '+15.240 m'],
+        'GPS Alt': ['30.5 m', '15.24 m', '+15.240 m'],
         Distance: ['1.6 km', '0.8 km', '+0.8 km'],
       });
       await screenshot('compare-display-units');
@@ -513,7 +513,7 @@ async function matchedMapPresentation() {
     }, 'settled 3D 5× camera, visible path bounds, and matching row-3 marker placement').catch((error) => {
       throw Error(`${error.message}. Observed: ${JSON.stringify(observed)}`);
     });
-    const labels = { 'Source row': '2', Elapsed: '2 s', Altitude: '426.509 ft', 'GPS Alt(ft)': '426.509', 'Voltage(V)': '16.6', 'RSSI(dB)': '75' };
+    const labels = { 'Source row': '2', Elapsed: '2 s', Altitude: '426.5 ft', 'GPS Alt(ft)': '426.5', 'Voltage(V)': '16.6', 'RSSI(dB)': '75' };
     for (const [label, value] of Object.entries(labels)) assert.equal(observed.fields[label], value, `3D readout ${label}`);
     const [x, y, width, height] = observed.readoutBox;
     assert(x >= 0 && y >= 0 && x + width <= expected.viewport[0] && y + height <= expected.viewport[1],
@@ -582,7 +582,7 @@ async function flightMapChecks() {
   sameNumber(third.renderedAltitude, height * reference.map.altitude_scale + reference.map.altitude_floor, 'Rendered 5× altitude at 2 s');
   const readout = await waitFor(() => dom(() => {
     const text = document.querySelector('[data-map-readout]')?.innerText;
-    return text && ['16.6', '75', '426.509 ft'].every((value) => text.includes(value)) ? text : null;
+    return text && ['16.6', '75', '426.5 ft'].every((value) => text.includes(value)) ? text : null;
   }), 'three map marker readings at 2 s');
   await click('[data-map-altitude]');
   const trueAltitude = await waitFor(async () => {
@@ -767,7 +767,7 @@ async function flightMapRangeChecks() {
   await select('[data-unit="altitude"]', 'm');
   await button('Flight Map');
   const converted = await readScale('GPS Alt(m)');
-  assert.deepEqual(converted, { auto: false, fields: [91.44, 152.4], legend: [91.44, 115.824, 152.4] });
+  assert.deepEqual(converted, { auto: false, fields: [91.4, 152.4], legend: [91.4, 115.8, 152.4] });
   await click('[data-nav="settings"]');
   await select('[data-unit="altitude"]', 'recorded');
   await button('Flight Map');
@@ -797,7 +797,7 @@ async function flightMapRangeChecks() {
   await select('[data-map-color]', 'GPS Alt(ft)');
   const meters = await readScale('GPS Alt(ft)');
   assert.equal(meters.auto, true);
-  assert.deepEqual(meters.legend, [328.084, 426.509]);
+  assert.deepEqual(meters.legend, [328.1, 426.5]);
   await click('[data-map-auto]');
   await select('[data-map-color]', 'Voltage(V)');
   const volts = await readScale('Voltage(V)');
@@ -821,9 +821,9 @@ async function mapObservationChecks() {
   const observations = [];
   for (const [row, gps, altitude, hasMarker] of [
     [0, 'Before first GPS fix', 'Unavailable', false],
-    [1, 'Recorded fix', '328.084 ft', true],
-    [3, 'Estimated between GPS fixes', '393.701 ft', true],
-    [4, 'Estimated between GPS fixes', '426.509 ft (estimated)', true],
+    [1, 'Recorded fix', '328.1 ft', true],
+    [3, 'Estimated between GPS fixes', '393.7 ft', true],
+    [4, 'Estimated between GPS fixes', '426.5 ft (estimated)', true],
     [6, 'Recorded fix', 'Unavailable', true],
     [7, 'After last GPS fix', 'Unavailable', false],
   ]) {

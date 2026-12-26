@@ -83,15 +83,15 @@ export async function displayUnitChecks(session, inputs, evidence) {
   result.after = await pinned(session);
   assert.deepEqual(result.after.channels, result.before.channels);
   assert.deepEqual(result.after.values, {
-    Altitude: '30.48 m', VSpd: '-3.048 m/s', 'GPS speed': '16.0934 km/h',
+    Altitude: '30.5 m', VSpd: '-3 m/s', 'GPS speed': '16.1 km/h',
     'Tank pressure': '100 kPa', 'Motor Temp': '141.1 °C',
   });
   await screenshot('telemetry-display-units');
   await button('Library');
   await click(card);
   result.converted = await preview();
-  assert.deepEqual(result.converted.slice(0, 2), ['30.48 m', '30.48 m']);
-  assert.match(result.converted[2], /30\.48 m$/);
+  assert.deepEqual(result.converted.slice(0, 2), ['30.5 m', '30.5 m']);
+  assert.match(result.converted[2], /30\.5 m$/);
   await click('[data-edit-metrics]');
   await select('[data-metric-choices] select:first-child', 'max:Motor Temp(°F)');
   await click('[data-save-metrics]');

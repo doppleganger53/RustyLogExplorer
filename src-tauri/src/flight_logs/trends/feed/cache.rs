@@ -26,7 +26,7 @@ pub(super) fn prepare(db: &Connection) -> Result<(), String> {
     .map_err(|error| error.to_string())
 }
 
-#[derive(Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 pub(super) struct Entry {
     pub digest: String,
     pub stamp: Option<String>,
