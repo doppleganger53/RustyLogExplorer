@@ -262,6 +262,7 @@ function Assert-Selection([string[]]$Available, [string[]]$Selected) {
 function Set-ChartLayout([ValidateSet('Overlay', 'Tracks')][string]$Layout) {
     $handle = $script:app.MainWindowHandle
     $key = if ($Layout -eq 'Tracks') { '{END}' } else { '{HOME}' }
+    $focusTimer = [Diagnostics.Stopwatch]::StartNew()
     $groupType = [System.Windows.Automation.PropertyCondition]::new(
         [System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Group
     )
@@ -283,8 +284,30 @@ function Set-ChartLayout([ValidateSet('Overlay', 'Tracks')][string]$Layout) {
         }
         $combo = Find-Name $script:window 'Chart layout' ([System.Windows.Automation.ControlType]::ComboBox)
         if (!$combo -or !$combo.Current.IsEnabled) { return $false }
+        # After closing the file picker, UIA focus alone can leave keyboard
+        # input outside the WebView. Restore it with a real click, once.
+        if ($focusTimer.IsRunning -and $focusTimer.Elapsed.TotalSeconds -ge 2) {
+            $rect = $combo.Current.BoundingRectangle
+            $x = [int]($rect.Left + $rect.Width / 2)
+            $y = [int]($rect.Top + $rect.Height / 2)
+            if ($combo.Current.IsOffscreen -or !$rect.Width -or !$rect.Height -or
+                ![System.Windows.Forms.Screen]::FromHandle($handle).WorkingArea.Contains($x, $y) -or
+                [WindowsQa.PickerWindow]::GetForegroundWindow() -ne $handle) { return $false }
+            Write-Evidence "Restoring Chart layout focus with a pointer click for $Layout"
+            if (![WindowsQa.PickerWindow]::SetCursorPos($x, $y)) { throw 'Could not reach Chart layout' }
+            [WindowsQa.PickerWindow]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+            [WindowsQa.PickerWindow]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+            $focusTimer.Stop()
+            return $false
+        }
         if (!$combo.Current.HasKeyboardFocus) {
             $combo.SetFocus()
+            return $false
+        }
+        # Dismiss the option popup before changing the closed select.
+        if (!$focusTimer.IsRunning -and $focusTimer.ElapsedMilliseconds) {
+            [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+            $focusTimer.Reset()
             return $false
         }
         [System.Windows.Forms.SendKeys]::SendWait($key)
