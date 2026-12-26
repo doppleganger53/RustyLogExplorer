@@ -1,5 +1,6 @@
 pub(crate) mod analysis;
 pub(crate) mod state;
+pub(crate) mod watch;
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -42,12 +43,18 @@ struct LibraryFile {
 #[tauri::command]
 pub(crate) async fn scan_library(
     path: PathBuf,
+    passive: Option<bool>,
     app: AppHandle,
 ) -> Result<Vec<LibraryGroup>, String> {
     let database = state::data_dir(&app)?.join("rusty-state.sqlite3");
-    tauri::async_runtime::spawn_blocking(move || state::scan(&path, &database))
-        .await
-        .map_err(|error| format!("Library scan stopped: {error}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        if passive == Some(true) {
+            return state::passive_scan(&path, &database);
+        }
+        watch::scan_and_watch(&app, path, &database)
+    })
+    .await
+    .map_err(|error| format!("Library scan stopped: {error}"))?
 }
 
 pub(crate) fn active_recording_paths(
@@ -55,18 +62,26 @@ pub(crate) fn active_recording_paths(
     policy: &state::ArchivePolicy,
     check: impl Fn() -> io::Result<()>,
 ) -> io::Result<Vec<PathBuf>> {
-    let mut paths: Vec<_> = inventory(root, check, |path, directory| {
+    let mut paths: Vec<_> = active_inventory(root, policy, check)?
+        .into_iter()
+        .flat_map(|group| group.files.into_iter().map(|file| PathBuf::from(file.path)))
+        .collect();
+    paths.sort();
+    Ok(paths)
+}
+
+fn active_inventory(
+    root: &Path,
+    policy: &state::ArchivePolicy,
+    check: impl Fn() -> io::Result<()>,
+) -> io::Result<Vec<LibraryGroup>> {
+    inventory(root, check, |path, directory| {
         if directory {
             !policy.skip_directory(path.strip_prefix(root).unwrap())
         } else {
             !policy.archived(root, path)
         }
-    })?
-    .into_iter()
-    .flat_map(|group| group.files.into_iter().map(|file| PathBuf::from(file.path)))
-    .collect();
-    paths.sort();
-    Ok(paths)
+    })
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { openLogPath, openLogSet, pickLog, sameLogPath, type FlightInterval, type FlightLog } from "./flight-api";
+import { openLogPath, openLogSet, pickLog, releaseLog, sameLogPath, type FlightInterval, type FlightLog } from "./flight-api";
+import { historyApi } from "./flight-history/api";
 import { mountFlightLogs, type OpenedFlight } from "./flight-logs";
 import { mountLibrary } from "./library";
 import { mountPreview, type PreviewRequest } from "./library-preview";
@@ -11,6 +12,9 @@ import { formatAxisPosition } from "./telemetry-chart";
 import { describeError, icon, required } from "./ui";
 import { Viewer } from "./viewer";
 import { mountSettings } from "./settings";
+import { monitorFleet, reportMarkup, updatesButton } from "./trends/monitor";
+import type { ReadingRequest } from "./trends/api";
+import { flightLabel, sourceFor } from "./trends/chart-model";
 import "./style.css";
 
 const app = required<HTMLDivElement>(document, "#app");
@@ -22,17 +26,20 @@ app.innerHTML = `
       <a href="#telemetry" data-nav="telemetry">${icon("activity")} Telemetry</a>
       <a href="#flight-map" data-nav="flight-map">${icon("map")} Flight Map</a>
       <a href="#flight-logs" data-nav="flight-logs">${icon("file")} Flight Logs</a>
+      <a href="#trends" data-nav="trends">${icon("activity")} Trends <span data-trend-badge hidden></span></a>
       <a href="#sites" data-nav="sites">${icon("layers")} Site maps</a>
       <a href="#voice-pack" data-nav="voice-pack">${icon("file")} Voice Pack</a>
       <a href="#models" data-nav="models">${icon("layers")} Models</a>
     </nav>
     <div class="app-actions">
+      ${updatesButton}
       <a class="settings-link" href="#settings" data-nav="settings">${icon("settings")} Settings</a>
       <button type="button" class="open-button" data-open aria-keyshortcuts="Control+O">
         ${icon("folder")} <span data-open-label>Open log</span> <kbd>Ctrl O</kbd>
       </button>
     </div>
   </header>
+  ${reportMarkup}
   <div class="error-banner" hidden><p role="alert" data-error></p><button type="button" class="tool-button" aria-label="Dismiss error">${icon("close")}</button></div>
   <section class="flight-origin" aria-label="Originating flight" data-flight-origin hidden>
     <div class="flight-origin-details" tabindex="-1" data-flight-origin-details>
@@ -51,6 +58,7 @@ app.innerHTML = `
     <section class="telemetry-page" data-telemetry></section>
     <section class="map-page" aria-label="Recorded flight" data-flight-page hidden></section>
     <section class="logbook-page" aria-label="Flight Logs" data-flight-logs hidden></section>
+    <section aria-label="Trends" data-trends-page hidden></section>
     <section class="site-page" aria-label="Site maps" data-sites hidden></section>
     <section aria-label="Voice Pack" data-voice-pack hidden></section>
     <section class="models-page" aria-label="Model Explorer" data-models hidden></section>
@@ -65,6 +73,7 @@ const telemetryPage = required<HTMLElement>(app, "[data-telemetry]");
 const libraryPage = required<HTMLElement>(app, "[data-library]");
 const flightPage = required<HTMLElement>(app, "[data-flight-page]");
 const flightLogsPage = required<HTMLElement>(app, "[data-flight-logs]");
+const trendsPage = required<HTMLElement>(app, "[data-trends-page]");
 const sitePage = required<HTMLElement>(app, "[data-sites]");
 const voicePackPage = required<HTMLElement>(app, "[data-voice-pack]");
 const modelsPage = required<HTMLElement>(app, "[data-models]");
@@ -88,13 +97,14 @@ let modelsMounted = false;
 let routeRevision = 0;
 let exitMap: (() => void) | null = null;
 let currentLog: FlightLog | null = null;
-interface LibraryFlight {
-  source: FlightInterval & { path: string };
+interface ViewerFlight {
+  source: Omit<FlightInterval, "label"> & { path: string };
   sourceLabel: string;
   label: string;
-  fromLibrary: true;
+  returnTo: "library" | "trends";
 }
-let flightOrigin: OpenedFlight | LibraryFlight | null = null;
+let flightOrigin: OpenedFlight | ViewerFlight | null = null;
+let readingRequest = 0;
 let focusFlightOrigin = false;
 let returnTarget: OpenedFlight | null = null;
 let libraryRoot: string | null = null;
@@ -107,6 +117,23 @@ let siteView: ReturnType<typeof mountSites> | null = null;
 let mountedFlight: { log: FlightLog; host: HTMLElement; dispose?: () => void; pause?: () => void; refreshUnits?: () => void } | null = null;
 
 const viewer = new Viewer(telemetryPage, () => void browse(), showError);
+let reviewUpdates = false;
+required(telemetryPage, ".viewer-heading").insertAdjacentHTML("beforeend",
+  `<a href="#trends" data-trend-shortcut>${icon("activity")}<span>Trends<small></small></span>${icon("chevronRight")}</a>`);
+const monitor = monitorFleet(app, {
+  openReading: openTrendReading,
+  settled: (path): Promise<boolean> => library.whenSettled(path),
+  reconcile: (path): void => library.refreshPassive(path),
+  publish: data => logbookView?.fleetUpdated(data),
+  review() {
+    if (!flightLogsPage.hidden && logbookView) logbookView.reviewUpdates();
+    else {
+      reviewUpdates = true;
+      location.hash = "flight-logs";
+    }
+  },
+  error: showError,
+});
 const library = mountLibrary(required(libraryPage, "[data-library-content]"), async request => {
   clearError();
   if (request.role === "set" || request.role === "solo") {
@@ -120,15 +147,20 @@ const library = mountLibrary(required(libraryPage, "[data-library-content]"), as
   } else {
     showRecording(await openLogPath(request.path));
   }
-}, showError, (path, retryErrors) => {
+}, showError, (path, trigger) => {
+  const retryErrors = trigger !== "library";
   logbookView?.setLibrary(path, retryErrors);
+  monitor.schedule(path, trigger);
   void refreshSites(path, retryErrors);
 }, {
+  opening: monitor.opening,
+  onPassiveChange: (path, probe) => monitor.schedule(path, probe ? "signal" : "files"),
   mountPreview: (host, onSummary) => mountPreview(host, openPreview, onSummary),
   invalidateMembership() {
     // Retire pending UI callbacks as well as the native readers. A failed
     // refresh must not leave an old site's archived recordings queryable.
     ++siteRequest;
+    monitor.invalidate();
     logbookView?.invalidateReview();
     siteSnapshot = null;
     sitesByRecording.clear();
@@ -140,6 +172,7 @@ const library = mountLibrary(required(libraryPage, "[data-library-content]"), as
 });
 mountLegacyImport(required(libraryPage, "[data-import]"), showError, () => {
   logbookView?.invalidateReview();
+  if (libraryRoot) monitor.schedule(libraryRoot, "history");
   if (libraryRoot) void refreshSites(libraryRoot, false);
 });
 openButton.addEventListener("click", () => void browse());
@@ -151,8 +184,8 @@ restoreFlightButton.addEventListener("click", () => {
 });
 returnToFlightButton.addEventListener("click", () => {
   if (!flightOrigin) return;
-  if ("fromLibrary" in flightOrigin) {
-    location.hash = "library";
+  if ("returnTo" in flightOrigin) {
+    location.hash = flightOrigin.returnTo;
     return;
   }
   returnTarget = flightOrigin;
@@ -241,11 +274,45 @@ async function openPreview({ path, destination, flight, target }: PreviewRequest
   clearError();
   const log = await openLogPath(path);
   showRecording(log, flight ? {
-    source: { ...flight, path }, sourceLabel: log.fileName, label: flight.label, fromLibrary: true,
+    source: { ...flight, path }, sourceLabel: log.fileName, label: flight.label, returnTo: "library",
   } : null, { destination, target });
 }
 
-function showRecording(log: FlightLog, origin: OpenedFlight | LibraryFlight | null = null,
+async function openTrendReading({ snapshot, series, flight, point, isCurrent }: ReadingRequest): Promise<boolean> {
+  const request = ++readingRequest;
+  const route = routeRevision;
+  const current = () => request === readingRequest && route === routeRevision &&
+    location.hash === "#trends" && !browsing && isCurrent();
+  const { root, output } = snapshot;
+  const history = await historyApi.load(root, output, series.aircraft);
+  if (!current()) return false;
+  const match = sourceFor(series, flight, point, history.sources);
+  const stale = "This reading is no longer available. Refresh Trends and try again.";
+  if (!match) throw new Error(stale);
+
+  // Keep the existing Telemetry recording usable if the pilot moves on while
+  // this file opens. Release only the unused ID after validating the result.
+  const { candidate, target } = match;
+  const previousLogId = currentLog?.logId ?? null;
+  const log = await openLogPath(candidate.path, "primary", {
+    root, aircraft: series.aircraft, digest: flight.digest, previousLogId,
+  });
+  let unused: string | null = log.logId;
+  try {
+    if (!current() || (currentLog?.logId ?? null) !== previousLogId) return false;
+    if (!log.channels.some(c => c.id === target.channelId)) throw new Error(stale);
+    clearError();
+    showRecording(log, {
+      source: candidate, label: flightLabel(flight), sourceLabel: log.fileName, returnTo: "trends",
+    }, { destination: "telemetry", target: { ...target, onlyChannel: true } });
+    unused = previousLogId;
+    return true;
+  } finally {
+    if (unused) void releaseLog(unused).catch(error => showError(describeError(error)));
+  }
+}
+
+function showRecording(log: FlightLog, origin: OpenedFlight | ViewerFlight | null = null,
   { destination, target, comparisons }: { destination?: PreviewRequest["destination"]; target?: SampleTarget; comparisons?: FlightLog[] } = {}): void {
   mountedFlight?.dispose?.();
   mountedFlight = null;
@@ -277,7 +344,8 @@ function updateFlightOrigin(): void {
   const fromReview = "origin" in origin && origin.origin.kind === "review";
   restoreFlightButton.textContent = `Restore ${fromReview ? "candidate flight" : label} interval`;
   returnToFlightButton.textContent = fromReview ? "Back to review"
-    : "fromLibrary" in origin ? "Back to Library" : "Back to logbook";
+    : "returnTo" in origin ? (origin.returnTo === "trends" ? "Back to Trends" : "Back to Library")
+    : "Back to logbook";
   if (focusFlightOrigin) {
     focusFlightOrigin = false;
     flightOriginDetails.focus();
@@ -367,8 +435,10 @@ async function setRoute(): Promise<void> {
   settingsPage.hidden = route !== "settings";
   if (modelsPage.hidden) modelsPage.querySelector<HTMLDialogElement>("dialog[open]")?.close("cancel");
   flightLogsPage.hidden = route !== "flight-logs";
+  trendsPage.hidden = route !== "trends";
+  if (!trendsPage.hidden) monitor.show();
   if (sitePage.hidden) siteView?.deactivate();
-  telemetryPage.hidden = ["library", "flight-map", "map-check", "sites", "flight-logs", "voice-pack", "models", "settings"].includes(route);
+  telemetryPage.hidden = ["library", "flight-map", "map-check", "sites", "flight-logs", "trends", "voice-pack", "models", "settings"].includes(route);
   mapPage.hidden = route !== "map-check";
   updateFlightOrigin();
   if (route !== "map-check") {
@@ -383,10 +453,16 @@ async function setRoute(): Promise<void> {
       logbookView = mountFlightLogs(flightLogsPage, async flight => {
         const log = await openLogPath(flight.source.path);
         showRecording(log, flight);
-      }, library.refresh);
+      }, library.refreshAfterMove, monitor.onChange);
       logbookView.setLibrary(libraryRoot);
+      const fleet = monitor.snapshot();
+      if (fleet) logbookView.fleetUpdated(fleet);
     }
     if (route === "flight-logs") logbookView?.show();
+    if (route === "flight-logs" && reviewUpdates) {
+      reviewUpdates = false;
+      logbookView?.reviewUpdates();
+    }
     if (route === "flight-logs" && returnTarget) {
       logbookView?.returnToSource(returnTarget);
       returnTarget = null;
@@ -443,6 +519,7 @@ function refreshUnits() {
   viewer.refreshUnits();
   library.refreshUnits();
   logbookView?.refreshUnits();
+  monitor.refreshUnits();
   mountedFlight?.refreshUnits?.();
   siteView?.refreshUnits();
 }

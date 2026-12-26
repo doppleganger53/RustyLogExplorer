@@ -120,6 +120,7 @@ export function displayScale(quantity: Quantity, unit: string, maxAbs = 0): Disp
   const formatDisplay = (x: number, decimals?: number) => {
     if (fixed !== undefined) return distanceFormats[fixed - 1].format(x);
     if (decimals !== undefined) return x.toFixed(decimals);
+    if (quantity === "temperature" && source !== target) return String(Number(x.toFixed(1)));
     return String(Number(x.toPrecision(6)));
   };
   return {
@@ -133,6 +134,19 @@ export function displayScale(quantity: Quantity, unit: string, maxAbs = 0): Disp
           ? bracket[0] + target + bracket.at(-1) + (duplicate ?? "") : match);
     },
   };
+}
+
+export function axisBounds(scale: DisplayScale, min: number, max: number): [string, string] {
+  const axis = (n: number) => scale.changed ? scale.format(n) : String(Number(n.toPrecision(5)));
+  let low = axis(min), high = axis(max);
+  // A narrow temperature range can put both ends in the same tenth.
+  if (scale.changed && (scale.unit === "°C" || scale.unit === "°F") && min !== max) {
+    for (let digits = 2; low === high && digits <= 15; digits++) {
+      low = scale.format(min, digits);
+      high = scale.format(max, digits);
+    }
+  }
+  return [low, high];
 }
 
 export function maxMagnitude(values: readonly (number | null)[]): number {

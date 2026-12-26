@@ -56,7 +56,7 @@ pub(crate) struct IntervalTiming {
     pub(crate) duration_seconds: Option<f64>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, serde::Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RecordingInterval {
     #[serde(flatten)]
@@ -66,7 +66,7 @@ pub(crate) struct RecordingInterval {
     pub(crate) metrics: Vec<ChannelExtrema>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, serde::Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ChannelExtrema {
     pub(crate) channel_id: usize,
@@ -78,7 +78,7 @@ pub(crate) struct ChannelExtrema {
     pub(crate) average: Option<f64>,
 }
 
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Copy, Debug, serde::Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Extremum {
     pub(crate) value: f64,

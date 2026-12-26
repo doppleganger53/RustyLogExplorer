@@ -34,8 +34,8 @@ rawzip = "0.5.3"
 rc-zip-sync = { version = "4.4.2", features = ["bzip2", "lzma"] }
 regex = "1"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
-serde.workspace = true
-serde_json.workspace = true
+serde = { workspace = true, features = ["rc"] }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 sha2 = "0.11"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
@@ -44,7 +44,7 @@ tauri-plugin-dialog = "2"
 hound = "3.5.1"
 tempfile.workspace = true
 windows = { version = "0.62.2", features = ["Win32_Media_Speech", "Win32_System_Com"] }
-windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem", "Win32_System_SystemServices"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem", "Win32_System_SystemServices", "Win32_System_Threading"] }
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]

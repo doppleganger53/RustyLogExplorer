@@ -427,6 +427,12 @@ pub(super) fn scan(root: &Path, database: &Path) -> Result<Vec<LibraryGroup>, St
     scan_managed(root, &store)
 }
 
+// A background refresh must leave the move journal to explicit operations.
+pub(super) fn passive_scan(root: &Path, database: &Path) -> Result<Vec<LibraryGroup>, String> {
+    let _operations = flight_archive::lock_moves()?;
+    scan_managed(root, &Store::open(root, database)?)
+}
+
 fn scan_managed(root: &Path, store: &Store) -> Result<Vec<LibraryGroup>, String> {
     let preferences = store.recordings().map_err(database_error)?;
     let catalog = catalog::Catalog::load(store)?;

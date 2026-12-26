@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { clearFilters, csvRows, flightsFor, matches, reading, status } from "../test-results/js/flight-history/workspace-model.js";
+import { clearFilters, csvRows, flightsFor, logbookState, matches, reading, status, visibleInHistory } from "../test-results/js/flight-history/workspace-model.js";
 
 const time = "2026-06-01 14:25:00";
 const duration = "00:03:21";
@@ -104,4 +104,38 @@ test("rejected previews stay out, pending ones remain searchable by event, date 
     assert.ok(matches(f, { ...clearFilters(), from: f.date, to: f.date, search }, undefined, "min"));
   }
   assert.ok(!matches(f, { ...clearFilters(), to: "2026-05-31" }, undefined, "min"));
+});
+
+test("accepted additions appear by default and become one saved entry without losing their event key", () => {
+  const flight = { aircraft: "Glider", displayStart: time, duration, digest: "one", startSourceRow: 11, endSourceRow: 16 };
+  const candidates = [source(), { ...source(), relativePath: "copy.csv" }];
+  const [added] = flightsFor("Glider", null, candidates, [], [flight]).flights;
+  assert.equal(logbookState(added), "In app");
+  assert.ok(visibleInHistory(added, true, false));
+  assert.ok(!visibleInHistory(added, false, true));
+  assert.equal(csvRows([added])[1][1], "In app");
+  assert.ok(matches(added, { ...clearFilters(), search: "in app" }, undefined, "min"));
+  const saved = flightsFor("Glider", book, candidates, [], [{ ...flight, number: 1 }]).flights;
+  assert.equal(saved.length, 1);
+  assert.equal(logbookState(saved[0]), "Saved");
+  assert.ok(visibleInHistory(saved[0], false, false));
+  assert.equal(saved[0].key, added.key);
+  assert.equal(saved[0].notes, "First flight");
+});
+
+test("only an exact accepted interval can join in-app history, with unresolved evidence available on request", () => {
+  const flight = { aircraft: "Glider", displayStart: time, duration, digest: "one", startSourceRow: 11, endSourceRow: 16 };
+  for (const change of [{ digest: "replacement" }, { startSourceRow: 12 }, { endSourceRow: 17 }, { aircraft: "Other" },
+    { reason: "Awaiting a decision" }]) {
+    const [row] = flightsFor("Glider", null, [source()], [], [{ ...flight, ...change }]).flights;
+    assert.equal(logbookState(row), "Preview");
+    assert.ok(!visibleInHistory(row, true, false));
+    assert.ok(visibleInHistory(row, false, true));
+  }
+  const pending = { ...source(), decision: "pending" };
+  assert.equal(logbookState(flightsFor("Glider", null, [pending]).flights[0]), "Preview");
+  const conflict = flightsFor("Glider", book, [source(), source({ duration: "00:03:22" })]);
+  assert.deepEqual(conflict.flights.map(logbookState), ["Saved", "Preview"]);
+  assert.equal(conflict.flights[0].readings.size, 0);
+  assert.match(status(conflict.flights[0]), /Conflicting/);
 });

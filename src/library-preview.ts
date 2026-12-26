@@ -115,10 +115,14 @@ export function mountPreview(
   async function select(file: LibraryPreviewSelection | null, explicit: boolean) {
     const previous = selection;
     selection = file;
+    // A passive catalog scan allocates fresh groups. Preserve the inspected
+    // row and channel unless the actual selection or visible metrics changed.
+    const sameMetrics = file && previous &&
+      JSON.stringify(file.settings.previewMetrics) === JSON.stringify(previous.settings.previewMetrics);
     if (file && previous && file.root === previous.root && file.path === previous.path &&
         file.modifiedMs === previous.modifiedMs && file.sizeBytes === previous.sizeBytes &&
-        (!file.archived || (file.settings === previous.settings && (!explicit || read.hidden)))) {
-      if (preview && previous.settings !== file.settings) renderMetrics();
+        (!file.archived || (sameMetrics && (!explicit || read.hidden)))) {
+      if (preview && !sameMetrics) renderMetrics();
       return;
     }
     const request = ++revision;
@@ -248,6 +252,7 @@ export function mountPreview(
     const channels = [...new Set(readings.flatMap(({ channel }) => channel ? [channel.channelId] : []))];
     chart.clear();
     if (!channels.length) return;
+    chart.prepare(readings, clockMinutes);
     const key = channels.join(",");
     if (plot?.key !== key) plot = { key, data: plotChannels(logId, channels) };
     void plot.data.then(data => {
@@ -255,7 +260,7 @@ export function mountPreview(
     }).catch(error => {
       if (request !== chartRevision) return;
       plot = null;
-      message("Could not plot the selected readings. " + describeError(error));
+      chart.fail("Could not plot the selected readings. " + describeError(error));
     });
   }
 

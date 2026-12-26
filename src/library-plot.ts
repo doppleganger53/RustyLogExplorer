@@ -3,7 +3,7 @@ import type { ChannelExtrema, MetricChoice, RecordingInterval, SampleTarget } fr
 import { metricName } from "./recording-metrics";
 import { lowerBound } from "./chart-extrema";
 import { clockLabel, durationLabel } from "./library-format";
-import { channelScale, type DisplayScale } from "./display-units";
+import { axisBounds, channelScale, type DisplayScale } from "./display-units";
 import { icon, required } from "./ui";
 
 const colors = ["#76e1ca", "#92bcff", "#deb1fd", "#f3c488"];
@@ -107,6 +107,7 @@ interface Track {
 // the lightweight overlay without repainting the traces.
 export function mountPreviewPlot(host: HTMLElement, cards: HTMLElement, inspect: (target: SampleTarget) => void) {
   host.innerHTML = `
+    <p data-plot-status role="status" hidden></p>
     <div class="preview-plot-heading"><h3>Telemetry summary</h3><div data-plot-toggles></div></div>
     <div class="preview-plot-area">
       <canvas tabindex="0" aria-label="Telemetry summary. Click a sample or use arrow keys to change sample and channel. Enter to inspect."></canvas>
@@ -117,6 +118,7 @@ export function mountPreviewPlot(host: HTMLElement, cards: HTMLElement, inspect:
       ${icon("crosshair")} <strong data-plot-reading></strong><span data-plot-time></span><span data-plot-row></span>
       <button type="button" data-inspect-sample>${icon("open")} Inspect sample</button>
     </div>`;
+  const status = required<HTMLElement>(host, "[data-plot-status]");
   const toggles = required(host, "[data-plot-toggles]");
   const canvas = required<HTMLCanvasElement>(host, "canvas");
   const markers = required(host, "[data-plot-markers]");
@@ -129,33 +131,78 @@ export function mountPreviewPlot(host: HTMLElement, cards: HTMLElement, inspect:
   let refresh: (() => void) | undefined;
   new ResizeObserver(() => redraw?.()).observe(canvas);
 
-  function clear() {
-    host.hidden = true;
+  function resetInteraction() {
     redraw = undefined;
     refresh = undefined;
     canvas.onclick = canvas.onkeydown = inspectButton.onclick = null;
-    toggles.replaceChildren();
     markers.replaceChildren();
+    for (const card of cards.querySelectorAll<HTMLButtonElement>("[data-metric]")) {
+      card.disabled = true;
+      card.onclick = null;
+      card.removeAttribute("aria-pressed");
+    }
+  }
+
+  function clear() {
+    resetInteraction();
+    host.hidden = status.hidden = true;
+    host.removeAttribute("aria-busy");
+    status.textContent = value.textContent = time.textContent = row.textContent = "";
+    toggles.replaceChildren();
+  }
+
+  function fail(reason: string) {
+    resetInteraction();
+    status.textContent = reason;
+    status.hidden = false;
+    host.removeAttribute("aria-busy");
+  }
+
+  function describeSample(label: string, sampleTime: string, sourceRow: number) {
+    value.textContent = label;
+    time.textContent = sampleTime;
+    row.textContent = "Row " + sourceRow.toLocaleString("en-US");
+    row.hidden = sampleTime === row.textContent;
+  }
+
+  // Let the actual legend and first sample wrap at the available width while
+  // the series load. The status covers the chart until its controls are ready.
+  function prepare(readings: MetricChoice[], minutes: (number | null)[]) {
+    host.hidden = status.hidden = false;
+    host.setAttribute("aria-busy", "true");
+    status.textContent = "Loading telemetry chart…";
+    for (const [index, { channel, bound, qualifier = "" }] of readings.entries()) {
+      if (!channel) continue;
+      const name = metricName(channel.label) + qualifier;
+      if (!toggles.childElementCount) {
+        const extreme = channel[bound];
+        const minute = minutes[extreme.sourceRow];
+        describeSample(name + " " + bound + "   " + reading(extreme.value, metricScale(channel)),
+          minute == null ? "Row " + extreme.sourceRow.toLocaleString("en-US") : clockLabel(minute), extreme.sourceRow);
+      }
+      const label = document.createElement("label");
+      const toggle = document.createElement("input");
+      toggle.type = "checkbox";
+      toggle.checked = true;
+      toggle.style.accentColor = colors[index];
+      const same = readings.filter(r => r.channel === channel).length > 1;
+      label.append(toggle, same ? name + " " + bound : name);
+      label.title = channel.label;
+      toggles.append(label);
+    }
   }
 
   function show(plot: PlotData, minutes: (number | null)[], interval: RecordingInterval, readings: MetricChoice[]) {
     const { startSourceRow: start, endSourceRow: end } = interval;
     const tracks: Track[] = [];
     const buttons = cards.querySelectorAll<HTMLButtonElement>("[data-metric]");
+    const inputs = toggles.querySelectorAll("input");
     for (const [index, { channel, bound, qualifier = "" }] of readings.entries()) {
       if (!channel) continue;
       const values = plot.series.find(s => s.channelId === channel.channelId)!.values;
       const color = colors[index];
       const name = metricName(channel.label) + qualifier;
-      const label = document.createElement("label");
-      const toggle = document.createElement("input");
-      toggle.type = "checkbox";
-      toggle.checked = true;
-      toggle.style.accentColor = color;
-      const same = readings.filter(r => r.channel === channel).length > 1;
-      label.append(toggle, same ? name + " " + bound : name);
-      label.title = channel.label;
-      toggles.append(label);
+      const toggle = inputs[tracks.length];
       const marker = document.createElement("button");
       const dot = document.createElement("span");
       marker.type = "button";
@@ -217,10 +264,8 @@ export function mountPreviewPlot(host: HTMLElement, cards: HTMLElement, inspect:
       const n = active.values[selected];
       const bound = active.channel[active.bound].sourceRow === selected ? " " + active.bound : "";
       value.style.color = active.color;
-      value.textContent = active.name + bound + "   " + (n === null ? "Missing" : reading(n, active.scale));
-      time.textContent = sampleLabel(selected);
-      row.textContent = "Row " + selected.toLocaleString("en-US");
-      row.hidden = time.textContent === row.textContent;
+      describeSample(active.name + bound + "   " + (n === null ? "Missing" : reading(n, active.scale)),
+        sampleLabel(selected), selected);
       inspectButton.disabled = n === null;
     }
 
@@ -283,9 +328,9 @@ export function mountPreviewPlot(host: HTMLElement, cards: HTMLElement, inspect:
         ctx.fillStyle = "#a1b5c1";
         ctx.fillText(track.scale.unit, 6, y + step / 2 + 14, left - 16);
         ctx.textAlign = "right";
-        const axis = (n: number) => track.scale.changed ? track.scale.format(n) : String(Number(n.toPrecision(5)));
-        ctx.fillText(axis(channel.max.value), left - 7, y + 12, left - 16);
-        if (channel.min.value !== channel.max.value) ctx.fillText(axis(channel.min.value), left - 7, y + step - 5, left - 16);
+        const [low, high] = axisBounds(track.scale, channel.min.value, channel.max.value);
+        ctx.fillText(high, left - 7, y + 12, left - 16);
+        if (channel.min.value !== channel.max.value) ctx.fillText(low, left - 7, y + step - 5, left - 16);
         ctx.strokeStyle = color;
         ctx.lineWidth = 1.5;
         ctx.lineJoin = ctx.lineCap = "round";
@@ -335,7 +380,6 @@ export function mountPreviewPlot(host: HTMLElement, cards: HTMLElement, inspect:
         } else updateCursor();
       };
     }
-    host.hidden = false;
     refresh = () => {
       for (const track of tracks) {
         track.scale = metricScale(track.channel);
@@ -345,6 +389,9 @@ export function mountPreviewPlot(host: HTMLElement, cards: HTMLElement, inspect:
       redraw?.();
     };
     change();
+    status.hidden = true;
+    status.textContent = "";
+    host.removeAttribute("aria-busy");
   }
-  return { clear, show, refreshUnits: () => refresh?.() };
+  return { clear, prepare, show, fail, refreshUnits: () => refresh?.() };
 }

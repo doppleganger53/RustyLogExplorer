@@ -40,6 +40,8 @@ class RoutingTests(unittest.TestCase):
                          {"desktop", "packaged-voice-pack"})
 
     def test_flight_history_and_shared_recordings(self):
+        for path in ("src/trends/monitor.ts", "src-tauri/src/library/watch.rs"):
+            self.assertEqual(self.route(path), {"desktop", "packaged-library", "packaged-flight-logs"})
         for path in ("src/flight-history/workspace.ts", "src-tauri/src/flight_logs/history.rs"):
             with self.subTest(path=path):
                 self.assertEqual(self.route(path), {"desktop", "packaged-flight-logs"})

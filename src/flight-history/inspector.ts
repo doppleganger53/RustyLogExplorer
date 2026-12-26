@@ -11,7 +11,8 @@ function seriesScale(metrics: Series["metric"][]) {
 }
 
 function flightLabel(flight: HistoryFlight) {
-  return [flight.number === null ? "Preview" : "Flight " + flight.number, flight.displayStart, flight.duration].join(" · ");
+  const unsaved = !flight.held && flight.source?.decision === "accept" ? "In app" : "Preview";
+  return [flight.number === null ? unsaved : "Flight " + flight.number, flight.displayStart, flight.duration].join(" · ");
 }
 
 export function openInspector(options: InspectorOptions): void {
@@ -118,6 +119,7 @@ export function openInspector(options: InspectorOptions): void {
   dialog.oncancel = e => { e.preventDefault(); leave(); };
 
   save.onclick = async () => {
+    if (compare) return;
     if (!options.isCurrent()) { warning.textContent = stale; return; }
     keep.hidden = discard.hidden = true;
     saving = save.disabled = notes.disabled = event.disabled = true;

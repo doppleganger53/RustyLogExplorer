@@ -167,7 +167,7 @@
 .preview-metric-title svg:first-child { color: var(--tone); }
 .preview-metric [data-value] { color: var(--tone); font-size: 27px; font-weight: 650; margin: 7px 0 3px; line-height: 1.25; }
 .preview-metric [data-value] small { font-size: 19px; }
-.preview-mark:disabled [data-value] { color: var(--muted); font-size: 16px; }
+.preview-mark:not([data-metric]) [data-value] { color: var(--muted); font-size: 16px; }
 .preview-metric-time { font-size: 12px; color: #b4c7d2; margin-bottom: 11px; }
 .preview-metric .preview-metric-time svg { width: 13px; height: 13px; }
 .preview-metric-source {
@@ -181,6 +181,7 @@
 }
 [data-average] { color: #cbdbe6; }
 [data-preview-plot] {
+  position: relative;
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -188,6 +189,17 @@
   border: 1px solid #2b3f4b;
   background: #101a21;
   overflow: hidden;
+}
+[data-preview-plot]:has([data-plot-status]:not([hidden])) > :not([data-plot-status]) { visibility: hidden; }
+[data-plot-status] {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  overflow: auto;
+  text-align: center;
+  color: var(--muted);
 }
 .preview-plot-heading { justify-content: space-between; padding: 11px 16px; }
 .preview-plot-heading h3 { font-weight: 600; font-size: 16px; }

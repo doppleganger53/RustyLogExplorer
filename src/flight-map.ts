@@ -6,7 +6,7 @@ import "./flight-map.css";
 import { plotChannels } from "./flight-api";
 import type { Channel, FlightLog } from "./flight-api";
 import { channelScale, type DisplayScale } from "./display-units";
-import { creditBasemap, flightMapStyle, imageryUnavailable, registerFlightImagery, setRasterBasemap } from "./flight-map-basemaps";
+import { creditBasemap, flightMapStyle, imageryUnavailable, registerFlightImagery, setRasterBasemap, watchRasterLoading } from "./flight-map-basemaps";
 import type { Basemap } from "./flight-map-basemaps";
 import { ReceptionCubeLayer } from "./sites/reception-cubes.js";
 import { makeFlightCanvas } from "./flight-map-layer";
@@ -146,6 +146,7 @@ export async function mountFlightMap(
         <strong></strong><i aria-hidden="true"></i><div></div>
       </div>
       <p class="flight-map-overlay flight-map-warning" data-map-warning role="status" hidden></p>
+      <span class="flight-map-overlay flight-map-loading" data-map-loading role="status" hidden>Loading map tiles…</span>
       <p class="flight-map-attribution" aria-label="Active basemap attribution"></p>
     </div>
     <div class="flight-map-playback">
@@ -313,6 +314,7 @@ export async function mountFlightMap(
   let refreshMeasurement: (() => void) | undefined;
 
   let grid: ReceptionCubeLayer | undefined;
+  const clearLoading = watchRasterLoading(map, find<HTMLElement>("[data-map-loading]"), signal);
   const updateBasemap = () => {
     const selected = basemap.value as Basemap;
     opacity.disabled = selected !== "imagery";
@@ -322,6 +324,7 @@ export async function mountFlightMap(
     if (!renderReady) return;
     setRasterBasemap(map, selected, opacity.valueAsNumber / 100, "measurement-halo");
     if (selected === "offline") {
+      clearLoading();
       grid ??= new ReceptionCubeLayer(map);
       grid.setFrame({
         origin: firstCoordinate(), cellSize: 5, ground: true, zScale: 1,

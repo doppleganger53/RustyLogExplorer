@@ -1,0 +1,216 @@
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use rusqlite::{params, Connection, OptionalExtension};
+
+use super::MEASUREMENT_VERSION;
+use crate::flight_detection::{sha256, MetricPolicy};
+use crate::flight_logs::history::{measure, Measurements};
+
+pub(super) fn prepare(db: &Connection) -> Result<(), String> {
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS trend_files (
+            library TEXT NOT NULL, relative TEXT NOT NULL, digest TEXT NOT NULL,
+            PRIMARY KEY(library, relative)
+        );
+        CREATE TABLE IF NOT EXISTS trend_file_stamps (
+            library TEXT NOT NULL, relative TEXT NOT NULL, digest TEXT NOT NULL, stamp TEXT NOT NULL,
+            PRIMARY KEY(library, relative)
+        );
+        CREATE TABLE IF NOT EXISTS trend_measurements (
+            scope TEXT NOT NULL, aircraft TEXT NOT NULL, digest TEXT NOT NULL,
+            version INTEGER NOT NULL, policy TEXT NOT NULL, intervals BLOB NOT NULL,
+            PRIMARY KEY(scope, aircraft, digest)
+        );",
+    )
+    .map_err(|error| error.to_string())
+}
+
+#[derive(Default, PartialEq)]
+pub(super) struct Entry {
+    pub digest: String,
+    pub stamp: Option<String>,
+}
+
+pub(super) type Files = BTreeMap<String, Entry>;
+
+pub(super) fn inventory(db: &Connection, library: &str) -> rusqlite::Result<Files> {
+    // Older builds can still write trend_files. Never pair their new digest
+    // with a stamp obtained from a different recording.
+    let mut query = db.prepare(
+        "SELECT relative,digest,CASE WHEN typeof(stamp)='text' THEN stamp END FROM trend_files
+         LEFT JOIN trend_file_stamps USING(library,relative,digest) WHERE library=?1",
+    )?;
+    let rows = query.query_map([library], |row| {
+        Ok((
+            row.get(0)?,
+            Entry {
+                digest: row.get(1)?,
+                stamp: row.get(2)?,
+            },
+        ))
+    })?;
+    rows.collect()
+}
+
+// Called under the Library lease after verifying archive membership. Library
+// normally checks size and mtime, which a replacement can preserve.
+pub(super) fn publish(
+    db: &mut Connection,
+    library: &str,
+    scope: &str,
+    previous: &Files,
+    current: &Files,
+) -> rusqlite::Result<()> {
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let catalog: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='library_catalog')",
+        [],
+        |row| row.get(0),
+    )?;
+    for (path, entry) in current {
+        if previous.get(path) == Some(entry) {
+            continue;
+        }
+        if catalog
+            && previous
+                .get(path)
+                .is_some_and(|old| old.digest != entry.digest)
+        {
+            tx.execute(
+                "UPDATE library_catalog SET summary=NULL WHERE library=?1 AND relative=?2",
+                params![library, path],
+            )?;
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO trend_files(library,relative,digest) VALUES(?1,?2,?3)",
+            params![library, path, entry.digest],
+        )?;
+        if let Some(stamp) = &entry.stamp {
+            tx.execute(
+                "INSERT OR REPLACE INTO trend_file_stamps(library,relative,digest,stamp) VALUES(?1,?2,?3,?4)",
+                params![library, path, entry.digest, stamp],
+            )?;
+        } else {
+            tx.execute(
+                "DELETE FROM trend_file_stamps WHERE library=?1 AND relative=?2",
+                params![library, path],
+            )?;
+        }
+    }
+    for path in previous.keys().filter(|path| !current.contains_key(*path)) {
+        tx.execute(
+            "DELETE FROM trend_files WHERE library=?1 AND relative=?2",
+            params![library, path],
+        )?;
+        tx.execute(
+            "DELETE FROM trend_file_stamps WHERE library=?1 AND relative=?2",
+            params![library, path],
+        )?;
+    }
+    tx.execute(
+        "DELETE FROM trend_measurements WHERE scope=?1
+         AND digest NOT IN (SELECT digest FROM trend_files WHERE library=?2)",
+        params![scope, library],
+    )?;
+    tx.commit()
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct InvalidRecording {
+    error: String,
+}
+
+pub(super) struct Summary {
+    pub digest: String,
+    pub flights: Result<Measurements, String>,
+    pub reused: bool,
+}
+
+pub(super) struct Analysis<'a> {
+    pub db: &'a Connection,
+    pub scope: &'a str,
+    pub aircraft: &'a str,
+    pub policy: &'a MetricPolicy,
+    pub settings: String,
+}
+
+impl Analysis<'_> {
+    pub fn cached(&self, digest: &str) -> Result<Option<Summary>, String> {
+        let data: Option<Vec<u8>> = self
+            .db
+            .prepare_cached(
+                "SELECT intervals FROM trend_measurements WHERE scope=?1 AND aircraft=?2
+             AND digest=?3 AND version=?4 AND policy=?5 AND typeof(intervals)='blob'",
+            )
+            .and_then(|mut query| {
+                query
+                    .query_row(
+                        params![
+                            self.scope,
+                            self.aircraft,
+                            digest,
+                            MEASUREMENT_VERSION,
+                            self.settings
+                        ],
+                        |row| row.get(0),
+                    )
+                    .optional()
+            })
+            .map_err(|error| error.to_string())?;
+        let Some(data) = data else { return Ok(None) };
+        let flights = if let Ok(flights) = serde_json::from_slice::<Measurements>(&data) {
+            if flights
+                .iter()
+                .any(|(candidate, _)| candidate.aircraft != self.aircraft)
+            {
+                return Ok(None);
+            }
+            Ok(flights)
+        } else if let Ok(invalid) = serde_json::from_slice::<InvalidRecording>(&data) {
+            Err(invalid.error)
+        } else {
+            return Ok(None);
+        };
+        Ok(Some(Summary {
+            digest: digest.to_owned(),
+            flights,
+            reused: true,
+        }))
+    }
+
+    pub fn load(&self, path: &Path, bytes: &[u8]) -> Result<Summary, String> {
+        let digest = sha256(bytes);
+        // New copies and full verification can reuse a byte-identical analysis.
+        if let Some(hit) = self.cached(&digest)?.filter(|hit| hit.flights.is_ok()) {
+            return Ok(hit);
+        }
+        let mut flights = measure(path, self.aircraft, self.policy, bytes, &digest);
+        // Preserve the original array format. Only errors from analysis of
+        // stable bytes are cacheable, never file access or database failures.
+        let data = match &mut flights {
+            Ok(items) => {
+                for (candidate, _) in items.iter_mut() {
+                    candidate.metrics.clear();
+                    candidate.path.clear();
+                }
+                serde_json::to_vec(items)
+            }
+            Err(error) => serde_json::to_vec(&InvalidRecording {
+                error: error.clone(),
+            }),
+        }
+        .map_err(|error| error.to_string())?;
+        self.db.execute(
+            "INSERT OR REPLACE INTO trend_measurements(scope, aircraft, digest, version, policy, intervals)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![self.scope, self.aircraft, digest, MEASUREMENT_VERSION, self.settings, data],
+        )
+        .map_err(|error| error.to_string())?;
+        Ok(Summary {
+            digest,
+            flights,
+            reused: false,
+        })
+    }
+}

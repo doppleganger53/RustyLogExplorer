@@ -16,6 +16,8 @@ export const libraryMarkup = `
           <p id="library-status" role="status" data-library-status>Choose a folder to browse its recordings.</p>
           <progress aria-labelledby="library-status" data-library-progress hidden></progress>
         </div>
+        <p data-library-monitor role="status" hidden></p>
+        <p data-library-passive-error role="status" hidden></p>
       </div>
       <div data-library-navigation hidden>
         <div class="library-controls">

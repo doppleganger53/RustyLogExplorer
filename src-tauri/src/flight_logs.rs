@@ -21,6 +21,7 @@ use crate::library::{
 use crate::logbook::{self, Document, LogInfo, Overrides, Plan, Settings, Summary};
 
 pub(crate) mod history;
+pub(crate) mod trends;
 
 #[derive(Default)]
 pub(crate) struct FlightLogSession {
@@ -322,6 +323,7 @@ fn stored_decisions(
         let decision = match row.get::<_, String>(2)?.as_str() {
             "accept" => Decision::Accept,
             "reject" => Decision::Reject,
+            "pending" => Decision::Pending,
             _ => continue,
         };
         decisions.insert(row.get(1)?, decision);
@@ -336,7 +338,7 @@ fn remember(
     decision: Decision,
 ) -> rusqlite::Result<()> {
     let scope = crate::site_data::root_key(output);
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let aliases = {
         let mut query =
             tx.prepare("SELECT output_dir FROM review_decisions WHERE candidate_id=?1")?;
@@ -351,17 +353,15 @@ fn remember(
             )?;
         }
     }
-    if decision != Decision::Pending {
-        let value = if decision == Decision::Accept {
-            "accept"
-        } else {
-            "reject"
-        };
-        tx.execute(
-            "INSERT INTO review_decisions VALUES (?1,?2,?3)",
-            params![scope, id, value],
-        )?;
-    }
+    let value = match decision {
+        Decision::Accept => "accept",
+        Decision::Reject => "reject",
+        Decision::Pending => "pending",
+    };
+    tx.execute(
+        "INSERT INTO review_decisions VALUES (?1,?2,?3)",
+        params![scope, id, value],
+    )?;
     tx.commit()
 }
 

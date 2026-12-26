@@ -7,6 +7,7 @@ import {
 import { describeError, required } from "./ui";
 import { metricColumns, reviewEvidence } from "./flight-log-units";
 import { mountHistory } from "./flight-history/workspace";
+import type { TrendSnapshot } from "./trends/api";
 import { renderRefresh, selectedReady, type RefreshSelection } from "./flight-history/refresh";
 import "./flight-logs.css";
 
@@ -52,10 +53,13 @@ export function mountFlightLogs(
   host: HTMLElement,
   openSource: (flight: OpenedFlight) => Promise<void>,
   refreshLibrary: () => void,
+  onChange: (output: string | null) => void,
 ) {
   host.innerHTML = `
     <header class="logbook-heading">
       <div><h1 tabindex="-1">Flight Logs</h1><p data-log-library></p></div>
+      <a href="#trends" class="group-action">Trends</a>
+      <button type="button" class="group-action" data-log-pending hidden>Needs review</button>
       <button type="button" class="group-action" data-history-manage>Manage logbooks</button>
       <button type="button" class="group-action" data-history-home hidden>Back to history</button>
       <a href="#library" class="group-action">Open library</a>
@@ -115,7 +119,7 @@ export function mountFlightLogs(
             <p id="flight-log-rebuild-notice" data-rebuild-notice role="status" class="logbook-blocker"></p>
           </div>
           <div data-refresh-detail hidden>
-            <p>Accept and Reject are remembered immediately, even when unchecked. Pending clears the remembered choice and holds this aircraft for this review. Save writes only checked, ready logbooks.</p>
+            <p>Decisions are remembered immediately, even when unchecked. Choose Decide later to hold this aircraft. Change any decision here. Save writes only checked, ready logbooks.</p>
             <div class="logbook-tools">
               <strong role="status" data-refresh-summary></strong>
               <button type="button" class="primary-button" data-refresh-save>Save ready aircraft</button>
@@ -203,12 +207,18 @@ export function mountFlightLogs(
   let metricSettings: Settings | null = null;
   let busy = false;
   let refreshPending = false;
+  let reviewUpdatesPending = false;
   let returnTarget: OpenedFlight | null = null;
   let confirmAction: (() => void) | null = null;
   const selected = new Set<string>();
   const home = find("[data-history-host]");
   const manage = button("[data-history-manage]");
   const back = button("[data-history-home]");
+  const pending = button("[data-log-pending]");
+  pending.onclick = reviewUpdates;
+  let waitingFiles: string[] = [];
+  let fleetKey = "";
+  let queuedFleet: TrendSnapshot | null = null;
   let refresh: RefreshSelection | null = null;
   const history = mountHistory(home, {
     onBookSaved(book) {
@@ -231,8 +241,73 @@ export function mountFlightLogs(
     await startReview(false, latest.aircraft, { catalog: latest, active, checked });
   }
 
+  function focusPending() {
+    if (host.hidden || !review) return;
+    const index = review.candidates.findIndex(c => c.decision === "pending");
+    if (index < 0) {
+      find("[data-review-count]").focus();
+      notice("No pending flights in this review. Check Recording analysis for other issues.");
+      return;
+    }
+    if (refresh && refresh.active !== review.candidates[index].aircraft) {
+      refresh.active = review.candidates[index].aircraft;
+      setReview(review);
+    }
+    focusDecision(review, index);
+  }
+
+  function reviewUpdates() {
+    // Entry from the global update panel can precede initial catalog discovery.
+    if (busy) { reviewUpdatesPending = true; return; }
+    if (review) {
+      showHome(false);
+      const known = new Set(review.candidates.filter(c => c.decision === "pending").map(c => c.relativePath));
+      if (waitingFiles.some(path => !known.has(path))) {
+        if (hasDraftNotes()) {
+          notice("Save or cancel the draft pilot notes before refreshing this review.");
+          pilotNotes.focus();
+          return;
+        }
+        const keep = new Set(refresh?.checked ?? []);
+        const active = refresh?.active ?? "";
+        ask("New recordings need review", "Review latest flights", element("p",
+          "The open review does not cover all pending flights. Refreshing replaces this plan and keeps remembered decisions. Cancel to finish the current plan first."),
+          () => void handle(() => reviewBackups(active, keep), "Finding new flights…")?.then(focusPending));
+        return;
+      }
+      focusPending();
+      return;
+    }
+    if (hasDraftNotes()) {
+      notice("Save or cancel the draft pilot notes before reviewing library updates.");
+      pilotNotes.focus();
+      return;
+    }
+    if (!currentCatalog()) { notice("Choose a logbook folder and open a library to review updates."); return; }
+    void handle(() => reviewBackups("", new Set()), "Finding aircraft in your backups…")?.then(focusPending);
+  }
+
   function currentCatalog() {
     return catalog && catalogRoot === root && catalog.outputDir === output;
+  }
+
+  function fleetUpdated(snapshot: TrendSnapshot, initial = false) {
+    if (snapshot.root !== root) return;
+    if (!currentCatalog()) {
+      queuedFleet = snapshot;
+      return;
+    }
+    if (snapshot.output !== output) return;
+    const { fleet } = snapshot;
+    waitingFiles = fleet.updates.filter(f => f.pending > 0).map(f => f.path);
+    pending.hidden = !fleet.pending;
+    pending.textContent = `Needs review (${fleet.pending})`;
+    // Rule and review-state edits also publish snapshots. Re-read history only
+    // when recordings or eligibility changed. Leave the active save plan intact.
+    const key = JSON.stringify([fleet.aircraft, fleet.flights, fleet.pending, fleet.errors, fleet.duplicates]);
+    if (key === fleetKey && !fleet.libraryChanged) return;
+    fleetKey = key;
+    if (!initial) history.updateFleet(fleet);
   }
 
   function showHistory() {
@@ -341,6 +416,10 @@ export function mountFlightLogs(
         handle(() => loadCatalog(false, undefined, true));
       } else {
         restoreSourceFocus();
+        if (reviewUpdatesPending) {
+          reviewUpdatesPending = false;
+          reviewUpdates();
+        }
       }
     });
   }
@@ -445,7 +524,7 @@ export function mountFlightLogs(
       const choice = element("select");
       const sourceAtTime = `${candidate.relativePath} at ${candidate.displayStart}`;
       choice.setAttribute("aria-label", `Decision for ${sourceAtTime}`);
-      choice.add(new Option("Pending", "pending"));
+      choice.add(new Option(refresh ? "Decide later" : "Pending", "pending"));
       choice.add(new Option("Accept", "accept"));
       choice.add(new Option("Reject", "reject"));
       choice.value = candidate.decision;
@@ -455,6 +534,7 @@ export function mountFlightLogs(
         void handle(async () => {
           try {
             const next = await flightLogs.decide(current.revision, candidate.id, choice.value as Decision);
+            onChange(output);
             if (review?.revision === current.revision) {
               if (catalog) history.setContext(root, catalog);
               setReview(next);
@@ -680,7 +760,10 @@ export function mountFlightLogs(
     const previousAircraft = catalog?.aircraft ?? [];
     const hadAllSelected = previousAircraft.length > 0 && previousAircraft.every(aircraft => selected.has(aircraft));
     catalog = result;
-    history.setContext(root, catalog);
+    const initial = queuedFleet?.output === catalog.outputDir && queuedFleet.root === root ? queuedFleet : null;
+    history.setContext(root, catalog, initial?.fleet);
+    // Opening Flight Logs resolves the same default output already used by
+    // the background monitor. Only the folder picker changes that scope.
     output = catalog.outputDir;
     if (resetAircraft || catalogRoot !== currentRoot || hadAllSelected) {
       selected.clear();
@@ -691,6 +774,8 @@ export function mountFlightLogs(
       }
     }
     catalogRoot = currentRoot;
+    queuedFleet = null;
+    if (initial) fleetUpdated(initial, true);
     find("[data-log-output-path]").textContent = catalog.outputDir;
     find("[data-log-library]").textContent = root ?? "Open a library to review flight recordings.";
     renderAircraft();
@@ -863,6 +948,7 @@ export function mountFlightLogs(
         return;
       }
       setReview(null);
+      onChange(output);
       await loadCatalog(false, result.changed[0]);
       if (aircraft) showHome(true);
       const message = `Updated ${result.changed.length} logbook${result.changed.length === 1 ? "" : "s"}.`;
@@ -968,7 +1054,12 @@ export function mountFlightLogs(
     if (typeof chosen !== "string") return;
     setDocument(null);
     history.invalidate();
+    queuedFleet = null;
+    pending.hidden = true;
+    waitingFiles = [];
+    fleetKey = "";
     output = chosen;
+    onChange(output);
     try { localStorage.setItem(outputKey, chosen); } catch { /* The folder stays open this session. */ }
     setReview(null);
     if (reviewRecovery) setReviewRecovery(null);
@@ -1033,6 +1124,7 @@ export function mountFlightLogs(
     handle(async () => {
       if (!output || !metricSettings) return;
       await flightLogs.saveSettings(output, metricAircraft.value, overrides, metricSettings.digest);
+      onChange(output);
       setReview(null);
       if (catalog) history.setContext(root, catalog);
       await loadMetrics();
@@ -1041,6 +1133,10 @@ export function mountFlightLogs(
   });
   function invalidateContext(): void {
     contextRevision += 1;
+    reviewUpdatesPending = false;
+    queuedFleet = null;
+    pending.hidden = true;
+    fleetKey = "";
     history.invalidate();
     if (reviewing) {
       requestReviewCancellation();
@@ -1054,6 +1150,8 @@ export function mountFlightLogs(
 
   return {
     show: showHistory,
+    fleetUpdated,
+    reviewUpdates,
     refreshUnits() {
       history.refreshUnits();
       for (const node of host.querySelectorAll<HTMLElement>("[data-logbook-reading]")) redraw.get(node)?.();

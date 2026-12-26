@@ -13,6 +13,7 @@ import type { LibraryAction, MenuItem } from "./library-actions";
 import { highlightLibraryRows, renderLibraryHeadings, renderLibraryRows } from "./library-table";
 import type { LibraryLayout } from "./library-table";
 import { libraryMarkup } from "./library-markup";
+import { libraryMonitor } from "./trends/watch";
 import { describeError, required } from "./ui";
 import "./library.css";
 
@@ -22,9 +23,11 @@ const metadataBatchSize = 16;
 type LibraryView = "active" | "archive";
 
 interface LibraryOptions {
+  opening: (path: string) => () => void;
   mountPreview: (host: HTMLElement, onSummary: (file: LibraryPreviewSelection, summary: LibraryRecordingMetadata) => void) =>
     { select: (selection: LibraryPreviewSelection | null, explicit: boolean) => void; refreshUnits: () => void };
   invalidateMembership: () => void;
+  onPassiveChange: (path: string, probe: boolean) => void;
   getFlyingSites: () => readonly LibraryFlyingSite[];
   matchSite: (metadata: LibraryRecordingMetadata, file: LibraryPreviewSelection) => string | number | null;
 }
@@ -33,7 +36,7 @@ export function mountLibrary(
   host: HTMLElement,
   onOpen: (request: LibraryOpenRequest) => Promise<void>,
   onError: (message: string) => void,
-  onScanned: (path: string, refresh: boolean) => void,
+  onScanned: (path: string, trigger: "library" | "refresh" | "archive") => void,
   options: LibraryOptions,
 ) {
   host.innerHTML = libraryMarkup;
@@ -41,6 +44,8 @@ export function mountLibrary(
   const pick = find<HTMLButtonElement>("[data-library-pick]");
   const refresh = find<HTMLButtonElement>("[data-library-refresh]");
   const status = find<HTMLElement>("[data-library-status]");
+  const monitor = libraryMonitor(options.onPassiveChange, find("[data-library-monitor]"));
+  const passiveError = find<HTMLElement>("[data-library-passive-error]");
   const progress = find<HTMLProgressElement>("[data-library-progress]");
   const pathLabel = find<HTMLElement>("[data-library-path]");
   const analysisLabel = find<HTMLElement>("[data-library-analysis]");
@@ -108,6 +113,9 @@ export function mountLibrary(
   let renderTimer: number | undefined;
   let rowsDirty = false;
   let lastPreviewClick = -Infinity;
+  let passiveRevision = 0;
+  let passiveTimer: number | undefined;
+  let restoreTimer: number | undefined;
 
   function updateControls(): void {
     pick.disabled = browsing || managing !== null || opening !== null;
@@ -302,13 +310,68 @@ export function mountLibrary(
     if (previous) updateFilters();
   }
 
-  async function browseLibrary(getFolder: () => Promise<string | null>, restore = false, refreshIndex = false): Promise<void> {
+  function watchFolder(path: string): void {
+    ++passiveRevision;
+    window.clearTimeout(restoreTimer);
+    window.clearTimeout(passiveTimer);
+    passiveError.hidden = true;
+    monitor.start(path);
+  }
+
+  // Called only after fleet reconciliation. Do not invoke onScanned: that
+  // would trigger another fleet scan and replace active Flight Logs reviews.
+  function refreshPassive(path: string): void {
+    if (path !== root) return;
+    const revision = ++passiveRevision;
+    window.clearTimeout(passiveTimer);
+    const current = () => path === root && revision === passiveRevision;
+    const busy = () => browsing || managing || opening || menu.isOpen()
+      || previewHost.querySelector("[data-preview-settings]:not([hidden])")
+      || performance.now() - lastPreviewClick < 500;
+    async function update() {
+      if (!current()) return;
+      if (busy()) {
+        passiveTimer = window.setTimeout(update, 500);
+        return;
+      }
+      try {
+        const scanned = await invoke<LibraryGroup[]>("scan_library", { path, passive: true });
+        if (!current()) return;
+        if (busy()) {
+          passiveTimer = window.setTimeout(update, 500);
+          return;
+        }
+        passiveError.hidden = true;
+        // A digest mismatch invalidates the cached summary even for a copy
+        // that preserved both size and timestamp. Retire its old chart too.
+        if (previewSelection?.metadata && !previewSelection.archived && scanned.some(group =>
+          group.files.some(file => file.path === previewSelection?.path && !file.metadata))) {
+          preview.select(null, false);
+          previewSelection = null;
+        }
+        replaceGroups(scanned);
+        renderRows();
+        void analyzeRecordings();
+      } catch (error) {
+        if (!current()) return;
+        passiveError.textContent = `Library update failed. Retrying… ${describeError(error)}`;
+        passiveError.hidden = false;
+        passiveTimer = window.setTimeout(update, 15000);
+      }
+    }
+    void update();
+  }
+
+  async function browseLibrary(getFolder: () => Promise<string | null>, mode: "library" | "restore" | "refresh" | "archive" = "library"): Promise<void> {
     if (browsing || managing !== null || opening) return;
+    const refreshIndex = mode === "refresh" || mode === "archive";
+    let rollback: (() => void) | undefined;
     browsing = true;
     updateControls();
     try {
       const path = await getFolder();
       if (!path) return;
+      if (!refreshIndex) rollback = options.opening(path);
       scanning = true;
       ++analysisRevision;
       menu.close(false);
@@ -326,6 +389,7 @@ export function mountLibrary(
         resetSelection();
       }
       root = path;
+      watchFolder(path);
       replaceGroups(scanned);
       pathLabel.textContent = path;
       pathLabel.title = path;
@@ -337,11 +401,19 @@ export function mountLibrary(
         search.value = "";
         clearFilters();
       } else renderRows();
-      onScanned(path, refreshIndex);
+      onScanned(path, mode === "restore" ? "library" : mode);
+      rollback = undefined;
       void analyzeRecordings();
     } catch (error) {
+      rollback?.();
       if (scanning && analysisActive) void analyzeRecordings();
-      if (!restore) onError(`Could not open the library. ${describeError(error)}`);
+      if (mode === "restore" && !root) {
+        passiveError.textContent = `Saved library unavailable. Retrying… ${describeError(error)}`;
+        passiveError.hidden = false;
+        restoreTimer = window.setTimeout(() => {
+          if (!root) void browseLibrary(getFolder, "restore");
+        }, 30000);
+      } else onError(`Could not open the library. ${describeError(error)}`);
     } finally {
       browsing = false;
       scanning = false;
@@ -465,12 +537,13 @@ export function mountLibrary(
           if (selectionAnchor === result.path) selectionAnchor = result.destination;
         }
       }
-      replaceGroups(await invoke<LibraryGroup[]>("scan_library", { path }));
+      replaceGroups(await invoke<LibraryGroup[]>("scan_library", { path, passive: !membershipChange }));
+      if (membershipChange) watchFolder(path);
       renderRows();
     } catch (error) {
       onError(`Could not update the library. ${describeError(error)}`);
     } finally {
-      if (membershipChange) onScanned(path, true);
+      if (membershipChange) onScanned(path, "archive");
       if (action !== "planMove" || membershipChange) void analyzeRecordings();
       managing = null;
       updateControls();
@@ -651,15 +724,15 @@ export function mountLibrary(
       return typeof folder === "string" ? folder : null;
     });
   });
-  const refreshLibrary = () => void browseLibrary(async () => root, false, true);
-  refresh.addEventListener("click", refreshLibrary);
+  const refreshAfterMove = () => void browseLibrary(async () => root, "archive");
+  refresh.addEventListener("click", () => void browseLibrary(async () => root, "refresh"));
 
   renderLibraryHeadings(header, layout, sort, descending);
   if (isTauri()) {
     try {
       const previous = localStorage.getItem(storageKey);
-      if (previous) void browseLibrary(async () => previous, true);
+      if (previous) void browseLibrary(async () => previous, "restore");
     } catch { /* The folder picker is available without WebView storage. */ }
   }
-  return { refresh: refreshLibrary, refreshSites, refreshUnits: preview.refreshUnits };
+  return { refreshAfterMove, refreshPassive, whenSettled: monitor.whenSettled, refreshSites, refreshUnits: preview.refreshUnits };
 }

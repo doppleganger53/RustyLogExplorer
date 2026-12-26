@@ -60,7 +60,7 @@ pub(crate) struct Analysis {
     pub(crate) archive_interval: Option<(NaiveDateTime, NaiveDateTime)>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Candidate {
     pub(crate) id: String,

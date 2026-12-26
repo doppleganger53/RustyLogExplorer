@@ -159,6 +159,39 @@ export function imageryUnavailable(map: MapLibreMap): boolean {
   });
 }
 
+// Track the current viewport, including after a zoom cancels outstanding requests.
+// Fast cache hits should not flash a status, and replay renders need no polling.
+export function watchRasterLoading(map: MapLibreMap, status: HTMLElement, signal: AbortSignal) {
+  let timer: number | undefined;
+  const labels = { osm: "OpenStreetMap", "nasa-gibs": "NASA GIBS", "usgs-naip": "USGS NAIP" };
+  function update() {
+    const pending = providers.filter(id => map.getSource(id) && !map.isSourceLoaded(id));
+    status.hidden = pending.length === 0;
+    if (!status.hidden) {
+      const message = "Loading map tiles… " + pending.map(id => labels[id]).join(" · ");
+      if (status.textContent !== message) status.textContent = message;
+    }
+  }
+  function clear() {
+    window.clearTimeout(timer);
+    timer = undefined;
+    status.hidden = true;
+  }
+  map.on("sourcedataloading", event => {
+    if (timer !== undefined || !status.hidden || !providers.some(id => id === event.sourceId)) return;
+    timer = window.setTimeout(() => {
+      timer = undefined;
+      update();
+    }, 400);
+  });
+  map.on("render", () => {
+    if (!status.hidden) update();
+  });
+  map.on("idle", clear);
+  signal.addEventListener("abort", clear, { once: true });
+  return clear;
+}
+
 export function creditBasemap(target: HTMLElement, basemap: Basemap) {
   if (basemap === "offline") {
     target.textContent = "Offline grid";

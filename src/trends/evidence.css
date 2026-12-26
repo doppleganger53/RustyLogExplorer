@@ -1,0 +1,159 @@
+.trend-evidence {
+  --tone: var(--accent);
+  display: grid;
+  gap: 12px;
+  font-size: 13px;
+  line-height: 1.45;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.trend-evidence[data-status="New"] { --tone: #ff9685; }
+.trend-evidence[data-status="Ongoing"] { --tone: #ffc17a; }
+.trend-evidence :is(.te-row, .te-actions), [data-trend-flights] header {
+  display: flex;
+  align-items: center;
+  gap: 6px 10px;
+  flex-wrap: wrap;
+}
+.trend-evidence .te-spread, [data-trend-flights] header { justify-content: space-between; }
+.trend-evidence .te-flex { flex: 1 1 180px; }
+.trend-evidence h2 { font-size: 20px; margin: 3px 0 0; }
+.trend-evidence .te-badge {
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--tone) 38%, transparent);
+  border-radius: 5px;
+  padding: 4px 9px;
+  font-weight: 600;
+}
+.trend-evidence .te-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(115px, 100%), 1fr));
+  gap: 9px;
+}
+.te-stats > div { border-left: 1px solid var(--border); padding-left: 10px; }
+.te-stats > div:first-child { border: 0; padding: 0; }
+.te-stats b { display: block; font-size: 19px; font-weight: 600; color: var(--ink); }
+.te-stats .te-delta { color: var(--tone); }
+.trend-evidence :is(.te-muted, .te-stats, .te-legend), [data-trend-flights] small { font-size: 12px; color: #b4c6d1; }
+.te-legend span::before {
+  content: "";
+  display: inline-block;
+  width: 16px;
+  border-top: 2px dashed #89bcff;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+.te-legend .te-limit::before { border-color: #ffc17a; }
+.te-legend .te-recent::before { background: #203944; border: 1px solid #547483; height: 11px; width: 11px; }
+.te-legend .te-marker::before { border: 0; border-left: 2px solid var(--accent); height: 12px; width: 1px; }
+.trend-evidence .te-chart {
+  position: relative;
+  cursor: crosshair;
+  margin: 6px 20px 24px var(--axis-room, 62px);
+  height: clamp(112px, 19dvh, 245px);
+  background: var(--surface);
+  color: var(--tone);
+  user-select: none;
+}
+.te-chart.te-gaps { margin-bottom: 50px; }
+.te-chart > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.te-chart .te-axis, .te-chart .te-gap {
+  position: absolute;
+  width: max-content;
+  white-space: nowrap;
+  overflow-wrap: normal;
+  right: calc(100% + 8px);
+  transform: translateY(-50%);
+  font: 11px monospace;
+  color: #b4c6d1;
+}
+.te-chart .te-gap { top: calc(100% + 19px); }
+.te-chart .te-tick {
+  position: absolute;
+  top: calc(100% + 8px);
+  transform: translateX(-50%);
+  font-size: 11px;
+  color: #b4c6d1;
+  white-space: nowrap;
+}
+.te-chart.te-gaps .te-tick { top: calc(100% + 34px); }
+.te-chart .te-gap-band { position: absolute; top: calc(100% + 9px); width: 100%; height: 20px; background: #1b2931; }
+.te-chart .te-equip { position: absolute; top: 0; bottom: 0; border-left: 2px solid var(--accent); }
+.te-chart .te-shade { position: absolute; top: 0; bottom: 0; background: #89bcff1c; }
+.te-chart .te-shade.te-recent { background: #6bc9d521; }
+.te-chart .te-dot {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 7px;
+  height: 7px;
+  border: 1px solid currentColor;
+  background: var(--panel);
+  border-radius: 50%;
+}
+.te-chart .te-dot.te-hit { background: currentColor; border-radius: 1px; }
+.te-chart .te-dot.te-fixed { background: #89bcff; border-color: #89bcff; }
+.te-chart .te-dot.te-missing { top: calc(100% + 19px); border-radius: 0; transform: translate(-50%, -50%) rotate(45deg); }
+.te-chart .te-dot.te-picked { z-index: 1; outline: 2px solid currentColor; outline-offset: 3px; }
+.te-chart .te-grid { position: absolute; width: 100%; border-top: 1px solid var(--border); }
+.te-chart .te-grid.te-fixed { border-top: 1px dashed #89bcff; }
+.te-chart .te-grid.te-limit { border-top: 1px dashed #ffc17a; }
+.trend-evidence .te-reason { padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.te-reason > * + * { margin-top: 5px; }
+.trend-evidence .te-actions {
+  position: sticky;
+  z-index: 2;
+  bottom: 0;
+  padding-block: 6px;
+  background: var(--panel);
+  border-top: 1px solid var(--border);
+}
+.trend-evidence button, [data-trend-flights] button {
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 5px 7px;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  min-height: 31px;
+  overflow-wrap: anywhere;
+}
+.trend-evidence .te-actions button { color: var(--ink); }
+.trend-evidence .te-actions [data-trend-equip] { color: var(--accent); }
+.trend-evidence .te-actions [data-trend-reviewed] { margin-left: auto; color: #0c2421; background: var(--accent); }
+.trend-evidence :is(button:hover:enabled, button[aria-pressed=true]), [data-trend-flights] button:hover:enabled {
+  background: #1a3839;
+  border-color: #417974;
+  color: var(--accent);
+}
+.trend-evidence button:disabled { opacity: .5; }
+.trend-evidence [role=alert], [data-trend-flights] [role=alert] { color: #ffc17a; }
+.trend-evidence [role=alert]:empty, [data-trend-flights] [role=alert]:empty { display: none; }
+dialog[data-trend-flights] {
+  display: flex;
+  flex-direction: column;
+  width: min(960px, 95vw);
+  max-height: 92dvh;
+  padding: 14px;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid #415564;
+  border-radius: 10px;
+  font-size: 13px;
+}
+[data-trend-flights]::backdrop { background: #02080dcc; }
+[data-trend-flights] h2 { font-size: 17px; flex: 1; overflow-wrap: anywhere; }
+[data-trend-flights] section { overflow: auto; }
+[data-trend-flights] table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+[data-trend-flights] :is(td, th) { text-align: left; border-bottom: 1px solid var(--border); padding: 6px; }
+[data-trend-flights] th { position: sticky; top: 0; background: var(--surface); }
+[data-trend-flights] small { display: block; }
+[data-trend-flights] tr[aria-current=true] { background: #183030; }
+[data-trend-flights] [data-trend-hit=true] strong { color: #ffc17a; }
+@media (max-height: 600px) {
+  .trend-evidence { gap: 8px; }
+  .trend-evidence .te-actions { gap: 2px; }
+}

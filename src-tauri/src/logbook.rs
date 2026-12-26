@@ -19,7 +19,9 @@ use serde::Serialize;
 
 use crate::flight_detection::{sha256 as digest, Candidate};
 
-pub(crate) use settings::{load_settings, save_settings, Overrides, Settings};
+pub(crate) use settings::{
+    load_settings, load_settings_detailed, save_settings, Overrides, Settings,
+};
 
 use self::markdown::{
     canonical_columns, collected_columns, format_flight, parse_date, table_text, Table, DATE_FORMAT,
@@ -130,11 +132,79 @@ impl Plan {
     }
 }
 
+// A locked heading can prevent even identifying the aircraft. Keep the path
+// for native recovery without classifying errors by their localized messages.
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub(crate) enum ReadError {
+    Blocked {
+        message: String,
+        #[serde(skip)]
+        path: PathBuf,
+    },
+    Other {
+        message: String,
+    },
+}
+
+impl ReadError {
+    pub(crate) fn file(path: &Path, error: io::Error) -> Self {
+        let message = file_error(path, &error);
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::Foundation::{ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION};
+            if matches!(
+                error.raw_os_error().map(|code| code as u32),
+                Some(ERROR_LOCK_VIOLATION | ERROR_SHARING_VIOLATION)
+            ) {
+                return Self::Blocked {
+                    message,
+                    path: path.to_owned(),
+                };
+            }
+        }
+        if matches!(
+            error.kind(),
+            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+        ) {
+            return Self::Blocked {
+                message,
+                path: path.to_owned(),
+            };
+        }
+        Self::Other { message }
+    }
+
+    fn message(self) -> String {
+        match self {
+            Self::Blocked { message, .. } | Self::Other { message } => message,
+        }
+    }
+}
+
+impl From<String> for ReadError {
+    fn from(message: String) -> Self {
+        Self::Other { message }
+    }
+}
+
+impl From<&str> for ReadError {
+    fn from(message: &str) -> Self {
+        Self::Other {
+            message: message.into(),
+        }
+    }
+}
+
 pub(crate) fn list(output_dir: &Path) -> Result<Vec<LogInfo>, String> {
+    list_detailed(output_dir).map_err(ReadError::message)
+}
+
+pub(crate) fn list_detailed(output_dir: &Path) -> Result<Vec<LogInfo>, ReadError> {
     let entries = match fs::read_dir(output_dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(file_error(output_dir, error)),
+        Err(error) => return Err(file_error(output_dir, error).into()),
     };
     let mut paths = Vec::new();
     for entry in entries {
@@ -152,14 +222,15 @@ pub(crate) fn list(output_dir: &Path) -> Result<Vec<LogInfo>, String> {
     let mut result = Vec::new();
     for (filename, path) in paths {
         let mut heading_bytes = Vec::new();
-        let metadata = fs::symlink_metadata(&path).map_err(|error| file_error(&path, error))?;
+        let metadata =
+            fs::symlink_metadata(&path).map_err(|error| ReadError::file(&path, error))?;
         if !metadata.is_file() {
-            return Err(format!("{} is not a regular file", path.display()));
+            return Err(format!("{} is not a regular file", path.display()).into());
         }
-        let handle = File::open(&path).map_err(|error| file_error(&path, error))?;
+        let handle = File::open(&path).map_err(|error| ReadError::file(&path, error))?;
         BufReader::new(handle)
             .read_until(b'\n', &mut heading_bytes)
-            .map_err(|error| file_error(&path, error))?;
+            .map_err(|error| ReadError::file(&path, error))?;
         let first_line = heading_bytes
             .split(|byte| matches!(byte, b'\r' | b'\n'))
             .next()
@@ -173,7 +244,7 @@ pub(crate) fn list(output_dir: &Path) -> Result<Vec<LogInfo>, String> {
             .unwrap_or(&filename[..filename.len() - SUFFIX.len()]);
         let aircraft = validate_aircraft(aircraft)?;
         if !names.insert(case_fold(aircraft)) {
-            return Err(format!("Multiple local logs claim aircraft {aircraft:?}; resolve the duplicate before updating"));
+            return Err(format!("Multiple local logs claim aircraft {aircraft:?}; resolve the duplicate before updating").into());
         }
         result.push(LogInfo {
             aircraft: aircraft.to_owned(),
@@ -561,16 +632,18 @@ pub(crate) fn apply(plan: &Plan, approve_rebuild: bool) -> Result<bool, String> 
 }
 
 pub(crate) fn read(output_dir: &Path, aircraft: &str) -> Result<Document, String> {
-    let (target, bytes) = read_log(output_dir, aircraft)?;
+    read_listed(log_target(output_dir, aircraft)?).map_err(ReadError::message)
+}
+
+pub(crate) fn read_listed(target: LogInfo) -> Result<Document, ReadError> {
+    let bytes = read_log(&target)?;
     let table = Table::parse(&target.path, as_text(&target.path, &bytes)?)?;
     Ok(document(target, &bytes, table))
 }
 
-fn read_log(output_dir: &Path, aircraft: &str) -> Result<(LogInfo, Vec<u8>), String> {
-    let target = log_target(output_dir, aircraft)?;
-    let bytes = read_bytes(&target.path)?
-        .ok_or_else(|| format!("No flight log exists for {}", target.aircraft))?;
-    Ok((target, bytes))
+fn read_log(target: &LogInfo) -> Result<Vec<u8>, ReadError> {
+    read_bytes_detailed(&target.path)?
+        .ok_or_else(|| format!("No flight log exists for {}", target.aircraft).into())
 }
 
 fn document(target: LogInfo, bytes: &[u8], table: Table) -> Document {
@@ -591,7 +664,8 @@ pub(crate) fn save_notes(
     notes: &str,
     expected_digest: &str,
 ) -> Result<Document, String> {
-    let (target, bytes) = read_log(output_dir, aircraft)?;
+    let target = log_target(output_dir, aircraft)?;
+    let bytes = read_log(&target).map_err(ReadError::message)?;
     if digest(&bytes) != expected_digest {
         return Err("Flight log changed since it was opened; reload before saving Notes".into());
     }
@@ -699,14 +773,24 @@ fn export_history(destination: &Path, mut rows: Vec<Vec<String>>) -> Result<(), 
 }
 
 fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    read_bytes_detailed(path).map_err(ReadError::message)
+}
+
+fn read_bytes_detailed(path: &Path) -> Result<Option<Vec<u8>>, ReadError> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_file() => fs::read(path)
             .map(Some)
-            .map_err(|error| file_error(path, error)),
-        Ok(_) => Err(format!("{} is not a regular file", path.display())),
+            .map_err(|error| ReadError::file(path, error)),
+        Ok(_) => Err(format!("{} is not a regular file", path.display()).into()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(file_error(path, error)),
+        Err(error) => Err(ReadError::file(path, error)),
     }
+}
+
+pub(crate) fn read_ready(path: &Path) -> bool {
+    // Opening alone cannot detect a byte-range lock. A removed book also
+    // warrants a fresh inventory, even outside the watched library.
+    read_bytes_detailed(path).is_ok()
 }
 
 fn as_text<'a>(path: &Path, bytes: &'a [u8]) -> Result<&'a str, String> {

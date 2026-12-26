@@ -6,6 +6,9 @@
     "outDir": "test-results/js"
   },
   "include": [
+    "src/trends/list-model.ts",
+    "src/trends/chart-model.ts",
+    "src/trends/forms.ts",
     "src/channel-grouping.ts",
     "src/channel-selection.ts",
     "src/box-zoom.ts",

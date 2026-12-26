@@ -55,7 +55,7 @@ export async function verifyHistory({
   await browser.click('[data-history-home]');
   await browser.click('[data-history-aircraft="Kite"]');
   await waitUi('unlogged Kite preview', () => document.querySelector('[data-history-preview]')?.checked &&
-    document.querySelectorAll('[data-history-row]').length === 3);
+    document.querySelectorAll('[data-history-row][data-history-state="In app"]').length === 3);
   await browser.click('[data-history-preview]');
   assert.equal(await browser.dom(() => document.querySelectorAll('[data-history-row]').length), 0);
 
@@ -116,6 +116,9 @@ export async function verifyHistory({
   await browser.click('[data-history-aircraft="Kite"]');
   const book = join(logbooks, 'Kite-flight-log.md');
   const saved = await readFile(book, 'utf8');
+  await waitUi('Kite rows became Saved without duplicates', () =>
+    document.querySelectorAll('[data-history-row]').length === 3 &&
+    document.querySelectorAll('[data-history-row][data-history-state="Saved"]').length === 3);
   assert.deepEqual([...saved.matchAll(/\| (2026-07-\d\d) /g)].map(match => match[1]),
     ['2026-07-21', '2026-07-22', '2026-07-23']);
   assert.deepEqual(Object.keys(await hashTree(logbooks)), ['Kite-flight-log.md'],

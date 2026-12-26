@@ -130,7 +130,34 @@ async function groupedChecks(session, inputs, evidence) {
   assert.equal(await dom(() => getComputedStyle(document.querySelector('[data-library-select]')).opacity), '1');
   await click('[data-library-select]');
   assert.equal(await dom(() => document.querySelector('[data-library-batch]').textContent), '1 selected · Actions ▾');
+  // Capture the first layout with cards, even when the native series request
+  // returns faster than the packaged driver's polling interval.
+  await dom(() => {
+    const details = document.querySelector('[data-preview-details]');
+    const plot = details.querySelector('[data-preview-plot]');
+    const geometry = () => ({
+      cards: details.querySelector('[data-preview-metrics]').offsetHeight,
+      plot: plot.offsetHeight,
+      open: details.querySelector('[data-preview-open]').getBoundingClientRect().top,
+    });
+    const observer = new MutationObserver(() => {
+      if (details.hidden) return;
+      observer.disconnect();
+      const loading = geometry();
+      const busy = plot.getAttribute('aria-busy') === 'true' && !plot.querySelector('[data-plot-status]').hidden;
+      window.readPreviewLayout = () => {
+        delete window.readPreviewLayout;
+        return { loading, busy, ready: geometry() };
+      };
+    });
+    observer.observe(details, { attributes: true, attributeFilter: ['hidden'] });
+  });
   await choose(session, second);
+  await waitFor(() => dom(() => !!document.querySelector('[data-preview-plot]:not([aria-busy]) [data-plot-markers] button')),
+    'second flight chart ready');
+  const layout = await dom(() => window.readPreviewLayout());
+  assert(layout.busy && layout.loading.plot > 180, 'chart space reserved as soon as the cards appear');
+  assert.deepEqual(layout.loading, layout.ready, 'loading the chart keeps the readings and Open action stationary');
   assert.deepEqual(await dom(() => [...document.querySelectorAll('[data-library-select]')].map(el => el.checked)), [true,false],
     'browsing a different log leaves the batch unchanged');
   await click('[data-clear-selection]');
@@ -165,6 +192,7 @@ export async function previewChecks(session, inputs, evidence) {
   await groupedChecks(session, inputs, evidence);
   const sizes = await fixtures(join(inputs, 'Preview Library'));
   await openPreviewLibrary(session, inputs);
+  assert.equal(await dom(() => !!document.querySelector('.library-actions a[href="#trends"]')), false);
   const names = () => dom(() => [...document.querySelectorAll('[data-library-filename]')].map(item => item.textContent));
   const setInput = (field, value) => dom((field, value) => {
     const input = document.querySelector('[data-library-' + field + ']');
@@ -373,7 +401,7 @@ export async function previewRestartChecks(session, inputs, evidence) {
   assert.deepEqual(await displayed(session), [], 'zero readings survive restart independently of defaults');
   await session.click('[data-edit-metrics]');
   await session.click('[data-reset-metrics]');
-  await waitFor(() => session.dom(() => !document.querySelector('[data-preview-plot]').hidden), 'reset hidden readings');
+  await waitFor(() => session.dom(() => !!document.querySelector('[data-plot-markers] button')), 'reset hidden readings');
   assert.deepEqual(await displayed(session), ['min:RxBatt(V)', 'min:VFR(%)']);
   await choose(session, trainer);
   const keys = await displayed(session);

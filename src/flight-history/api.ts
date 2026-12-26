@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { CandidateSource, Catalog, Decision, Logbook } from "../flight-log-api";
 import type { RecordingInterval } from "../recording-metrics";
+import type { TrendSnapshot } from "../trends/api";
 
 export interface HistorySource {
   candidate: CandidateSource;
@@ -30,7 +31,8 @@ export interface HistoryActions {
 }
 
 export interface HistoryWorkspace {
-  setContext(root: string | null, catalog: Catalog, preferredAircraft?: string): void;
+  setContext(root: string | null, catalog: Catalog, initialFleet?: TrendSnapshot["fleet"]): void;
+  updateFleet(fleet: TrendSnapshot["fleet"]): void;
   invalidate(): void;
   refreshUnits(): void;
   show(): void;
@@ -46,6 +48,7 @@ export interface HistoryFlight {
   notes: string;
   event: string;
   archived?: boolean;
+  held?: string;
   sources: HistorySource[];
   source: HistorySource | null;
 }

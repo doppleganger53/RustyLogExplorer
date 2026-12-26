@@ -1,4 +1,5 @@
 import type { Logbook } from "../flight-log-api";
+import type { TrendFlight } from "../trends/api";
 import type { ChannelExtrema } from "../recording-metrics";
 import { channelScale, type DisplayScale } from "../display-units.js";
 import type { HistoryFlight, HistorySnapshot, HistorySource, Statistic } from "./api";
@@ -28,6 +29,7 @@ export function reading(flight: Flight, sensor: Sensor | undefined, stat: Statis
 
 export function flightsFor(
   aircraft: string, book: Logbook | null, sources: HistorySource[], archived: HistorySnapshot["archived"] = [],
+  fleet?: TrendFlight[],
 ) {
   const flights = new Map<string, Flight>();
   const protectedKeys = new Set(archived.map(f => JSON.stringify([aircraft, f.displayStart, f.duration])));
@@ -70,6 +72,13 @@ export function flightsFor(
   }
   const sensors = new Map<string, Sensor>();
   const magnitude = new Map<string, number>();
+  const eligible = fleet && new Map(fleet.filter(f => f.aircraft === aircraft).map(f =>
+    [JSON.stringify([aircraft, f.displayStart, f.duration]), f]));
+  const starts = new Set<string>(), conflicts = new Set<string>();
+  for (const f of flights.values()) {
+    if (starts.has(f.displayStart)) conflicts.add(f.displayStart);
+    starts.add(f.displayStart);
+  }
   for (const f of flights.values()) {
     // Cache hits may arrive first. Keep the same default path for identical copies.
     f.sources.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
@@ -79,6 +88,15 @@ export function flightsFor(
         s.interval.startSourceRow === first.interval.startSourceRow &&
         s.interval.endSourceRow === first.interval.endSourceRow)) continue;
     f.source = first;
+    // Time and duration locate a possible match only. Require the exact
+    // accepted interval, including after replacement at the original path.
+    const accepted = eligible?.get(f.key);
+    if (conflicts.has(f.displayStart)) f.held = "Conflicting flight times";
+    else if (eligible && (!accepted || accepted.reason || first.digest !== accepted.digest ||
+      first.interval.startSourceRow !== accepted.startSourceRow || first.interval.endSourceRow !== accepted.endSourceRow)) {
+      f.held = accepted?.reason ?? "Outside accepted history";
+    }
+    if (f.number !== null && (f.held || first.decision !== "accept")) continue;
     const seen = new Set<string>();
     for (const metric of first.interval.metrics) {
       // A generated suffix distinguishes columns in one file, not sensors across files.
@@ -104,12 +122,23 @@ export function flightsFor(
   };
 }
 
+export function logbookState(f: Flight) {
+  if (f.number !== null) return "Saved";
+  return !f.held && f.source?.decision === "accept" && f.sources.every(s => s.decision === "accept") ? "In app" : "Preview";
+}
+
+export function visibleInHistory(f: Flight, inApp: boolean, unresolved: boolean) {
+  const state = logbookState(f);
+  return state === "Saved" || (state === "In app" ? inApp : unresolved);
+}
+
 export function status(f: Flight) {
   const flags = [];
   if (f.duplicate) flags.push("Duplicate logbook time");
   else if (f.archived) flags.push("Archived flight");
   else if (!f.sources.length) flags.push("No matching backup");
   else if (!f.source) flags.push("Ambiguous sources");
+  else if (f.held) flags.push(f.held);
   if (f.sources.length > 1) flags.push(f.sources.length + " sources");
   if (f.sources.some(s => s.decision === "pending")) flags.push("Uncertain");
   if (f.source?.interval.excludedRows) flags.push("Excluded unreliable readings");
@@ -123,7 +152,7 @@ export function matches(f: Flight, filters: Filters, sensor: Sensor | undefined,
   const { from, to, search, op, threshold } = filters;
   if ((from && f.date < from) || (to && f.date > to)) return false;
   const q = search.trim().toLowerCase();
-  if (q && ![f.displayStart, f.duration, f.number === null ? "Preview" : "#" + f.number,
+  if (q && ![f.displayStart, f.duration, logbookState(f), f.number === null ? "" : "#" + f.number,
     f.notes, f.event, ...f.sources.map(s => s.relativePath)].join(" ").toLowerCase().includes(q)) return false;
   if (op === "all" || !threshold.trim()) return true;
   const raw = reading(f, sensor, stat);
@@ -137,7 +166,7 @@ export function matches(f: Flight, filters: Filters, sensor: Sensor | undefined,
 export function csvRows(rows: Flight[], sensor?: Sensor) {
   return [["Aircraft", "Flight", "Date/time", "Duration", "Sensor", "Unit", "Min", "Max", "Average",
     "Status", "Notes", "Event", "Recording"], ...rows.map(f => [
-      f.aircraft, String(f.number ?? "Preview"), f.displayStart, f.duration, sensor?.label ?? "", sensor?.unit ?? "",
+      f.aircraft, String(f.number ?? logbookState(f)), f.displayStart, f.duration, sensor?.label ?? "", sensor?.unit ?? "",
       ...statistics.map(stat => String(reading(f, sensor, stat) ?? "")),
       status(f), f.notes, f.event, f.source?.relativePath ?? "",
     ])];

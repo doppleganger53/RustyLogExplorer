@@ -10,6 +10,7 @@ import { createPackagedSession, waitFor } from '../shared/packaged-session.mjs';
 import { verifyOpenSource } from './open-source.mjs';
 import { verifyLogbookUnits } from './display-units.mjs';
 import { verifyHistory } from './history.mjs';
+import { verifyFleet, verifyFleetRestart } from './fleet.mjs';
 
 const [executableArg, frozenArg, outputArg, revision, expectationsArg] = process.argv.slice(2);
 assert(executableArg && frozenArg && outputArg && revision,
@@ -226,6 +227,16 @@ async function startSession(label, profile) {
   await waitUi('packaged app ready', () => document.readyState === 'complete' &&
     Boolean(document.querySelector('[data-nav="flight-logs"]')));
   await browser.cdp('Emulation.setDeviceMetricsOverride', desktopMetrics);
+}
+
+async function restartSession(label, profile) {
+  const pid = browser.pid;
+  await browser.close();
+  browser = undefined;
+  await waitFor(() => {
+    try { process.kill(pid, 0); return false; } catch (error) { return error.code === 'ESRCH'; }
+  }, 'previous packaged process to exit');
+  await startSession(label, profile);
 }
 
 try {
@@ -562,14 +573,7 @@ try {
   complete();
 
   phase = 'remembered decisions and duplicates after restart';
-  await browser.close();
-  browser = undefined;
-  await waitFor(async () => {
-    const { stdout } = await exec('powershell.exe', ['-NoProfile', '-Command',
-      '@(Get-Process -Name rusty-log-explorer -ErrorAction SilentlyContinue).Id; exit 0']);
-    return !stdout.trim();
-  }, 'the first packaged process to exit', 15);
-  await startSession('restart', profile);
+  await restartSession('restart', profile);
   await browser.click('[data-nav="flight-logs"]');
   await browser.click('[data-history-manage]');
   await waitUi('restored library and output directory', (libraryName, outputName) =>
@@ -800,6 +804,22 @@ try {
     directory: run, flight: join(frozen, manifest.library, paths.existing),
     uncertain: join(frozen, manifest.library, paths.accept),
   });
+  complete();
+
+  phase = 'passive fleet updates, flight evidence, decisions and equipment periods';
+  const fleetProfile = join(run, 'fleet-webview');
+  await restartSession('fleet', fleetProfile);
+  const fleet = {
+    waitUi, pressKey, hashTree, compactMetrics, desktopMetrics, root: join(run, 'Fleet Library'),
+    flight: join(frozen, manifest.library, paths.existing), uncertain: join(frozen, manifest.library, paths.accept),
+    ground: join(frozen, manifest.library, paths.archive),
+  };
+  evidence.fleet = await verifyFleet(browser, fleet);
+  complete();
+
+  phase = 'reviewed fleet alert and reference survive restart';
+  await restartSession('fleetRestart', fleetProfile);
+  await verifyFleetRestart(browser, fleet, evidence.fleet);
   complete();
 } catch (error) {
   evidence.error = { phase, message: error.stack ?? String(error) };

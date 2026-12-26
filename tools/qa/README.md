@@ -5,10 +5,10 @@ Use the [Windows workflow](../../.github/workflows/windows.yml) to exercise the 
 | Workflow | What the check exercises | Entry point |
 | --- | --- | --- |
 | Telemetry charts | Native file picker, channel grouping in Overlay and Tracks, pinned sample readings, zoom and reset, and stable geometry and scrolling at 150% scale | [Chart check](chart/check.ps1), [Overlay layout check](chart/overlay-layout.mjs) |
-| Library, comparison and Flight Map | Library layouts, search, filters and sort, flight preview and summary jumps, display units across recordings and restarts, archive moves and restore, comparison, GPS replay, altitude, measurement and legacy import | [Library check](library/check.mjs) |
+| Library, comparison and Flight Map | Library layouts, search, filters and sort, [automatic file arrivals and replacements](library/catalog.mjs), flight preview and summary jumps, display units across recordings and restarts, archive moves and restore, comparison, GPS replay, altitude, measurement and legacy import | [Library check](library/check.mjs) |
 | Map tiles | Requests and attribution in Flight Map and Site maps, cache reuse, revalidation and offline behavior | [Map tile check](map-tiles/check.mjs) |
 | Site maps | Index refresh, ground cells and height bands, grid changes during generation, progress, cancellation, history and cache reuse | [Site map check](site-maps/check.mjs) |
-| Flight logs and archive | [Aircraft history](flight-logs/history.mjs), trends, coverage, sample inspection, comparison, selected refresh, review and cancel, append and rebuild, notes and CSV export, reopening sources, archive moves and junction exclusions | [Flight log check](flight-logs/check.mjs) |
+| Flight logs, Trends and archive | [Fleet alerts](flight-logs/fleet.mjs), [aircraft history and manual period comparison](flight-logs/history.mjs), coverage, sample inspection, comparison, selected refresh, review and cancel, append and rebuild, notes and CSV export, reopening sources, archive moves and junction exclusions | [Flight log check](flight-logs/check.mjs) |
 | Voice packs | CSV editing, native dialogs, filename validation, generated WAV contents, progress, cancellation and retry | [Voice pack check](voice-pack/check.mjs) |
 | Models | Decoded settings and ZIP comparisons, graph and list navigation, keyboard focus and scaling, health, fleet lookup, backup history, verified copy export and telemetry isolation with simulated file picker responses | [Model check](models/check.mjs) |
 
@@ -23,6 +23,14 @@ In the Actions run, open the job for the workflow you changed. Download its arti
 ## Fixtures and expected results
 
 Each workflow directory contains its check. Most keep their own fixture generator or expected values. Map tile checks reuse the [library fixture](library/fixtures.py). Shared helpers drive [packaged sessions](shared/packaged-session.mjs) and [controlled map tiles](shared/map-pixels.mjs). The [source fixtures](../../fixtures) include small recordings with known readings and missing values.
+
+The fleet check uses a fresh WebView profile and the disposable runner's empty default logbook folder. Five Kestrel flights establish a 1 A reference. A batch copied while Telemetry is open adds peaks of 1.5 A, 1.5 A and 9 A, one duplicate, one pending decision and one malformed file. The check watches for repeated visible checks before repairing the file. It expands Kestrel by keyboard and checks that Browse sensors keeps the aircraft filter.
+
+Inspect from Flight readings and from the chart opens two different flights in the same recording in Telemetry. The check verifies each interval, the single selected sensor, pinned rows 120 and 420, saved channel preferences and the return to the same Trends reading. It previews how excluding the 9 A reading changes coverage and status, edits a rule, undoes an equipment change and checks that only an explicit save writes Markdown. After restart, it checks recovery from a locked book, then adds three recovery readings and a second aircraft with 18 flags to check scrolling and pinned headings at 150% scale.
+
+Two additional flights contain an invalid VFR sample. The Data quality check holds back the native proposal, records the three checkbox positions and clicks the first position after the response arrives. It verifies that only the intended flight is omitted and that Apply and Undo retain the selected sensor and flight. The units checks compare converted temperature labels with the original values saved to Markdown and CSV.
+
+The fleet report separates Trends recording reads from parser runs. Full refresh reads all ten synthetic files. Restart reuses all ten without a content read. The check then opens another library, adds a flight to the original folder and holds reconciliation when reopening it. The cached eight-flight chart must be visible and read-only before the command runs. Reconciliation reads just the new file and displays nine flights.
 
 Check a changed expectation against the synthetic input. When investigating compatibility with SloppyLogExplorer, run both apps with the same inputs and starting state, then record both revisions and the observed difference. The [completed rewrite record](../../ROADMAP.md#compatibility-records) links the original comparisons.
 

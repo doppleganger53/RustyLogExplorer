@@ -948,7 +948,7 @@ async function migrationChecks() {
   await waitFor(() => dom(() => /4\s+(?:already\s+|previously\s+)?(?:existed|exist|existing|imported|skipped)\b/i.test(document.body.innerText)), 'repeat database import status');
   assert.deepEqual(await readFile(legacy), legacyBefore, 'Legacy database remained byte-for-byte unchanged');
   const path = join(process.env.APPDATA, 'io.github.doppleganger53.rustylogexplorer', 'rusty-state.sqlite3');
-  const db = new DatabaseSync(path, { readOnly: true });
+  const db = new DatabaseSync(path, { readOnly: true, timeout: 5000 });
   try {
     const sites = db.prepare('select name, notes, active from flying_sites order by legacy_id').all().map(Object.values);
     assert.deepEqual(sites, [

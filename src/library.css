@@ -29,6 +29,10 @@
 }
 .library-heading h1 { font-weight: 650; font-size: 22px; }
 .library-actions { display: flex; align-items: center; gap: 8px; }
+.library-summary [role="status"]:is([data-library-monitor], [data-library-passive-error]) {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
 .library-summary {
   display: flex;
   justify-content: space-between;

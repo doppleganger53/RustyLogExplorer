@@ -7,8 +7,8 @@ use serde_json::{Map, Value};
 use crate::flight_detection::MetricPolicy;
 
 use super::{
-    as_text, atomic_write, case_fold, digest, file_error, markdown::normalized, read_bytes,
-    validate_aircraft,
+    as_text, atomic_write, case_fold, digest, file_error, markdown::normalized,
+    read_bytes_detailed, validate_aircraft, ReadError,
 };
 
 const FILENAME: &str = ".flight-log-settings.json";
@@ -99,9 +99,9 @@ struct SettingsFile {
 }
 
 impl SettingsFile {
-    fn read(output_dir: &Path) -> Result<Self, String> {
+    fn read(output_dir: &Path) -> Result<Self, ReadError> {
         let path = output_dir.join(FILENAME);
-        let Some(bytes) = read_bytes(&path)? else {
+        let Some(bytes) = read_bytes_detailed(&path)? else {
             return Ok(Self::default());
         };
         let text = as_text(&path, &bytes)?.trim_start_matches('\u{feff}');
@@ -215,7 +215,16 @@ fn lookup_name<'a>(map: &'a Map<String, Value>, aircraft: &str) -> Option<(&'a S
 }
 
 pub(crate) fn load_settings(output_dir: &Path, aircraft: &str) -> Result<Settings, String> {
-    SettingsFile::read(output_dir)?.effective(aircraft)
+    load_settings_detailed(output_dir, aircraft).map_err(ReadError::message)
+}
+
+pub(crate) fn load_settings_detailed(
+    output_dir: &Path,
+    aircraft: &str,
+) -> Result<Settings, ReadError> {
+    SettingsFile::read(output_dir)?
+        .effective(aircraft)
+        .map_err(Into::into)
 }
 
 pub(crate) fn save_settings(
@@ -231,7 +240,7 @@ pub(crate) fn save_settings(
     };
     overrides.validate()?;
     let path = output_dir.join(FILENAME);
-    let mut settings = SettingsFile::read(output_dir)?;
+    let mut settings = SettingsFile::read(output_dir).map_err(ReadError::message)?;
     if settings.digest.as_deref() != expected_digest {
         return Err(
             "Flight-log metric settings changed since they were opened; reload before saving"
@@ -289,7 +298,7 @@ fn merge_policy(entry: &mut Map<String, Value>, incoming: &Value) {
 }
 
 pub(super) fn column_order(output_dir: &Path, aircraft: &str) -> Result<Vec<String>, String> {
-    let settings = SettingsFile::read(output_dir)?;
+    let settings = SettingsFile::read(output_dir).map_err(ReadError::message)?;
     let Some((_, order)) = settings
         .section("column_orders")?
         .and_then(|orders| lookup_name(orders, &case_fold(aircraft)))

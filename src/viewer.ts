@@ -385,7 +385,8 @@ export class Viewer {
     this.editGroups.parentElement!.hidden = log.channels.length === 0;
     this.setEditingGroups(false);
     this.renderedSelection = [];
-    this.selected = this.channelSelection.initialChannels(log.channels);
+    // A focused inspection is temporary. Only manual choices update preferences.
+    this.selected = target?.onlyChannel ? new Set<number>() : this.channelSelection.initialChannels(log.channels);
     if (comparisons) this.selected = comparisonChannels(this.selected, log.channels, comparisons.map(file => file.channels));
     if (target) this.selected.add(target.channelId);
     this.scales = telemetryUnits(log).scales;

@@ -10,7 +10,7 @@ export async function verifyLogbookUnits({
   const readings = {
     'Pressure(hPa)': '1013.252123456789', 'VSpd(m/s)': '-3.048', 'Speed(m/s)': '10.123456789',
     'Distance(ft)': '5280.000000001', Pressure: '954.987654321', 'Pressure(custom)': '103.456789',
-    'Mystery(m)': '3.1415926535',
+    'Mystery(m)': '3.1415926535', 'Probe Temp(°C)': '20.123456789',
   };
   const lines = (await readFile(template, 'utf8')).trimEnd().split(/\r?\n/);
   const source = join(library, 'Precision', 'Precision-2026-07-03.csv');
@@ -51,6 +51,7 @@ export async function verifyLogbookUnits({
   assert.equal(converted['Maximum VSpd(ft/s)'], '-10');
   assert.equal(converted['Maximum Speed(mph)'], '22.6455');
   assert.equal(converted['Maximum Distance(mi)'], '1.00');
+  assert.equal(converted['Maximum Probe Temp(°F)'], '68.2');
   for (const key of ['Pressure', 'Pressure(custom)', 'Mystery(m)']) {
     assert.equal(converted['Maximum ' + key], readings[key]);
   }
