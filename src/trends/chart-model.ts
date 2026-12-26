@@ -1,6 +1,6 @@
 import { displayScale } from "../display-units.js";
 import type { HistorySource } from "../flight-history/api";
-import type { Series, TrendFlight } from "./api";
+import type { ChartRange, Series, TrendFlight } from "./api";
 
 type Point = Series["points"][number];
 
@@ -61,6 +61,15 @@ export function sourceFor(series: Series, flight: TrendFlight, point: Point, sou
       return { candidate, target: { channelId: column.channelId, sourceRow } };
     }
   }
+}
+
+export function chartWindow(series: Series, requested: ChartRange) {
+  const marker = series.markers.at(-1);
+  const start = series.points.findIndex(p => p.flightId === marker);
+  const range = requested === "since" && start < 0 ? "lifetime" : requested;
+  const points = range === "last15" ? series.points.slice(-15) :
+    range === "since" ? series.points.slice(start) : series.points;
+  return { range, points, sinceAvailable: start >= 0 };
 }
 
 export function chartGeometry(points: Point[], fixed: number | null, threshold: number | null) {

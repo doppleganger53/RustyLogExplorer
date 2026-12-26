@@ -1,7 +1,7 @@
 import type { ControlContext, ControlKind, Edit, Metric, Rule, Series, TrendFlight as Flight, TrendSnapshot } from "./api";
 import { flightLabel, formatReading, formatDelta } from "./chart-model";
 import { active, metricLabel, statusLabel } from "./list-model";
-import { coverageChange, qualitySummary, ruleDirection, ruleScale, limitText, readLimit, setupPoints } from "./forms";
+import { coverageChange, equipmentOptions, qualitySummary, ruleDirection, ruleScale, limitText, readLimit, setupPoints } from "./forms";
 import "./controls.css";
 
 function element<K extends keyof HTMLElementTagNameMap>(
@@ -89,25 +89,26 @@ function referenceInputs(series: Series, flights: Map<string, Flight>) {
   return readings;
 }
 
-function setupChooser(body: HTMLElement, series: Series, flights: Map<string, Flight>, selected?: string | null) {
-  const start = element("select");
-  start.name = "start";
-  start.add(new Option("Choose first flight…", ""));
-  const latest = series.markers.at(-1);
-  for (const point of series.points.slice(series.points.findIndex(p => p.flightId === latest) + 1)) {
-    const flight = flights.get(point.flightId);
-    if (!flight) continue;
-    const label = datedFlight(flight) + (point.value === null ? " · gap" : "");
-    start.add(new Option(label, point.flightId));
-  }
-  if (selected) start.value = selected;
+function currentReference(body: HTMLElement, series: Series, flights: Map<string, Flight>) {
   body.append(
+    element("h3", "Current reference · " + formatReading(series, series.fixed)),
     element("p", "The first five valid flights fix the median for this setup. Missing readings contribute no value."),
     referenceInputs(series, flights),
-    element("h3", "Current reference · " + formatReading(series, series.fixed)),
     element("p", "Recent median " + formatReading(series, series.current) +
       " · Change from fixed " + formatDelta(series, series.change) +
       " · Change from previous five " + formatDelta(series, series.previousChange)),
+  );
+}
+
+function setupChooser(body: HTMLElement, series: Series, flights: Map<string, Flight>, selectedId: string | null) {
+  const start = element("select");
+  start.name = "start";
+  start.add(new Option("Choose first flight…", ""));
+  for (const { flight, gap, selected } of equipmentOptions(series, flights, selectedId)) {
+    const label = datedFlight(flight) + (gap ? " · gap" : "");
+    start.add(new Option(label, flight.id, false, selected));
+  }
+  body.append(
     element("h3", "After an equipment change"),
     element("p", "Include the selected flight in the new setup for this sensor. Earlier history stays visible. A new setup does not count as recovery."),
     field("Start at", start),
@@ -281,18 +282,13 @@ function editForm(kind: ControlKind, ctx: ControlContext, body: HTMLElement, fli
     const omitted = qualityChecks(body, series, flights, snapshot.omitted[id] ?? []);
     return () => ({ kind: "quality", id, omitted: omitted() });
   }
-  const start = setupChooser(body, series, flights, ctx.selectedId);
+  currentReference(body, series, flights);
   if (kind === "reference") {
-    start.add(new Option("Rebuild reference for current setup", "reset"), 1);
-    const warning = element("p", "Applying this rebuild permanently replaces the current reference with the first five valid flights in this setup. This cannot be undone.");
-    warning.hidden = true;
-    start.oninput = () => { warning.hidden = start.value !== "reset"; };
-    body.append(warning);
+    body.append(element("p", "Applying this rebuild permanently replaces the current reference with the first five valid flights in this setup. This cannot be undone."));
+    return () => ({ kind: "resetReference", id });
   }
-  return () => {
-    if (start.value === "reset") return { kind: "resetReference", id };
-    return start.value ? { kind: "equipment", id, flightId: start.value } : null;
-  };
+  const start = setupChooser(body, series, flights, ctx.selectedId);
+  return () => start.value ? { kind: "equipment", id, flightId: start.value } : null;
 }
 
 function showPreview(host: HTMLElement, ctx: ControlContext, result: TrendSnapshot, flights: Map<string, Flight>, kind: ControlKind) {
@@ -322,7 +318,7 @@ function showPreview(host: HTMLElement, ctx: ControlContext, result: TrendSnapsh
 }
 
 const titles: Record<ControlKind, string> = {
-  customize: "Monitoring rules", rule: "Edit rule", reference: "Fixed reference",
+  customize: "Monitoring rules", rule: "Edit rule", reference: "Rebuild Reference",
   equipment: "Mark Equip. Change", quality: "Data quality",
 };
 
@@ -345,7 +341,7 @@ export function openControl(kind: ControlKind, ctx: ControlContext): void {
   const cancel = button("Cancel", () => dialog.close(), "open-button");
   cancel.dataset.cancel = "";
   let ready: Edit | null = null;
-  const apply = button("Apply", () => {
+  const apply = button(kind === "reference" ? "Confirm rebuild" : "Apply", () => {
     const edit = ready;
     if (!edit) return;
     dialog.close();

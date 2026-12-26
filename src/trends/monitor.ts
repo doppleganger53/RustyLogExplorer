@@ -347,6 +347,7 @@ export function monitorFleet(app: HTMLElement, hooks: Hooks) {
     },
     snapshot: () => snapshot?.revision ? snapshot : null,
     show: inbox.show,
+    hide: inbox.hide,
     refreshUnits: inbox.refreshUnits,
   };
 }

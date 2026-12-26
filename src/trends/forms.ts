@@ -26,6 +26,17 @@ export function setupPoints(series: Series) {
   return start < 0 ? [] : series.points.slice(start);
 }
 
+export function equipmentPoints(series: Series) {
+  return series.markers.length ? setupPoints(series).slice(1) : series.points;
+}
+
+export function equipmentOptions(series: Series, flights: Map<string, TrendFlight>, selected: string | null) {
+  return equipmentPoints(series).flatMap(point => {
+    const flight = flights.get(point.flightId);
+    return flight ? [{ flight, gap: point.value === null, selected: point.flightId === selected }] : [];
+  });
+}
+
 export function coverageChange(before: Point[], after: Point[]) {
   const coverage = (points: Point[]) => points.filter(p => p.value !== null).length + "/" + points.length;
   return coverage(before) + " → " + coverage(after) + " valid flights";

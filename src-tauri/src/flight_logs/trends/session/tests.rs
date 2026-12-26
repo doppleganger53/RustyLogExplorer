@@ -382,6 +382,7 @@ fn preview_is_read_only_and_equipment_undo_recovers_reviewed_episode() {
     let session = TrendSession::default();
     session.revision.store(1, Ordering::Relaxed);
     *session.current.lock().unwrap() = Some(Live {
+        quality_undo: None,
         scope: "scope".into(),
         data: stored,
         version,
@@ -465,8 +466,7 @@ fn publish_waits_for_a_concurrent_sqlite_writer_instead_of_failing_on_lock_upgra
     assert_eq!(next, version + 1);
 }
 
-#[test]
-fn unomitting_an_earlier_equipment_period_flight_preserves_the_current_locked_reference() {
+fn locked_session() -> (tempfile::TempDir, TrendSession, String) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("state.sqlite3");
     let mut db = decision_db(&path).unwrap();
@@ -488,9 +488,8 @@ fn unomitting_an_earlier_equipment_period_flight_preserves_the_current_locked_re
             .push(make_flight(&n.to_string(), "95", usize::from(n == 1)));
     }
     for n in 6..12 {
-        fleet
-            .flights
-            .push(make_flight(&n.to_string(), "80", usize::from(n == 7)));
+        let value = if n == 8 || n == 9 { "81" } else { "80" };
+        fleet.flights.push(make_flight(&n.to_string(), value, 0));
     }
     let initial = score::evaluate(&fleet, &mut stored.preferences);
     let id = initial[0].id.clone();
@@ -533,12 +532,111 @@ fn unomitting_an_earlier_equipment_period_flight_preserves_the_current_locked_re
     let session = TrendSession::default();
     session.revision.store(1, Ordering::Relaxed);
     *session.current.lock().unwrap() = Some(Live {
+        quality_undo: None,
         scope: "scope".into(),
         data: stored,
         version,
         snapshot: Arc::new(snap),
     });
 
+    (dir, session, id)
+}
+
+#[test]
+fn rebuild_replays_only_the_current_period_and_commits_after_preview() {
+    let (dir, session, id) = locked_session();
+    let path = dir.path().join("state.sqlite3");
+    let db = decision_db(&path).unwrap();
+    let reset = || Edit::ResetReference { id: id.clone() };
+    let preview = session.edit(&path, 1, reset(), true).unwrap();
+    let saved = load(&db, "scope").unwrap().0.preferences;
+    assert_eq!(saved.periods[&id][1].fixed, Some(80.0));
+    assert_eq!(saved.periods[&id][1].reference, ["6", "8", "9", "10", "11"]);
+    let committed = session.edit(&path, 1, reset(), false).unwrap();
+    for snap in [preview, committed] {
+        assert_eq!(snap.series[0].markers, ["6"]);
+        assert_eq!(snap.series[0].reference, ["6", "6b", "8", "9", "10"]);
+        assert_eq!(snap.series[0].fixed, Some(81.0));
+    }
+    let updated = load(&db, "scope").unwrap().0.preferences;
+    assert_eq!(updated.periods[&id].len(), 2);
+    assert_eq!(updated.periods[&id][0].fixed, Some(95.0));
+    assert_eq!(updated.periods[&id][1].fixed, Some(81.0));
+}
+
+#[test]
+fn equipment_requires_a_later_flight_and_rebuild_requires_a_readable_period() {
+    let (dir, session, id) = locked_session();
+    let path = dir.path().join("state.sqlite3");
+    let mark = |flight: &str| Edit::Equipment {
+        id: id.clone(),
+        flight_id: flight.into(),
+    };
+    let reset = || Edit::ResetReference { id: id.clone() };
+    for flight in ["5", "6"] {
+        assert!(session.edit(&path, 1, mark(flight), false).is_err());
+    }
+    let later = session.edit(&path, 1, mark("9"), true).unwrap();
+    assert_eq!(later.series[0].markers, ["6", "9"]);
+    assert_eq!(later.series[0].reference, ["9", "10", "11"]);
+    {
+        let mut current = session.current.lock().unwrap();
+        let snap = Arc::get_mut(&mut current.as_mut().unwrap().snapshot).unwrap();
+        snap.series[0].points.retain(|p| p.flight_id != "6");
+    }
+    for edit in [mark("5"), mark("9"), reset()] {
+        let error = session.edit(&path, 1, edit, false).err().unwrap();
+        assert!(error.contains("Restore it or undo"));
+    }
+    drop(later);
+    {
+        let mut current = session.current.lock().unwrap();
+        let live = current.as_mut().unwrap();
+        let snap = Arc::get_mut(&mut live.snapshot).unwrap();
+        let fleet = Arc::get_mut(&mut snap.fleet).unwrap();
+        fleet.incomplete.insert("Glider".into());
+        snap.series = score::evaluate(fleet, &mut live.data.preferences);
+    }
+    assert!(session.edit(&path, 1, reset(), false).is_err());
+    let saved = load(&decision_db(&path).unwrap(), "scope").unwrap().0;
+    assert_eq!(saved.preferences.periods[&id][1].fixed, Some(80.0));
+}
+
+#[test]
+fn undo_restores_only_the_previous_exclusions_even_if_no_longer_suspect() {
+    let (dir, session, id) = locked_session();
+    let path = dir.path().join("state.sqlite3");
+    let quality = |ids: &[&str]| Edit::Quality {
+        id: id.clone(),
+        omitted: ids.iter().map(|s| s.to_string()).collect(),
+    };
+    let undo = || Edit::UndoQuality { id: id.clone() };
+    let restored = session.edit(&path, 1, quality(&["1"]), false).unwrap();
+    let rev = restored.revision;
+    let flight = &restored.series[0].points[8];
+    assert_eq!(flight.flight_id, "7");
+    assert!(flight.suspect.is_none());
+    assert!(session
+        .edit(&path, rev, quality(&["1", "7"]), false)
+        .is_err());
+    assert!(session.edit(&path, 1, undo(), false).is_err());
+    let wrong = Edit::UndoQuality { id: "other".into() };
+    assert!(session.edit(&path, rev, wrong, false).is_err());
+    let preview = session.edit(&path, rev, undo(), true).unwrap();
+    let committed = session.edit(&path, rev, undo(), false).unwrap();
+    for snap in [&preview, &committed] {
+        assert_eq!(snap.omitted[&id], BTreeSet::from(["1".into(), "7".into()]));
+        assert_eq!(snap.series[0].reference, ["6", "6b", "8", "9", "10"]);
+    }
+    assert!(session
+        .edit(&path, committed.revision, undo(), false)
+        .is_err());
+}
+
+#[test]
+fn unomitting_an_earlier_equipment_period_flight_preserves_the_current_locked_reference() {
+    let (dir, session, id) = locked_session();
+    let path = dir.path().join("state.sqlite3");
     // Restore Period 0 flight "1" while keeping Period 1 flight "7" omitted.
     let kept = session
         .edit(
