@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { defaults, setDisplayUnits } from "../test-results/js/display-units.js";
 import {
-  chartGeometry, formatDelta, formatReading, relatedSeries, sourceFor,
+  chartGeometry, chartWindow, formatDelta, formatReading, relatedSeries, sourceFor,
 } from "../test-results/js/trends/chart-model.js";
 
 const current = {
@@ -25,6 +25,22 @@ test("historical links choose the paired channel actually present, retaining gap
   assert.deepEqual(relatedSeries(current, fleet, "new"), [fahrenheit]);
   assert.deepEqual(relatedSeries(current, [fahrenheit], "old"), [fahrenheit]);
   assert.deepEqual(relatedSeries(current, fleet, "absent"), []);
+});
+
+test("Since change follows the latest marker or resets to Lifetime with all points", () => {
+  const points = Array.from({ length: 18 }, (_, i) => ({ flightId: String(i) }));
+  const series = { points, markers: ["4", "10"] };
+  assert.deepEqual(chartWindow(series, "since"), {
+    range: "since", points: points.slice(10), sinceAvailable: true,
+  });
+  for (const markers of [[], ["4", "missing"]]) {
+    assert.deepEqual(chartWindow({ points, markers }, "since"), {
+      range: "lifetime", points, sinceAvailable: false,
+    });
+    assert.deepEqual(chartWindow({ points, markers }, "last15"), {
+      range: "last15", points: points.slice(-15), sinceAvailable: false,
+    });
+  }
 });
 
 test("current threshold precision and temperature changes use different display operations", () => {
