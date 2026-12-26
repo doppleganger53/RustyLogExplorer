@@ -37,6 +37,13 @@ struct Live {
     data: Stored,
     version: i64,
     snapshot: Arc<Snapshot>,
+    quality_undo: Option<QualityUndo>,
+}
+
+#[derive(Clone)]
+struct QualityUndo {
+    id: String,
+    omitted: BTreeSet<String>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -145,6 +152,9 @@ pub(crate) enum Edit {
         id: String,
         omitted: BTreeSet<String>,
     },
+    UndoQuality {
+        id: String,
+    },
     ResetReference {
         id: String,
     },
@@ -220,7 +230,12 @@ fn save(db: &Connection, scope: &str, version: i64, data: &Stored) -> Result<i64
     Ok(version + 1)
 }
 
-fn apply(prefs: &mut Preferences, previous: &Snapshot, edit: Edit) -> Result<(), String> {
+fn apply(
+    prefs: &mut Preferences,
+    previous: &Snapshot,
+    quality_undo: &mut Option<QualityUndo>,
+    edit: Edit,
+) -> Result<(), String> {
     let id = match &edit {
         Edit::Rules { rules } => {
             validate(rules)?;
@@ -232,17 +247,27 @@ fn apply(prefs: &mut Preferences, previous: &Snapshot, edit: Edit) -> Result<(),
                 }
             }
             prefs.rules = rules.clone();
+            *quality_undo = None;
             return Ok(());
         }
         Edit::Review { id, .. }
         | Edit::Equipment { id, .. }
         | Edit::Quality { id, .. }
+        | Edit::UndoQuality { id }
         | Edit::ResetReference { id }
         | Edit::UndoEquipment { id } => id.clone(),
     };
     let series = previous.series.iter().find(|s| s.id == id).ok_or(STALE)?;
     let periods = prefs.periods.get_mut(&id).ok_or(STALE)?;
     let period = periods.last_mut().ok_or(STALE)?;
+    let period_start = || match &period.start {
+        None => Ok(0),
+        Some(old) => series
+            .points
+            .iter()
+            .position(|p| &p.flight_id == old)
+            .ok_or("Equipment change flight unavailable. Restore it or undo the change first."),
+    };
     match edit {
         Edit::Review { reviewed, .. } => {
             period.reviewed = if reviewed {
@@ -257,12 +282,8 @@ fn apply(prefs: &mut Preferences, previous: &Snapshot, edit: Edit) -> Result<(),
                 .iter()
                 .position(|p| p.flight_id == flight_id)
                 .ok_or(STALE)?;
-            if let Some(old) = &period.start {
-                if let Some(last) = series.points.iter().position(|p| &p.flight_id == old) {
-                    if start <= last {
-                        return Err("Choose a flight after the last equipment change.".into());
-                    }
-                }
+            if period.start.is_some() && start <= period_start()? {
+                return Err("Choose a flight after the last equipment change.".into());
             }
             let flight = previous
                 .fleet
@@ -275,6 +296,7 @@ fn apply(prefs: &mut Preferences, previous: &Snapshot, edit: Edit) -> Result<(),
                 start_date: Some(flight.display_start.clone()),
                 ..Default::default()
             });
+            *quality_undo = None;
         }
         Edit::UndoEquipment { .. } => {
             if periods.len() < 2 {
@@ -282,23 +304,33 @@ fn apply(prefs: &mut Preferences, previous: &Snapshot, edit: Edit) -> Result<(),
             }
             periods.pop();
         }
-        Edit::Quality { omitted, .. } => {
+        Edit::Quality { .. } | Edit::UndoQuality { .. } => {
             let before = prefs.omitted.get(&id).cloned().unwrap_or_default();
-            for added in omitted.difference(&before) {
-                if !series
-                    .points
-                    .iter()
-                    .any(|p| p.flight_id == *added && p.suspect.is_some())
-                {
-                    return Err("Only listed suspect flights can be omitted.".into());
+            let omitted = if let Edit::Quality { omitted, .. } = edit {
+                for added in omitted.difference(&before) {
+                    if !series
+                        .points
+                        .iter()
+                        .any(|p| p.flight_id == *added && p.suspect.is_some())
+                    {
+                        return Err("Only listed suspect flights can be omitted.".into());
+                    }
                 }
-            }
+                *quality_undo = Some(QualityUndo {
+                    id: id.clone(),
+                    omitted: before.clone(),
+                });
+                omitted
+            } else {
+                quality_undo
+                    .take()
+                    .filter(|undo| undo.id == id)
+                    .ok_or("No matching exclusions to undo.")?
+                    .omitted
+            };
             // A user-requested preview can replace affected inputs. Ordinary
             // refresh (including older imports) must never shift a locked set.
-            let first_in_period = match &period.start {
-                Some(start) => series.points.iter().position(|p| &p.flight_id == start),
-                None => Some(0),
-            };
+            let first_in_period = period_start().ok();
             let last_member = series
                 .points
                 .iter()
@@ -317,9 +349,14 @@ fn apply(prefs: &mut Preferences, previous: &Snapshot, edit: Edit) -> Result<(),
             prefs.omitted.insert(id, omitted);
         }
         Edit::ResetReference { .. } => {
+            period_start()?;
+            if previous.fleet.incomplete.contains(&series.aircraft) {
+                return Err("Wait for all recordings to be readable before rebuilding.".into());
+            }
             period.fixed = None;
             period.reference.clear();
             period.reviewed = None;
+            *quality_undo = None;
         }
         Edit::Rules { .. } => unreachable!(),
     }
@@ -436,7 +473,16 @@ impl TrendSession {
                 &snapshot,
             )?
         };
+        let quality_undo = current
+            .take()
+            .filter(|live| live.scope == scope)
+            .and_then(|live| {
+                live.quality_undo.filter(|undo| {
+                    live.snapshot.omitted.get(&undo.id) == snapshot.omitted.get(&undo.id)
+                })
+            });
         *current = Some(Live {
+            quality_undo,
             scope,
             data,
             version,
@@ -459,7 +505,8 @@ impl TrendSession {
             .ok_or(STALE)?;
         let previous = &live.snapshot;
         let mut prefs = live.data.preferences.clone();
-        apply(&mut prefs, previous, edit)?;
+        let mut quality_undo = live.quality_undo.clone();
+        apply(&mut prefs, previous, &mut quality_undo, edit)?;
         let series = score::evaluate(&previous.fleet, &mut prefs);
         let result = Arc::new(Snapshot {
             root: previous.root.clone(),
@@ -489,6 +536,7 @@ impl TrendSession {
             live.version =
                 cached::publish(&mut db, &live.scope, live.version, Some(&data), &result)?;
             live.data = data;
+            live.quality_undo = quality_undo;
             live.snapshot = Arc::clone(&result);
         }
         Ok(result)

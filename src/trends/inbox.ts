@@ -2,6 +2,7 @@ import { describeError, icon, required } from "../ui";
 import type {
   ChartRange, ControlKind, Edit, Series, TrendActions, TrendSnapshot, TrendsView,
 } from "./api";
+import { chartWindow } from "./chart-model";
 import { openControl } from "./controls";
 import { renderEvidence } from "./evidence";
 import { active, inboxRows, statusLabel } from "./list-model";
@@ -20,12 +21,13 @@ interface Undo {
   selection: Selection | null;
 }
 
-const help = `<p>Each sensor starts with the median of its first five valid flights. The reference stays fixed
-  until you mark an equipment change. Compare it with the latest five follow-up flights and the five before those.</p>
+const help = `<p>Each sensor starts with the median of its first five valid flights. Compare this fixed reference
+  with the latest five follow-up flights and the five before those.</p>
+  <p>Rebuild Reference recalculates the median from the first five valid flights in the current equipment
+  period, regardless of your selection. Mark Equip. Change starts a new period at the flight you choose.</p>
   <p>Individual readings count toward the repeat rule. An open alert stays ongoing until three consecutive
   valid readings are inside the limit. Missing readings do not advance the count.</p>
-  <p>Mark reviewed clears the unread marker. Monitoring continues. Select a flight to inspect its source or
-  mark the start of a new equipment period.</p>
+  <p>Mark reviewed clears the unread marker. Monitoring continues. Select a flight to inspect its source.</p>
   <p>Check flight duration, range, throttle, weather and pack changes before drawing conclusions.
   A minimum or peak cannot tell you how long it lasted or whether the aircraft was at full throttle.</p>`;
 
@@ -83,6 +85,13 @@ export function mountTrends(host: HTMLElement, actions: TrendActions): TrendsVie
     }
     render();
     if (window.matchMedia("(max-width: 790px)").matches) detail.focus();
+  }
+
+  function closeDialogs() {
+    dialog.close();
+    for (const modal of document.querySelectorAll<HTMLDialogElement>(
+      "dialog.trend-control[open], dialog[data-trend-flights][open]"
+    )) modal.close();
   }
 
   function showDialog(flags: boolean) {
@@ -153,7 +162,7 @@ export function mountTrends(host: HTMLElement, actions: TrendActions): TrendsVie
           undo = { label: "rule changes", edit: { kind: "rules", rules: before.rules }, selection: saved };
         } else if (edit.kind === "quality") {
           undo = { label: "exclusions", selection: saved,
-            edit: { kind: "quality", id: edit.id, omitted: before.omitted[edit.id] ?? [] } };
+            edit: { kind: "undoQuality", id: edit.id } };
         } else {
           undo = null;
         }
@@ -173,9 +182,6 @@ export function mountTrends(host: HTMLElement, actions: TrendActions): TrendsVie
         selection = restore.selection;
         render();
         detail.focus({ preventScroll: true });
-      } else if (edit.kind === "undoEquipment") {
-        if (selection?.range === "since" && !selected()?.markers.length) selection = { ...selection, range: "lifetime" };
-        render();
       }
     } catch (error) {
       actions.error(describeError(error));
@@ -186,8 +192,10 @@ export function mountTrends(host: HTMLElement, actions: TrendActions): TrendsVie
   button("undo").onclick = () => { if (undo) void apply(undo.edit, undo); };
 
   function showSeries(data: TrendSnapshot, series: Series, current: Selection) {
+    const chart = chartWindow(series, current.range);
+    if (chart.range !== current.range) selection = current = { ...current, range: chart.range };
     renderEvidence(evidence, {
-      snapshot: data, series, selectedId: current.flight, range: current.range,
+      snapshot: data, series, selectedId: current.flight, ...chart,
       // A passive rescan or another aircraft's arrival can replace the snapshot
       // while the pilot is reading an unchanged series in a modal.
       isCurrent: () => selection === current && (snapshot === data ||
@@ -308,7 +316,11 @@ export function mountTrends(host: HTMLElement, actions: TrendActions): TrendsVie
         flagsScroll = { top: 0, left: 0 };
         selection = previous = undo = lastFocus = null;
         detail.scrollTop = 0;
-        if (dialog.open) dialog.close();
+        closeDialogs();
+      } else if (undo?.edit.kind === "undoQuality") {
+        const id = undo.edit.id;
+        // The backend serializes omissions in sorted order.
+        if (JSON.stringify(snapshot?.omitted[id] ?? []) !== JSON.stringify(next?.omitted[id] ?? [])) undo = null;
       } else if (snapshot?.revision === 0 && next?.revision && selection) {
         // The cached default selection may have been deleted or archived
         // while the app was closed. Do not strand the inbox on a dead row.
@@ -336,6 +348,7 @@ export function mountTrends(host: HTMLElement, actions: TrendActions): TrendsVie
       }
       render();
     },
+    hide: closeDialogs,
     show() {
       restoreFocus();
     },

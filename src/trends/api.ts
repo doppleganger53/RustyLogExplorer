@@ -103,6 +103,7 @@ export type Edit =
   | {kind: "undoEquipment"; id: string}
   | {kind: "review"; id: string; reviewed: boolean}
   | {kind: "quality"; id: string; omitted: string[]}
+  | {kind: "undoQuality"; id: string}
   | {kind: "resetReference"; id: string};
 
 export interface ReadingRequest {
@@ -124,6 +125,7 @@ export interface TrendActions {
 export interface TrendsView {
   setSnapshot(snapshot: TrendSnapshot | null, status: string): void;
   show(): void;
+  hide(): void;
   refreshUnits(): void;
 }
 export type ChartRange = "lifetime" | "last15" | "since";
@@ -141,6 +143,8 @@ export interface EvidenceContext {
   /** Explicit selection only. Display latest valid point by default. */
   selectedId: string | null;
   range: ChartRange;
+  points: Point[];
+  sinceAvailable: boolean;
   selectFlight: (flightId: string) => void;
   selectSeries: (seriesId: string, flightId: string) => void;
   setRange: (range: ChartRange) => void;

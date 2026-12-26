@@ -1,7 +1,7 @@
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { defaults, setDisplayUnits } from '../test-results/js/display-units.js';
-import { coverageChange, limitText, qualitySummary, readLimit, ruleDirection, ruleScale, setupPoints } from '../test-results/js/trends/forms.js';
+import { coverageChange, equipmentOptions, equipmentPoints, limitText, qualitySummary, readLimit, ruleDirection, ruleScale, setupPoints } from '../test-results/js/trends/forms.js';
 
 beforeEach(() => setDisplayUnits(defaults));
 
@@ -25,6 +25,29 @@ test('suspect readings count until omitted, independently of missing flights and
   const setup = points => setupPoints({ points, markers: ['10', '20'] });
   assert.equal(coverageChange(setup(before), setup(after)), '11/11 → 10/11 valid flights');
   assert.deepEqual(setupPoints({ points: before, markers: ['unavailable'] }), []);
+});
+
+test('equipment starts must follow the latest marker, even when an older marker is available', () => {
+  const points = ['a', 'b', 'c', 'd'].map(flightId => ({ flightId, value: 1 }));
+  assert.deepEqual(equipmentPoints({ points, markers: [] }), points);
+  assert.deepEqual(equipmentPoints({ points, markers: ['a', 'c'] }), [points[3]]);
+  assert.deepEqual(equipmentPoints({ points, markers: ['a', 'd'] }), []);
+  assert.deepEqual(equipmentPoints({ points, markers: ['a', 'missing'] }), []);
+});
+
+test('only a rendered flight after the latest marker can replace the equipment chooser prompt', () => {
+  const points = ['before', 'marker', 'after', 'unavailable', 'gap'].map(flightId => ({
+    flightId, value: flightId === 'gap' ? null : 1,
+  }));
+  const flights = new Map(['before', 'marker', 'after', 'gap'].map(id => [id, { id }]));
+  const options = id => equipmentOptions({ points, markers: ['marker'] }, flights, id);
+  const selection = id => options(id).filter(option => option.selected).map(option => option.flight.id);
+  assert.deepEqual(options(null).map(option => option.flight.id), ['after', 'gap']);
+  for (const id of [null, 'before', 'marker', 'unavailable', 'unknown']) {
+    assert.deepEqual(selection(id), []);
+  }
+  assert.deepEqual(selection('after'), ['after']);
+  assert.deepEqual(selection('gap'), ['gap']);
 });
 
 test('rule edits convert temperature differences and preserve untouched precision', () => {
