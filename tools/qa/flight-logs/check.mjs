@@ -384,6 +384,29 @@ try {
   assert.equal(await readFile(falcon, 'utf8'), original);
   complete();
 
+  phase = 'passive arrival preserves draft notes and the active Flight Logs review';
+  const arrival = join(library, 'Quill', 'Quill-2026-07-19.csv');
+  const uncertain = await readFile(join(library, paths.accept), 'utf8');
+  const pendingCount = count => waitUi('Flight Logs received ' + count + ' pending flights', n =>
+    !!document.querySelector('[data-trend-updates][data-ready=true]') &&
+    document.querySelector('[data-log-pending]').textContent === 'Needs review (' + n + ')', count);
+  await pendingCount(0);
+  await writeFile(arrival, uncertain.replaceAll('2026-07-06', '2026-07-19'));
+  await pendingCount(1);
+  evidence.passiveReview = await browser.dom(() => ({
+    draft: document.querySelector('[data-pilot-notes]').value,
+    flight: document.querySelector('[data-note-flight]').textContent,
+    editing: !!document.querySelector('[data-pilot-notes]').getClientRects().length,
+    review: document.querySelector('[data-review-heading]').textContent,
+    canSave: !!document.querySelector('[data-save-flights]:enabled')?.getClientRects().length,
+  }));
+  assert.deepEqual(evidence.passiveReview, { draft, flight: '7', editing: true, review: 'Flight review', canSave: true });
+  assert.deepEqual(await readCandidates(), evidence.reviewed);
+  assert.equal(await readFile(falcon, 'utf8'), original);
+  await unlink(arrival);
+  await pendingCount(0);
+  complete();
+
   phase = 'cancel a rebuild and keep the previous review';
   const large = join(library, 'Falcon', 'Falcon-2026-06-30-large.csv');
   const [header, row] = (await readFile(join(library, paths.unchecked), 'utf8')).split(/\r?\n/, 2);
