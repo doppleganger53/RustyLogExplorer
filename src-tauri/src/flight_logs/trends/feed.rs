@@ -1,6 +1,10 @@
 //! Passive snapshot. Only derived summaries are cached. Membership, decisions
 //! and Markdown matches are resolved afresh, without opening a Review.
 mod cache;
+mod stamp;
+
+// Bump when the detector, row alignment, or telemetry validation changes.
+pub(super) const MEASUREMENT_VERSION: i64 = 1;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::OpenOptions;
@@ -37,6 +41,22 @@ struct Aircraft {
     slots: BTreeMap<Key, Slot>,
 }
 
+// The detector decision ID includes logbook column preferences. Use
+// only physical interval identity within this library/output scope.
+pub(super) fn flight_id(candidate: &Candidate, digest: &str) -> String {
+    sha256(
+        &serde_json::to_vec(&(
+            fold(&candidate.aircraft),
+            digest,
+            &candidate.start,
+            &candidate.end,
+            candidate.start_source_row,
+            candidate.end_source_row,
+        ))
+        .expect("primitive identity fields"),
+    )
+}
+
 impl Aircraft {
     fn book(&mut self, document: logbook::Document) -> Result<(), String> {
         let column = |name: &str| {
@@ -70,19 +90,7 @@ impl Aircraft {
     ) {
         let key = (candidate.display_start.clone(), candidate.duration.clone());
         let slot = self.slots.entry(key).or_default();
-        // The detector decision ID includes logbook column preferences. Use
-        // only physical interval identity within this library/output scope.
-        let id = sha256(
-            &serde_json::to_vec(&(
-                fold(&candidate.aircraft),
-                digest,
-                &candidate.start,
-                &candidate.end,
-                candidate.start_source_row,
-                candidate.end_source_row,
-            ))
-            .expect("primitive identity fields"),
-        );
+        let id = flight_id(&candidate, digest);
         if !slot.seen.insert(id.clone()) {
             fleet.duplicates += 1;
             return;
@@ -197,27 +205,62 @@ pub(super) fn can_read(path: &Path) -> bool {
         .is_ok()
 }
 
-fn read_stable(path: &Path) -> io::Result<Vec<u8>> {
+#[cfg(test)]
+thread_local! {
+    static READS: std::cell::RefCell<Vec<std::path::PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn signature(path: &Path) -> io::Result<Option<String>> {
+    stamp::signature(&open_recording(path)?)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Scan {
+    Incremental,
+    Activity,
+    Full,
+}
+
+impl Scan {
+    fn reusable_stamp(self, entry: &cache::Entry) -> Option<&str> {
+        // A native notification without a size/mtime change can be an
+        // in-place edit. Recheck uncertain identities on such drives.
+        match (self, entry.stamp.as_deref()) {
+            (Self::Full, _) => None,
+            (Self::Activity, Some(s)) if s.starts_with("weak:") => None,
+            (_, stamp) => stamp,
+        }
+    }
+}
+
+fn read_stable(path: &Path, read_count: &mut usize) -> io::Result<(Vec<u8>, Option<String>)> {
     let mut file = open_recording(path)?;
     let before = file.metadata()?;
+    let stamp = stamp::signature(&file)?;
     let mut bytes = Vec::new();
+    #[cfg(test)]
+    READS.with_borrow_mut(|reads| reads.push(path.to_owned()));
+    *read_count += 1;
     file.read_to_end(&mut bytes)?;
     let after = path.metadata()?;
     if bytes.len() as u64 != after.len()
         || before.len() != after.len()
         || before.modified().ok() != after.modified().ok()
+        || stamp != signature(path)?
     {
         return Err(io::Error::other("Recording changed during read"));
     }
-    Ok(bytes)
+    Ok((bytes, stamp))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn collect(
     root: &Path,
     output: &Path,
     database: &Path,
     db: &mut Connection,
     scope: &str,
+    scan: Scan,
     check: impl Fn() -> Result<(), String>,
     progress: impl Fn(usize, usize),
 ) -> Result<Fleet, logbook::ReadError> {
@@ -302,6 +345,13 @@ pub(super) fn collect(
         if settings.digest != settings_digest {
             return Err("Flight-log settings changed during analysis. Refresh Trends.".into());
         }
+        let analysis = cache::Analysis {
+            db,
+            scope,
+            aircraft: &name,
+            policy: &settings.policy,
+            settings: serde_json::to_string(&settings.policy).map_err(|error| error.to_string())?,
+        };
         // Give existing sources priority when a new copy sorts ahead of them.
         paths.sort_by_cached_key(|path| {
             !previous.contains_key(&path_key(path.strip_prefix(root).unwrap_or(path)))
@@ -309,54 +359,73 @@ pub(super) fn collect(
         for path in paths {
             let relative = path.strip_prefix(root).map_err(|error| error.to_string())?;
             let key = path_key(relative);
-            let bytes = {
-                let _lease = state::lock_library(database)?;
-                verify(db)?;
-                read_stable(&path)
+            check()?;
+            let old = previous.get(&key);
+            let hit = match old {
+                Some(entry)
+                    if scan.reusable_stamp(entry).is_some_and(|saved| {
+                        signature(&path).ok().flatten().as_deref() == Some(saved)
+                    }) =>
+                {
+                    analysis.cached(&entry.digest)?
+                }
+                _ => None,
             };
-            let retryable = bytes.is_err();
+            // Hits inspect metadata only. Verify archive membership under
+            // the lease before every content read and again before publishing.
+            let mut entry = cache::Entry::default();
+            let result = if let Some(hit) = hit {
+                entry.stamp = old.and_then(|old| old.stamp.clone());
+                Ok(hit)
+            } else {
+                let bytes = {
+                    let _lease = state::lock_library(database)?;
+                    verify(db)?;
+                    read_stable(&path, &mut fleet.read_count)
+                };
+                match bytes {
+                    Ok((bytes, stamp)) => {
+                        entry.stamp = stamp;
+                        Ok(analysis.load(&path, &bytes)?)
+                    }
+                    Err(error) => Err(error.to_string()),
+                }
+            };
+            let retryable = result.is_err();
             if retryable {
                 fleet.incomplete.insert(name.clone());
             }
-            let result = bytes
-                .map_err(|error| error.to_string())
-                .and_then(|bytes| cache::load(db, scope, &name, &settings.policy, &path, &bytes));
             let mut update = FileUpdate {
                 path: relative.to_string_lossy().into_owned(),
                 aircraft: name.clone(),
                 retryable,
                 ..FileUpdate::default()
             };
-            let digest = match result {
-                Ok(summary) => {
-                    fleet.analyzed += usize::from(!summary.reused);
+            match result.and_then(|summary| {
+                entry.digest = summary.digest;
+                fleet.analyzed += usize::from(!summary.reused && summary.flights.is_ok());
+                summary.flights
+            }) {
+                Ok(flights) => {
                     let (manual, duplicates, pending) =
                         (fleet.manual, fleet.duplicates, fleet.pending);
-                    for (candidate, interval) in summary.flights {
+                    for (candidate, interval) in flights {
                         let decision = decisions.get(&candidate.id).copied();
-                        aircraft.observe(
-                            &mut fleet,
-                            &summary.digest,
-                            candidate,
-                            interval,
-                            decision,
-                        );
+                        aircraft.observe(&mut fleet, &entry.digest, candidate, interval, decision);
                     }
                     update.manual = fleet.manual - manual;
                     update.duplicates = fleet.duplicates - duplicates;
                     update.pending = fleet.pending - pending;
-                    summary.digest
                 }
                 Err(error) => {
                     fleet
                         .errors
                         .push(format!("{}: {error}", relative.display()));
                     update.error = Some(error);
-                    String::new()
                 }
             };
-            update.changed = previous.get(&key) != Some(&digest);
-            current.insert(key, digest);
+            update.changed = old.is_none_or(|old| old.digest != entry.digest);
+            current.insert(key, entry);
             fleet.updates.push(update);
             completed += 1;
             progress(completed, fleet.files);
@@ -365,6 +434,27 @@ pub(super) fn collect(
             aircraft.finish(&name, &mut fleet);
         }
     }
+    // A replacement, deletion or import during a long scan invalidates the
+    // snapshot. Check actual file identities again without reading contents.
+    let active =
+        crate::library::active_recording_paths(root, &policy, || check().map_err(io::Error::other))
+            .map_err(|error| error.to_string())?;
+    let stale = "Recordings changed during analysis. Refresh Trends.";
+    if active.len() != fleet.files {
+        return Err(stale.into());
+    }
+    for path in active {
+        check()?;
+        let relative = path.strip_prefix(root).map_err(|error| error.to_string())?;
+        let entry = current
+            .get(&path_key(relative))
+            .ok_or_else(|| stale.to_owned())?;
+        if entry.stamp.is_some() && signature(&path).ok().flatten() != entry.stamp {
+            return Err(stale.into());
+        }
+    }
+    fleet.library_changed =
+        previous.len() != current.len() || fleet.updates.iter().any(|update| update.changed);
     fleet.updates.retain(|update| {
         update.changed || update.pending != 0 || update.manual != 0 || update.error.is_some()
     });
@@ -391,7 +481,6 @@ pub(super) fn collect(
     {
         return Err("Flight-log decisions or settings changed. Refresh Trends.".into());
     }
-    fleet.library_changed = previous != current;
     cache::publish(db, &library, scope, &previous, &current).map_err(|error| error.to_string())?;
     Ok(fleet)
 }

@@ -147,11 +147,13 @@ const library = mountLibrary(required(libraryPage, "[data-library-content]"), as
   } else {
     showRecording(await openLogPath(request.path));
   }
-}, showError, (path, retryErrors) => {
+}, showError, (path, trigger) => {
+  const retryErrors = trigger !== "library";
   logbookView?.setLibrary(path, retryErrors);
-  monitor.schedule(path, retryErrors ? "refresh" : "library");
+  monitor.schedule(path, trigger);
   void refreshSites(path, retryErrors);
 }, {
+  opening: monitor.opening,
   onPassiveChange: (path, probe) => monitor.schedule(path, probe ? "signal" : "files"),
   mountPreview: (host, onSummary) => mountPreview(host, openPreview, onSummary),
   invalidateMembership() {
@@ -451,7 +453,7 @@ async function setRoute(): Promise<void> {
       logbookView = mountFlightLogs(flightLogsPage, async flight => {
         const log = await openLogPath(flight.source.path);
         showRecording(log, flight);
-      }, library.refresh, monitor.onChange);
+      }, library.refreshAfterMove, monitor.onChange);
       logbookView.setLibrary(libraryRoot);
       const fleet = monitor.snapshot();
       if (fleet) logbookView.fleetUpdated(fleet);

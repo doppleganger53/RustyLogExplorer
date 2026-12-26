@@ -98,7 +98,13 @@ After replacing equipment, select the first flight with the new setup and choose
 
 #### Automatic library updates
 
-The app checks active recordings on startup and watches the open library for changes. Allow time for files to finish copying. Open the update button beside **Settings** to see what triggered the last check, progress, skipped duplicates and issues. A locked file is retried when readable. Conflicting or malformed recordings wait for a change or manual refresh. Use **Refresh** to retry. Newly confirmed or accepted flights appear as **In app** in Flight Logs and contribute to Trends. A duplicate copy adds no flight. Uncertain, conflicting, rejected and archived sources do not contribute.
+When you reopen a library, **Trends** shows the last cached inbox for that library and logbook folder while it checks for changes. Browse the cached readings immediately. Inspection and edits become available when the current results arrive. On the first upgrade from an older cache, matching saved readings can appear before flight numbers and gaps. Trends verifies each old recording once to establish its file identity.
+
+Routine checks compare file metadata and reuse saved analyses. Trends reads new or changed recordings and files whose cached measurements are missing, invalid or incompatible. It also checks logbooks, decisions, archive membership and deletions. Allow time for copies to finish. Locked files are retried when readable. The update button beside **Settings** reports how many recordings Trends read and how many it analyzed. Other features such as inspection and Site maps load their own data.
+
+Use **Full refresh** in Trends or **Refresh** in Library to read and verify every active recording. File identity and change times can detect replacements that retain the original size and last-write time. On drives with limited file metadata, unexplained folder activity can trigger extra content checks. If a sync provider preserves all available metadata and sends no notification, use Full refresh after a replacement. Unchanged content can still reuse its analysis.
+
+Newly confirmed or accepted flights appear as **In app** in Flight Logs and contribute to Trends. A duplicate copy adds no flight. Uncertain, conflicting, rejected and archived sources do not contribute.
 
 Use **Review flights** to inspect uncertain intervals and revise decisions. Only an explicit save writes Markdown. **Saved** identifies entries already in a book. Automatic analysis does not move files, overwrite notes or replace a pending save plan.
 

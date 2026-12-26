@@ -2,6 +2,132 @@ use super::*;
 use crate::flight_logs::trends::{Flight, Metric, Status};
 use crate::telemetry::Recording;
 
+#[test]
+fn inbox_restores_before_reconciliation_and_is_never_an_editable_session() {
+    use crate::flight_logs::history::tests::synthetic;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("library");
+    let books = dir.path().join("books");
+    let database = dir.path().join("state.sqlite3");
+    std::fs::create_dir(&root).unwrap();
+    let path = root.join("Swift-2026-08-01.csv");
+    std::fs::write(&path, synthetic()).unwrap();
+    let scan = |session: &TrendSession| {
+        session
+            .refresh(
+                root.clone(),
+                books.clone(),
+                &database,
+                0,
+                feed::Scan::Incremental,
+                |_, _| {},
+            )
+            .unwrap()
+    };
+    let first = TrendSession::default();
+    let original = scan(&first);
+    assert_eq!(original.fleet.read_count, 1);
+    let mut rules = original.rules.clone();
+    rules.repeat = 4;
+    let edit = || Edit::Rules {
+        rules: rules.clone(),
+    };
+    first
+        .edit(&database, original.revision, edit(), true)
+        .unwrap();
+    let read = || cached::read(&database, &root, &books).unwrap().unwrap();
+    assert_eq!(read().rules.repeat, 3);
+    first
+        .edit(&database, original.revision, edit(), false)
+        .unwrap();
+    assert!(cached::read(&database, &root, &dir.path().join("other"))
+        .unwrap()
+        .is_none());
+    assert!(cached::read(&database, dir.path(), &books)
+        .unwrap()
+        .is_none());
+
+    let warm = scan(&first);
+    assert_eq!(read().fleet.read_count, 0);
+    let full = first
+        .refresh(
+            root.clone(),
+            books.clone(),
+            &database,
+            0,
+            feed::Scan::Full,
+            |_, _| {},
+        )
+        .unwrap();
+    assert_eq!(full.revision, warm.revision);
+    assert_eq!(read().fleet.read_count, 1);
+    let restarted = TrendSession::default();
+    std::fs::remove_file(path).unwrap();
+    let display = read();
+    assert_eq!(display.revision, 0);
+    assert_eq!(display.checked_at, full.checked_at);
+    assert_eq!(display.rules.repeat, 4);
+    assert_eq!(display.series[0].id, original.series[0].id);
+    assert_eq!(display.fleet.flights[0].id, original.fleet.flights[0].id);
+    assert!(display.fleet.flights[0].interval.is_none());
+    assert!(restarted
+        .edit(&database, display.revision, edit(), false)
+        .is_err());
+    let reconciled = scan(&restarted);
+    assert!(reconciled.fleet.flights.is_empty());
+    assert!(read().fleet.flights.is_empty());
+    assert_eq!(reconciled.fleet.read_count, 0);
+}
+
+#[test]
+fn upgrade_displays_prior_measurements_then_verifies_once_and_ignores_stale_previews() {
+    use crate::flight_logs::history::tests::synthetic;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let books = root.join("books");
+    let database = root.join("state.sqlite3");
+    std::fs::write(root.join("Swift-2026-08-01.csv"), synthetic()).unwrap();
+    let scan = || {
+        TrendSession::default()
+            .refresh(
+                root.to_owned(),
+                books.clone(),
+                &database,
+                0,
+                feed::Scan::Incremental,
+                |_, _| {},
+            )
+            .unwrap()
+    };
+    let first = scan();
+    let db = decision_db(&database).unwrap();
+    db.execute_batch("DROP TABLE trend_snapshots; DROP TABLE trend_file_stamps;")
+        .unwrap();
+    let read = || cached::read(&database, root, &books).unwrap();
+    let legacy = read().unwrap();
+    assert_eq!((legacy.revision, legacy.checked_at), (0, 0));
+    assert_eq!(legacy.fleet.flights[0].id, first.fleet.flights[0].id);
+    assert_eq!(
+        legacy.series[0].points[0].value,
+        first.series[0].points[0].value
+    );
+    assert_eq!(scan().fleet.read_count, 1);
+    assert_eq!(scan().fleet.read_count, 0);
+    for mutation in [
+        "UPDATE trend_snapshots SET display_version=0",
+        "UPDATE trend_snapshots SET measurement_version=0",
+        "UPDATE trend_snapshots SET preference_revision=0",
+        "UPDATE trend_snapshots SET contents=x'00'",
+    ] {
+        db.execute(mutation, []).unwrap();
+        assert!(read().is_none(), "{mutation}");
+        let repaired = scan();
+        assert!(repaired.added.is_empty() && repaired.changes.is_empty());
+        assert_eq!(repaired.fleet.read_count, 0);
+        assert!(read().is_some());
+    }
+}
+
 #[cfg(windows)]
 #[test]
 fn external_logbook_unlock_recovers_on_startup_and_mid_scan_without_recording_changes() {
@@ -36,7 +162,14 @@ fn external_logbook_unlock_recovers_on_startup_and_mid_scan_without_recording_ch
     let session = TrendSession::default();
     let scan = |progress: &dyn Fn(usize, usize)| {
         let generation = session.generation.fetch_add(1, Ordering::AcqRel) + 1;
-        session.refresh(root.clone(), output.clone(), &db, generation, progress)
+        session.refresh(
+            root.clone(),
+            output.clone(),
+            &db,
+            generation,
+            feed::Scan::Incremental,
+            progress,
+        )
     };
     let idle = |_, _| {};
     let held = lock();
@@ -134,6 +267,7 @@ fn malformed_book_is_reported_without_a_retry_probe() {
             output,
             &dir.path().join("state.sqlite3"),
             0,
+            feed::Scan::Incremental,
             |_, _| {},
         )
         .unwrap();

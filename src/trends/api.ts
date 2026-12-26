@@ -63,11 +63,13 @@ export interface Series {
 export interface TrendSnapshot {
   root: string;
   output: string;
+  /** Zero identifies a cached, display-only inbox pending reconciliation. */
   revision: number;
   fleet: {
     aircraft: string[];
     flights: TrendFlight[];
     files: number;
+    readCount: number;
     analyzed: number;
     duplicates: number;
     pending: number;

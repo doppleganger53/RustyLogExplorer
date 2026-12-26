@@ -239,41 +239,48 @@ async function checkInbox(browser, options) {
   return flags;
 }
 
-// Delay delivery of a real Rust proposal so we can aim while the dialog is
-// still calculating, even on a fast runner. Always restore the IPC transport.
-async function holdQualityPreview({ dom }, trigger, whilePending) {
-  await dom(() => {
-    const endpoint = window.__TAURI_INTERNALS__.convertFileSrc('trend_edit', 'ipc');
+// Gate a real command without fabricating its result. Hold refresh before
+// dispatch so even a fast runner cannot populate the inbox from a live scan.
+async function holdCommand({ dom }, command, trigger, whilePending) {
+  await dom(command => {
+    const endpoint = window.__TAURI_INTERNALS__.convertFileSrc(command, 'ipc');
     const original = window.fetch;
     let release;
     const gate = new Promise(resolve => { release = resolve; });
-    const held = window.__qualityPreview = {
+    const held = window.__heldTrendCommand = {
       finish() {
         window.fetch = original;
         release();
-        delete window.__qualityPreview;
+        delete window.__heldTrendCommand;
       },
     };
     window.fetch = async (url, init) => {
       if (url !== endpoint) return original(url, init);
-      const response = await original(url, init);
+      const response = command === 'trend_edit' ? await original(url, init) : null;
       held.received = true;
       await gate;
-      return response;
+      return response ?? original(url, init);
     };
-  });
+  }, command);
   try {
     await trigger();
-    await waitFor(() => dom(() => window.__qualityPreview.received), 'packaged quality proposal held');
+    await waitFor(() => dom(() => window.__heldTrendCommand.received), command + ' held');
+    return await whilePending();
+  } finally {
+    await dom(() => window.__heldTrendCommand.finish());
+  }
+}
+
+async function holdQualityPreview(browser, trigger, whilePending) {
+  return holdCommand(browser, 'trend_edit', trigger, async () => {
+    const { dom } = browser;
     assert(await dom(() => {
       const dialog = document.querySelector('dialog.trend-control[open]');
       return dialog.querySelector('.tc-status').textContent.includes('Calculating preview') &&
         dialog.querySelector('[data-apply]').disabled;
     }), 'A pending preview cannot be applied');
-    return await whilePending();
-  } finally {
-    await dom(() => window.__qualityPreview.finish());
-  }
+    return whilePending();
+  });
 }
 
 function qualityTargets() {
@@ -439,6 +446,13 @@ async function checkDecisions(browser, { waitUi }) {
     document.querySelectorAll('[data-history-row][data-history-state="In app"]').length === 8);
 }
 
+async function checkReadCount({ click, dom }, expected) {
+  await click('[data-trend-updates]');
+  const value = await dom(() => document.querySelector('[data-report-body] [data-trend-read-count]')?.textContent);
+  assert.equal(value, String(expected), 'Recordings read by Trends during the latest scan');
+  return Number(value);
+}
+
 export async function verifyFleet(browser, options) {
   const { root, flight, uncertain, ground, waitUi, hashTree, pressKey } = options;
   const { click, dom, pick } = browser;
@@ -510,7 +524,8 @@ export async function verifyFleet(browser, options) {
     document.querySelector('[data-trend-automatic]')?.textContent === '0');
   await click('[data-report-retry]');
   await waitUi('repeat scan settled', showing, ready);
-  await click('[data-trend-updates]');
+  // Five reference files, day6, day8, its duplicate, pending Moth and repaired Raven.
+  const fullReads = await checkReadCount(browser, 10);
   assert.match(await dom(() => document.querySelector('[data-report-body]').innerText), /\b0 analyzed this scan/);
   await pressKey('Escape', 27);
   const flags = await checkInbox(browser, options);
@@ -533,7 +548,7 @@ export async function verifyFleet(browser, options) {
   assert.equal([...text.matchAll(/\| 2026-07-\d\d /g)].length, 8);
   await click('[data-nav=trends]');
   await waitUi('reviewed after save', showing, current + ' [aria-label=Reviewed]');
-  return { flags, update, saved, delayedQuality };
+  return { flags, update, saved, delayedQuality, fullReads };
 }
 
 async function checkScrolling(browser, { root, waitUi, compactMetrics, pressKey }, template) {
@@ -644,10 +659,47 @@ async function checkLockedBook(browser, { waitUi, hashTree, root }) {
   assert.deepEqual(await hashTree(root), original);
 }
 
+async function checkCachedReopen(browser, { root, waitUi, ground, pressKey }, template) {
+  const { click, pick, dom, screenshot } = browser;
+  const other = join(root, '..', 'Other Fleet');
+  await mkdir(join(other, 'Raven'), { recursive: true });
+  await copyFile(ground, join(other, 'Raven', 'ground.csv'));
+  await click('[data-nav=library]');
+  await pick('Open library', other);
+  await waitUi('second library settled', (path, s) =>
+    document.querySelector('[data-library-path]')?.textContent === path && !!document.querySelector(s), other, ready);
+  assert(!await dom(s => !!document.querySelector(s), kestrel), 'No Kestrel alert in the other library');
+
+  // Add a flight while this library is inactive, outside the watcher.
+  await writeFile(join(root, 'Kestrel', 'day9.csv'), recording(template, 9, 1));
+  const cachedFlights = await holdCommand(browser, 'trend_refresh', () => pick('Open library', root), async () => {
+    await click('[data-nav=trends]');
+    await waitUi('cached Kestrel before refresh', showing, kestrel);
+    await waitUi('eight cached Kestrel flights', showing, chart + '[aria-valuemax="8"]');
+    assert(await dom(showing, '.trend-inbox [data-status]'));
+    assert(await dom(() =>
+      document.querySelector('.trend-inbox [data-status]').innerText.includes('Cached') &&
+      !!document.querySelector('[data-trend-updates][data-cached=true]:not([data-ready=true])') &&
+      document.querySelector('.trend-inbox [data-customize]').disabled), 'Cached history is labelled and read-only');
+    await screenshot('fleet-cached');
+    return Number(await dom(s => document.querySelector(s).getAttribute('aria-valuemax'), chart));
+  });
+  await waitUi('reconciled fleet', showing, ready);
+  await waitUi('new Kestrel flight', showing, chart + '[aria-valuemax="9"]');
+  assert(await dom(showing, '.trend-inbox [data-customize]:enabled'));
+  const addedReads = await checkReadCount(browser, 1);
+  await pressKey('Escape', 27);
+  if (await dom(showing, kestrel + '[aria-expanded=false]')) await click(kestrel);
+  await waitUi('Kestrel open after reconciliation', showing, kestrel + '[aria-expanded=true]');
+  return { cachedFlights, addedReads };
+}
+
 export async function verifyFleetRestart(browser, options, evidence) {
   const { root, waitUi, hashTree, flight } = options;
   const { click, dom } = browser;
   await waitUi('restored fleet', showing, ready);
+  evidence.restartReads = await checkReadCount(browser, 0);
+  await options.pressKey('Escape', 27);
   await click('[data-nav=trends]');
   await click(kestrel + '[aria-expanded=false]');
   await waitUi('reviewed after restart', showing, current + ' [aria-label=Reviewed]');
@@ -662,7 +714,8 @@ export async function verifyFleetRestart(browser, options, evidence) {
   await checkLockedBook(browser, options);
   evidence.externalLogbookRecovered = true;
   const template = await readFile(flight, 'utf8');
-  for (const day of [9, 10, 11]) {
+  evidence.reopen = await checkCachedReopen(browser, options, template);
+  for (const day of [10, 11]) {
     await writeFile(join(root, 'Kestrel', 'day' + day + '.csv'), recording(template, day, 1));
   }
   await waitUi('three in-range readings reopen unread state', showing,

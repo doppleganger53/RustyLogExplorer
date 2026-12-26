@@ -508,6 +508,7 @@ fn main() {
             legacy::import_legacy,
             flight_logs::flight_log_catalog,
             flight_logs::history::flight_log_history,
+            flight_logs::trends::session::trend_cached,
             flight_logs::trends::session::trend_refresh,
             flight_logs::trends::session::trend_edit,
             flight_logs::trends::session::trend_cancel,

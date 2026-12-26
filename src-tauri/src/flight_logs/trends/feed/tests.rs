@@ -5,17 +5,173 @@ use crate::flight_detection::{analyze_bytes, MetricPolicy};
 use crate::flight_logs::{decision_db, history::tests::synthetic, remember};
 
 fn scan(root: &Path) -> Fleet {
+    scan_mode(root, Scan::Incremental)
+}
+
+fn scan_mode(root: &Path, mode: Scan) -> Fleet {
+    READS.with_borrow_mut(Vec::clear);
     let database = root.join("state.sqlite3");
-    collect(
+    let fleet = collect(
         root,
         &root.join("books"),
         &database,
         &mut decision_db(&database).unwrap(),
         "scope",
+        mode,
         || Ok(()),
         |_, _| {},
     )
-    .unwrap()
+    .unwrap();
+    assert_eq!(fleet.read_count, READS.with_borrow(Vec::len));
+    fleet
+}
+
+#[test]
+fn ambiguous_activity_rechecks_weak_file_identity_but_not_every_routine_open() {
+    let mut entry = cache::Entry {
+        digest: "previous".into(),
+        stamp: Some("weak:unchanged".into()),
+    };
+    assert_eq!(
+        Scan::Incremental.reusable_stamp(&entry),
+        Some("weak:unchanged")
+    );
+    assert_eq!(Scan::Activity.reusable_stamp(&entry), None);
+    entry.stamp = Some("strong".into());
+    assert_eq!(Scan::Activity.reusable_stamp(&entry), Some("strong"));
+    assert_eq!(Scan::Full.reusable_stamp(&entry), None);
+}
+
+#[test]
+fn reopen_reads_only_changed_or_new_recordings_and_full_reads_everything() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    let path = root.join("Falcon-2026-08-01.csv");
+    let copy = root.join("Falcon-2026-08-02.csv");
+    fs::write(&path, synthetic()).unwrap();
+    fs::write(root.join("Wren-2026-08-01.csv"), "bad input").unwrap();
+    let first = scan(root);
+    assert_eq!(first.read_count, 2);
+    let warm = scan(root);
+    assert_eq!(warm.read_count, 0);
+    assert_eq!(warm.errors, first.errors);
+    fs::copy(&path, &copy).unwrap();
+    let copied = scan(root);
+    assert_eq!(
+        (copied.read_count, copied.analyzed, copied.duplicates),
+        (1, 0, 1)
+    );
+    READS.with_borrow(|reads| assert_eq!(reads.as_slice(), std::slice::from_ref(&copy)));
+    fs::remove_file(&copy).unwrap();
+    let removed = scan(root);
+    assert!(removed.library_changed);
+    assert_eq!(removed.read_count, 0);
+    let modified = path.metadata().unwrap().modified().unwrap();
+    fs::rename(&path, root.join("previous.bak")).unwrap();
+    fs::write(&path, synthetic().replace(";123;", ";124;")).unwrap();
+    OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    let changed = scan(root);
+    READS.with_borrow(|reads| assert_eq!(reads.as_slice(), std::slice::from_ref(&path)));
+    assert_ne!(changed.flights[0].id, first.flights[0].id);
+    assert_eq!(scan(root).read_count, 0);
+    let full = scan_mode(root, Scan::Full);
+    assert_eq!((full.read_count, full.analyzed), (2, 0));
+    assert!(!full.library_changed);
+    assert_eq!(full.errors, first.errors);
+}
+
+#[test]
+fn full_verification_corrects_a_false_metadata_hit_and_invalidates_the_catalog() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    let path = root.join("Falcon-2026-08-01.csv");
+    fs::write(&path, synthetic()).unwrap();
+    let first = scan(root);
+    fs::write(&path, synthetic().replace(";123;", ";124;")).unwrap();
+    let db = decision_db(&root.join("state.sqlite3")).unwrap();
+    // Simulate a provider returning the same identity and change time for
+    // different bytes. Full verification must disregard even a matching stamp.
+    db.execute(
+        "UPDATE trend_file_stamps SET stamp=?1",
+        [signature(&path).unwrap().unwrap()],
+    )
+    .unwrap();
+    db.execute_batch(
+        "CREATE TABLE library_catalog AS SELECT library, relative, digest AS summary FROM trend_files;",
+    ).unwrap();
+    let full = scan_mode(root, Scan::Full);
+    assert_eq!(full.read_count, 1);
+    assert!(full.library_changed);
+    assert_ne!(full.flights[0].id, first.flights[0].id);
+    let invalidated: bool = db
+        .query_row("SELECT summary IS NULL FROM library_catalog", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert!(invalidated);
+    let warm = scan(root);
+    assert_eq!(warm.read_count, 0);
+    assert_eq!(warm.flights[0].id, full.flights[0].id);
+}
+
+#[test]
+fn unstamped_or_invalid_analysis_is_verified_once() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    fs::write(root.join("Falcon-2026-08-01.csv"), synthetic()).unwrap();
+    let first = scan(root);
+    let db = decision_db(&root.join("state.sqlite3")).unwrap();
+    for mutation in [
+        "DROP TABLE trend_file_stamps",
+        "UPDATE trend_measurements SET intervals=x'00'",
+        "UPDATE trend_measurements SET version=0",
+        "UPDATE trend_measurements SET policy='other'",
+        "UPDATE trend_measurements SET aircraft='other'",
+        "UPDATE trend_measurements SET scope='other' WHERE scope='scope'",
+        "DELETE FROM trend_measurements",
+    ] {
+        db.execute(mutation, []).unwrap();
+        let repaired = scan(root);
+        assert_eq!(repaired.read_count, 1, "{mutation}");
+        assert_eq!(repaired.flights[0].id, first.flights[0].id);
+        assert!(!repaired.library_changed);
+        assert_eq!(scan(root).read_count, 0, "{mutation}");
+    }
+}
+
+#[test]
+fn replacement_during_warm_replay_does_not_publish_stale_analysis() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    let path = root.join("Falcon-2026-08-01.csv");
+    fs::write(&path, synthetic()).unwrap();
+    let first = scan(root);
+    let database = root.join("state.sqlite3");
+    let result = collect(
+        root,
+        &root.join("books"),
+        &database,
+        &mut decision_db(&database).unwrap(),
+        "scope",
+        Scan::Incremental,
+        || Ok(()),
+        |done, _| {
+            if done == 1 {
+                fs::write(&path, synthetic().replace(";123;", ";1234;")).unwrap();
+            }
+        },
+    );
+    assert!(
+        matches!(result, Err(logbook::ReadError::Other { message }) if message.contains("Recordings changed"))
+    );
+    let retry = scan(root);
+    assert_eq!(retry.read_count, 1);
+    assert_ne!(first.flights[0].id, retry.flights[0].id);
 }
 
 #[test]
@@ -107,6 +263,7 @@ fn a_revised_decision_applies_to_all_copies_without_reparsing() {
     for decision in [Decision::Reject, Decision::Accept] {
         remember(&mut db, &root.join("books"), &candidate.id, decision).unwrap();
         let fleet = scan(root);
+        assert_eq!(fleet.read_count, 0);
         assert_eq!((fleet.analyzed, fleet.duplicates, fleet.manual), (0, 1, 1));
         assert_eq!(fleet.updates.len(), 1);
         assert!(!fleet.updates[0].changed);
@@ -152,6 +309,7 @@ fn multiple_intervals_are_ordered_and_archived_files_are_not_read() {
     .unwrap();
     fs::write(&path, "archived").unwrap();
     let archived = scan(root);
+    assert_eq!(archived.read_count, 0);
     assert_eq!(archived.files, 1);
     assert_eq!(archived.errors.len(), 1);
     assert!(archived.flights.is_empty());
@@ -175,6 +333,7 @@ fn superseded_scan_does_not_publish_the_inventory() {
         &database,
         &mut decision_db(&database).unwrap(),
         "scope",
+        Scan::Incremental,
         || {
             if superseded.get() {
                 Err("cancelled".into())

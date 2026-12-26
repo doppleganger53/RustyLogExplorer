@@ -8,12 +8,13 @@ use crate::telemetry::RecordingInterval;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Fleet {
     aircraft: Vec<String>,
     flights: Vec<Flight>,
     files: usize,
+    read_count: usize,
     analyzed: usize,
     duplicates: usize,
     pending: usize,
@@ -25,7 +26,7 @@ struct Fleet {
     errors: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct FileUpdate {
     path: String,
     aircraft: String,
@@ -39,7 +40,7 @@ struct FileUpdate {
     retryable: bool,
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Flight {
     id: String,
@@ -110,7 +111,7 @@ struct Period {
     metric: Option<Metric>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum Status {
     Learning,
@@ -122,7 +123,7 @@ enum Status {
     Unavailable,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Point {
     flight_id: String,
@@ -132,14 +133,14 @@ struct Point {
     hit: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Transition {
     flight_id: String,
     status: Status,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Series {
     id: String,

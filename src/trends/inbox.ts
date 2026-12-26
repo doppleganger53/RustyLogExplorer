@@ -37,7 +37,7 @@ export function mountTrends(host: HTMLElement, actions: TrendActions): TrendsVie
       <button class="open-button" data-flags>All flags</button>
       <button class="open-button" data-help>How it works</button>
       <button class="open-button" data-updates>Updates</button>
-      <button class="open-button" data-refresh>${icon("reset")} Refresh</button>
+      <button class="open-button" data-refresh title="Read and verify every active recording">${icon("reset")} Full refresh</button>
       <button class="open-button" data-customize>${icon("adjust")} Customize</button>
     </nav></header>
     <div class="trend-notice" role="status" hidden><span data-status></span>
@@ -135,7 +135,7 @@ export function mountTrends(host: HTMLElement, actions: TrendActions): TrendsVie
   });
 
   function control(kind: ControlKind, flightId?: string) {
-    if (!snapshot || writing) return;
+    if (!snapshot?.revision || writing) return;
     if (flightId && selection && flightId !== selection.flight) {
       selection = { ...selection, flight: flightId };
       render();
@@ -163,7 +163,7 @@ export function mountTrends(host: HTMLElement, actions: TrendActions): TrendsVie
   }
 
   async function apply(edit: Edit, restore?: Undo) {
-    if (writing || !snapshot) return;
+    if (writing || !snapshot?.revision) return;
     writing = true;
     try {
       const result = await actions.edit(snapshot, edit, false);
@@ -239,7 +239,7 @@ export function mountTrends(host: HTMLElement, actions: TrendActions): TrendsVie
     const incomplete = fleet && (fleet.errors.length || fleet.pending) ?
       `Incomplete analysis · ${fleet.pending} pending · ${fleet.errors.length} issue${fleet.errors.length === 1 ? "" : "s"}` : "";
     get("[data-status]").textContent = [status, incomplete].filter(Boolean).join(" · ");
-    button("customize").disabled = !snapshot;
+    button("customize").disabled = !snapshot?.revision;
     button("flags").disabled = !snapshot;
     button("undo").hidden = !undo;
     button("undo").textContent = undo ? "Undo " + undo.label : "";
@@ -309,6 +309,16 @@ export function mountTrends(host: HTMLElement, actions: TrendActions): TrendsVie
         selection = previous = undo = lastFocus = null;
         detail.scrollTop = 0;
         if (dialog.open) dialog.close();
+      } else if (snapshot?.revision === 0 && next?.revision && selection) {
+        // The cached default selection may have been deleted or archived
+        // while the app was closed. Do not strand the inbox on a dead row.
+        const current = next.series.find(s => s.id === selection?.id);
+        if (!current) {
+          selection = previous = null;
+          detail.scrollTop = 0;
+        } else if (selection.flight && !current.points.some(p => p.flightId === selection?.flight)) {
+          selection = { ...selection, flight: null };
+        }
       }
       snapshot = next;
       queue.refresh(next?.fleet.aircraft ?? [], next?.series ?? []);

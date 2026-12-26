@@ -30,6 +30,8 @@ Inspect from Flight readings and from the chart opens two different flights in t
 
 Two additional flights contain an invalid VFR sample. The Data quality check holds back the native proposal, records the three checkbox positions and clicks the first position after the response arrives. It verifies that only the intended flight is omitted and that Apply and Undo retain the selected sensor and flight. The units checks compare converted temperature labels with the original values saved to Markdown and CSV.
 
+The fleet report separates Trends recording reads from parser runs. Full refresh reads all ten synthetic files. Restart reuses all ten without a content read. The check then opens another library, adds a flight to the original folder and holds reconciliation when reopening it. The cached eight-flight chart must be visible and read-only before the command runs. Reconciliation reads just the new file and displays nine flights.
+
 Check a changed expectation against the synthetic input. When investigating compatibility with SloppyLogExplorer, run both apps with the same inputs and starting state, then record both revisions and the observed difference. The [completed rewrite record](../../ROADMAP.md#compatibility-records) links the original comparisons.
 
 For a performance question, use the [benchmark guide](benchmarks/README.md) to select a workload and a verified package.

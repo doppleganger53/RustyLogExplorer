@@ -109,6 +109,11 @@ export function renderEvidence(host: HTMLElement, ctx: EvidenceContext) {
   </div>`;
 
   const plot = host.querySelector<HTMLElement>("[data-trend-chart]");
+  if (snapshot.revision === 0) {
+    for (const button of host.querySelectorAll<HTMLButtonElement>(
+      "[data-trend-inspect], [data-trend-readings], [data-trend-quality], .te-actions button"
+    )) button.disabled = true;
+  }
   if (plot && cursor) bindChart(plot, points, cursor, ctx.selectFlight);
   const on = (key: string, run: (button: HTMLButtonElement) => void) => {
     const button = host.querySelector<HTMLButtonElement>("[data-trend-" + key + "]");

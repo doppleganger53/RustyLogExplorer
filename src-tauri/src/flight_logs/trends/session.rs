@@ -14,6 +14,9 @@ use crate::flight_logs::{blocking, data_dir, decision_db};
 use crate::logbook::{self, ReadError};
 use crate::site_data::root_key;
 
+mod cached;
+mod legacy;
+
 #[cfg(test)]
 mod tests;
 
@@ -101,7 +104,7 @@ impl Stored {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Snapshot {
     root: PathBuf,
@@ -170,6 +173,10 @@ fn load(db: &Connection, scope: &str) -> Result<(Stored, i64), String> {
          );",
     )
     .map_err(|e| e.to_string())?;
+    read_stored(db, scope)
+}
+
+fn read_stored(db: &Connection, scope: &str) -> Result<(Stored, i64), String> {
     let saved: Option<(i32, i64, Vec<u8>)> = db
         .query_row(
             "SELECT schema_version,revision,contents FROM trend_preferences WHERE scope=?1",
@@ -345,6 +352,7 @@ impl TrendSession {
         output: PathBuf,
         database: &Path,
         generation: u64,
+        scan: feed::Scan,
         progress: impl Fn(usize, usize),
     ) -> Result<Arc<Snapshot>, ReadError> {
         let check = || {
@@ -357,10 +365,11 @@ impl TrendSession {
         let _worker = self.worker.lock().map_err(|e| e.to_string())?;
         check()?;
         *self.blocked_book.lock().map_err(|e| e.to_string())? = None;
-        let scope = serde_json::to_string(&(root_key(&root), root_key(&output)))
-            .map_err(|e| e.to_string())?;
+        let scope = cached::scope(&root, &output);
         let mut db = decision_db(database)?;
-        let fleet = feed::collect(&root, &output, database, &mut db, &scope, check, progress);
+        let fleet = feed::collect(
+            &root, &output, database, &mut db, &scope, scan, check, progress,
+        );
         check()?;
         if let Err(ReadError::Blocked { path, .. }) = &fleet {
             *self.blocked_book.lock().map_err(|e| e.to_string())? =
@@ -377,11 +386,6 @@ impl TrendSession {
         check()?;
         let unchanged =
             version != 0 && serde_json::to_vec(&data).map_err(|e| e.to_string())? == before;
-        let version = if unchanged {
-            version
-        } else {
-            save(&db, &scope, version, &data)?
-        };
         let same = current.as_ref().filter(|live| {
             unchanged
                 && live.scope == scope
@@ -415,6 +419,18 @@ impl TrendSession {
             added,
             changes,
         });
+        check()?;
+        let version = if same.is_some() && scan == feed::Scan::Activity {
+            version
+        } else {
+            cached::publish(
+                &db,
+                &scope,
+                version,
+                (!unchanged).then_some(&data),
+                &snapshot,
+            )?
+        };
         *current = Some(Live {
             scope,
             data,
@@ -465,7 +481,7 @@ impl TrendSession {
                 transitions: live.data.transitions.clone(),
             };
             data.reconcile(&result.fleet, &result.series);
-            live.version = save(&db, &live.scope, live.version, &data)?;
+            live.version = cached::publish(&db, &live.scope, live.version, Some(&data), &result)?;
             live.data = data;
             live.snapshot = Arc::clone(&result);
         }
@@ -474,9 +490,28 @@ impl TrendSession {
 }
 
 #[tauri::command]
+pub(crate) async fn trend_cached(
+    root: PathBuf,
+    output: Option<PathBuf>,
+    app: AppHandle,
+) -> Result<Option<Snapshot>, String> {
+    let dir = data_dir(&app)?;
+    let database = dir.join("rusty-state.sqlite3");
+    blocking(move || {
+        let output = output.unwrap_or_else(|| dir.join("flight-logs"));
+        // A cold, busy, corrupt or incompatible display cache must never
+        // prevent the ordinary reconciliation from starting.
+        Ok(cached::read(&database, &root, &output).ok().flatten())
+    })
+    .await
+}
+
+#[tauri::command]
 pub(crate) async fn trend_refresh(
     root: PathBuf,
     output: Option<PathBuf>,
+    full: bool,
+    activity: bool,
     progress: Channel<(usize, usize)>,
     app: AppHandle,
     session: State<'_, Arc<TrendSession>>,
@@ -491,6 +526,13 @@ pub(crate) async fn trend_refresh(
             output.unwrap_or_else(|| dir.join("flight-logs")),
             &database,
             generation,
+            if full {
+                feed::Scan::Full
+            } else if activity {
+                feed::Scan::Activity
+            } else {
+                feed::Scan::Incremental
+            },
             |done, total| {
                 if done == 0 || done == total || done % 10 == 0 {
                     let _ = progress.send((done, total));
