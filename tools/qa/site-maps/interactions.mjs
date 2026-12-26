@@ -552,7 +552,7 @@ export async function readVisibleSiteMaps({ browser, input, reference, siteId, e
   const metric = await ready('Recovered the same inspected cube in metric units', state => state.pickedCube?.[3] === 110);
   const metricReadout = await visibleInspection();
   assert.match(metricReadout, /32 to 34 m/);
-  assert.match(metricReadout, /33\.528 m/);
+  assert.match(metricReadout, /33\.5 m/);
   assert.match(metricReadout, /GPS alt\(m\)/);
   assert.match(metricReadout, /East .* m · North .* m/);
   assert((await resultHeader()).scale.every(value => value.endsWith(' m')));

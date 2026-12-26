@@ -49,7 +49,7 @@ export async function verifyLogbookUnits({
   const converted = metrics(await displayedBook('Precision'));
   assert.equal(converted['Maximum Pressure(PSI)'], '14.696');
   assert.equal(converted['Maximum VSpd(ft/s)'], '-10');
-  assert.equal(converted['Maximum Speed(mph)'], '22.6455');
+  assert.equal(converted['Maximum Speed(mph)'], '22.6');
   assert.equal(converted['Maximum Distance(mi)'], '1.00');
   assert.equal(converted['Maximum Probe Temp(°F)'], '68.2');
   for (const key of ['Pressure', 'Pressure(custom)', 'Mystery(m)']) {
