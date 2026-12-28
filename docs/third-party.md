@@ -1,6 +1,6 @@
 # Reviewing desktop third-party notices
 
-The 0.1.6 release uses the same runtime packages and versions as 0.1.5. The updated Cargo features and Unix test dependency leave both inventories unchanged. The [Windows inventory](../licenses/third-party.txt) and [Apple silicon supplement](../licenses/macOS.txt) are reviewed snapshots. Repeat this review when dependencies, features or production imports change.
+Version 0.1.7 adds Rayon and its dependencies on both platforms and winreg on Windows. The [Windows inventory](../licenses/third-party.txt) and [Apple silicon supplement](../licenses/macOS.txt) are reviewed snapshots. Repeat this review when dependencies, features or production imports change.
 
 ## Inventory from a clean checkout
 
@@ -22,7 +22,7 @@ Get-Content -Raw node_modules/maplibre-gl/dist/maplibre-gl.mjs.map,node_modules/
   ForEach-Object { if ($_ -match '.*node_modules/((?:@[^/]+/)?[^/]+)') { $Matches[1] } } | Sort-Object -Unique
 ```
 
-- Match name and version to Cargo metadata and inspect files beside each manifest. Both trees include two local packages covered by [NOTICE](../NOTICE.md). Of 190 external Windows packages and 192 macOS packages, 166 match. Check the supplement against the 24 Windows exclusions (`<=`) and 26 Mac additions (`=>`). Use normal edges even if a crate also builds tools. Exclude dev dependencies, build-only paths such as tauri-build and host macros such as serde_derive. This is a conservative inventory before linker elimination.
+- Match name and version to Cargo metadata and inspect files beside each manifest. Both trees include two local packages covered by [NOTICE](../NOTICE.md). Of 196 external Windows packages and 197 macOS packages, 171 match. Check the supplement against the 25 Windows exclusions (`<=`) and 26 Mac additions (`=>`). Use normal edges even if a crate also builds tools. Exclude dev dependencies, build-only paths such as tauri-build and host macros such as serde_derive. This is a conservative inventory before linker elimination.
 - Both targets use the same frontend. Vite lists four packages. The production main and worker maps identify another 18. Use the lockfile versions as notice references for those names. The maps do not prove which patch versions MapLibre compiled upstream. Exclude development maps, type declarations and CLI-only imports.
 - Preserve upstream copyright lines even where they differ between versions. Match complete texts before sharing a number. Check compound licenses, nested notices (including regex-syntax Unicode tables and tracing-core spin), COPYRIGHT, LICENSE.spdx and LICENSE-THIRD-PARTY. Include both Brotli texts, the WHATWG terms for encoding_rs and Unicode data terms. For murmurhash-js use its README. For the dialog plugin supplement its SPDX credits with Tauri's MIT text.
 
