@@ -12,6 +12,7 @@ import {
 import type { Alignment, Comparison, ComparisonInput, ComparisonSet } from "./log-comparison";
 import { exactNumber, formatAxisPosition, formatCount, formatElapsed, TelemetryChart } from "./telemetry-chart";
 import { metricReading } from "./metric-reading";
+import { setRecordingTitle } from "./recording-title";
 import { commonMetrics, exclusionNotice, type SampleTarget } from "./recording-metrics";
 import type { ExtremaScope, TrackStyle } from "./telemetry-chart";
 import { describeError, icon, required } from "./ui";
@@ -156,7 +157,7 @@ export class Viewer {
       <div class="viewer-heading">
         <div class="viewer-title">
           <div class="source-state"><span class="status-dot"></span><span data-source-state>No log loaded</span></div>
-          <h1 data-file-title>Flight telemetry</h1>
+          <div class="recording-title"><h1 data-file-title>Flight telemetry</h1></div>
         </div>
         <dl class="file-info" hidden>
           <div><dt>Recording</dt><dd><button type="button" popovertarget="recording-summary" data-recording-summary
@@ -268,7 +269,7 @@ export class Viewer {
       </div>`;
 
     this.sourceState = required(host, "[data-source-state]");
-    this.fileTitle = required(host, "[data-file-title]");
+    this.fileTitle = required(host, ".recording-title");
     this.fileInfo = required(host, ".file-info");
     this.summary = required(host, "#recording-summary");
     this.prompt = required(host, "[data-prompt]");
@@ -369,8 +370,7 @@ export class Viewer {
     this.syncCompareControls();
     this.renderCompareFiles();
     this.compareBar.hidden = false;
-    this.fileTitle.textContent = log.fileName;
-    this.fileTitle.title = log.sourcePath;
+    setRecordingTitle(this.fileTitle, log, "h1");
     this.sourceState.textContent = log.recording.excludedRows ? "Log loaded · Some readings excluded" : "Log loaded";
     this.sourceState.title = exclusionNotice(log.recording);
     this.sourceState.classList.toggle("has-exclusions", log.recording.excludedRows > 0);

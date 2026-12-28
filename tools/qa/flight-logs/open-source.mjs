@@ -170,7 +170,54 @@ export async function verifyOpenSource({ browser, waitUi, directory, chooseOutpu
   assert.deepEqual(next.channels, { 'RSSI.2': 'Missing', 'RSSI.1': '21' });
   await browser.screenshot('flight-logs-open-source-compatible');
   const origins = await verifyFlightOrigins(browser, waitUi, duplicates);
-  return { source: basename(source), range, channels, start, next, origins };
+  const activeRecording = await verifyActiveRecording(browser, waitUi, directory);
+  return { source: basename(source), range, channels, start, next, origins, activeRecording };
+}
+
+async function verifyActiveRecording(browser, waitUi, directory) {
+  const root = await mkdtemp(join(directory, 'active-recording-'));
+  const file = 'flight-2026-01-01.csv';
+  const alpha = join(root, 'Alpha', 'Trainer', file);
+  const bravo = join(root, 'Bravo', 'Glider', file);
+  await writeDebriefRecording(alpha, [[60, 220]], 111, true);
+  await writeDebriefRecording(bravo, [[360, 520]], 222, true);
+  async function browse(library) {
+    await browser.click('[data-nav="library"]');
+    await browser.pick('Open library', join(root, library));
+    await waitUi('browsing ' + library, name => !document.querySelector('[data-library-refresh]').disabled &&
+      document.querySelector('[data-library-path]').textContent.endsWith(name), library);
+  }
+  async function checkSource(folder) {
+    for (const [view, selector] of [['telemetry', '[data-telemetry]'], ['flight-map', '[data-flight-map]']]) {
+      await browser.click(`[data-nav="${view}"]`);
+      await waitUi(view + ' active recording ' + folder, (selector, folder, file) => {
+        const page = document.querySelector(selector);
+        const title = page?.querySelector('.recording-title :is(h1,h2)');
+        const source = page?.querySelector('[data-recording-folder]');
+        return title?.getClientRects().length && title.textContent === file &&
+          source?.getClientRects().length && source.textContent === folder && title.title === source.title &&
+          source.title.replaceAll('\\', '/').endsWith('/' + folder.replace(' / ', '/') + '/' + file);
+      }, selector, folder, file);
+      assert(await browser.dom(selector => {
+        const page = document.querySelector(selector);
+        const button = page.querySelector('[data-recording-folder]');
+        const path = page.querySelector('[data-recording-path]');
+        button.click();
+        const visible = path.matches(':popover-open') && path.textContent === button.title;
+        button.click();
+        const warning = page.querySelector('[data-map-outside]');
+        return visible && document.querySelector('[data-flight-origin]').hidden && (!warning || warning.hidden);
+      }, selector), 'Full path is available on demand without a flight origin');
+    }
+  }
+  await browse('Alpha');
+  await browser.pick('Open log', alpha);
+  await checkSource('Alpha / Trainer');
+  await browse('Bravo');
+  await checkSource('Alpha / Trainer');
+  await browser.pick('Open log', bravo);
+  await checkSource('Bravo / Glider');
+  return { file, afterBrowsing: 'Alpha / Trainer', afterOpening: 'Bravo / Glider' };
 }
 
 async function verifyFlightOrigins(browser, waitUi, duplicates) {
@@ -271,9 +318,10 @@ async function verifyFlightOrigins(browser, waitUi, duplicates) {
   await elapsed(flight2Range, debriefFile);
   const expectOrigin = async () => assert.deepEqual(await browser.dom(() => {
     const bar = document.querySelector('[data-flight-origin]');
-    return [bar.hidden, bar.querySelector('[data-flight-origin-label]').textContent,
+    return [bar.hidden, bar.querySelector('[data-flight-origin-aircraft]').textContent,
+      bar.querySelector('[data-flight-origin-label]').textContent,
       bar.querySelector('[data-flight-origin-interval]').textContent];
-  }), [false, 'Flight 2', '06:00–08:40 elapsed']);
+  }), [false, 'Debrief', 'Flight 2', '06:00–08:40 elapsed']);
   await expectOrigin();
   assert.deepEqual(await browser.dom(() => {
     const scope = document.querySelector('[data-extrema-scope]');
@@ -307,13 +355,44 @@ async function verifyFlightOrigins(browser, waitUi, duplicates) {
   }, min, max);
   await mapRange(180, 340);
   await expectOrigin();
+  const replay = () => browser.dom(() => ({
+    interval: document.querySelector('[data-map-interval]').textContent,
+    cursor: document.querySelector('[data-map-elapsed]').value,
+    duration: document.querySelector('[data-map-duration]').value,
+    warning: document.querySelector('[data-map-outside]:not([hidden])')?.textContent ?? '',
+    outside: !!document.querySelector('[data-map-outside]').getClientRects().length,
+  }));
+  const ground = await replay();
+  assert.deepEqual(ground, { interval: '03:00–05:40 elapsed', cursor: '04:20', duration: '02:40',
+    warning: 'Cursor outside Flight 2', outside: true });
+  await browser.screenshot('flight-map-outside-flight');
   await browser.button('Restore Flight 2 interval');
   await mapRange(360, 520);
+  const restored = await replay();
+  assert.equal(restored.interval, '06:00–08:40 elapsed');
+  assert.equal(restored.duration, ground.duration);
+  assert.equal(restored.warning, '');
+  assert.equal(restored.outside, false);
+  assert(await browser.dom(() => {
+    const cursor = Number(document.querySelector('[data-map-elapsed]').dataset.seconds);
+    return cursor >= 360 && cursor <= 520;
+  }));
   await browser.screenshot('flight-map-maintained-flight-origin');
   await browser.click('[data-nav="telemetry"]');
   await elapsed(flight2Range, debriefFile);
   await browser.button('Reset view');
   await elapsed('00:00 – 11:00 elapsed', debriefFile, false);
+  await browser.click('[data-nav="flight-map"]');
+  await mapRange(0, 660);
+  for (const [second, outside] of [[260, true], [360, false], [520, false], [521, true], [464, false]]) {
+    await browser.dom(second => {
+      const slider = document.querySelector('[data-map-time]');
+      slider.valueAsNumber = second;
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+    }, second);
+    assert.equal((await replay()).outside, outside, 'Flight 2 membership at ' + second + ' seconds');
+  }
+  await browser.click('[data-nav="telemetry"]');
   await browser.button('Restore Flight 2 interval');
   await elapsed(flight2Range, debriefFile);
   await browser.click('[data-nav="flight-map"]');
@@ -327,5 +406,5 @@ async function verifyFlightOrigins(browser, waitUi, duplicates) {
   assert.equal(returnedRow, 'Second synthetic flight');
   return { narrowReview, inspected: pending.path, sample: value, decisions: previousDecisions, returnedReview: focused,
     flight: 2, flightMinimum: { row: 464, value: 53 }, recordingMinimum: { row: 260, value: 3 },
-    restoredSeconds: [360, 520], fullRecordingSeconds: [0, 660], returnedRow };
+    ground, restored, restoredSeconds: [360, 520], fullRecordingSeconds: [0, 660], returnedRow };
 }

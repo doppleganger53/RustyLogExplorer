@@ -15,6 +15,7 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
+    "windows": { "allowDowngrades": false, "nsis": { "template": "installer/installer.nsi" } },
     "icon": ["icons/icon.ico", "icons/icon.png"],
     "resources": { "../LICENSE": "LICENSE", "../NOTICE.md": "NOTICE.md", "../licenses/": "licenses/" }
   }

@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { waitFor } from '../shared/packaged-session.mjs';
 
 const rootOf = inputs => join(inputs, 'Catalog Library');
-const database = () => join(process.env.APPDATA, 'io.github.doppleganger53.rustylogexplorer', 'rusty-state.sqlite3');
+const database = () => join(process.env.APPDATA, 'io.github.doppleganger53.rustylogexplorer.portable', 'rusty-state.sqlite3');
 const menuItems = '[data-library-menu]:popover-open [role="menuitem"]';
 const fileRow = name => '[data-library-file]:has([aria-label="Select ' + name + '"])';
 

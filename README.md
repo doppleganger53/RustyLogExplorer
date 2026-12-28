@@ -8,6 +8,17 @@ A desktop viewer for RC flight telemetry, built with Rust, Tauri and MapLibre. B
 
 Download the Windows x64 installer from the [latest GitHub Release](https://github.com/doppleganger53/RustyLogExplorer/releases/latest). The app uses the Windows WebView2 runtime. For test builds, download the installer or portable executable from a [successful Windows Actions run](https://github.com/doppleganger53/RustyLogExplorer/actions/workflows/windows.yml?query=branch%3Amain).
 
+### Keep Windows installations separate
+
+Choose the **existing application folder** to upgrade and keep its data. For a second copy, choose a **new, empty folder** such as `RustyLogExplorer-Test`. Each installed copy has its own Start menu shortcut, Windows uninstall entry, database, settings, default flight logs and WebView2 storage. You can run copies side by side. Files you select yourself, including logbook folders and telemetry libraries, can still be shared. Use copies of those files when testing changes.
+
+The installer records the installation identity in `rusty-instance.ini`. Use the installer to add another copy. Moving the folder or copying that file does not create an independent installation.
+
+- New installs keep `rusty-state.sqlite3` under `%APPDATA%\io.github.doppleganger53.rustylogexplorer.i<id>` and browser data under the matching name in `%LOCALAPPDATA%`.
+- Upgrading the registered 0.1.6 installation in place keeps the original folders without the suffix. Older installers predate these safeguards. Avoid running them over a newer installation.
+- Uninstall keeps the profile by default. Reinstall in the same folder to reconnect it. Explicitly removing the profile also removes its default flight logs. Back them up first.
+- Standalone Windows executables without an installation use a shared `.portable` profile. Use the installer for an isolated test copy.
+
 ### Experimental macOS build
 
 On Apple silicon, download the arm64 app ZIP from the [latest release](https://github.com/doppleganger53/RustyLogExplorer/releases/latest) and extract it. The app has an ad hoc signature and no Apple notarization. Gatekeeper may block it. Windows speech synthesis is unavailable. Release checks cover startup and reading a telemetry sample on a GitHub-hosted Mac.
@@ -54,6 +65,8 @@ Open **Settings** beside **Open log** to change the units for all aircraft and l
 - In **Telemetry**, open **Summary** for recorded duration and available altitude, voltage and link readings. Each matching sensor is listed separately. Select a reading to inspect its source row. Use **Extrema** to inspect minima and maxima for the whole recording, the visible range, or the selected flight. A **pan** label means the value is outside the visible range.
 - Choose **Load Compare** to replace the comparison set with one recording. **Absolute** aligns full timestamps, including the date. **Relative** aligns the starts of the recordings. The inspector shows the nearest comparison row, its offset from the primary sample, and the difference between their readings. With timed recordings, a cursor outside the comparison interval has no counterpart.
 - Open **Flight Map** with a GPS recording loaded. Zoom the telemetry chart to limit the replay interval. Choose a sensor to color the path, scrub or play the recording, switch camera presets, or use the measurement tool to add ground points. Choose **Offline grid** to replay or measure without requesting map tiles.
+- **Telemetry** and **Flight Map** show the active recording’s folder beside its filename. Select the folder to reveal the full path. Browsing another Library leaves the open recording unchanged.
+- When a flight is open, compare the aircraft and original interval with the replay bounds at the scrubber. Both use elapsed time from the recording start. An outside-flight warning follows the cursor. **Restore Flight … interval** returns to the original interval. A directly opened recording has no originating flight.
 - During replay, the map identifies estimated and unavailable GPS readings. Leaving Flight Map pauses playback so you can inspect the same sample in Telemetry.
 - In **Library**, choose **Import Sloppy database** and select the old `state.sqlite3` (normally in `%APPDATA%\SloppyLogExplorer`). Rusty copies site names, notes and remembered review decisions into its own app data. Repeat imports keep already-saved entries. Site maps use imported site metadata. Flight Logs uses imported review decisions when the output folder matches the one in Sloppy.
 

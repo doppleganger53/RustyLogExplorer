@@ -286,7 +286,7 @@ try {
   const roaming = (await execute('powershell.exe', ['-NoProfile', '-Command',
     "[Environment]::GetFolderPath('ApplicationData')"])).stdout.trim();
   assert(roaming, 'Windows Roaming AppData is required');
-  const stateDir = join(roaming, 'io.github.doppleganger53.rustylogexplorer');
+  const stateDir = join(roaming, 'io.github.doppleganger53.rustylogexplorer.portable');
   const stateFiles = ['rusty-state.sqlite3', 'rusty-state.sqlite3-wal', 'rusty-state.sqlite3-shm', 'rusty-state.sqlite3-journal'];
   const database = join(stateDir, stateFiles[0]);
   await waitForWindowsExit();

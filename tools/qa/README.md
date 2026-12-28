@@ -20,6 +20,18 @@ Open a PR to run the [checks selected for its changed files](../../README.md#ci-
 
 In the Actions run, open the job for the workflow you changed. Download its artifact to inspect the observations, screenshots and failure diagnostics. Record the tested revision, fixture, actions and result in the PR. A frontend unit test, a packaged interaction and a benchmark measure different things.
 
+## Windows installer and profile checks
+
+Use a disposable Windows account in an isolated VM. The extracted executable checks above exercise the shared `.portable` profile. To verify installer changes, run the actual installers with synthetic inputs. Record the installer and installed executable hashes, app versions and selected directories.
+
+1. Install the previous single-profile release into folder A. Set an identifiable distance unit, open a synthetic library and exit.
+2. Select a new folder B with the candidate installer. Confirm it describes a fresh install. Check that A is untouched, B starts empty and the two shortcuts and uninstall registrations target different folders. Save a different distance unit in B.
+3. Install the candidate into A. Check the upgrade prompt and the original database, settings and browser storage. Run A and B together without a WebView user data override. Verify distinct window titles, units and WebView folders.
+4. Reinstall B in place. Check that its identity and data survive. Try an older instance-aware installer against B and confirm refusal without changes. Never use a pre-isolation installer for this negative test.
+5. Uninstall B with the default settings and reinstall to B. Check that the data returns. Uninstall B with data removal selected. Confirm B's registration, shortcuts, profile and browser data are gone, then reopen A and check its data and an external fixture.
+
+For silent tests, pass `/S /D=<absolute folder>` with the unquoted folder last. The uninstaller takes `/S` to retain data or `/S /DELETEAPPDATA` to remove the selected profile. Wait for the registered uninstaller and its child to finish before rechecking files.
+
 ## Fixtures and expected results
 
 Each workflow directory contains its check. Most keep their own fixture generator or expected values. Map tile checks reuse the [library fixture](library/fixtures.py). Shared helpers drive [packaged sessions](shared/packaged-session.mjs) and [controlled map tiles](shared/map-pixels.mjs). The [source fixtures](../../fixtures) include small recordings with known readings and missing values.

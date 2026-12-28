@@ -43,7 +43,9 @@ app.innerHTML = `
   <div class="error-banner" hidden><p role="alert" data-error></p><button type="button" class="tool-button" aria-label="Dismiss error">${icon("close")}</button></div>
   <section class="flight-origin" aria-label="Originating flight" data-flight-origin hidden>
     <div class="flight-origin-details" tabindex="-1" data-flight-origin-details>
+      <strong data-flight-origin-aircraft></strong>
       <strong data-flight-origin-label></strong>
+      <span data-flight-origin-kind></span>
       <span data-flight-origin-interval></span>
       <span class="flight-origin-source" data-flight-origin-source></span>
     </div>
@@ -99,6 +101,7 @@ let exitMap: (() => void) | null = null;
 let currentLog: FlightLog | null = null;
 interface ViewerFlight {
   source: Omit<FlightInterval, "label"> & { path: string };
+  aircraft: string;
   sourceLabel: string;
   label: string;
   returnTo: "library" | "trends";
@@ -274,7 +277,7 @@ async function openPreview({ path, destination, flight, target }: PreviewRequest
   clearError();
   const log = await openLogPath(path);
   showRecording(log, flight ? {
-    source: { ...flight, path }, sourceLabel: log.fileName, label: flight.label, returnTo: "library",
+    source: { ...flight, path }, aircraft: flight.model, sourceLabel: log.fileName, label: flight.label, returnTo: "library",
   } : null, { destination, target });
 }
 
@@ -303,7 +306,7 @@ async function openTrendReading({ snapshot, series, flight, point, isCurrent }: 
     if (!log.channels.some(c => c.id === target.channelId)) throw new Error(stale);
     clearError();
     showRecording(log, {
-      source: candidate, label: flightLabel(flight), sourceLabel: log.fileName, returnTo: "trends",
+      source: candidate, aircraft: series.aircraft, label: flightLabel(flight), sourceLabel: log.fileName, returnTo: "trends",
     }, { destination: "telemetry", target: { ...target, onlyChannel: true } });
     unused = previousLogId;
     return true;
@@ -335,11 +338,18 @@ function updateFlightOrigin(): void {
 
   const { label, source, sourceLabel } = origin;
   const position = (seconds: number) => formatAxisPosition(seconds, "elapsedSeconds");
+  const aircraft = required<HTMLElement>(flightOriginBar, "[data-flight-origin-aircraft]");
+  aircraft.textContent = "returnTo" in origin ? origin.aircraft
+    : origin.origin.kind === "logbook" ? origin.origin.aircraft : origin.source.aircraft;
+  aircraft.title = "returnTo" in origin && origin.returnTo === "library" ? `Library group: ${origin.aircraft}` : aircraft.textContent;
+  required(flightOriginBar, "[data-flight-origin-kind]").textContent =
+    "origin" in origin && origin.origin.kind === "logbook" ? "Logbook interval" : "Flight interval";
   required(flightOriginBar, "[data-flight-origin-label]").textContent = label;
   required(flightOriginBar, "[data-flight-origin-interval]").textContent =
     `${position(source.startSeconds)}–${position(source.endSeconds)} elapsed`;
   const sourceName = required<HTMLElement>(flightOriginBar, "[data-flight-origin-source]");
   sourceName.textContent = sourceLabel;
+  sourceName.hidden = sourceLabel === currentLog?.fileName;
   sourceName.title = source.path;
   const fromReview = "origin" in origin && origin.origin.kind === "review";
   restoreFlightButton.textContent = `Restore ${fromReview ? "candidate flight" : label} interval`;
@@ -373,7 +383,7 @@ async function showFlightMap(): Promise<void> {
   try {
     const map = await module.mountFlightMap(host, log, range, sourceRow, (row) => {
       if (currentLog === log && location.hash === "#flight-map") viewer.selectSourceRow(row);
-    });
+    }, flightOrigin);
     if (mountedFlight === instance) {
       instance.dispose = map.dispose;
       instance.pause = map.pause;

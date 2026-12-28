@@ -4,6 +4,14 @@
   gap: 8px;
   color: var(--ink);
 }
+.flight-map:has(.flight-map-stage) {
+  min-height: 100%;
+  grid-template-rows: auto auto minmax(290px, 1fr) auto;
+}
+.flight-map .recording-title { padding: 5px var(--app-gutter) 0; }
+@media (min-width: 681px) {
+  #app:has([data-flight-page]:not([hidden])) { min-height: 0; }
+}
 
 .flight-map h2 {
   font-size: 15px;
@@ -72,7 +80,6 @@
   isolation: isolate;
   overflow: hidden;
   min-height: 290px;
-  height: calc(100dvh - 304px);
   border: 1px solid var(--border);
   border-radius: 8px;
   background: #263848;
@@ -159,13 +166,42 @@
 }
 
 .flight-map-playback {
+  position: sticky;
+  bottom: 0;
+  z-index: 4;
   display: grid;
-  grid-template-columns: max-content max-content minmax(100px, 1fr) max-content max-content;
+  gap: 5px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.flight-map-playback .flight-map-row { color: var(--muted); gap: 5px 16px; }
+.flight-map-playback [data-map-interval] { margin-left: 4px; color: var(--accent); }
+.flight-map-playback output { margin-left: 4px; color: var(--ink); }
+.flight-map-playback span:has([data-map-elapsed]) { margin-left: auto; }
+.flight-map-playback [data-map-outside] {
+  color: #ffc477;
+  font-weight: 650;
+  border-left: 3px solid currentColor;
+  padding-left: 8px;
+}
+.flight-map-playback:has([data-map-outside]:not([hidden])) [data-map-elapsed] { color: #ffc477; }
+.flight-map-transport {
+  display: grid;
+  grid-template-columns: max-content minmax(100px, 1fr) max-content;
   align-items: center;
   gap: 8px;
-  padding: 0 2px;
 }
-.flight-map-playback output { font-variant-numeric: tabular-nums; }
+.flight-map-transport input { min-width: 0; }
+@media (max-height: 650px) {
+  .flight-map-settings { padding: 5px 8px; gap: 4px; }
+  .flight-map-settings .flight-map-row { gap: 4px 6px; }
+  .flight-map-settings input[type="number"] { width: 66px; }
+  .flight-map-settings [data-map-marker] { width: 112px; }
+}
 .flight-map-attribution {
   position: absolute; z-index: 2; right: 0; bottom: 0; max-width: 78%;
   padding: 3px 6px; border-top-left-radius: 5px; background: #17232cea;

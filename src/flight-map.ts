@@ -4,7 +4,9 @@ import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./flight-map.css";
 import { plotChannels } from "./flight-api";
-import type { Channel, FlightLog } from "./flight-api";
+import type { Channel, FlightLog, SourceInterval } from "./flight-api";
+import { setRecordingTitle } from "./recording-title";
+import { formatElapsed } from "./telemetry-chart";
 import { channelScale, type DisplayScale } from "./display-units";
 import { creditBasemap, flightMapStyle, imageryUnavailable, registerFlightImagery, setRasterBasemap, watchRasterLoading } from "./flight-map-basemaps";
 import type { Basemap } from "./flight-map-basemaps";
@@ -15,7 +17,7 @@ import { addDistanceScale, addMeasurement } from "./flight-map-measurement";
 import { mapChannelLabels, mapReading, replayAltitude } from "./flight-map-units";
 import {
   altitudeRange, flightPosition, groundPitch, initialBearing, nearestRow, pathFor, playbackTimeline, recordedAltitude, renderedAltitude,
-  scopeFor, segmentColors, sensorRange,
+  outsideFlight, scopeFor, segmentColors, sensorRange,
 } from "./flight-map-track";
 import type { AxisRange, Coordinate, FlightMapTrack, PathPoint, ReplayPosition } from "./flight-map-track";
 import { describeError, required } from "./ui";
@@ -47,14 +49,6 @@ const positionLabels: Record<ReplayPosition["status"], string> = {
   "off-route": "Fix outside the connected route",
 };
 
-function displayTime(seconds: number) {
-  const hundredths = Math.max(0, Math.round(seconds * 100));
-  const whole = Math.floor(hundredths / 100);
-  const clock = `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
-  const fraction = String(hundredths % 100).padStart(2, "0").replace(/0+$/, "");
-  return fraction ? `${clock}.${fraction}` : clock;
-}
-
 function displayedNumber(number: number) {
   return Number(number.toPrecision(8)).toString();
 }
@@ -73,11 +67,12 @@ export async function mountFlightMap(
   range: AxisRange | null,
   sourceRow: number | null,
   onRow: (row: number) => void,
+  origin: { label: string; source: SourceInterval } | null,
 ): Promise<{ dispose: () => void; pause?: () => void; refreshUnits?: () => void }> {
   const section = flightMapPanel();
-  const title = document.createElement("h2");
-  title.textContent = log.fileName;
-  section.title = log.fileName;
+  const title = document.createElement("div");
+  title.className = "recording-title";
+  setRecordingTitle(title, log, "h2");
   const track = await invoke<FlightMapTrack>("flight_map_track", { logId: log.logId });
   if (!track.fixes.length) {
     section.innerHTML = '<p class="flight-map-empty">No GPS latitude/longitude coordinates were found in this recording.</p>';
@@ -150,15 +145,21 @@ export async function mountFlightMap(
       <p class="flight-map-attribution" aria-label="Active basemap attribution"></p>
     </div>
     <div class="flight-map-playback">
-      <button data-map-play disabled>Play</button>
-      <output data-map-elapsed></output>
-      <input type="range" step="any" aria-label="Flight timeline" data-map-time disabled>
-      <output data-map-duration></output>
-      <select aria-label="Playback speed" data-map-speed>
-        <option value="0.25">.25x</option><option value="0.5">.5x</option>
-        <option value="1" selected>1x</option><option value="2">2x</option>
-        <option value="5">5x</option><option value="10">10x</option>
-      </select>
+      <div class="flight-map-row">
+        <span>Current replay <strong data-map-interval></strong></span>
+        <span data-map-outside role="status" hidden></span>
+        <span>Cursor <output data-map-elapsed aria-live="off"></output></span>
+        <span>Duration <output data-map-duration></output></span>
+      </div>
+      <div class="flight-map-transport">
+        <button data-map-play disabled>Play</button>
+        <input type="range" step="any" aria-label="Flight timeline" data-map-time disabled>
+        <select aria-label="Playback speed" data-map-speed>
+          <option value="0.25">.25x</option><option value="0.5">.5x</option>
+          <option value="1" selected>1x</option><option value="2">2x</option>
+          <option value="5">5x</option><option value="10">10x</option>
+        </select>
+      </div>
     </div>`;
   section.prepend(title);
   container.replaceChildren(section);
@@ -191,6 +192,9 @@ export async function mountFlightMap(
   const speed = find<HTMLSelectElement>("[data-map-speed]");
   const elapsed = find<HTMLOutputElement>("[data-map-elapsed]");
   const duration = find<HTMLOutputElement>("[data-map-duration]");
+  const interval = find<HTMLElement>("[data-map-interval]");
+  const outside = find<HTMLElement>("[data-map-outside]");
+  if (origin) outside.textContent = `Cursor outside ${origin.label}`;
   const position = find<HTMLElement>("[data-map-position]");
   const readout = find<HTMLElement>("[data-map-readout]");
   const cameraButtons = [...section.querySelectorAll<HTMLButtonElement>("[data-camera-mode]")];
@@ -469,12 +473,20 @@ export async function mountFlightMap(
     x = Math.max(scope.min, Math.min(scope.max, target));
     const previous = selected;
     selected = exactSourceRow ?? nearestRow(timeline.rows, x, scope);
+    // At a restored boundary two rows can share a timestamp. Keep an explicitly inspected row,
+    // otherwise prefer the flight's own first sample over an earlier ground sample.
+    const startRow = origin?.source.startSourceRow;
+    if (exactSourceRow === undefined && startRow !== undefined && selected < startRow &&
+        timeline.x[selected] === scope.min && timeline.x[startRow] === scope.min) selected = startRow;
     const { point, status } = flightPosition(parts, track.fixes, selected, timeline.x[selected]);
     const observed = recordedAltitude(track, selected);
     const altitude = observed ?? point?.altitude ?? null;
     cursor = point && { ...point, altitude };
     time.value = String(x);
-    elapsed.value = timed ? displayTime(x - scope.min) : `Row ${selected + 1}`;
+    elapsed.value = timed ? formatElapsed(x) : `Row ${selected + 1}`;
+    time.setAttribute("aria-valuetext", timed ? `${elapsed.value} from recording start` : elapsed.value);
+    const hideWarning = !outsideFlight(origin?.source, selected, x, timeline);
+    if (outside.hidden !== hideWarning) outside.hidden = hideWarning;
     elapsed.dataset.x = String(x);
     elapsed.dataset.seconds = String(timed ? x : "");
     position.dataset.sourceRow = String(selected);
@@ -500,7 +512,10 @@ export async function mountFlightMap(
     time.max = String(scope.max);
     time.disabled = scope.max <= scope.min;
     play.disabled = time.disabled || !hasPath();
-    duration.value = timed ? displayTime(scope.max - scope.min) : `Row ${nearestRow(timeline.rows, scope.max, scope) + 1}`;
+    interval.textContent = timed ? `${formatElapsed(scope.min)}–${formatElapsed(scope.max)} elapsed`
+      : `rows ${nearestRow(timeline.rows, scope.min, scope) + 1}–${nearestRow(timeline.rows, scope.max, scope) + 1}`;
+    duration.parentElement!.hidden = !timed;
+    duration.value = timed ? formatElapsed(scope.max - scope.min) : "";
   }
   function update(nextRange: AxisRange | null, row: number | null) {
     const incoming = scopeFor(timeline.rows, nextRange);

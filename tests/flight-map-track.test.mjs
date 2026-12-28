@@ -3,7 +3,7 @@ import test from "node:test";
 
 import {
   altitudePixels, altitudeRange, flightPosition, groundDistance, nearestRow, pathFor, playbackTimeline,
-  recordedAltitude, renderedAltitude, scopeFor, segmentColors, sensorRange,
+  outsideFlight, recordedAltitude, renderedAltitude, scopeFor, segmentColors, sensorRange,
 } from "../test-results/js/flight-map-track.js";
 
 const track = {
@@ -13,6 +13,23 @@ const track = {
     [4, 0.1256, -140.2492, 125], [5, 0.126, -140.249, 105]]
     .map(([sourceRow, latitude, longitude, altitudeMeters]) => ({ sourceRow, latitude, longitude, altitudeMeters })),
 };
+
+test("replay compares both the actual source row and the recording clock with the selected flight", () => {
+  const flight = { startSourceRow: 2, endSourceRow: 4 };
+  const timeline = playbackTimeline({ ...track, elapsedSeconds: [260, 360, 360, 420, 520, 660] });
+  assert.equal(outsideFlight(undefined, 0, 260, timeline), false, "direct opens have no flight warning");
+  assert.equal(outsideFlight(flight, 0, 260, timeline), true);
+  assert.equal(outsideFlight(flight, 2, 360, timeline), false, "start is included");
+  assert.equal(outsideFlight(flight, 4, 520, timeline), false, "end is included");
+  assert.equal(outsideFlight(flight, 4, 520.01, timeline), true, "cursor has passed the last sample");
+  assert.equal(outsideFlight(flight, 1, 360, timeline), true, "timestamp shared by another row");
+  const reset = playbackTimeline({ ...track, elapsedSeconds: [0, 1, 2, 9, 4, 5] });
+  assert.equal(outsideFlight(flight, 3, 9, reset), false, "clock resets require using the actual row");
+  assert.equal(outsideFlight(flight, 5, 5, reset), true);
+  const untimed = playbackTimeline({ ...track, elapsedSeconds: track.x.map(() => null) });
+  assert.equal(outsideFlight(flight, 3, 3, untimed), false, "untimed playback uses row bounds");
+  assert.equal(outsideFlight(flight, 1, 1, untimed), true);
+});
 
 test("the visible height matches the reference projection at the same zoom and pitch", () => {
   const groundY = 222.324;
