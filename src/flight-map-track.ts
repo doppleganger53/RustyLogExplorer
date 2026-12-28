@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Path filtering, height and gradient rules follow SloppyLogExplorer's plotting.py at ba1659f.
+import type { SourceInterval } from "./flight-api";
+
 export type Coordinate = [number, number];
 export type Rgba = [number, number, number, number];
 export type AxisRange = { min: number; max: number };
@@ -108,6 +110,17 @@ export function scopeFor(rows: readonly TimelineRow[], range: AxisRange | null):
   const last = rows.at(-1)!.x;
   const clamp = (x: number) => Math.min(last, Math.max(first, x));
   return range ? { min: clamp(range.min), max: clamp(range.max) } : { min: first, max: last };
+}
+
+export function outsideFlight(
+  flight: SourceInterval | undefined, sourceRow: number, x: number, timeline: ReturnType<typeof playbackTimeline>,
+): boolean {
+  if (!flight) return false;
+  // Duplicate or reset timestamps can put a different sample at the same replay time.
+  if (sourceRow < flight.startSourceRow || sourceRow > flight.endSourceRow) return true;
+  // Between samples, use the actual replay axis. The detector and Telemetry can select different clock columns.
+  return timeline.timed && timeline.monotonic &&
+    (x < timeline.x[flight.startSourceRow] || x > timeline.x[flight.endSourceRow]);
 }
 
 export function pathFor(fixes: readonly Fix[], x: readonly number[], scope: AxisRange): PathPoint[][] {

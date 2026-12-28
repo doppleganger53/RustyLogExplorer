@@ -5,7 +5,7 @@ import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { waitFor } from '../shared/packaged-session.mjs';
 
-const books = join(process.env.APPDATA, 'io.github.doppleganger53.rustylogexplorer', 'flight-logs');
+const books = join(process.env.APPDATA, 'io.github.doppleganger53.rustylogexplorer.portable', 'flight-logs');
 const search = '.trend-filters input[type=search]';
 const control = 'dialog.trend-control[open]';
 const chart = '[data-trend-chart]';

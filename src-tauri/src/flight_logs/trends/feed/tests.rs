@@ -325,26 +325,41 @@ fn superseded_scan_does_not_publish_the_inventory() {
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path();
     let database = root.join("state.sqlite3");
-    fs::write(root.join("Falcon-2026-08-01.csv"), synthetic()).unwrap();
+    recordings(root, 17);
     let superseded = std::cell::Cell::new(false);
-    let result = collect(
-        root,
-        &root.join("books"),
-        &database,
-        &mut decision_db(&database).unwrap(),
-        "scope",
-        Scan::Incremental,
-        || {
-            if superseded.get() {
-                Err("cancelled".into())
-            } else {
-                Ok(())
-            }
-        },
-        |count, _| superseded.set(count > 0),
-    );
+    let result = with_workers(8, || {
+        collect(
+            root,
+            &root.join("books"),
+            &database,
+            &mut decision_db(&database).unwrap(),
+            "scope",
+            Scan::Incremental,
+            || {
+                if superseded.get() {
+                    Err("cancelled".into())
+                } else {
+                    Ok(())
+                }
+            },
+            |count, total| {
+                assert_eq!(total, 17);
+                assert!(!superseded.get(), "progress after cancellation");
+                superseded.set(count > 0);
+            },
+        )
+    });
     assert!(matches!(result, Err(logbook::ReadError::Other { message }) if message == "cancelled"));
+    let db = decision_db(&database).unwrap();
+    assert!(cache::inventory(&db, &root_key(root)).unwrap().is_empty());
+    let cached: i64 = db
+        .query_row("SELECT COUNT(*) FROM trend_measurements", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert!(cached <= 8, "processed another batch after cancellation");
     let retry = scan(root);
+    assert_eq!(retry.flights.len(), 17);
     assert!(retry.library_changed);
     assert_eq!(retry.updates[0].automatic, 1);
 }
@@ -570,4 +585,215 @@ fn non_retryable_corruption_still_updates_cache_and_invalidates_catalog() {
         )
         .unwrap();
     assert_eq!(old_measurements, 0);
+}
+
+fn recordings(root: &Path, count: usize) {
+    for day in 1..=count {
+        let date = format!("2026-08-{day:02}");
+        let mut text = synthetic().replace("2026-08-01", &date);
+        if day > 5 {
+            // Five reference flights followed by a sustained drop in VFR.
+            text = text.replace(";80;35;", ";60;35;");
+        }
+        fs::write(root.join(format!("Falcon-{date}.csv")), text).unwrap();
+    }
+}
+
+fn archive(root: &Path, db: &Connection, filename: &str) {
+    db.execute(
+        "INSERT INTO library_recordings(library,relative,model,membership) VALUES(?1,?2,'Falcon',1)",
+        [root_key(root), path_key(Path::new(filename))],
+    )
+    .unwrap();
+}
+
+#[test]
+fn serial_and_parallel_scans_agree_on_flights_alerts_and_persisted_cache() {
+    use super::super::{score, Status};
+    use std::cell::Cell;
+
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    recordings(root, 9);
+    fs::write(root.join("Wren-2026-08-01.csv"), "invalid").unwrap();
+    let databases = [root.join("serial.sqlite3"), root.join("parallel.sqlite3")];
+    let archived = "Falcon-2026-08-09.csv";
+    for database in &databases {
+        state::moved_sources(root, database).unwrap();
+        archive(root, &decision_db(database).unwrap(), archived);
+    }
+
+    // Same physical files (including stamps), independent SQLite histories.
+    let compare = |mode| {
+        let run = |workers, database: &Path| {
+            READS.with_borrow_mut(Vec::clear);
+            let next = Cell::new(0);
+            let fleet = with_workers(workers, || {
+                collect(
+                    root,
+                    &root.join("books"),
+                    database,
+                    &mut decision_db(database).unwrap(),
+                    "scope",
+                    mode,
+                    || Ok(()),
+                    |done, total| {
+                        assert_eq!(done, next.get());
+                        assert!(done <= total);
+                        next.set(done + 1);
+                    },
+                )
+                .unwrap()
+            });
+            assert_eq!(next.get(), fleet.files + 1);
+            READS.with_borrow(|reads| {
+                assert!(!reads.contains(&root.join(archived)));
+                assert_eq!(reads.len(), fleet.read_count);
+            });
+            let series = score::evaluate(&fleet, &mut Default::default());
+            // Fleet's wire format omits incomplete aircraft and raw intervals.
+            let intervals: Vec<_> = fleet.flights.iter().map(|f| &f.interval).collect();
+            let snapshot =
+                serde_json::to_value((&fleet, &fleet.incomplete, intervals, &series)).unwrap();
+            (fleet, series, snapshot)
+        };
+        let (parallel, series, actual) = run(8, &databases[1]);
+        let (_, _, expected) = run(1, &databases[0]);
+        assert_eq!(actual, expected);
+        let db = decision_db(&databases[0]).unwrap();
+        db.execute(
+            "ATTACH DATABASE ?1 AS parallel",
+            [databases[1].to_str().unwrap()],
+        )
+        .unwrap();
+        for table in ["trend_files", "trend_file_stamps", "trend_measurements"] {
+            let sql = format!(
+                "SELECT EXISTS(SELECT * FROM main.{table} EXCEPT SELECT * FROM parallel.{table})
+                 OR EXISTS(SELECT * FROM parallel.{table} EXCEPT SELECT * FROM main.{table})"
+            );
+            let different: bool = db.query_row(&sql, [], |row| row.get(0)).unwrap();
+            assert!(!different, "{table} differs");
+        }
+        (parallel, series)
+    };
+
+    let (cold, series) = compare(Scan::Full);
+    assert_eq!((cold.files, cold.analyzed, cold.errors.len()), (9, 8, 1));
+    assert!(series.iter().any(|s| s.status == Status::New));
+    assert_eq!(compare(Scan::Incremental).0.read_count, 0);
+    let (warm, _) = compare(Scan::Full);
+    assert_eq!((warm.read_count, warm.analyzed), (9, 0));
+
+    let original = root.join("Falcon-2026-08-01.csv");
+    let copy = "Falcon-2026-07-31.csv";
+    fs::copy(&original, root.join(copy)).unwrap();
+    fs::copy(&original, root.join("Swift-2026-08-01.csv")).unwrap();
+    let (added, _) = compare(Scan::Incremental);
+    assert_eq!(
+        (added.read_count, added.analyzed, added.duplicates),
+        (2, 1, 1)
+    );
+    assert!(added
+        .updates
+        .iter()
+        .any(|f| f.path == copy && f.duplicates == 1));
+    for database in &databases {
+        decision_db(database)
+            .unwrap()
+            .execute("DELETE FROM trend_measurements", [])
+            .unwrap();
+    }
+    let (rebuilt, _) = compare(Scan::Full);
+    assert_eq!((rebuilt.analyzed, rebuilt.duplicates), (9, 1));
+
+    let changed = root.join("Falcon-2026-08-04.csv");
+    let modified = changed.metadata().unwrap().modified().unwrap();
+    let text = fs::read_to_string(&changed).unwrap();
+    fs::write(&changed, text.replace(";123;", ";124;")).unwrap();
+    OpenOptions::new()
+        .write(true)
+        .open(&changed)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    let (updated, _) = compare(Scan::Full);
+    assert_eq!(updated.analyzed, 1);
+    assert_ne!(updated.flights[3].id, cold.flights[3].id);
+    assert_eq!(compare(Scan::Incremental).0.read_count, 0);
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let writer = OpenOptions::new()
+            .write(true)
+            .share_mode(0)
+            .open(changed)
+            .unwrap();
+        let (held, _) = compare(Scan::Full);
+        assert!(held.incomplete.contains("Falcon"));
+        assert!(held.updates.iter().any(|f| f.retryable));
+        drop(writer);
+        assert_eq!(compare(Scan::Incremental).0.read_count, 0);
+    }
+}
+
+#[test]
+fn parallel_scan_revalidates_inputs_before_publishing_inventory() {
+    for mutation in ["archive", "logbook", "settings", "replacement", "addition"] {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        recordings(root, 9);
+        let database = root.join("state.sqlite3");
+        state::moved_sources(root, &database).unwrap();
+        let db = decision_db(&database).unwrap();
+        let output = root.join("books");
+        fs::create_dir(&output).unwrap();
+        let book = output.join("Falcon-flight-log.md");
+        let heading = "# Falcon Flight Log\n| Flight number | Date/time | Flight duration | Notes |\n|---|---|---|---|\n";
+        fs::write(&book, heading).unwrap();
+        let result = with_workers(8, || {
+            collect(
+                root,
+                &output,
+                &database,
+                &mut decision_db(&database).unwrap(),
+                "scope",
+                Scan::Full,
+                || Ok(()),
+                |done, total| {
+                    // Archive a file in the next batch. Change other inputs after the last read.
+                    let when = if mutation == "archive" { 1 } else { total };
+                    if done == when {
+                        match mutation {
+                            "archive" => archive(root, &db, "Falcon-2026-08-09.csv"),
+                            "logbook" => fs::write(&book, format!("{heading}\n")).unwrap(),
+                            "settings" => {
+                                fs::write(output.join(".flight-log-settings.json"), "{}").unwrap()
+                            }
+                            "replacement" => {
+                                fs::write(root.join("Falcon-2026-08-01.csv"), "different").unwrap()
+                            }
+                            "addition" => {
+                                fs::write(root.join("Swift-2026-08-01.csv"), synthetic()).unwrap()
+                            }
+                            _ => unreachable!(),
+                        }
+                    }
+                },
+            )
+        });
+        assert!(
+            matches!(&result, Err(logbook::ReadError::Other { message }) if message.contains("changed")),
+            "{mutation}: {result:?}"
+        );
+        assert!(cache::inventory(&db, &root_key(root)).unwrap().is_empty());
+        if mutation == "archive" {
+            let count: i64 = db
+                .query_row("SELECT COUNT(*) FROM trend_measurements", [], |row| {
+                    row.get(0)
+                })
+                .unwrap();
+            assert!(count <= 8, "analyzed the newly archived recording");
+        }
+    }
 }

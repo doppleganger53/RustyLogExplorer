@@ -5,6 +5,8 @@ mod flight_archive;
 mod flight_detection;
 mod flight_logs;
 mod gps;
+#[cfg(windows)]
+mod instance;
 mod legacy;
 mod library;
 mod logbook;
@@ -423,8 +425,14 @@ fn comparison_sets_publish_together_and_keep_independent_sources() {
 }
 
 fn main() {
+    let context = tauri::generate_context!();
+    #[cfg(windows)]
+    let (context, instance_label) = instance::configure(context);
+
     tauri::Builder::default()
-        .setup(|app| {
+        .setup(move |app| {
+            #[cfg(windows)]
+            instance::check_profile(app);
             let window = app
                 .config()
                 .app
@@ -436,8 +444,11 @@ fn main() {
             let user_agent = format!(
                 "RustyLogExplorer/{version} (+https://github.com/doppleganger53/RustyLogExplorer)"
             );
+            let title = format!("{} v{version}", window.title);
+            #[cfg(windows)]
+            let title = title + &instance_label;
             let builder = tauri::WebviewWindowBuilder::from_config(app, window)?
-                .title(format!("{} v{version}", window.title))
+                .title(title)
                 .user_agent(&user_agent);
 
             // Also type-check this hook in Windows tests. Normal launches install no listener.
@@ -540,6 +551,6 @@ fn main() {
             voice_pack::generate_voice_pack,
             voice_pack::cancel_voice_pack
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("RustyLogExplorer could not start");
 }

@@ -38,6 +38,8 @@ crc v3.4.0  |  MIT OR Apache-2.0  |  21
 crc-catalog v2.5.0  |  MIT OR Apache-2.0  |  22
 crc32fast v1.5.6  |  MIT OR Apache-2.0  |  23
 crossbeam-channel v0.5.17  |  MIT OR Apache-2.0  |  24, 25
+crossbeam-deque v0.8.8  |  MIT OR Apache-2.0  |  24
+crossbeam-epoch v0.9.21  |  MIT OR Apache-2.0  |  24
 crossbeam-utils v0.8.23  |  MIT OR Apache-2.0  |  24
 crypto-common v0.2.2  |  MIT OR Apache-2.0  |  26
 csv v1.4.0  |  Unlicense/MIT  |  2
@@ -49,6 +51,7 @@ dirs v7.0.0  |  MIT OR Apache-2.0  |  30
 dirs-sys v0.5.0  |  MIT OR Apache-2.0  |  30
 dpi v0.1.2  |  Apache-2.0 AND MIT  |  31, 32
 dunce v1.0.5  |  CC0-1.0 OR MIT-0 OR Apache-2.0  |  33
+either v1.19.0  |  MIT OR Apache-2.0  |  86
 encoding_rs v0.8.44  |  (Apache-2.0 OR MIT) AND BSD-3-Clause  |  34, 15, 35
 equivalent v1.0.3  |  Apache-2.0 OR MIT  |  36
 erased-serde v0.4.11  |  MIT OR Apache-2.0  |  1
@@ -115,6 +118,8 @@ powerfmt v0.2.1  |  MIT OR Apache-2.0  |  75
 quick-xml v0.42.0  |  MIT  |  76
 raw-window-handle v0.6.2  |  MIT OR Apache-2.0 OR Zlib  |  77
 rawzip v0.5.3  |  MIT  |  78
+rayon v1.12.0  |  MIT OR Apache-2.0  |  144
+rayon-core v1.13.0  |  MIT OR Apache-2.0  |  144
 rc-zip v5.4.1  |  Apache-2.0 OR MIT  |  79
 rc-zip-sync v4.4.2  |  Apache-2.0 OR MIT  |  79
 regex v1.13.2  |  MIT OR Apache-2.0  |  5
@@ -191,6 +196,7 @@ windows-threading v0.2.1  |  MIT OR Apache-2.0  |  115
 windows-version v0.1.7  |  MIT OR Apache-2.0  |  115
 winnow v0.5.40  |  MIT  |  116
 winnow v1.0.5  |  MIT  |  116
+winreg v0.56.0  |  MIT  |  143
 writeable v0.6.4  |  Unicode-3.0  |  11
 wry v0.58.2  |  Apache-2.0 OR MIT  |  117, 118
 yoke v0.8.4  |  Unicode-3.0  |  11
@@ -6049,3 +6055,53 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+====== 143 ======
+
+Copyright (c) 2015 Igor Shaula
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+====== 144 ======
+
+Copyright (c) 2010 The Rust Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.

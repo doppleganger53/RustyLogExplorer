@@ -448,6 +448,13 @@ fn publish_waits_for_a_concurrent_sqlite_writer_instead_of_failing_on_lock_upgra
     };
     let version = cached::publish(&mut db, "scope", v, Some(&stored), &snap).unwrap();
 
+    // Supersession at the last possible point rolls back both writes.
+    let stale = cached::publish_checked(&mut db, "scope", version, Some(&stored), &snap, || {
+        Err(STALE.into())
+    });
+    assert_eq!(stale.unwrap_err(), STALE);
+    assert_eq!(load(&db, "scope").unwrap().1, version);
+
     let (ready_tx, ready_rx) = mpsc::channel();
     let writer_path = path.clone();
     let writer = std::thread::spawn(move || {
@@ -667,4 +674,65 @@ fn unomitting_an_earlier_equipment_period_flight_preserves_the_current_locked_re
         )
         .unwrap();
     assert_eq!(rebuilt.series[0].reference, ["6", "6b", "7", "8", "9"]);
+}
+
+#[test]
+fn superseded_and_cancelled_refreshes_keep_the_last_complete_snapshot() {
+    use crate::flight_logs::history::tests::synthetic;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("library");
+    let books = dir.path().join("books");
+    let db = dir.path().join("state.sqlite3");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("Swift-2026-08-01.csv"), synthetic()).unwrap();
+    let session = TrendSession::default();
+    let scan = |generation, progress: &dyn Fn(usize, usize)| {
+        session.refresh(
+            root.clone(),
+            books.clone(),
+            &db,
+            generation,
+            feed::Scan::Full,
+            progress,
+        )
+    };
+    let first = scan(0, &|_, _| {}).unwrap();
+    let previous = cached::read(&db, &root, &books).unwrap().unwrap();
+    for day in 2..=20 {
+        let date = format!("2026-08-{day:02}");
+        std::fs::write(
+            root.join(format!("Swift-{date}.csv")),
+            synthetic().replace("2026-08-01", &date),
+        )
+        .unwrap();
+    }
+    let cancelled = scan(0, &|done, _| {
+        if done == 1 {
+            session.generation.fetch_add(1, Ordering::AcqRel);
+        }
+    });
+    assert!(cancelled.is_err());
+    assert!(scan(0, &|_, _| panic!("a superseded scan must not start")).is_err());
+    let saved = cached::read(&db, &root, &books).unwrap().unwrap();
+    assert_eq!(saved.checked_at, previous.checked_at);
+    assert_eq!(saved.fleet.files, 1);
+    assert!(Arc::ptr_eq(
+        &session.current.lock().unwrap().as_ref().unwrap().snapshot,
+        &first
+    ));
+    let other = dir.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    let next = session
+        .refresh(
+            other.clone(),
+            books.clone(),
+            &db,
+            1,
+            feed::Scan::Full,
+            |_, _| {},
+        )
+        .unwrap();
+    assert_eq!(next.root, other);
+    assert_eq!(next.fleet.files, 0);
+    assert_eq!(scan(1, &|_, _| {}).unwrap().fleet.files, 20);
 }

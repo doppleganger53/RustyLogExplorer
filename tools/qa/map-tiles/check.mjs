@@ -219,8 +219,15 @@ async function checkImageryOutage(browser, origin, requests) {
     [[0, 39.5, -75.1, 100, 90], [4, 39.5002, -75.0998, 110, 80], [8, 39.5004, -75.0996, 105, 70]]
       .map(([time, lat, lon, altitude, rssi]) => `2026-01-12,12:00:0${time},${lat} ${lon},${altitude},${rssi}`).join('\n') + '\n');
   await browser.pick('Open log', filename);
+  await waitFor(() => browser.dom(() =>
+    document.querySelector('[data-file-title]')?.textContent === 'synthetic-imagery-flight.csv'), 'new recording opened');
   await browser.button('Flight Map');
   await browser.click('[data-camera-mode=top]');
+  await waitFor(() => browser.dom(() => {
+    const panel = document.querySelector('[data-flight-map]');
+    return panel?.querySelector('[data-camera-mode=top][aria-pressed=true]') &&
+      Number(panel.dataset.pitch) === 0;
+  }), 'top view of the new recording');
   const notice = '[data-map-imagery-notice]';
   const loading = () => browser.dom(() => {
     const status = document.querySelector('[data-map-loading]');
@@ -240,6 +247,8 @@ async function checkImageryOutage(browser, origin, requests) {
       new URL(url).hostname === provider && (errorText || status >= 400)), provider + ' really failed');
   }
   await browser.screenshot('flight-imagery-unavailable');
+  assert.equal(await visibleNotice(), evidence.imageryUnavailable,
+    'The outage action stays available after the map resizes');
 
   evidence.phase = 'flight-imagery-offline-fallback';
   await browser.button('Switch to Offline grid');

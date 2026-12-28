@@ -2,6 +2,16 @@
 
 Run benchmarks on GitHub-hosted Windows with the generated fixtures. Each benchmark measures both applications sequentially on the same runner. The library and heatmap benchmarks alternate app order across trials.
 
+## Trends refresh
+
+Use [trends.ps1](trends.ps1) on Windows with PowerShell 7.3 or newer after `npm ci` and `npm run build`. Run it from the checkout root with the storage type of the temporary directory.
+
+```powershell
+./tools/qa/benchmarks/trends.ps1 -Storage 'local NVMe, NTFS' -Files 128 -Rows 3600
+```
+
+The release test uses generated recordings and a copy of the same starting database for each trial. It measures the backend refresh through publication. It compares cached Full refresh, missing measurements, unchanged incremental refresh and one new recording. The runner alternates configurations, excludes the warm-up and reports five measured trials with memory peaks and snapshot checks. The script header explains how to include a baseline build. Measure UI response separately in a packaged app.
+
 ## Choose a package
 
 Use a successful [Windows workflow run](https://github.com/doppleganger53/RustyLogExplorer/actions/workflows/windows.yml) with a retained `RustyLogExplorer-Windows-x64-ci-<attempt>` artifact. Use the full commit from its `ci-provenance.json`. For a push to `main`, the run's head SHA is the packaged commit. Pull request runs package the merge commit.

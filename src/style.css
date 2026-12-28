@@ -164,9 +164,27 @@ kbd {
 .flight-origin-details, .flight-origin-actions { display: flex; align-items: center; gap: 6px 12px; }
 .flight-origin-details { flex: 1 1 300px; min-width: 0; font-size: 13px; }
 .flight-origin-details strong { color: var(--accent); }
+.flight-origin-details [data-flight-origin-aircraft] {
+  min-width: 4em;
+  max-width: 26vw;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.flight-origin-details [data-flight-origin-label] { flex: none; }
+.flight-origin-details [data-flight-origin-kind] { color: var(--muted); }
 .flight-origin-details [data-flight-origin-interval] { color: var(--ink); white-space: nowrap; }
 .flight-origin-source { overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
 .flight-origin-actions { flex-wrap: wrap; }
+#app:has([data-flight-page]:not([hidden]) [data-map-outside]:not([hidden])) .flight-origin {
+  background: #2a241b;
+  border-color: #816033;
+}
+#app:has([data-flight-page]:not([hidden]) [data-map-outside]:not([hidden])) [data-flight-origin-restore] {
+  color: #102521;
+  background: var(--accent);
+  border-color: var(--accent);
+}
 .app-main { display: flex; flex: 1; min-height: 0; }
 .telemetry-page {
   display: flex;
@@ -179,6 +197,47 @@ kbd {
 }
 .viewer-heading { display: flex; flex: none; justify-content: space-between; align-items: end; gap: 26px; }
 .viewer-title { min-width: 0; }
+.recording-title {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 10px;
+}
+.recording-title :is(h1, h2), .recording-title button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recording-title button[data-recording-folder] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  max-width: min(52%, 340px);
+  padding: 4px 8px;
+  min-height: 26px;
+  border: 1px solid #397775;
+  border-radius: 6px;
+  color: var(--accent);
+  background: #183431;
+  font-size: 12px;
+  font-weight: 600;
+}
+.recording-title [data-recording-folder]:hover { border-color: var(--accent); }
+.recording-title svg { width: 15px; height: 15px; }
+[data-recording-path] {
+  max-width: min(90vw, 680px);
+  max-height: 80vh;
+  padding: 14px 18px;
+  border-radius: 8px;
+  color: var(--ink);
+  border: 1px solid #397775;
+  background: var(--panel);
+  box-shadow: 0 8px 32px #0009;
+  font: 13px/1.5 var(--mono);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
 .source-state {
   display: flex;
   align-items: center;
@@ -191,13 +250,10 @@ kbd {
 .source-state.is-loaded { color: var(--accent); }
 .source-state.is-loaded .status-dot { background: var(--accent); box-shadow: 0 0 0 3px #76e1ca17; }
 .viewer-heading h1 {
-  overflow: hidden;
-  text-overflow: ellipsis;
   font-size: clamp(22px, 2.5vw, 35px);
   font-weight: 650;
   line-height: 1.2;
   letter-spacing: -0.035em;
-  white-space: nowrap;
 }
 .file-info { flex: none; display: flex; align-items: end; gap: 22px; padding: 1px 0 2px; }
 .file-info > div { border-left: 1px solid var(--border); padding-left: 14px; }
@@ -515,6 +571,13 @@ kbd {
 
 @media (max-width: 1080px) {
   .app-nav a svg { display: none; }
+  .flight-origin-details [data-flight-origin-kind] { display: none; }
+  .viewer-heading { gap: 12px; }
+  .viewer-heading h1 { font-size: 21px; }
+}
+@media (max-width: 760px) {
+  .viewer-title .recording-title { flex-direction: column-reverse; align-items: start; gap: 4px; }
+  .viewer-title .recording-title > :is(h1, button[data-recording-folder]) { max-width: 100%; }
 }
 @media (min-width: 681px) and (max-width: 1020px) {
   .app-bar { grid-template-columns: auto 1fr auto; gap: 8px; }

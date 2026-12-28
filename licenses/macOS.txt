@@ -1,11 +1,11 @@
 RustyLogExplorer 0.1.6 | macOS on Apple silicon
 
 Read together with third-party.txt in this directory. The macOS runtime
-inventory includes 166 Rust crates from that file, bundled SQLite and
+inventory includes 171 Rust crates from that file, bundled SQLite and
 both JavaScript lists (including the modules embedded in MapLibre).
 Use the license choices, texts and source links in that file for them.
 
-Exclude the Microsoft.Web.WebView2 static loader and these 24 Windows
+Exclude the Microsoft.Web.WebView2 static loader and these 25 Windows
 crate versions from that inventory for macOS:
 
 core_detect v1.0.0
@@ -32,6 +32,7 @@ windows-sys v0.101.0
 windows-sys v0.61.2
 windows-threading v0.2.1
 windows-version v0.1.7
+winreg v0.56.0
 
 Additional Rust crates for macOS (26)
 Package and version  |  Declared license  |  Text numbers in this file

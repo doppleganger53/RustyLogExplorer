@@ -25,7 +25,7 @@ interface Preview {
 export interface PreviewRequest {
   path: string;
   destination: "telemetry" | "flight-map";
-  flight?: FlightInterval;
+  flight?: FlightInterval & { model: string };
   target?: SampleTarget;
 }
 
@@ -330,6 +330,7 @@ export function mountPreview(
       await onOpen({
         path: file.path, destination, target,
         flight: flight && {
+          model: file.model,
           label: "Flight " + (flightIndex + 1),
           startSeconds: flight.startSeconds, endSeconds: flight.endSeconds,
           startSourceRow: flight.startSourceRow, endSourceRow: flight.endSourceRow,

@@ -457,19 +457,25 @@ async function settleFrames() {
 }
 
 async function matchMapViewport([width, height]) {
-  for (let attempt = 0; attempt < 4; attempt++) {
-    const size = await dom(() => {
-      const canvas = document.querySelector('.flight-map-viewport .maplibregl-canvas');
-      return { pageWidth: innerWidth, pageHeight: innerHeight, width: canvas.clientWidth, height: canvas.clientHeight };
-    });
-    if (size.width === width && size.height === height) return;
-    await cdp('Emulation.setDeviceMetricsOverride', {
-      width: size.pageWidth + width - size.width, height: size.pageHeight + height - size.height,
-      deviceScaleFactor: 1, mobile: false,
-    });
-    await settleFrames();
-  }
-  assert.fail(`Could not establish the reference Flight Map viewport ${width}×${height}`);
+  // A fractional desktop scale and wrapping replay controls make page size
+  // an unreliable proxy for the canvas. Size only the reference stage and
+  // let the app's ResizeObserver resize MapLibre, as in an ordinary window.
+  await cdp('Emulation.setDeviceMetricsOverride', {
+    width: width + 120, height: height + 450, deviceScaleFactor: 1, mobile: false,
+  });
+  await dom((w, h) => {
+    const style = document.createElement('style');
+    style.id = 'qa-reference-stage';
+    style.textContent = `.flight-map-stage { box-sizing: content-box; width: ${w}px; height: ${h}px; }`;
+    document.head.append(style);
+  }, width, height);
+  await waitFor(() => dom((w, h) => {
+    const viewport = document.querySelector('.flight-map-viewport');
+    const canvas = viewport?.querySelector('.maplibregl-canvas');
+    return viewport?.clientWidth === w && viewport.clientHeight === h &&
+      canvas?.clientWidth === w && canvas.clientHeight === h;
+  }, width, height), `reference Flight Map viewport ${width}×${height}`);
+  await settleFrames();
 }
 
 async function matchedMapPresentation() {
@@ -521,6 +527,7 @@ async function matchedMapPresentation() {
     await screenshot('flight-map-3d-matched');
     return observed;
   } finally {
+    await dom(() => document.getElementById('qa-reference-stage')?.remove());
     await cdp('Emulation.clearDeviceMetricsOverride');
     await settleFrames();
   }
@@ -947,7 +954,7 @@ async function migrationChecks() {
   await pick('Import Sloppy database', legacy);
   await waitFor(() => dom(() => /4\s+(?:already\s+|previously\s+)?(?:existed|exist|existing|imported|skipped)\b/i.test(document.body.innerText)), 'repeat database import status');
   assert.deepEqual(await readFile(legacy), legacyBefore, 'Legacy database remained byte-for-byte unchanged');
-  const path = join(process.env.APPDATA, 'io.github.doppleganger53.rustylogexplorer', 'rusty-state.sqlite3');
+  const path = join(process.env.APPDATA, 'io.github.doppleganger53.rustylogexplorer.portable', 'rusty-state.sqlite3');
   const db = new DatabaseSync(path, { readOnly: true, timeout: 5000 });
   try {
     const sites = db.prepare('select name, notes, active from flying_sites order by legacy_id').all().map(Object.values);
