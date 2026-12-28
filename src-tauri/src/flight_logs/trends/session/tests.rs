@@ -448,6 +448,13 @@ fn publish_waits_for_a_concurrent_sqlite_writer_instead_of_failing_on_lock_upgra
     };
     let version = cached::publish(&mut db, "scope", v, Some(&stored), &snap).unwrap();
 
+    // Supersession at the last possible point rolls back both writes.
+    let stale = cached::publish_checked(&mut db, "scope", version, Some(&stored), &snap, || {
+        Err(STALE.into())
+    });
+    assert_eq!(stale.unwrap_err(), STALE);
+    assert_eq!(load(&db, "scope").unwrap().1, version);
+
     let (ready_tx, ready_rx) = mpsc::channel();
     let writer_path = path.clone();
     let writer = std::thread::spawn(move || {

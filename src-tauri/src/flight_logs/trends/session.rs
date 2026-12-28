@@ -476,7 +476,8 @@ impl TrendSession {
                 check,
             )?
         };
-        check()?;
+        // The final generation check is the publication boundary. Once SQLite
+        // commits, advance the live revision too, even if cancellation races it.
         let quality_undo = current
             .take()
             .filter(|live| live.scope == scope)

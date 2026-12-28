@@ -112,6 +112,7 @@ export function monitorFleet(app: HTMLElement, hooks: Hooks) {
   let status = "Open a library to start monitoring.";
   let lastTrigger = "";
   let running = false;
+  let scanning = -1, cancelled = -1;
   let verifying = false, deferredSignal = false;
 
   function message() {
@@ -148,8 +149,12 @@ export function monitorFleet(app: HTMLElement, hooks: Hooks) {
   const inbox = mountTrends(host, actions);
   const cancel = required<HTMLButtonElement>(host, "[data-trend-cancel]");
   cancel.onclick = () => {
-    if (!running || opening) return;
-    stopScan();
+    if (!running || scanning !== epoch) return;
+    // Keep this request's completion handler. A scan already committing must
+    // deliver its result, and any deferred file notification still needs a probe.
+    cancelled = epoch;
+    running = fullRequested = false;
+    void invoke("trend_cancel").catch(error => hooks.error(describeError(error)));
     status = "Refresh cancelled.";
     paint();
     required<HTMLButtonElement>(host, "[data-refresh]").focus();
@@ -186,13 +191,15 @@ export function monitorFleet(app: HTMLElement, hooks: Hooks) {
     updates.title = message() || `Library updates · ${snapshot?.fleet.pending || 0} pending · ${issues} issue${issues === 1 ? "" : "s"}`;
     updates.setAttribute("aria-label", updates.title);
     inbox.setSnapshot(snapshot, message());
-    cancel.hidden = !running || opening;
+    cancel.hidden = !running || scanning !== epoch;
     required<HTMLButtonElement>(host, "[data-refresh]").disabled = opening;
     if (report.open) showReport();
   }
 
   async function scan(path: string, request: number, trigger: Trigger) {
     if (!await hooks.settled(path) || request !== epoch) return;
+    scanning = request;
+    cancel.hidden = !running;
     const full = fullRequested;
     const progress = new Channel<[number, number]>();
     progress.onmessage = ([done, total]) => {
@@ -225,7 +232,7 @@ export function monitorFleet(app: HTMLElement, hooks: Hooks) {
       if (next.fleet.updates.some(file => file.retryable)) retryLater(path, "recording");
       else retries = 0;
     } catch (error) {
-      if (request !== epoch) return;
+      if (request !== epoch || cancelled === request) return;
       running = false;
       status = "Automatic update incomplete. " + describeError(error);
       const blocked = error && typeof error === "object" && "kind" in error && error.kind === "blocked";
@@ -237,6 +244,7 @@ export function monitorFleet(app: HTMLElement, hooks: Hooks) {
       else if (retries < 3) retryLater(path, null);
     } finally {
       if (request === epoch) {
+        scanning = -1;
         verifying = false;
         if (deferredSignal) {
           deferredSignal = false;
