@@ -631,7 +631,11 @@ export async function mountFlightMap(
     section.dataset.centerLat = String(center.lat);
   };
   map.on("move", updateCameraData);
-  map.on("movestart", () => { imageryNotice.hidden = true; });
+  map.on("movestart", () => {
+    // Showing the notice resizes the flexible replay viewport. MapLibre also
+    // emits movestart for that layout change, even with a stationary camera.
+    if (map.isMoving()) imageryNotice.hidden = true;
+  });
   map.on("idle", () => {
     imageryNotice.hidden = basemap.value !== "imagery" || opacity.valueAsNumber === 0 || !imageryUnavailable(map);
   });
