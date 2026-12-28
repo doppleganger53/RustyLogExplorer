@@ -1,4 +1,4 @@
-RustyLogExplorer 0.1.6 | Windows x64 third-party notices
+RustyLogExplorer 0.1.7 | Windows x64 third-party notices
 
 Package and version  |  Declared license  |  Text numbers below
 
