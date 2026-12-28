@@ -24,12 +24,14 @@ export function visibleRangeControl({ element }: ReturnType<typeof siteControls>
     const part = event.shiftKey ? "band" : event.target === handles[0] ? "low"
       : event.target === handles[1] ? "high" : "band";
     track.setPointerCapture(event.pointerId);
-    track.onpointermove = next => {
+    track.onpointermove = track.onpointerup = next => {
       if (next.pointerId !== event.pointerId) return;
-      change(move(start, part, Math.round((next.clientX - event.clientX) * steps / width)));
+      const range = move(start, part, Math.round((next.clientX - event.clientX) * steps / width));
+      const current = get();
+      if (range[0] !== current[0] || range[1] !== current[1]) change(range);
     };
   };
-  track.onlostpointercapture = () => { track.onpointermove = null; };
+  track.onlostpointercapture = () => { track.onpointermove = track.onpointerup = null; };
   track.ondblclick = () => change(fullRange());
   const keys: Record<string, number> = {
     ArrowLeft: -10, ArrowDown: -10, ArrowRight: 10, ArrowUp: 10,

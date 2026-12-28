@@ -223,7 +223,13 @@ export async function readVisibleSiteMaps({ browser, input, reference, siteId, e
         const x = name === 'track' ? track.x + track.width * .8 : rect.x + rect.width / 2;
         return { x, y: rect.y + rect.height / 2, width: track.width };
       }, name);
-      await dragMap({ x, y }, { x: x + width * fraction, y }, 'left');
+      const mouse = (type, offset, buttons) => cdp('Input.dispatchMouseEvent', {
+        type, x: x + offset, y, button: buttons || type === 'mouseReleased' ? 'left' : 'none', buttons, clickCount: 1,
+      });
+      await mouse('mouseMoved', 0, 0);
+      await mouse('mousePressed', 0, 1);
+      for (let i = 1; i <= 8; i++) await mouse('mouseMoved', width * fraction * i / 8, 1);
+      await mouse('mouseReleased', width * fraction, 0);
       const { low, high, ramp } = await legend();
       return { low: parseFloat(low), high: parseFloat(high), ramp };
     };
@@ -237,8 +243,8 @@ export async function readVisibleSiteMaps({ browser, input, reference, siteId, e
     assert.equal(band.ramp, lower.ramp);
     if (original.view === 'combined') await ready('Band includes the 55% cell', state => state.visibleCount === 1);
     await screenshot(original.view + '-visible-range');
-    await drag('lower', -1);
-    await drag('upper', 1);
+    assert.equal((await drag('lower', -.2)).low, 0);
+    assert.equal((await drag('upper', .7)).high, 200);
     const restored = await ready('Full range restores cells', state => state.visibleCount === original.visibleCount);
     assert.deepEqual(restored.cells, original.cells);
     assert.equal(restored.volumeQueryCount, original.volumeQueryCount);
