@@ -213,6 +213,39 @@ export async function readVisibleSiteMaps({ browser, input, reference, siteId, e
     await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', ...to, button, buttons: 0, clickCount: 1 });
   }
 
+  // Both fixtures use percentage readings and a fixed 0–200 color scale here.
+  async function checkVisibleRange() {
+    const original = await ready('Unfiltered cells', state => state.visibleCount > 0);
+    const drag = async (name, fraction) => {
+      const { x, y, width } = await dom(name => {
+        const track = document.querySelector('[data-site-track]').getBoundingClientRect();
+        const rect = document.querySelector('[data-site-' + name + ']').getBoundingClientRect();
+        const x = name === 'track' ? track.x + track.width * .8 : rect.x + rect.width / 2;
+        return { x, y: rect.y + rect.height / 2, width: track.width };
+      }, name);
+      await dragMap({ x, y }, { x: x + width * fraction, y }, 'left');
+      const { low, high, ramp } = await legend();
+      return { low: parseFloat(low), high: parseFloat(high), ramp };
+    };
+    const lower = await drag('lower', .7);
+    assert(Math.abs(lower.low - 140) < 2 && lower.high === 200);
+    await ready('Lower threshold hides percentage cells', state => state.visibleCount === 0);
+    const upper = await drag('upper', -.1);
+    assert(Math.abs(upper.high - 180) < 2 && upper.low === lower.low);
+    const band = await drag('track', -.55);
+    assert(Math.abs(band.low - 30) < 2 && Math.abs(band.high - 70) < 2);
+    assert.equal(band.ramp, lower.ramp);
+    if (original.view === 'combined') await ready('Band includes the 55% cell', state => state.visibleCount === 1);
+    await screenshot(original.view + '-visible-range');
+    await drag('lower', -1);
+    await drag('upper', 1);
+    const restored = await ready('Full range restores cells', state => state.visibleCount === original.visibleCount);
+    assert.deepEqual(restored.cells, original.cells);
+    assert.equal(restored.volumeQueryCount, original.volumeQueryCount);
+    assertObservations(await legend(), { low: '0 %', high: '200 %' }, 'Full range');
+    return { lower, upper, band, restored: restored.visibleCount };
+  }
+
   const mapBounds = () => dom(() => {
     const canvas = document.querySelector('[data-sites] .maplibregl-canvas');
     const { x, y } = canvas.getBoundingClientRect();
@@ -449,6 +482,7 @@ export async function readVisibleSiteMaps({ browser, input, reference, siteId, e
   assertObservations(manual, { low: '0 %', high: '200 %', opacity: '54%' }, 'visible manual scale and opacity');
   assert.notDeepEqual([manual.low, manual.high], [automatic.low, automatic.high], 'Manual limits update the legend');
   await ready('manual color range drawn', (state) => state.cells.length === 1);
+  evidence.combinedRange = await checkVisibleRange();
   const manualFill = await groundFill(weighted.cells[0], 'Combined cell with manual range',
     ([r, g]) => r - g >= 30);
   await click(controls.reverse);
@@ -901,6 +935,7 @@ export async function readVisibleSiteMaps({ browser, input, reference, siteId, e
   await click(controls.autoRange);
   await setValue(controls.colorMin, 0);
   await setValue(controls.colorMax, 200);
+  evidence.historyRange = await checkVisibleRange();
   const secondSite = await dom(() => [...document.querySelector('[data-site-select]').options]
     .find(option => !option.selected).value);
   await select(controls.site, secondSite);

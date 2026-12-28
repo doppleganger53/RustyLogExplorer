@@ -12,6 +12,7 @@ import type {
 } from "./sites/data";
 import { HistoryView, offsetText } from "./sites/history";
 import type { PreparedVolume } from "./sites/history-model.js";
+import { fullRange, visibleRangeControl } from "./sites/visible-range";
 import { SiteMap } from "./sites/map";
 import type { Basemap, Dimension } from "./sites/map";
 import { channelUnit, powerCorrectionIssue } from "./sites/power-correction";
@@ -21,13 +22,13 @@ type Mode = NonNullable<CombinedQuery["mode"]>;
 type Measurement = Pick<CombinedQuery, "channel" | "mode" | "reference">;
 type Settings = {
   dimension: Dimension; height: HeightSource; scale: 1 | 5;
-  auto: boolean; reverse: boolean; range: Range;
+  auto: boolean; reverse: boolean; range: Range; visible: Range;
   rangeSource?: string; rangeRestored?: boolean;
 };
 type CombinedResult = { data: CombinedGround; query: CombinedQuery; cells: GroundCell[]; cubes: Cube[] };
 
 const defaultBounds: Bounds = [0, 0, 0, 0];
-const defaults = (): Settings => ({ dimension: "2d", height: "gps", scale: 1, auto: true, reverse: false, range: [0, 1] });
+const defaults = (): Settings => ({ dimension: "2d", height: "gps", scale: 1, auto: true, reverse: false, range: [0, 1], visible: fullRange() });
 const normalizationNames: Record<Mode, string> = {
   ratio: "Ratio", difference: "Difference", db_power: "dB power correction",
 };
@@ -112,11 +113,17 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     }
   }, () => paint());
 
+  const updateVisibility = visibleRangeControl(controls, () => settings[view].visible, range => {
+    settings[view].visible = range;
+    paint();
+  });
+
   function setRangeSource(view: SiteView, source: string) {
     const current = settings[view];
     if (source === current.rangeSource) return;
     current.rangeRestored = current.rangeSource !== undefined && !current.auto;
     if (current.rangeRestored) current.auto = true;
+    current.visible = fullRange();
     current.rangeSource = source;
   }
 
@@ -531,8 +538,7 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     query<HTMLFieldSetElement>(isHistory ? "history" : "combined").disabled = !site;
     query<HTMLFieldSetElement>("normalization-fields").disabled = !site;
     element("legend").hidden = !channel;
-    element("low").textContent = reading(scale, current.range[0]);
-    element("high").textContent = reading(scale, current.range[1]);
+    const visible = updateVisibility(current.range, value => reading(scale, value));
     element("ramp").style.background = `linear-gradient(90deg, ${color(current.range[0])}, ${color((current.range[0] + current.range[1]) / 2)}, ${color(current.range[1])})`;
     element("title").textContent = site ? siteName(site) : isHistory ? "Reception history" : "Heatmap";
     const recordingCount = elevated ? displayedCoverage?.[current.height].recordings : data?.logs_used;
@@ -573,6 +579,10 @@ export function mountSites(host: HTMLElement, onError: (message: string) => void
     const layers = isHistory
       ? elevated && !historyVolume ? [] : history.layers(opacity, historyVolume)
       : [{ cubes: (elevated ? combinedVolume?.cubes : result?.cubes) ?? [], opacity }];
+    if (visible) {
+      for (const layer of layers) layer.cubes = layer.cubes.filter(visible);
+      if (picked && !visible(picked)) clearPick();
+    }
     // Fit observed bounds once. Pending/empty displays retain the pilot's existing camera.
     const viewKey = `${site.id}:${view}:${isHistory ? Number(!!history.dataset) : viewportVersion}:${current.dimension}`;
     map.setBasemap(select("basemap").value as Basemap, input("imagery-opacity").valueAsNumber / 100);

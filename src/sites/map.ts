@@ -158,8 +158,10 @@ export class SiteMap {
 
   diagnostics() {
     const tileSources = this.styleReady ? Object.keys(this.map.getStyle().sources) : [];
+    const { ready, cubeCount } = this.layer.getState();
     return {
-      ready: this.styleReady && this.layer.getState().ready,
+      ready: this.styleReady && ready,
+      visibleCount: cubeCount,
       camera: this.camera(),
       tileSources,
     };
