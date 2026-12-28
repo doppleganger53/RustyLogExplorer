@@ -17,6 +17,17 @@ pub(super) fn publish(
     changed: Option<&Stored>,
     snapshot: &Snapshot,
 ) -> Result<i64, String> {
+    publish_checked(db, scope, version, changed, snapshot, || Ok(()))
+}
+
+pub(super) fn publish_checked(
+    db: &mut Connection,
+    scope: &str,
+    version: i64,
+    changed: Option<&Stored>,
+    snapshot: &Snapshot,
+    check: impl FnOnce() -> Result<(), String>,
+) -> Result<i64, String> {
     // Snapshot serialization intentionally omits the parsed intervals.
     let bytes = serde_json::to_vec(snapshot).map_err(|e| e.to_string())?;
     let tx = db
@@ -53,6 +64,8 @@ pub(super) fn publish(
     if written != 1 {
         return Err(STALE.into());
     }
+    // Serialization and SQLite lock acquisition can outlive a cancelled request.
+    check()?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(revision)
 }

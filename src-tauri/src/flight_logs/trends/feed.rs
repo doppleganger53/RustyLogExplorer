@@ -1,6 +1,7 @@
 //! Passive snapshot. Only derived summaries are cached. Membership, decisions
 //! and Markdown matches are resolved afresh, without opening a Review.
 mod cache;
+mod parallel;
 mod stamp;
 
 // Bump when the detector, row alignment, or telemetry validation changes.
@@ -8,7 +9,7 @@ pub(super) const MEASUREMENT_VERSION: i64 = 1;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::OpenOptions;
-use std::io::{self, Read};
+use std::io;
 use std::path::Path;
 
 use caseless::default_case_fold_str as fold;
@@ -233,24 +234,9 @@ impl Scan {
     }
 }
 
-fn read_stable(path: &Path, read_count: &mut usize) -> io::Result<(Vec<u8>, Option<String>)> {
-    let mut file = open_recording(path)?;
-    let before = file.metadata()?;
-    let stamp = stamp::signature(&file)?;
-    let mut bytes = Vec::new();
-    #[cfg(test)]
-    READS.with_borrow_mut(|reads| reads.push(path.to_owned()));
-    *read_count += 1;
-    file.read_to_end(&mut bytes)?;
-    let after = path.metadata()?;
-    if bytes.len() as u64 != after.len()
-        || before.len() != after.len()
-        || before.modified().ok() != after.modified().ok()
-        || stamp != signature(path)?
-    {
-        return Err(io::Error::other("Recording changed during read"));
-    }
-    Ok((bytes, stamp))
+#[cfg(test)]
+pub(super) fn with_workers<T>(n: usize, f: impl FnOnce() -> T) -> T {
+    parallel::with_workers(n, f)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -311,6 +297,13 @@ pub(super) fn collect(
         }
         Ok::<_, String>(())
     };
+    let pool = parallel::Pool::new(fleet.files)?;
+    let lease = || {
+        check()?;
+        let lease = state::lock_library(database)?;
+        verify(db)?;
+        Ok(lease)
+    };
     let mut completed = 0;
     let mut book_digests = Vec::new();
     progress(0, fleet.files);
@@ -357,89 +350,83 @@ pub(super) fn collect(
         paths.sort_by_cached_key(|path| {
             !previous.contains_key(&path_key(path.strip_prefix(root).unwrap_or(path)))
         });
-        for path in paths {
-            let relative = path.strip_prefix(root).map_err(|error| error.to_string())?;
-            let key = path_key(relative);
+        for batch in paths.chunks(pool.width()) {
             check()?;
-            let old = previous.get(&key);
-            let hit = match old {
-                Some(entry)
-                    if scan.reusable_stamp(entry).is_some_and(|saved| {
-                        signature(&path).ok().flatten().as_deref() == Some(saved)
-                    }) =>
-                {
-                    analysis.cached(&entry.digest)?
-                }
-                _ => None,
-            };
-            // Hits inspect metadata only. Verify archive membership under
-            // the lease before every content read and again before publishing.
-            let mut entry = cache::Entry::default();
-            let result = if let Some(hit) = hit {
-                entry.stamp = old.and_then(|old| old.stamp.clone());
-                Ok(hit)
-            } else {
-                let bytes = {
-                    let _lease = state::lock_library(database)?;
-                    verify(db)?;
-                    read_stable(&path, &mut fleet.read_count)
+            let keys = batch
+                .iter()
+                .map(|path| {
+                    path.strip_prefix(root)
+                        .map(path_key)
+                        .map_err(|e| e.to_string())
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let saved = keys.iter().map(|key| previous.get(key)).collect::<Vec<_>>();
+            let results = pool.resolve(batch, &saved, scan, &analysis, &lease, &check)?;
+            for ((path, key), resolved) in batch.iter().zip(keys).zip(results) {
+                check()?;
+                let relative = path.strip_prefix(root).map_err(|error| error.to_string())?;
+                let old = previous.get(&key);
+                fleet.read_count += usize::from(resolved.read);
+                let mut entry = cache::Entry {
+                    stamp: resolved.stamp,
+                    ..Default::default()
                 };
-                match bytes {
-                    Ok((bytes, stamp)) => {
-                        entry.stamp = stamp;
-                        Ok(analysis.load(&path, &bytes)?)
+                let result = resolved.result;
+                let retryable = result.is_err();
+                if retryable {
+                    fleet.incomplete.insert(name.clone());
+                }
+                let mut update = FileUpdate {
+                    path: relative.to_string_lossy().into_owned(),
+                    aircraft: name.clone(),
+                    retryable,
+                    ..FileUpdate::default()
+                };
+                match result.and_then(|summary| {
+                    entry.digest = summary.digest;
+                    fleet.analyzed += usize::from(!summary.reused && summary.flights.is_ok());
+                    summary.flights
+                }) {
+                    Ok(flights) => {
+                        let (manual, duplicates, pending) =
+                            (fleet.manual, fleet.duplicates, fleet.pending);
+                        for (candidate, interval) in flights {
+                            let decision = decisions.get(&candidate.id).copied();
+                            aircraft.observe(
+                                &mut fleet,
+                                &entry.digest,
+                                candidate,
+                                interval,
+                                decision,
+                            );
+                        }
+                        update.manual = fleet.manual - manual;
+                        update.duplicates = fleet.duplicates - duplicates;
+                        update.pending = fleet.pending - pending;
                     }
-                    Err(error) => Err(error.to_string()),
-                }
-            };
-            let retryable = result.is_err();
-            if retryable {
-                fleet.incomplete.insert(name.clone());
-            }
-            let mut update = FileUpdate {
-                path: relative.to_string_lossy().into_owned(),
-                aircraft: name.clone(),
-                retryable,
-                ..FileUpdate::default()
-            };
-            match result.and_then(|summary| {
-                entry.digest = summary.digest;
-                fleet.analyzed += usize::from(!summary.reused && summary.flights.is_ok());
-                summary.flights
-            }) {
-                Ok(flights) => {
-                    let (manual, duplicates, pending) =
-                        (fleet.manual, fleet.duplicates, fleet.pending);
-                    for (candidate, interval) in flights {
-                        let decision = decisions.get(&candidate.id).copied();
-                        aircraft.observe(&mut fleet, &entry.digest, candidate, interval, decision);
+                    Err(error) => {
+                        fleet
+                            .errors
+                            .push(format!("{}: {error}", relative.display()));
+                        update.error = Some(error);
                     }
-                    update.manual = fleet.manual - manual;
-                    update.duplicates = fleet.duplicates - duplicates;
-                    update.pending = fleet.pending - pending;
+                };
+                if retryable {
+                    // Preserve any prior cache entry while a recording is temporarily
+                    // unreadable; fleet.incomplete still protects scoring and replay.
+                    verified.insert(key.clone(), None);
+                    if let Some(old) = old {
+                        current.insert(key, old.clone());
+                    }
+                } else {
+                    update.changed = old.is_none_or(|old| old.digest != entry.digest);
+                    verified.insert(key.clone(), entry.stamp.clone());
+                    current.insert(key, entry);
                 }
-                Err(error) => {
-                    fleet
-                        .errors
-                        .push(format!("{}: {error}", relative.display()));
-                    update.error = Some(error);
-                }
-            };
-            if retryable {
-                // Preserve any prior cache entry while a recording is temporarily
-                // unreadable; fleet.incomplete still protects scoring and replay.
-                verified.insert(key.clone(), None);
-                if let Some(old) = old {
-                    current.insert(key, old.clone());
-                }
-            } else {
-                update.changed = old.is_none_or(|old| old.digest != entry.digest);
-                verified.insert(key.clone(), entry.stamp.clone());
-                current.insert(key, entry);
+                fleet.updates.push(update);
+                completed += 1;
+                progress(completed, fleet.files);
             }
-            fleet.updates.push(update);
-            completed += 1;
-            progress(completed, fleet.files);
         }
         if readable {
             aircraft.finish(&name, &mut fleet);
@@ -454,13 +441,17 @@ pub(super) fn collect(
     if active.len() != fleet.files {
         return Err(stale.into());
     }
-    for path in active {
+    for batch in active.chunks(pool.width()) {
         check()?;
-        let relative = path.strip_prefix(root).map_err(|error| error.to_string())?;
-        let stamp = verified
-            .get(&path_key(relative))
-            .ok_or_else(|| stale.to_owned())?;
-        if stamp.is_some() && &signature(&path).ok().flatten() != stamp {
+        let valid = pool.map(batch.iter().collect(), |path| {
+            let Ok(relative) = path.strip_prefix(root) else {
+                return false;
+            };
+            verified
+                .get(&path_key(relative))
+                .is_some_and(|stamp| stamp.is_none() || &signature(path).ok().flatten() == stamp)
+        });
+        if valid.contains(&false) {
             return Err(stale.into());
         }
     }

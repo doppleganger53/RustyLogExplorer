@@ -43,6 +43,7 @@ export function mountTrends(host: HTMLElement, actions: TrendActions): TrendsVie
       <button class="open-button" data-customize>${icon("adjust")} Customize</button>
     </nav></header>
     <div class="trend-notice" role="status" hidden><span data-status></span>
+      <button class="open-button" data-trend-cancel hidden>Cancel refresh</button>
       <button class="open-button" data-undo hidden></button></div>
     <div class="trend-split">
       <aside class="trend-queue" aria-label="Fleet sensors"></aside>

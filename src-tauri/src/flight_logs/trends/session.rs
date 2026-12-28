@@ -14,6 +14,8 @@ use crate::flight_logs::{blocking, data_dir, decision_db};
 use crate::logbook::{self, ReadError};
 use crate::site_data::root_key;
 
+#[cfg(test)]
+mod benchmark;
 mod cached;
 mod legacy;
 
@@ -465,14 +467,16 @@ impl TrendSession {
         let version = if same.is_some() && scan == feed::Scan::Activity {
             version
         } else {
-            cached::publish(
+            cached::publish_checked(
                 &mut db,
                 &scope,
                 version,
                 (!unchanged).then_some(&data),
                 &snapshot,
+                check,
             )?
         };
+        check()?;
         let quality_undo = current
             .take()
             .filter(|live| live.scope == scope)
@@ -588,7 +592,9 @@ pub(crate) async fn trend_refresh(
                 feed::Scan::Incremental
             },
             |done, total| {
-                if done == 0 || done == total || done % 10 == 0 {
+                if generation == session.generation.load(Ordering::Acquire)
+                    && (done == 0 || done == total || done % 10 == 0)
+                {
                     let _ = progress.send((done, total));
                 }
             },

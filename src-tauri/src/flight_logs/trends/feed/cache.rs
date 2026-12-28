@@ -1,11 +1,10 @@
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::MEASUREMENT_VERSION;
-use crate::flight_detection::{sha256, MetricPolicy};
-use crate::flight_logs::history::{measure, Measurements};
+use crate::flight_detection::MetricPolicy;
+use crate::flight_logs::history::Measurements;
 
 pub(super) fn prepare(db: &Connection) -> Result<(), String> {
     db.execute_batch(
@@ -179,13 +178,11 @@ impl Analysis<'_> {
         }))
     }
 
-    pub fn load(&self, path: &Path, bytes: &[u8]) -> Result<Summary, String> {
-        let digest = sha256(bytes);
-        // New copies and full verification can reuse a byte-identical analysis.
-        if let Some(hit) = self.cached(&digest)?.filter(|hit| hit.flights.is_ok()) {
-            return Ok(hit);
-        }
-        let mut flights = measure(path, self.aircraft, self.policy, bytes, &digest);
+    pub fn save(
+        &self,
+        digest: String,
+        mut flights: Result<Measurements, String>,
+    ) -> Result<Summary, String> {
         // Preserve the original array format. Only errors from analysis of
         // stable bytes are cacheable, never file access or database failures.
         let data = match &mut flights {

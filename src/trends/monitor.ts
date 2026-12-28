@@ -146,6 +146,14 @@ export function monitorFleet(app: HTMLElement, hooks: Hooks) {
     error: hooks.error,
   };
   const inbox = mountTrends(host, actions);
+  const cancel = required<HTMLButtonElement>(host, "[data-trend-cancel]");
+  cancel.onclick = () => {
+    if (!running || opening) return;
+    stopScan();
+    status = "Refresh cancelled.";
+    paint();
+    required<HTMLButtonElement>(host, "[data-refresh]").focus();
+  };
   updates.onclick = showReport;
   required<HTMLAnchorElement>(report, "a").onclick = () => report.close();
   required<HTMLButtonElement>(report, "[data-report-retry]").onclick = () => {
@@ -178,6 +186,7 @@ export function monitorFleet(app: HTMLElement, hooks: Hooks) {
     updates.title = message() || `Library updates · ${snapshot?.fleet.pending || 0} pending · ${issues} issue${issues === 1 ? "" : "s"}`;
     updates.setAttribute("aria-label", updates.title);
     inbox.setSnapshot(snapshot, message());
+    cancel.hidden = !running || opening;
     required<HTMLButtonElement>(host, "[data-refresh]").disabled = opening;
     if (report.open) showReport();
   }
@@ -257,14 +266,19 @@ export function monitorFleet(app: HTMLElement, hooks: Hooks) {
     }, delay);
   }
 
-  function invalidate() {
+  function stopScan() {
     epoch++;
-    cacheEpoch++;
+    retries = 0;
     opening = fullRequested = false;
     window.clearTimeout(timer);
     if ((running || verifying) && isTauri()) void invoke("trend_cancel").catch(() => {});
     running = false;
     verifying = deferredSignal = false;
+  }
+
+  function invalidate() {
+    stopScan();
+    cacheEpoch++;
     lastTrigger = "";
     snapshot = batch = null;
     if (report.open) report.close();
@@ -321,6 +335,9 @@ export function monitorFleet(app: HTMLElement, hooks: Hooks) {
     if (path !== root || folder !== output) {
       invalidate();
       restore(path, folder);
+    } else if (running || verifying) {
+      // Stop superseded work now, before the debounce and library readiness wait.
+      void invoke("trend_cancel").catch(() => {});
     }
     if (trigger !== "retry" && trigger !== "signal") retries = 0;
     root = path;

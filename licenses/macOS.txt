@@ -1,7 +1,7 @@
 RustyLogExplorer 0.1.6 | macOS on Apple silicon
 
 Read together with third-party.txt in this directory. The macOS runtime
-inventory includes 166 Rust crates from that file, bundled SQLite and
+inventory includes 171 Rust crates from that file, bundled SQLite and
 both JavaScript lists (including the modules embedded in MapLibre).
 Use the license choices, texts and source links in that file for them.
 
