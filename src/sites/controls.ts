@@ -119,7 +119,13 @@ export function siteControls(host: HTMLElement) {
             <p class="sites-muted" data-site-result-normalization hidden></p>
           </div>
           <div class="sites-legend" data-site-legend role="group" aria-label="Map color scale" hidden>
-            <span data-site-low></span><span data-site-ramp aria-hidden="true"></span><span data-site-high></span>
+            <span data-site-low></span>
+            <div data-site-track title="Drag either handle to filter cells or drag the band to move both. Double-click to show all.">
+              <div data-site-ramp></div>
+              <div data-site-lower role="slider" tabindex="0" aria-label="Minimum visible value"></div>
+              <div data-site-upper role="slider" tabindex="0" aria-label="Maximum visible value"></div>
+            </div>
+            <span data-site-high></span>
           </div>
         </div>
         <div class="sites-map-stage">
