@@ -539,5 +539,14 @@ export function mountModelLibrary(host: HTMLElement, callbacks: ModelLibraryCall
     }
   }
 
-  return { show, snapshot: () => snapshot };
+  async function ensureLoaded() {
+    if (!snapshot && isTauri()) {
+      await runAction("Loading Model Library…", () =>
+        invoke<ModelLibrarySnapshot>("models_library_load", { telemetryAircraft: aircraftList() }),
+      );
+    }
+    return snapshot;
+  }
+
+  return { show, ensureLoaded, snapshot: () => snapshot };
 }

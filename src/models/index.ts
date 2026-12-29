@@ -273,7 +273,7 @@ export function mountModels(host: HTMLElement, bridge: ModelsBridge = {}): void 
     browser.hidden = !doc || !["summary", "list", "search", "availability", "diagnostics", "details"].includes(page);
     if (page === "library") { void modelLibrary.show(); return; }
     if (page === "fleet-diagnostics") { void fleetDiagnostics.show(); return; }
-    if (page === "standards") { void modelStandards.show(); return; }
+    if (page === "standards") { void modelLibrary.ensureLoaded().then(() => modelStandards.show()); return; }
     if (!doc) return;
     // Only signal inspection can see verified slots preceding a sensor stop.
     // Keep the incomplete collection out of ordinary search and comparison.

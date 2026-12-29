@@ -285,6 +285,12 @@ impl ModelStore {
                 description TEXT NOT NULL,
                 roles_json TEXT NOT NULL,
                 updated_ms INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS model_backup_cache (
+                backup_key TEXT PRIMARY KEY,
+                root_key TEXT NOT NULL,
+                norm_name TEXT NOT NULL,
+                snapshot_json TEXT NOT NULL
             );",
         )
         .map_err(|e| format!("Could not initialize Model Library schema: {e}"))?;
@@ -311,6 +317,12 @@ impl ModelStore {
         self.db
             .execute(
                 "DELETE FROM model_index_cache WHERE root_key=?1",
+                params![rk],
+            )
+            .map_err(|e| e.to_string())?;
+        self.db
+            .execute(
+                "DELETE FROM model_backup_cache WHERE root_key=?1",
                 params![rk],
             )
             .map_err(|e| e.to_string())?;
@@ -578,13 +590,64 @@ impl ModelStore {
         Ok(())
     }
 
+    fn save_backups(
+        &self,
+        entries: &[(String, String, ModelBackupSnapshot)],
+    ) -> Result<(), String> {
+        self.db
+            .execute("DELETE FROM model_backup_cache", [])
+            .map_err(|e| e.to_string())?;
+        for (rk, norm_name, snap) in entries {
+            let key = format!(
+                "{rk}::{norm_name}::{}::{}::{}",
+                snap.date,
+                snap.path,
+                snap.member.as_deref().unwrap_or("")
+            );
+            let json = serde_json::to_string(snap).map_err(|e| e.to_string())?;
+            self.db
+                .execute(
+                    "INSERT INTO model_backup_cache(backup_key, root_key, norm_name, snapshot_json)
+                     VALUES (?1, ?2, ?3, ?4)
+                     ON CONFLICT(backup_key) DO UPDATE SET
+                        root_key=excluded.root_key, norm_name=excluded.norm_name,
+                        snapshot_json=excluded.snapshot_json",
+                    params![key, rk, norm_name, json],
+                )
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    fn cached_backups(&self) -> Result<BTreeMap<String, Vec<ModelBackupSnapshot>>, String> {
+        let mut stmt = self
+            .db
+            .prepare("SELECT norm_name, snapshot_json FROM model_backup_cache")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(|e| e.to_string())?;
+        let mut map: BTreeMap<String, Vec<ModelBackupSnapshot>> = BTreeMap::new();
+        for row in rows {
+            let (norm_name, json) = row.map_err(|e| e.to_string())?;
+            if let Ok(snap) = serde_json::from_str::<ModelBackupSnapshot>(&json) {
+                map.entry(norm_name).or_default().push(snap);
+            }
+        }
+        for list in map.values_mut() {
+            list.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| a.path.cmp(&b.path)));
+        }
+        Ok(map)
+    }
+
     pub(crate) fn load_cached(
         &self,
         extra_aircraft: &[String],
     ) -> Result<ModelLibrarySnapshot, String> {
         let roots = self.list_roots()?;
         let cached = self.cached_rows()?;
-        self.build_snapshot(&roots, &cached, 0, 0, 0, &BTreeMap::new(), extra_aircraft)
+        let backups = self.cached_backups()?;
+        self.build_snapshot(&roots, &cached, 0, 0, 0, &backups, extra_aircraft)
     }
 
     pub(crate) fn scan_and_sync(
@@ -664,7 +727,8 @@ impl ModelStore {
             }
         }
 
-        let backups_by_model = match_backups(&backup_histories);
+        let (backups_by_model, backup_rows) = match_backups(&backup_histories);
+        self.save_backups(&backup_rows)?;
         self.build_snapshot(
             &roots,
             &next_rows,
@@ -1121,9 +1185,13 @@ fn error_cache_row(
 
 fn match_backups(
     histories: &[(String, BackupHistory)],
-) -> BTreeMap<String, Vec<ModelBackupSnapshot>> {
+) -> (
+    BTreeMap<String, Vec<ModelBackupSnapshot>>,
+    Vec<(String, String, ModelBackupSnapshot)>,
+) {
     let mut map: BTreeMap<String, Vec<ModelBackupSnapshot>> = BTreeMap::new();
-    for (_, hist) in histories {
+    let mut rows: Vec<(String, String, ModelBackupSnapshot)> = Vec::new();
+    for (rk, hist) in histories {
         for snap in &hist.snapshots {
             let mut by_name: BTreeMap<String, Vec<&ethos_model::timeline::BackupModel>> =
                 BTreeMap::new();
@@ -1143,15 +1211,15 @@ fn match_backups(
                             .unwrap_or("model.bin")
                             .to_owned()
                     });
-                    map.entry(norm_name.clone())
-                        .or_default()
-                        .push(ModelBackupSnapshot {
-                            date: snap.date.clone(),
-                            path: m.path.to_string_lossy().into_owned(),
-                            member: m.archive_member.clone(),
-                            label: file_label,
-                            ambiguous,
-                        });
+                    let entry = ModelBackupSnapshot {
+                        date: snap.date.clone(),
+                        path: m.path.to_string_lossy().into_owned(),
+                        member: m.archive_member.clone(),
+                        label: file_label,
+                        ambiguous,
+                    };
+                    rows.push((rk.clone(), norm_name.clone(), entry.clone()));
+                    map.entry(norm_name.clone()).or_default().push(entry);
                 }
             }
         }
@@ -1159,7 +1227,7 @@ fn match_backups(
     for list in map.values_mut() {
         list.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| a.path.cmp(&b.path)));
     }
-    map
+    (map, rows)
 }
 
 #[tauri::command]

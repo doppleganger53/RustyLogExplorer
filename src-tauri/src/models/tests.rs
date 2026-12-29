@@ -271,8 +271,11 @@ fn model_library_indexes_incrementally_persists_across_reopen_and_tracks_duplica
     let reopened = library::ModelStore::open(&db).unwrap();
     let cached = reopened.load_cached(&["Bench".into()]).unwrap();
     assert_eq!(cached.models.len(), 2);
+    assert_eq!(cached.stats.backup_snapshot_count, 2);
     let pinned = cached.models.iter().find(|m| m.model_key == key).unwrap();
     assert!(pinned.pinned);
+    assert_eq!(pinned.backup_count, 2);
+    assert_eq!(pinned.backups.len(), 2);
     assert_eq!(pinned.linked_aircraft.as_deref(), Some("Bench"));
     assert_eq!(std::fs::read(&p_aw).unwrap(), before_bytes);
 }
@@ -414,4 +417,106 @@ fn standards_compare_matches_by_role_detects_diffs_and_never_matches_uncertain()
         .unwrap()
         .iter()
         .any(|s| s.id == saved.id));
+}
+
+#[test]
+fn standards_compare_checks_all_items_for_multi_item_roles() {
+    use standards::{
+        compare_standards, ModelForStandards, ModelStandardsProfile, RoleExtraction, RoleItem,
+        StandardDefinition, StandardRole,
+    };
+    use std::collections::BTreeMap;
+
+    let item = |slot: &str, name: &str, cond: &str| {
+        let mut settings = BTreeMap::new();
+        settings.insert("Action".into(), "Play text".into());
+        settings.insert("Condition".into(), cond.into());
+        settings.insert("Callout".into(), name.into());
+        RoleItem {
+            slot_label: slot.into(),
+            summary: format!("{slot} · {name}"),
+            settings,
+            signature: format!("Play text|{cond}|{name}"),
+        }
+    };
+
+    let make_model = |key: &str, items: Vec<RoleItem>| {
+        let mut roles = BTreeMap::new();
+        roles.insert(
+            StandardRole::TelemetryAlarms,
+            RoleExtraction::Present { items },
+        );
+        ModelForStandards {
+            source_key: key.into(),
+            name: key.into(),
+            board: "X20 Pro AW".into(),
+            profile: ModelStandardsProfile { roles },
+        }
+    };
+
+    let std_def = StandardDefinition {
+        id: "alarms".into(),
+        name: "Alarms".into(),
+        description: String::new(),
+        builtin: false,
+        roles: vec![StandardRole::TelemetryAlarms],
+    };
+
+    let a = item("SF1", "Low Rx", "L1");
+    let b = item("SF2", "High Temp", "L2");
+    let b_reordered = item("SF5", "High Temp", "L2");
+    let a_reordered = item("SF9", "Low Rx", "L1");
+
+    let reference = make_model("ref", vec![a.clone(), b.clone()]);
+    let missing_second = make_model("missing-second", vec![a.clone()]);
+    let swapped_both = make_model("swapped", vec![b_reordered, a_reordered]);
+    let ref_single = make_model("ref-single", vec![a.clone()]);
+    let extra_target = make_model("extra", vec![a, b]);
+
+    let report = compare_standards(&reference, &[missing_second, swapped_both], &std_def);
+    assert_eq!(
+        report.targets[0].cells[&StandardRole::TelemetryAlarms].status,
+        standards::CompareStatus::Different
+    );
+    assert_eq!(
+        report.targets[1].cells[&StandardRole::TelemetryAlarms].status,
+        standards::CompareStatus::Same
+    );
+
+    let report_extra = compare_standards(&ref_single, &[extra_target], &std_def);
+    assert_eq!(
+        report_extra.targets[0].cells[&StandardRole::TelemetryAlarms].status,
+        standards::CompareStatus::Different
+    );
+}
+
+#[test]
+fn diagnostics_flags_mix_writing_outside_active_rf_channel_range() {
+    let model = fixture("free-mix").load().unwrap();
+    let mut bytes = model.to_bytes();
+    // Shrink enabled RF module 0 channel range to CH1..CH2 (channels_count = 2)
+    // and move mixes[0] destination channel to CH10 (index = 10), outside RF range.
+    let rf_enabled = model.field("rf.modules[0].enabled").unwrap();
+    bytes[rf_enabled.range.clone()].copy_from_slice(&[1]);
+    let rf_count = model.field("rf.modules[0].channels_count").unwrap();
+    bytes[rf_count.range.clone()].copy_from_slice(&[2]);
+    let mix_ch = model
+        .fields()
+        .into_iter()
+        .find(|f| f.path.starts_with("mixes[") && f.path.ends_with(".channels[0].index"))
+        .unwrap();
+    bytes[mix_ch.range.clone()].copy_from_slice(&[10]);
+    let crc = ethos_model::crc16(&bytes[16..]);
+    bytes[14..16].copy_from_slice(&crc.to_le_bytes());
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("outside-rf.bin");
+    std::fs::write(&path, bytes).unwrap();
+    let modified = ethos_model::Model::open(&path).unwrap();
+    let report = diagnostics::analyze_model(&modified);
+    assert!(report.findings.iter().any(|f| {
+        f.confirmed
+            && f.category == diagnostics::DiagnosticCategory::UnassignedOutput
+            && f.title.contains("outside active RF channel range")
+    }));
 }

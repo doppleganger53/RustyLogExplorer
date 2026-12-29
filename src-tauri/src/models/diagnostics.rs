@@ -613,8 +613,18 @@ pub(crate) fn analyze_model(model: &Model) -> ModelDiagnosticsReport {
                         let outside_rf = ch_idx.is_some_and(|idx| !rf_channels.contains(&idx));
                         let has_signal_readers =
                             outgoing.get(l.to.as_str()).is_some_and(|v| !v.is_empty());
-                        let has_hidden_readers =
-                            graph_edges.iter().any(|(_, to, _, _)| to == &l.to);
+                        let dest_fields: BTreeSet<&str> = incoming
+                            .get(l.to.as_str())
+                            .map(|v| {
+                                v.iter()
+                                    .filter(|link| link.role == SignalRole::Destination)
+                                    .map(|link| link.field.as_str())
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let has_hidden_readers = graph_edges.iter().any(|(_, to, field, _)| {
+                            to == &l.to && !dest_fields.contains(field.as_str())
+                        });
                         outside_rf && !has_signal_readers && !has_hidden_readers
                     })
                 {

@@ -885,19 +885,6 @@ fn summarize_role(ext: &RoleExtraction) -> String {
     }
 }
 
-fn pair_best_items<'a>(ref_item: &'a RoleItem, target_items: &'a [RoleItem]) -> &'a RoleItem {
-    target_items
-        .iter()
-        .max_by_key(|cand| {
-            ref_item
-                .settings
-                .iter()
-                .filter(|(k, v)| cand.settings.get(*k) == Some(*v))
-                .count()
-        })
-        .unwrap_or(&target_items[0])
-}
-
 pub(crate) struct ModelForStandards {
     pub source_key: String,
     pub name: String,
@@ -1045,72 +1032,173 @@ pub(crate) fn compare_standards(
                         RoleExtraction::Present { items: ref_items },
                         RoleExtraction::Present { items: tgt_items },
                     ) => {
-                        let ref_item = &ref_items[0];
-                        let tgt_item = pair_best_items(ref_item, tgt_items);
-                        let mut keys: BTreeSet<&str> = BTreeSet::new();
-                        keys.extend(ref_item.settings.keys().map(String::as_str));
-                        keys.extend(tgt_item.settings.keys().map(String::as_str));
-                        let diffs: Vec<SettingDiff> = keys
-                            .into_iter()
-                            .map(|k| {
-                                let rv = ref_item
+                        // Greedy 1-to-1 matching across ALL reference and target items:
+                        // exact signature matches first, then best setting overlap.
+                        let mut used_tgt = vec![false; tgt_items.len()];
+                        let mut pairs: Vec<(&RoleItem, Option<&RoleItem>)> =
+                            Vec::with_capacity(ref_items.len());
+                        let mut unassigned_ref = Vec::new();
+                        for (ri, r_item) in ref_items.iter().enumerate() {
+                            if let Some(ti) = tgt_items
+                                .iter()
+                                .enumerate()
+                                .position(|(ti, t)| !used_tgt[ti] && t.signature == r_item.signature)
+                            {
+                                used_tgt[ti] = true;
+                                pairs.push((r_item, Some(&tgt_items[ti])));
+                            } else {
+                                unassigned_ref.push((ri, r_item));
+                            }
+                        }
+                        for (_, r_item) in unassigned_ref {
+                            let best_ti = tgt_items
+                                .iter()
+                                .enumerate()
+                                .filter(|(ti, _)| !used_tgt[*ti])
+                                .max_by_key(|(_, cand)| {
+                                    r_item
+                                        .settings
+                                        .iter()
+                                        .filter(|(k, v)| cand.settings.get(*k) == Some(*v))
+                                        .count()
+                                })
+                                .map(|(ti, _)| ti);
+                            if let Some(ti) = best_ti {
+                                used_tgt[ti] = true;
+                                pairs.push((r_item, Some(&tgt_items[ti])));
+                            } else {
+                                pairs.push((r_item, None));
+                            }
+                        }
+
+                        let multi = ref_items.len() > 1 || tgt_items.len() > 1;
+                        let mut diffs: Vec<SettingDiff> = Vec::new();
+                        let mut steps: Vec<String> = Vec::new();
+                        let mut notes: Vec<String> = Vec::new();
+
+                        for (idx, (r_item, maybe_t)) in pairs.iter().enumerate() {
+                            let prefix = if multi {
+                                format!("[#{} {}] ", idx + 1, r_item.slot_label)
+                            } else {
+                                String::new()
+                            };
+                            let Some(t_item) = maybe_t else {
+                                diffs.push(SettingDiff {
+                                    setting: format!("{}{} (missing)", prefix, r_item.slot_label),
+                                    reference: r_item.summary.clone(),
+                                    target: "Missing".into(),
+                                    differs: true,
+                                });
+                                steps.push(format!(
+                                    "Add {} entry on {} matching {} ({}).",
+                                    role.title(),
+                                    target.name,
+                                    r_item.slot_label,
+                                    r_item.summary
+                                ));
+                                continue;
+                            };
+
+                            if r_item.slot_label != t_item.slot_label {
+                                notes.push(format!(
+                                    "Matched by role (not slot index): {} ↔ {}.",
+                                    r_item.slot_label, t_item.slot_label
+                                ));
+                            } else {
+                                notes.push(format!(
+                                    "Matched {} by role and behavior.",
+                                    t_item.slot_label
+                                ));
+                            }
+
+                            let mut keys: BTreeSet<&str> = BTreeSet::new();
+                            keys.extend(r_item.settings.keys().map(String::as_str));
+                            keys.extend(t_item.settings.keys().map(String::as_str));
+                            let mut item_diffs = Vec::new();
+                            for k in keys {
+                                let rv = r_item
                                     .settings
                                     .get(k)
                                     .cloned()
                                     .unwrap_or_else(|| "—".into());
-                                let tv = tgt_item
+                                let tv = t_item
                                     .settings
                                     .get(k)
                                     .cloned()
                                     .unwrap_or_else(|| "—".into());
                                 let differs = rv != tv;
-                                SettingDiff {
-                                    setting: k.to_owned(),
+                                item_diffs.push(SettingDiff {
+                                    setting: format!("{prefix}{k}"),
                                     reference: rv,
                                     target: tv,
                                     differs,
+                                });
+                            }
+                            if item_diffs.iter().any(|d| d.differs) {
+                                steps.push(format!(
+                                    "Open {} → {} on {}.",
+                                    role.title(),
+                                    t_item.slot_label,
+                                    target.name
+                                ));
+                                for d in item_diffs.iter().filter(|d| d.differs) {
+                                    steps.push(format!(
+                                        "Change {} from '{}' to '{}'.",
+                                        d.setting, d.target, d.reference
+                                    ));
                                 }
-                            })
-                            .collect();
+                            }
+                            diffs.extend(item_diffs);
+                        }
+
+                        for (ti, t_item) in tgt_items.iter().enumerate() {
+                            if used_tgt[ti] {
+                                continue;
+                            }
+                            diffs.push(SettingDiff {
+                                setting: format!("{} (extra in target)", t_item.slot_label),
+                                reference: "Not in reference".into(),
+                                target: t_item.summary.clone(),
+                                differs: true,
+                            });
+                            steps.push(format!(
+                                "Review extra {} entry ({}) in {} and remove or disable if unintended.",
+                                role.title(),
+                                t_item.slot_label,
+                                target.name
+                            ));
+                        }
+
                         let any_diff = diffs.iter().any(|d| d.differs);
-                        let slot_note = if ref_item.slot_label != tgt_item.slot_label {
-                            format!(
-                                "Matched by role (not slot index): {} ↔ {}.",
-                                ref_item.slot_label, tgt_item.slot_label
-                            )
+                        let target_summary = if tgt_items.len() == 1 {
+                            tgt_items[0].summary.clone()
                         } else {
-                            format!("Matched {} by role and behavior.", tgt_item.slot_label)
+                            format!("{} entries ({})", tgt_items.len(), tgt_items[0].summary)
                         };
+                        let match_note = if notes.is_empty() {
+                            format!("Compared {} reference entries.", ref_items.len())
+                        } else {
+                            notes.join(" ")
+                        };
+
                         if !any_diff {
                             same_count += 1;
                             StandardsCell {
                                 role,
                                 status: CompareStatus::Same,
-                                target_summary: tgt_item.summary.clone(),
-                                match_note: slot_note,
+                                target_summary,
+                                match_note,
                                 diffs,
                                 ethos_steps: vec!["Already matches the reference standard.".into()],
                                 target_setting_path: None,
                             }
                         } else {
                             different_count += 1;
-                            let mut steps = vec![format!(
-                                "Open {} → {} on {}.",
-                                role.title(),
-                                tgt_item.slot_label,
-                                target.name
-                            )];
-                            for d in diffs.iter().filter(|d| d.differs) {
-                                steps.push(format!(
-                                    "Change {} from '{}' to '{}'.",
-                                    d.setting, d.target, d.reference
-                                ));
-                            }
                             StandardsCell {
                                 role,
                                 status: CompareStatus::Different,
-                                target_summary: tgt_item.summary.clone(),
-                                match_note: slot_note,
+                                target_summary,
+                                match_note,
                                 diffs,
                                 ethos_steps: steps,
                                 target_setting_path: None,
