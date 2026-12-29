@@ -33,6 +33,10 @@
   border-radius: 8px;
   background: var(--panel);
 }
+.ms-matrix table { width: max-content; min-width: 100%; }
+.ms-matrix th, .ms-matrix td { min-width: 118px; }
+.ms-matrix th:first-child, .ms-matrix td:first-child { min-width: 165px; white-space: nowrap; }
+.ms-matrix th:nth-child(2), .ms-matrix td:nth-child(2) { min-width: 170px; }
 .ms-cell-btn {
   display: flex;
   flex-direction: column;

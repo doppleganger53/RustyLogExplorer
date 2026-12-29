@@ -16,6 +16,7 @@ export async function checkLibraryAndFleet(session, { click, choose, visible, fi
   // 1. Model Library (#170): multiple folders, unreadable entry, open & return keeping filter.
   await click('[data-model-tab=library]');
   await choose('[data-model-library-add-models]', libA);
+  await visible('[data-model-library-list]', 'Bench');
   await choose('[data-model-library-add-models]', libB);
   evidence.library = await visible('[data-model-library-list]', 'bench-aw.bin');
   await visible('[data-model-library-list]', 'Unreadable or unsupported files (1)');

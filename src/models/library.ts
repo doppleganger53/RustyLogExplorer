@@ -77,6 +77,7 @@ export function mountModelLibrary(host: HTMLElement, callbacks: ModelLibraryCall
   async function runAction(label: string, fn: () => Promise<ModelLibrarySnapshot | void>): Promise<ModelLibrarySnapshot | null> {
     if (busy || !isTauri()) return null;
     busy = true;
+    rootsBar.inert = true;
     statusEl.textContent = label;
     try {
       const next = await fn();
@@ -91,6 +92,7 @@ export function mountModelLibrary(host: HTMLElement, callbacks: ModelLibraryCall
       return null;
     } finally {
       busy = false;
+      rootsBar.inert = false;
     }
   }
 
