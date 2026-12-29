@@ -557,10 +557,16 @@ export async function verifyFleet(browser, options) {
   await waitUi('replacement cleared the issue without adding a flight', () =>
     document.querySelector('[data-trend-errors]')?.textContent === '0' &&
     document.querySelector('[data-trend-automatic]')?.textContent === '0');
-  await click('[data-report-retry]');
+  await holdCommand(browser, 'trend_refresh', () => click('[data-report-retry]'), async () => {
+    await click('[data-trend-updates]');
+    assert(await dom(showing, '[data-trend-report] [data-pending-id]:disabled'),
+      'A pending interval cannot be opened from a superseded flight list');
+    await pressKey('Escape', 27);
+  });
   await waitUi('repeat scan settled', showing, ready);
   // Six reference files, day7, day8, day9, its duplicate, pending Moth and repaired Raven.
   const fullReads = await checkReadCount(browser, 12);
+  assert(await dom(showing, '[data-trend-report] [data-pending-id]:enabled'));
   assert.match(await dom(() => document.querySelector('[data-report-body]').innerText), /\b0 analyzed this scan/);
   await pressKey('Escape', 27);
   const inbox = await checkInbox(browser, options, last);

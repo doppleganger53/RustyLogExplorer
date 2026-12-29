@@ -30,7 +30,7 @@ function text<K extends keyof HTMLElementTagNameMap>(tag: K, content: string) {
   return el;
 }
 
-function summary(host: HTMLElement, data: TrendSnapshot, batch: TrendSnapshot) {
+function summary(host: HTMLElement, data: TrendSnapshot, batch: TrendSnapshot, refreshing: boolean) {
   const { fleet } = data;
   const ids = new Set(batch.added);
   const additions = batch.fleet.flights.filter(f => ids.has(f.id));
@@ -72,6 +72,7 @@ function summary(host: HTMLElement, data: TrendSnapshot, batch: TrendSnapshot) {
     for (const flight of fleet.pendingFlights) {
       const button = text("button", `${flight.aircraft} · ${flight.displayStart} · ${flight.duration}`);
       button.dataset.pendingId = flight.candidateId;
+      button.disabled = refreshing;
       button.title = "Review in Flight Logs · " + flight.path;
       const item = text("li", "");
       item.append(button);
@@ -150,7 +151,7 @@ export function monitorFleet(app: HTMLElement, hooks: Hooks) {
 
   function showReport() {
     const focus = (document.activeElement as HTMLElement | null)?.dataset.pendingId;
-    if (snapshot?.revision) summary(body, snapshot, batch ?? snapshot);
+    if (snapshot?.revision) summary(body, snapshot, batch ?? snapshot, running);
     else {
       body.replaceChildren();
       if (snapshot?.fleet.incomplete.length) {
@@ -212,7 +213,9 @@ export function monitorFleet(app: HTMLElement, hooks: Hooks) {
     inbox.reviewSources();
   };
   function review(id?: string) {
-    const target = snapshot?.fleet.pendingFlights.find(item => !id || item.candidateId === id);
+    if (running || !snapshot?.revision) return;
+    const target = snapshot.fleet.pendingFlights.find(item => !id || item.candidateId === id);
+    if (id && !target) return;
     report.close();
     hooks.review(target?.aircraft, target?.candidateId);
   }
