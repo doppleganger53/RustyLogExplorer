@@ -15,6 +15,7 @@
   overflow-wrap: anywhere;
   --tc-gutter: clamp(12px, 3vw, 22px);
 }
+.trend-controls :is(.open-button, .primary-button) { font-size: inherit; }
 .trend-controls[open] { display: flex; flex-direction: column; }
 .trend-controls::backdrop { background: #03080ead; }
 .trend-controls :is(header, footer) {

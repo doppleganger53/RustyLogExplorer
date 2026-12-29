@@ -137,6 +137,7 @@ fn combined_margins_and_nonpositive_values() {
         (Role::ServoCurrent, 0.25, 0.75, 0.5),
         (Role::ReceiverCurrent, 4., 6., 2.),
         (Role::Rail, 6., 5.7, 0.30),
+        (Role::Rail, 4.02, 3.72, 0.30),
         (Role::Rpm, 1500., 1300., 200.),
     ] {
         let f = scored(role, seed, &[value]);
@@ -175,6 +176,9 @@ fn path_exposure_streak_starts_in_learning_and_recovers_on_durations() {
     assert_eq!(streak.recovered.as_deref(), Some("F3"));
     assert_eq!(streak.severity, Severity::Watch);
     assert!(h.sensors[0].points.iter().all(|p| !p.hit));
+    assert!(h.sensors[0].points[..3]
+        .iter()
+        .all(|p| p.reference.is_empty()));
 }
 
 #[test]
@@ -429,13 +433,17 @@ fn critical_requires_period_binding_and_new_evidence_breaks_snooze() {
 }
 #[test]
 fn partial_event_review_keeps_unseen_evidence_and_never_admits_incident() {
-    let mut f = fleet(Role::ReceiverVfr, &[90.; 15]);
+    let mut f = fleet(Role::ReceiverVfr, &[90.; 22]);
+    let later = f.flights.split_off(15);
     obs(&mut f, 7).runs.extend([run(0., 4.), run(10., 14.)]);
     let mut settings = Settings::default();
     let before = replay_at(&f, &settings);
     let event = finding(&before, Kind::Event);
     let second = &event.evidence[1].id;
     settings.reviewed.insert(second.clone());
+    settings
+        .reviewed_through
+        .insert(second.clone(), f.flights[14].display_start.clone());
     settings
         .review_batches
         .insert(second.clone(), event.id.clone());
@@ -444,9 +452,28 @@ fn partial_event_review_keeps_unseen_evidence_and_never_admits_incident() {
     assert_eq!(after.findings.len(), 2);
     assert_ne!(after.findings[0].id, after.findings[1].id);
     assert_eq!(before.sensors, after.sensors);
-    let reference = &after.sensors[0].points[14].reference;
-    assert!(!reference.contains(&7));
-    assert!(reference.contains(&8));
+    assert_eq!(
+        after.sensors[0].points[14].reference,
+        (0..7).collect::<Vec<_>>()
+    );
+    f.flights.extend(later);
+    let partial = replay_at(&f, &settings);
+    assert_eq!(
+        partial.sensors[0].points[21].reference,
+        (0..7).collect::<Vec<_>>()
+    );
+
+    let first = &event.evidence[0].id;
+    settings.reviewed.insert(first.clone());
+    settings
+        .reviewed_through
+        .insert(first.clone(), f.flights[14].display_start.clone());
+    let complete = replay_at(&f, &settings);
+    assert_eq!(&complete.sensors[0].points[..15], &before.sensors[0].points);
+    assert_eq!(
+        complete.sensors[0].points[21].reference,
+        vec![0, 1, 2, 3, 4, 5, 6, 15]
+    );
 }
 
 #[test]
@@ -693,6 +720,10 @@ fn replacing_turbine_and_critical_limits_retains_original_breaches() {
         assert!(after.findings.contains(old));
     }
     assert_eq!(after.sensors[0].rule.installation, "New turbine");
+    assert_eq!(
+        after.sensors[0].period_rules["initial"].installation,
+        "Original turbine"
+    );
     assert_eq!(after.sensors[0].points[0].runs[0].threshold, 800.);
     assert_eq!(after.sensors[0].points[1].runs[0].threshold, 850.);
     assert_eq!(after.sensors[0].points[0].runs[1].threshold, 820.);
@@ -719,4 +750,194 @@ fn replacing_turbine_and_critical_limits_retains_original_breaches() {
         ),
         after.sensors[0].rule
     );
+}
+
+#[test]
+fn learning_needs_seven_clean_flights_after_the_reviewed_interval() {
+    let mut f = scored(
+        Role::ReceiverVfr,
+        70.,
+        &[99., 99., 99., 99., 99., 99., 99., 99., 99., 89.],
+    );
+    for i in 0..7 {
+        obs(&mut f, i).runs.push(run(0., 4.));
+    }
+    let later = f.flights.split_off(9);
+    let mut settings = Settings::default();
+    let before = replay_at(&f, &settings);
+    assert!(before.sensors[0]
+        .points
+        .iter()
+        .all(|p| p.qualified && p.reference.is_empty()));
+    let event = finding(&before, Kind::Event);
+    for e in &event.evidence {
+        settings.reviewed.insert(e.id.clone());
+        settings
+            .reviewed_through
+            .insert(e.id.clone(), f.flights[8].display_start.clone());
+    }
+    f.flights.extend(later);
+    let after = replay_at(&f, &settings);
+    let points = &after.sensors[0].points;
+    assert_eq!(&points[..9], &before.sensors[0].points);
+    assert!(points[15].threshold.is_none());
+    assert_eq!(points[16].reference, (9..16).collect::<Vec<_>>());
+    assert_eq!(points[16].median, Some(99.));
+    assert!(points[16].hit);
+}
+
+#[test]
+fn event_freeze_holds_pending_members_but_comparisons_continue() {
+    let mut f = scored(
+        Role::ReceiverVfr,
+        99.,
+        &[99., 88., 88., 99., 99., 99., 99., 99., 99.],
+    );
+    obs(&mut f, 8).runs.push(run(0., 4.));
+    let h = replay_at(&f, &Settings::default());
+    let p = &h.sensors[0].points;
+    assert!(p[8].hit && p[9].hit);
+    assert_eq!(finding(&h, Kind::Trend).queue, Queue::History);
+    assert_eq!(finding(&h, Kind::Event).queue, Queue::Active);
+    assert_eq!(p[15].reference, (0..7).collect::<Vec<_>>());
+}
+
+#[test]
+fn decimal_drift_at_the_margin_counts_without_rounding_near_misses() {
+    let values: Vec<_> = (0..13).map(|i| 4.02 - 0.30 * i as f64 / 11.).collect();
+    let h = replay_at(&fleet(Role::Rail, &values), &Settings::default());
+    assert_eq!(finding(&h, Kind::Drift).opened, "F12");
+    let h = replay_at(
+        &scored(Role::Rail, 4.02, &[3.720000001]),
+        &Settings::default(),
+    );
+    assert!(!h.sensors[0].points[7].hit);
+}
+
+#[test]
+fn context_channels_require_an_applicable_monitor_for_in_range() {
+    for role in [Role::Rssi, Role::ServoVoltage, Role::CellVoltage] {
+        let mut f = fleet(role, &[5.]);
+        let o = obs(&mut f, 0);
+        o.raw_context.push(ContextValue {
+            label: "Power".into(),
+            value: Some(25.),
+            unit: "mW".into(),
+        });
+        let id = o.id.clone();
+        let mut settings = Settings::default();
+        let h = replay_at(&f, &settings);
+        assert_eq!(h.sensors[0].condition, Condition::ContextOnly);
+        assert_eq!(h.sensors[0].points[0].raw_context[0].value, Some(25.));
+        settings.overrides.insert(
+            id.clone(),
+            Patch {
+                critical: Some(Critical {
+                    enabled: true,
+                    threshold: 2.,
+                    unit: "%".into(),
+                    direction: Direction::Below,
+                    seconds: 1.,
+                    hardware: "Test hardware".into(),
+                    period: "initial".into(),
+                    provenance: "pilot".into(),
+                    ..Critical::default()
+                }),
+                ..Patch::default()
+            },
+        );
+        assert_eq!(
+            replay_at(&f, &settings).sensors[0].condition,
+            Condition::InRange
+        );
+        settings
+            .overrides
+            .get_mut(&id)
+            .unwrap()
+            .critical
+            .as_mut()
+            .unwrap()
+            .enabled = false;
+        assert_eq!(
+            replay_at(&f, &settings).sensors[0].condition,
+            Condition::ContextOnly
+        );
+    }
+}
+
+#[test]
+fn linked_calculations_keep_their_own_meanings_and_reference_members() {
+    let mut f = fleet(Role::ReceiverVfr, &[98., 76.]);
+    let mut settings = Settings::default();
+    settings.aliases.insert("Old".into(), "Plane".into());
+    for (i, (aircraft, meaning)) in [("Plane", "Link quality"), ("Old", "Path quality")]
+        .into_iter()
+        .enumerate()
+    {
+        f.flights[i].aircraft = aircraft.into();
+        let o = obs(&mut f, i);
+        o.id = sensor_id(aircraft, "A", "%", Role::Calculated);
+        o.calculation = Some(meaning.into());
+        settings.assignments.insert(
+            o.id.clone(),
+            Assignment {
+                role: Role::ReceiverVfr,
+                confirmed_meaning: meaning.into(),
+                ..Assignment::default()
+            },
+        );
+    }
+    let h = replay_at(&f, &settings);
+    assert_eq!(h.sensors.len(), 2);
+    for (i, flight) in f.flights.iter().enumerate() {
+        let o = &flight.summary.observations[0];
+        let s = h.sensors.iter().find(|s| s.id == o.id).unwrap();
+        assert_eq!(s.aircraft, "Plane");
+        assert_eq!(s.calculation, o.calculation);
+        assert_eq!(s.points[i].reference, vec![i]);
+        assert!(!s.points[1 - i].qualified);
+    }
+}
+
+#[test]
+fn unverified_runs_neither_open_events_nor_break_or_recover_streaks() {
+    let mut f = fleet(Role::PathVfr, &[50.; 5]);
+    for i in 0..5 {
+        let rule = if i == 0 || i == 2 {
+            "Path VFR low"
+        } else {
+            "Path VFR low (unverified)"
+        };
+        obs(&mut f, i).runs.push(Run {
+            rule: rule.into(),
+            ..run(0., 10.)
+        });
+    }
+    let h = replay_at(&f, &Settings::default());
+    assert_eq!(h.findings.len(), 1);
+    let item = finding(&h, Kind::Streak);
+    assert_eq!(item.opened, "F2");
+    assert_eq!(item.queue, Queue::Active);
+    assert_eq!(item.evidence.len(), 2);
+    assert_eq!(h.sensors[0].points[1].runs.len(), 1);
+}
+
+#[test]
+fn verified_path_exposure_can_vote_when_sustained_extreme_is_unverified() {
+    let mut f = fleet(Role::PathVfr, &[0.; 3]);
+    for i in 0..3 {
+        let o = obs(&mut f, i);
+        o.reason = Some(UNVERIFIED_RF_WINDOW.into());
+        o.runs.push(Run {
+            rule: "Path VFR low".into(),
+            ..run(50., 60.)
+        });
+    }
+    obs(&mut f, 1).row_coverage = 0.7;
+    let h = replay_at(&f, &Settings::default());
+    assert_eq!(finding(&h, Kind::Streak).opened, "F2");
+    assert!(h.sensors[0]
+        .points
+        .iter()
+        .all(|p| !p.qualified && p.reference.is_empty()));
 }

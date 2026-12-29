@@ -7,7 +7,7 @@ fn varying(s: &Source) -> bool {
 
 // A flat column alone is not evidence of freshness. A participating companion
 // on the same device can give independent evidence of ongoing updates.
-pub(super) fn fresh(all: &[Source], s: &Source) -> bool {
+fn fresh(all: &[Source], s: &Source) -> bool {
     if varying(s) {
         return true;
     }
@@ -16,8 +16,6 @@ pub(super) fn fresh(all: &[Source], s: &Source) -> bool {
             && p.suffix == s.suffix
             && varying(p)
             && match s.role {
-                ReceiverVfr => matches!(p.role, PathVfr | Rssi),
-                PathVfr => p.role == Rssi && p.device == s.device,
                 ServoCurrent | ServoTemperature | ServoVoltage => {
                     p.device == s.device
                         && matches!(p.role, ServoCurrent | ServoTemperature | ServoVoltage)
@@ -45,8 +43,6 @@ pub(super) fn applicable(all: &[Source], s: &Source, rule: &RuleSpec, o: &mut Ob
         && (!rule.confirmed || rule.installation.trim().is_empty())
     {
         Some("Confirm the active path and installation")
-    } else if o.role == PathVfr && !s.values.iter().any(|&v| v > 0.) {
-        Some("Path participation unknown")
     } else if o.role == Fuel && !rule.confirmed {
         Some("Confirm a calibrated physical remaining-fuel gauge")
     } else if o.role == Fuel && (!monotonic(&s.values, false) || !varying(s)) {
@@ -60,7 +56,9 @@ pub(super) fn applicable(all: &[Source], s: &Source, rule: &RuleSpec, o: &mut Ob
         skip(o, reason);
         return false;
     }
-    if !fresh(all, s) {
+    // RF freshness is verified on the credited interval so unverified
+    // exposure remains available as distinct, non-voting evidence.
+    if !matches!(o.role, ReceiverVfr | PathVfr) && !fresh(all, s) {
         skip(o, "Freshness unverified on a constant signal");
         return false;
     }
@@ -293,6 +291,11 @@ pub(super) fn describe(
     else {
         return;
     };
+    let raw_anchor = o
+        .raw
+        .as_ref()
+        .map(|w| w.row - input.start)
+        .filter(|&i| i != anchor);
     for p in all {
         if p.ambiguous {
             continue;
@@ -319,10 +322,16 @@ pub(super) fn describe(
         if !show {
             continue;
         }
-        let value = p
-            .at(anchor)
-            .filter(|&v| p.aux != Some(Aux::Power) || v > 0.);
+        let at = |i| p.at(i).filter(|&v| p.aux != Some(Aux::Power) || v > 0.);
+        let value = at(anchor);
         detail(o, p.label.clone(), value, &p.unit);
+        if let Some(raw) = raw_anchor {
+            o.raw_context.push(ContextValue {
+                label: p.label.clone(),
+                value: at(raw),
+                unit: p.unit.clone(),
+            });
+        }
         if p.aux == Some(Aux::Power) || p.aux == Some(Aux::Mode) && o.group == Group::Propulsion {
             keys.push(format!("{}={value:?}", p.label));
             if let Some(w) = &o.sustained {
@@ -389,6 +398,13 @@ pub(super) fn describe(
     if matches!(o.role, WeakestCell | CellSpread) {
         for p in all.iter().filter(|p| s.contributors.contains(&p.label)) {
             detail(o, p.label.clone(), p.at(anchor), "V");
+            if let Some(raw) = raw_anchor {
+                o.raw_context.push(ContextValue {
+                    label: p.label.clone(),
+                    value: p.at(raw),
+                    unit: "V".into(),
+                });
+            }
         }
     }
 }

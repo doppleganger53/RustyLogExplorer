@@ -1,7 +1,7 @@
 import { esc } from "../flight-history/workspace-views";
 import { icon, required } from "../ui";
 import type { Assessment, ChartRange, EvidenceContext, Sensor, TrendFlight } from "./api";
-import { chartGeometry, chartWindow, flightLabel, formatReading, pan, reading, zoom, type Span } from "./chart-model";
+import { chartGeometry, chartWindow, exposureLabel, flightLabel, formatReading, pan, reading, zoom, type Span } from "./chart-model";
 
 const ranges: Record<ChartRange, string> = { last20: "Last 20", since: "Since change", all: "All flights" };
 const views = new WeakMap<HTMLElement, { key: string; span: Span }>();
@@ -12,7 +12,7 @@ function describe(s: Sensor, point: Assessment, flight: TrendFlight | undefined)
     point.sustained && "Sustained " + reading(s, point, "sustained"),
     point.raw && "Raw " + reading(s, point, "raw"),
     !point.raw && "Gap", point.reason, point.hit && "Trend hit",
-    point.runs.length && point.runs.length + " continuous runs",
+    exposureLabel(point),
     s.markers.includes(point.flightId) && "Equipment change",
   ].filter(Boolean).join(" · ");
 }

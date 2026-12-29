@@ -23,7 +23,7 @@ fn sign(direction: Direction) -> f64 {
 // Compare to the computed trigger (e.g. 6.0 - 0.3) to avoid cancellation
 // from subtracting the reading first. Never round to UI precision.
 fn reached(value: f64, trigger: f64, direction: Direction) -> bool {
-    sign(direction) * value >= sign(direction) * trigger
+    at_least(sign(direction) * value, sign(direction) * trigger)
 }
 
 #[derive(Clone, Copy)]
@@ -73,7 +73,7 @@ fn setup_change(history: &[Sample], sensor: &Sensor) -> Option<usize> {
     let first_jump = (changed[0].value - prior[SEED - 1].value).abs();
     if prior
         .windows(2)
-        .any(|pair| (pair[1].value - pair[0].value).abs() >= first_jump)
+        .any(|pair| at_least((pair[1].value - pair[0].value).abs(), first_jump))
     {
         return None;
     }
@@ -83,7 +83,7 @@ fn setup_change(history: &[Sample], sensor: &Sensor) -> Option<usize> {
     let mut low = f64::INFINITY;
     let mut high = f64::NEG_INFINITY;
     for m in changed {
-        let exceeds = |limit| side * m.value > side * base.center + limit;
+        let exceeds = |limit| !at_least(side * base.center + limit, side * m.value);
         if !exceeds(floor)
             || !(exceeds(3. * base.mad) || (meaningful && exceeds(0.5 * base.center)))
         {
@@ -92,7 +92,7 @@ fn setup_change(history: &[Sample], sensor: &Sensor) -> Option<usize> {
         low = low.min(m.value);
         high = high.max(m.value);
     }
-    (high <= low + 2. * base.margin).then_some(changed[0].index)
+    at_least(low + 2. * base.margin, high).then_some(changed[0].index)
 }
 
 fn drift_slope(samples: &[Sample]) -> f64 {
@@ -205,14 +205,21 @@ impl Trend {
                     .total_cmp(&run_duration(b))
                     .then_with(|| b.row.cmp(&a.row))
             });
-        let (hit, _, _) = self.path.push(
-            longest.map_or(0., run_duration),
-            rule.event_seconds.unwrap_or(10.),
-            Direction::Above,
-            true,
-            Kind::Streak,
-            out,
-        );
+        let seconds = rule.event_seconds.unwrap_or(10.);
+        let verified = longest.map_or(0., run_duration);
+        if verified < seconds
+            && point
+                .runs
+                .iter()
+                .any(|r| r.rule == "Path VFR low (unverified)" && run_duration(r) >= seconds)
+        {
+            // A possibly qualifying exposure is neither a hit nor a clean
+            // flight. Preserve the prior streak and any open episode.
+            return;
+        }
+        let (hit, _, _) =
+            self.path
+                .push(verified, seconds, Direction::Above, true, Kind::Streak, out);
         let Some(run) = longest.filter(|_| hit) else {
             self.first_path_hit = None;
             return;
@@ -235,7 +242,7 @@ impl Trend {
         &mut self,
         point: &mut Assessment,
         resolution: f64,
-        event: bool,
+        event_freeze: bool,
         out: &mut Episodes<'_>,
     ) {
         let sample = Sample {
@@ -254,8 +261,10 @@ impl Trend {
         }
         self.history.push(sample);
         if self.learning() {
-            self.members.push(sample);
-            self.reference(point);
+            if !event_freeze && !self.blocked() && self.first_path_hit.is_none() {
+                self.members.push(sample);
+                self.reference(point);
+            }
             return;
         }
         let rule = &out.sensor.rule;
@@ -277,7 +286,7 @@ impl Trend {
         );
         if rule.drift && self.history.len() == DRIFT_WINDOW {
             let slope = drift_slope(&self.history);
-            let hit = sign(rule.direction) * slope * 11. >= baseline.margin;
+            let hit = at_least(sign(rule.direction) * slope * 11., baseline.margin);
             if self.prior_slope_hit == Some(hit) {
                 if hit && self.drift.is_none() {
                     self.drift = Some(out.open(Kind::Drift, out.index));
@@ -307,9 +316,12 @@ impl Trend {
             self.frozen = Some(baseline);
             return;
         }
-        // Reviewing a raw event changes attention only. Never add the
-        // incident flight to an established clean reference, even on review.
-        if !was_blocked && !point.hit && !event {
+        // An event freezes admissions, never comparisons or recovery. This
+        // also holds clean candidates already waiting for five follow-ups.
+        if event_freeze {
+            return;
+        }
+        if !was_blocked && !point.hit && self.first_path_hit.is_none() {
             self.pending.push((self.qualified, sample));
         }
         // Even a clean candidate is absent from all five follow-up comparisons.

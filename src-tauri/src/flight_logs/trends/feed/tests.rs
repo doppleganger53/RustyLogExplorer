@@ -611,7 +611,7 @@ fn partial_overlap_in_distinct_recordings_requires_a_choice_and_keeps_originals(
 }
 
 #[test]
-fn linked_assignment_uses_original_flight_id_and_remeasures_on_undo() {
+fn linked_calculations_keep_source_assignments_across_edits_and_cache_reuse() {
     use super::super::model::{sensor_id, Assignment, Group};
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path();
@@ -630,9 +630,25 @@ fn linked_assignment_uses_original_flight_id_and_remeasures_on_undo() {
         .iter()
         .find(|o| o.role == Role::Calculated)
         .unwrap();
-    let mut assigned = settings.clone();
+    let target = sensor_id("Falcon", &o.label, &o.original_unit, Role::Calculated);
+    let mut target_only = settings.clone();
+    target_only.assignments.insert(
+        target.clone(),
+        Assignment {
+            role: Role::ReceiverCurrent,
+            group: Group::Receiver,
+            confirmed_meaning: "Receiver load".into(),
+            ..Default::default()
+        },
+    );
+    assert!(!needs_remeasurement(&fleet, &settings, &target_only));
+    assert_eq!(
+        scan_with(root, Scan::Incremental, &target_only).read_count,
+        0
+    );
+    let mut assigned = target_only.clone();
     assigned.assignments.insert(
-        sensor_id("Falcon", &o.label, &o.original_unit, Role::Calculated),
+        o.id.clone(),
         Assignment {
             role: Role::ServoCurrent,
             group: Group::Servos,
@@ -640,7 +656,7 @@ fn linked_assignment_uses_original_flight_id_and_remeasures_on_undo() {
             ..Default::default()
         },
     );
-    assert!(needs_remeasurement(&fleet, &settings, &assigned));
+    assert!(needs_remeasurement(&fleet, &target_only, &assigned));
     let changed = scan_with(root, Scan::Incremental, &assigned);
     assert_eq!(changed.read_count, 1);
     assert_eq!(changed.flights[0].id, f.id);
@@ -649,18 +665,98 @@ fn linked_assignment_uses_original_flight_id_and_remeasures_on_undo() {
         .observations
         .iter()
         .any(|a| a.id == o.id && a.role == Role::ServoCurrent));
-    assert_eq!(scan_with(root, Scan::Incremental, &assigned).read_count, 0);
-    assert!(needs_remeasurement(&changed, &assigned, &settings));
+    let mut other_sensor = assigned.clone();
+    other_sensor.overrides.insert(
+        target,
+        Patch {
+            confirmed: Some(true),
+            ..Default::default()
+        },
+    );
+    assert!(!needs_remeasurement(&changed, &assigned, &other_sensor));
+    let warm = scan_with(root, Scan::Incremental, &other_sensor);
+    assert_eq!(warm.read_count, 0);
+    assert_eq!(warm.flights[0].summary, changed.flights[0].summary);
+    let mut local_sensor = assigned.clone();
+    local_sensor.overrides.insert(
+        o.id.clone(),
+        Patch {
+            confirmed: Some(true),
+            ..Default::default()
+        },
+    );
+    assert!(needs_remeasurement(&changed, &assigned, &local_sensor));
+    assert!(needs_remeasurement(&changed, &assigned, &target_only));
     let undo = remeasure(
         &changed,
         root,
         &root.join("books"),
         &root.join("state.sqlite3"),
         &assigned,
-        &settings,
+        &target_only,
     )
     .unwrap();
     assert_eq!(undo.flights[0].summary, f.summary);
+    let refreshed = scan_with(root, Scan::Incremental, &target_only);
+    assert_eq!(refreshed.read_count, 1);
+    assert_eq!(refreshed.flights[0].summary, undo.flights[0].summary);
+}
+
+#[test]
+fn alias_edits_remeasure_both_selected_and_alternate_recordings() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    fs::write(root.join("Swift-2026-08-01.csv"), synthetic()).unwrap();
+    fs::write(
+        root.join("Swift-2026-08-02.csv"),
+        synthetic().replace(";123;", ";125;"),
+    )
+    .unwrap();
+    fs::write(
+        root.join("Falcon-2026-08-03.csv"),
+        synthetic().replace("2026-08-01", "2026-08-03"),
+    )
+    .unwrap();
+    let original = scan(root);
+    let conflict = &original.conflicts[0];
+    let mut before = Settings::default();
+    before
+        .sources
+        .insert(conflict.id.clone(), conflict.options[0].id.clone());
+    before.overrides.insert(
+        receiver(&original.flights[0]).id.clone(),
+        Patch {
+            event_threshold: Some(99.),
+            ..Default::default()
+        },
+    );
+    let selected = project(scan_with(root, Scan::Incremental, &before), &before);
+    assert!(receiver(&selected.flights[1]).runs.is_empty());
+    let mut linked = before.clone();
+    linked.aliases.insert("Swift".into(), "Falcon".into());
+    let preview = remeasure(
+        &selected,
+        root,
+        &root.join("books"),
+        &root.join("state.sqlite3"),
+        &before,
+        &linked,
+    )
+    .unwrap();
+    assert_eq!(preview.flights[1].id, conflict.options[0].id);
+    assert!(!receiver(&preview.flights[1]).runs.is_empty());
+    assert!(preview.conflicts[0]
+        .options
+        .iter()
+        .all(|f| !receiver(f).runs.is_empty()));
+    linked
+        .sources
+        .insert(conflict.id.clone(), conflict.options[1].id.clone());
+    let switched = resolve_sources(&preview, &linked);
+    let refreshed = project(scan_with(root, Scan::Incremental, &linked), &linked);
+    assert_eq!(switched.flights[1].id, conflict.options[1].id);
+    assert_eq!(switched.flights[1].summary, refreshed.flights[1].summary);
+    assert!(!receiver(&switched.flights[1]).runs.is_empty());
 }
 
 #[test]

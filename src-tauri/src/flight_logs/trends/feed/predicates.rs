@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use super::super::model::{sensor_id, Assignment, Direction, Observation, Patch, Role};
+use super::super::model::{sensor_id, Assignment, Direction, Observation, Patch};
 use super::{flight_id, key, measure, resolve_sources, Fleet, Flight, Measurements, Settings};
 use crate::flight_logs::history::checked_recording_bytes;
 use crate::logbook;
@@ -33,23 +33,17 @@ fn predicate<'a>(
 ) -> Predicate<'a> {
     let target = canonical(aircraft, settings);
     let linked;
-    let id = if target == aircraft {
+    // A shared label does not establish the same calculation on two models.
+    // Keep the recorded ID even after the pilot assigns a physical role.
+    let id = if target == aircraft || o.calculation.is_some() {
         &o.id
     } else {
-        let role = if o.calculation.is_some() {
-            Role::Calculated
-        } else {
-            o.role
-        };
-        linked = sensor_id(target, &o.label, &o.original_unit, role);
+        linked = sensor_id(target, &o.label, &o.original_unit, o.role);
         &linked
     };
     let rule = settings.effective_at(target, id, o.role, o.group, start);
     Predicate {
-        assignment: settings
-            .assignments
-            .get(id)
-            .or_else(|| settings.assignments.get(&o.id)),
+        assignment: settings.assignments.get(id),
         confirmed: rule.confirmed,
         installation: rule.installation,
         window: rule.window,

@@ -4,7 +4,9 @@ import { groups, type Assessment, type EvidenceContext, type Group, type Sensor 
 import { mountChart } from "./chart";
 import { contextValue, flightLabel, formatReading, reading, type Anchor } from "./chart-model";
 import { conditionLabel, groupKeys, groupLeader, statusOrder } from "./list-model";
-import { contributorChoice, drawer, fresh, inspect, ruleSummary, showDetails, showReadings } from "./readings";
+import {
+  cancelInspection, contributorChoice, drawer, fresh, inspect, ruleSummary, selectedContext, showDetails, showReadings,
+} from "./readings";
 import { baselineFor } from "./trace";
 import "./evidence.css";
 
@@ -64,32 +66,33 @@ function chooseChannel(ctx: EvidenceContext, sensors: Sensor[]) {
 }
 
 function stats(s: Sensor, p: Assessment, anchor: Anchor) {
+  const rule = s.periodRules?.[p.period] ?? s.rule;
   const rise = p.absoluteSustained !== null || p.absoluteRaw !== null;
   const plot = (v: number | null) => esc(formatReading(s, v, rise));
   const metric = (label: string, value: string) => `<small>${label}</small><strong>${value}</strong>`;
   const target = (key: Anchor, label: string) =>
     `<button data-trend-anchor="${key}" data-trend-focus="anchor-${key}" aria-pressed="${key === anchor}"
-      title="Open Telemetry at the ${key} reading" ${!p[key] ? "disabled" : ""}>
+      title="Select the ${key} reading for context and Telemetry" ${!p[key] ? "disabled" : ""}>
       ${metric(label, esc(reading(s, p, key)))}</button>`;
-  const raw = s.role === "rpm" || s.rule.direction === "above" ? "Raw peak" : "Raw low";
-  const comparison = s.rule.trend
+  const raw = s.role === "rpm" || rule.direction === "above" ? "Raw peak" : "Raw low";
+  const comparison = rule.trend
     ? metric(`Reference${rise ? " ΔT" : ""} · ${p.reference.length} flights`, plot(p.median))
     : metric("Valid rows", Math.round(p.rowCoverage * 100) + "%");
-  const summary = s.rule.trend
+  const summary = rule.trend
     ? metric(p.threshold === null ? "Trend hits" :
-      (s.rule.direction === "above" ? "At or above " : "At or below ") + plot(p.threshold),
+      (rule.direction === "above" ? "At or above " : "At or below ") + plot(p.threshold),
       p.denominator ? `${p.hits} of ${p.denominator} flights` : p.qualified ? "Learning" : "Unscored")
+    : s.condition === "contextOnly" ? metric("Time coverage", Math.round(p.timeCoverage * 100) + "%")
     : metric("Continuous runs", String(p.runs.length));
-  return `${target("sustained", "Sustained · " + s.rule.window + " s")}${target("raw", raw)}
+  return `${target("sustained", "Sustained · " + rule.window + " s")}${target("raw", raw)}
     <div>${comparison}</div><div>${summary}</div>`;
 }
 
-function context(p: Assessment) {
-  const sample = p.sustained ?? p.raw;
-  if (!sample) return '<strong>Gap · flight kept</strong>';
-  const row = `${p.sustained ? "Sustained" : "Raw"} · row ${sample.row}`;
-  const values = p.context.map(c => `<div><small>${esc(c.label)}</small><strong>${esc(contextValue(c))}</strong></div>`);
-  return `<div><small>${esc(row)}</small><strong>${Math.round(p.timeCoverage * 100)}% coverage</strong></div>
+function context(p: Assessment, anchor: Anchor) {
+  const selected = selectedContext(p, anchor);
+  if (!selected) return '<strong>Gap · flight kept</strong>';
+  const values = selected.values.map(c => `<div><small>${esc(c.label)}</small><strong>${esc(contextValue(c))}</strong></div>`);
+  return `<div><small>${esc(selected.label)}</small><strong>${Math.round(p.timeCoverage * 100)}% coverage</strong></div>
     ${values.slice(0, 3).join("")}
     ${values.length > 3 ? `<button data-trend-more data-trend-focus="more-context">+${values.length - 3} more</button>` : ""}`;
 }
@@ -120,7 +123,7 @@ export function renderEvidence(host: HTMLElement, ctx: EvidenceContext) {
   const setup = finding?.kind === "setup" && finding.queue !== "history";
   const review = finding?.kind === "event" && finding.queue !== "history";
   const rise = s.points.some(item => item.absoluteRaw !== null || item.absoluteSustained !== null);
-  const summary = [p.reason, s.warnings.at(0), finding?.explanation || ruleSummary(s)].filter(Boolean).join(" · ");
+  const summary = [p.reason, s.warnings.at(0), finding?.explanation || ruleSummary(s, p)].filter(Boolean).join(" · ");
   const accepted = s.points.filter(item => flights.get(item.flightId)?.reason === null).length;
   const preferred = preferredAnchor.get(s) ?? "sustained";
   let anchor: Anchor = p[preferred] ? preferred : p.raw ? "raw" : "sustained";
@@ -174,7 +177,7 @@ export function renderEvidence(host: HTMLElement, ctx: EvidenceContext) {
           </div>
           <small>${esc(f.displayStart)} · ${esc(f.duration || "Unknown duration")}</small>
         </div>
-        <div class="te-values">${context(p)}</div>
+        <div class="te-values" aria-live="polite">${context(p, anchor)}</div>
         <div class="te-actions">
           <button data-trend-locate data-trend-focus="locate" hidden>Show pinned flight</button>
           ${contributorChoice(s, p)}
@@ -189,10 +192,11 @@ export function renderEvidence(host: HTMLElement, ctx: EvidenceContext) {
     const button = host.querySelector<HTMLButtonElement>("[data-trend-" + name + "]");
     if (button) button.onclick = () => handler(button);
   };
+  const warning = required<HTMLElement>(host, "[role=alert]");
   const open = (button: HTMLButtonElement, compare = false) => {
-    void inspect(ctx, p, anchor, button, required(host, "[role=alert]"), compare ? baseline?.flightId : undefined);
+    void inspect(ctx, p, anchor, button, warning, compare ? baseline?.flightId : undefined);
   };
-  const details = () => showDetails(ctx, flights, p);
+  const details = () => showDetails(ctx, flights, p, anchor);
   const choose = () => chooseChannel(ctx, sensors);
   bind("chooser", choose);
   bind("others", choose);
@@ -213,10 +217,16 @@ export function renderEvidence(host: HTMLElement, ctx: EvidenceContext) {
     button.onclick = () => ctx.selectSensor(peers[Number(button.dataset.trendRelated)].id, p.flightId);
   }
   const anchors = host.querySelectorAll<HTMLButtonElement>("[data-trend-anchor]");
+  const contributor = host.querySelector<HTMLSelectElement>("[data-trend-contributor]");
+  if (contributor) contributor.onchange = () => cancelInspection(warning);
   for (const button of anchors) button.onclick = () => {
+    if (anchor === button.dataset.trendAnchor) return;
+    cancelInspection(warning);
     anchor = button.dataset.trendAnchor as Anchor;
     preferredAnchor.set(s, anchor);
     for (const other of anchors) other.setAttribute("aria-pressed", String(button === other));
+    required(host, ".te-values").innerHTML = context(p, anchor);
+    bind("more", details);
   };
   mountChart(host, ctx, p, flights, () => open(required(host, "[data-trend-inspect]")));
 }

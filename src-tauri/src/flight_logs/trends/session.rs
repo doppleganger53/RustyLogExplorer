@@ -99,15 +99,14 @@ impl Stored {
         // cannot generate duplicate notifications.
         let mut changes = Vec::new();
         for finding in &health.findings {
-            for flight in [Some(&finding.opened), finding.recovered.as_ref()]
-                .into_iter()
-                .flatten()
+            for (flight, recovered) in std::iter::once((&finding.opened, false))
+                .chain(finding.recovered.as_ref().map(|id| (id, true)))
             {
                 let event = Event {
                     aircraft: finding.aircraft.clone(),
                     series_id: finding.id.clone(),
                     flight_id: flight.clone(),
-                    recovered: finding.recovered.as_ref() == Some(flight),
+                    recovered,
                 };
                 if self.transitions.insert(event.clone()) {
                     changes.push(event);
@@ -215,17 +214,24 @@ impl TrendSession {
                 Some((generation, path.clone()));
         }
         let fleet = Arc::new(feed::project(fleet?, &data.settings));
+        let deferred = migration.is_some() && !fleet.incomplete.is_empty();
         if let Some(old) = &migration {
             old.translate(&fleet, &mut data);
+            if deferred {
+                data.notices = vec!["Settings upgrade pending. Refresh when all aircraft are readable. Your previous settings are unchanged.".into()];
+            }
         }
-        let mut health = health::evaluate(&fleet, &data.settings, &scope);
-        if let Some(old) = &migration {
-            old.suppress_duplicates(&mut health, &mut data);
-        }
-        let (added, mut changes) = data.reconcile(&fleet, &health);
-        if let Some(old) = &migration {
-            changes.retain(|e| !old.seen.contains_key(&e.flight_id));
-        }
+        let health = health::evaluate(&fleet, &data.settings, &scope);
+        let (added, changes) = if deferred {
+            // Announce additions and transitions once, on activation.
+            (Vec::new(), Vec::new())
+        } else {
+            let (added, mut changes) = data.reconcile(&fleet, &health);
+            if let Some(old) = &migration {
+                old.suppress_duplicates(&health, &mut changes);
+            }
+            (added, changes)
+        };
         check()?;
         let mut current = self.current.lock().map_err(|e| e.to_string())?;
         let unchanged = version != 0 && data == before;
@@ -248,10 +254,14 @@ impl TrendSession {
                     .eq(fleet.flights.iter().map(|f| (&f.id, f.number)))
                 && live.snapshot.health == health
         });
-        let revision = same.map_or_else(
-            || self.revision.fetch_add(1, Ordering::Relaxed) + 1,
-            |live| live.snapshot.revision,
-        );
+        let revision = if deferred {
+            0
+        } else {
+            same.map_or_else(
+                || self.revision.fetch_add(1, Ordering::Relaxed) + 1,
+                |live| live.snapshot.revision,
+            )
+        };
         let snapshot = Arc::new(Snapshot {
             root,
             output,
@@ -262,13 +272,20 @@ impl TrendSession {
             settings: data.settings.clone(),
             undo: data.undo.clone(),
             notices: data.notices.clone(),
-            checked_at: chrono::Utc::now().timestamp_millis(),
+            checked_at: if deferred {
+                0
+            } else {
+                chrono::Utc::now().timestamp_millis()
+            },
             added,
             changes,
         });
         check()?;
-        let version = if same.is_some() && scan == feed::Scan::Activity {
+        // Keep the read-only scan in memory so locked recordings can be
+        // probed. A retry reloads the original settings until activation.
+        let version = if deferred || (same.is_some() && scan == feed::Scan::Activity) {
             cached::check_version(&db, &scope, version, data.legacy_revision)?;
+            check()?;
             version
         } else {
             cached::publish(&mut db, &scope, version, &data, &snapshot, None, check)?

@@ -4,6 +4,15 @@ import { ruleScale } from "./forms.js";
 
 export type Anchor = ReadingRequest["anchor"];
 
+// A raw stretch can contain verified portions. Adding both together would
+// count some samples twice and make a data gap look like another alert.
+export function exposureLabel(point: Assessment) {
+  const unverified = point.runs.filter(run => run.rule.endsWith(" (unverified)")).length;
+  const verified = point.runs.length - unverified;
+  if (!unverified) return verified ? verified + (verified === 1 ? " continuous run" : " continuous runs") : "";
+  return [verified && verified + " verified", unverified + " unverified"].filter(Boolean).join(" · ");
+}
+
 export function flightLabel(flight: TrendFlight) {
   return flight.number === null ? "In app · " + flight.displayStart : "Flight #" + flight.number;
 }

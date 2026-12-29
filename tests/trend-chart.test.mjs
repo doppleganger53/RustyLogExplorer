@@ -1,11 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { defaults, setDisplayUnits } from "../test-results/js/display-units.js";
+import { cancelInspection, inspect, ruleSummary, selectedContext } from "../test-results/js/trends/readings.js";
 import {
-  chartGeometry, chartWindow, contextValue, flightLabel, formatDelta, formatReading, pan, reading, zoom,
+  chartGeometry, chartWindow, contextValue, exposureLabel, flightLabel, formatDelta, formatReading, pan, reading, zoom,
 } from "../test-results/js/trends/chart-model.js";
 
 const current = { label: "ELE L curr(A)", unit: "A", originalUnit: "A" };
+test("summaries distinguish verified portions from the original unverified RF stretch", () => {
+  const runs = [{rule: "Path VFR low (unverified)"}, {rule: "Path VFR low"}];
+  assert.equal(exposureLabel({runs}), "1 verified · 1 unverified");
+  assert.equal(exposureLabel({runs: runs.slice(1)}), "1 continuous run");
+  assert.equal(exposureLabel({runs: []}), "");
+});
 const temperature = { label: "ELE L temp(°F)", unit: "°C", originalUnit: "°F" };
 function point(value, extra = {}) {
   const window = value === null ? null : { value };
@@ -95,4 +102,79 @@ test("readings preserve current precision, zero, percentages, RF units and expli
   assert.equal(contextValue({ label: "Drive demand", value: null, unit: "%" }), "Unavailable");
   assert.equal(flightLabel({ displayStart: "Yesterday", number: null }), "In app · Yesterday");
   assert.equal(flightLabel({ number: 12 }), "Flight #12");
+});
+
+test("context and rules follow the selected sample and equipment period", () => {
+  const p = point(1, {
+    raw: { row: 80 }, sustained: { row: 40 },
+    context: [{ label: "Throttle", value: 50, unit: "%" }],
+    rawContext: [{ label: "Throttle", value: 90, unit: "%" }],
+  });
+  assert.deepEqual(selectedContext(p, "raw"), { label: "Raw · row 80", values: p.rawContext });
+  assert.deepEqual(selectedContext(p, "sustained"), { label: "Sustained · row 40", values: p.context });
+  assert.equal(selectedContext({ ...p, rawContext: [] }, "raw").values, p.context);
+  assert.equal(selectedContext(point(null), "raw"), null);
+  const sensor = { rule: { eventEnabled: false }, periodRules: { first: { eventEnabled: true } } };
+  assert.match(ruleSummary(sensor, p), /Continuous exposure/);
+  assert.match(ruleSummary(sensor, { ...p, period: "replacement" }), /Context only/);
+});
+
+function delayedReading() {
+  const calls = [];
+  const ctx = {
+    snapshot: { revision: 1 }, sensor: { ...current, id: "servo" }, finding: null, isCurrent: () => true,
+    actions: { openReading(request) {
+      const deferred = Promise.withResolvers();
+      calls.push({ ...deferred, request });
+      return deferred.promise;
+    } },
+  };
+  const cell = { value: "Cell 1" };
+  const anchor = { pressed: true, getAttribute() { return String(this.pressed); } };
+  const scope = { querySelector: selector => selector.includes("contributor") ? cell : anchor };
+  const button = {
+    disabled: false, ownerDocument: { querySelector: () => null },
+    closest: selector => selector === "dialog" ? null : scope,
+  };
+  const warning = { textContent: "" };
+  const open = () => inspect(ctx, point(1), "raw", button, warning);
+  return { calls, open, cell, anchor, warning, button };
+}
+
+test("changing anchor or cell while opening clears pending state on stale failure or return", async () => {
+  for (const reason of ["anchor", "contributor"]) {
+    const { calls, open, cell, anchor, warning, button } = delayedReading();
+    const pending = open();
+    assert.ok(button.disabled);
+    assert.equal(calls[0].request.isCurrent(), true);
+    if (reason === "anchor") anchor.pressed = false;
+    else cell.value = "Cell 2";
+    assert.equal(calls[0].request.isCurrent(), false);
+    if (reason === "anchor") calls[0].reject(new Error("stale failure"));
+    else calls[0].resolve(false);
+    await pending;
+    assert.equal(warning.textContent, "");
+    assert.equal(button.disabled, false);
+  }
+});
+
+test("a late success or rejection never clears a newer open or its error", async () => {
+  const { calls, open, warning, button } = delayedReading();
+  const old = open();
+  cancelInspection(warning);
+  assert.equal(warning.textContent, "");
+  const newer = open();
+  assert.equal(calls[0].request.isCurrent(), false);
+  calls[0].resolve(true);
+  await old;
+  assert.match(warning.textContent, /Opening/);
+  assert.ok(button.disabled);
+  cancelInspection(warning);
+  const latest = open();
+  calls[2].reject(new Error("Current recording unavailable"));
+  await latest;
+  calls[1].reject(new Error("Earlier failure"));
+  await newer;
+  assert.equal(warning.textContent, "Current recording unavailable");
+  assert.equal(button.disabled, false);
 });

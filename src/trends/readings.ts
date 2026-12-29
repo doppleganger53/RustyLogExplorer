@@ -1,10 +1,22 @@
-import { esc } from "../flight-history/workspace-views";
-import { describeError, icon, required } from "../ui";
+import { esc } from "../flight-history/workspace-views.js";
+import { describeError, icon, required } from "../ui.js";
 import type { Assessment, EvidenceContext, Run, Sensor, TrendFlight } from "./api";
-import { contextValue, flightLabel, formatDelta, formatReading, numeric, reading, type Anchor } from "./chart-model";
-import { conditionLabel, disposition } from "./list-model";
+import { contextValue, exposureLabel, flightLabel, formatDelta, formatReading, numeric, reading, type Anchor } from "./chart-model.js";
+import { conditionLabel, disposition } from "./list-model.js";
 
 type Flights = Map<string, TrendFlight>;
+
+// Compare and Open share an alert, as do all rows in the flight list.
+const pending = new WeakMap<HTMLElement, { button: HTMLButtonElement }>();
+const opening = "Opening in Telemetry…";
+
+export function cancelInspection(warning: HTMLElement) {
+  const request = pending.get(warning);
+  if (!request) return;
+  pending.delete(warning);
+  request.button.disabled = false;
+  if (warning.textContent === opening) warning.textContent = "";
+}
 
 export function drawer(kind: string, title: string, subtitle: string, content: string) {
   const dialog = document.createElement("dialog");
@@ -36,24 +48,27 @@ export async function inspect(ctx: EvidenceContext, point: Assessment, anchor: A
   const target = scope?.querySelector("[data-trend-anchor][aria-pressed=true]");
   const { sensor, finding, snapshot } = ctx;
   if (button.disabled || !point[anchor] || !snapshot.revision || !ctx.isCurrent()) return;
-  warning.textContent = "Opening in Telemetry…";
+  cancelInspection(warning);
+  const token = { button };
+  pending.set(warning, token);
+  warning.textContent = opening;
   button.disabled = true;
-  const current = () => ctx.isCurrent() && document.querySelector("dialog[open]") === dialog
-    && contributor === cell?.value && (!target || target.getAttribute("aria-pressed") === "true");
+  const owns = () => pending.get(warning) === token;
+  const selected = () => contributor === cell?.value && (!target || target.getAttribute("aria-pressed") === "true");
+  const current = () => owns() && selected() && ctx.isCurrent() && button.ownerDocument.querySelector("dialog[open]") === dialog;
   try {
     const opened = await ctx.actions.openReading({
       snapshot, sensor, point, anchor, contributor, baselineFlightId,
       findingId: finding?.sensorId === sensor.id ? finding.id : undefined, isCurrent: current,
     });
-    warning.textContent = "";
-    if (opened && dialog) {
+    if (opened && dialog && owns() && selected()) {
       dialog.close();
       ctx.selectFlight(point.flightId);
     }
   } catch (error) {
     if (current()) warning.textContent = describeError(error);
   } finally {
-    button.disabled = false;
+    if (owns()) cancelInspection(warning);
   }
 }
 
@@ -86,13 +101,15 @@ export function showReadings(ctx: EvidenceContext, flights: Flights, selected: A
           ${s.markers.includes(f.id) ? "<small>Equipment change</small>" : ""}</td>
         <td>${esc(reading(s, p, "sustained"))}</td><td>${esc(reading(s, p, "raw"))}</td>
         <td><strong>${esc(status)}</strong><small>${coverage(p)}</small>
-          ${p.runs.length ? `<small>Continuous runs · ${p.runs.length}</small>` : ""}</td>
+          ${p.runs.length ? `<small>${exposureLabel(p)}</small>` : ""}</td>
         <td>${contributorChoice(s, p)}
           <button data-trend-inspect ${p[target] && !f.reason && snapshot.revision ? "" : "disabled"}
           aria-label="Open ${esc(flightLabel(f))} · ${target} in Telemetry">Open In Telemetry</button>
           <button data-trend-quality ${!snapshot.revision || s.condition === "incomplete" ? "disabled" : ""}>Quality</button></td>
       </tr>`;
     }).join("")}</tbody></table>`);
+  const warning = required<HTMLElement>(dialog, "[role=alert]");
+  dialog.onchange = () => cancelInspection(warning);
   dialog.onclick = event => {
     const button = (event.target as Element).closest("button");
     const row = button?.closest("tr");
@@ -100,7 +117,7 @@ export function showReadings(ctx: EvidenceContext, flights: Flights, selected: A
     const point = rows[Number(row.dataset.index)];
     if (button.hasAttribute("data-trend-inspect")) {
       const target = point[anchor] ? anchor : point.raw ? "raw" : "sustained";
-      void inspect(ctx, point, target, button, required(dialog, "[role=alert]"));
+      void inspect(ctx, point, target, button, warning);
     } else {
       dialog.close();
       if (button.hasAttribute("data-trend-quality")) ctx.control("quality", point.flightId);
@@ -110,8 +127,8 @@ export function showReadings(ctx: EvidenceContext, flights: Flights, selected: A
   dialog.querySelector("tr[aria-current=true]")?.scrollIntoView({ block: "center" });
 }
 
-export function ruleSummary(s: Sensor) {
-  const r = s.rule;
+export function ruleSummary(s: Sensor, point: Assessment) {
+  const r = s.periodRules?.[point.period] ?? s.rule;
   if (s.condition === "incomplete") return "Incomplete scan. Review Updates before editing this aircraft.";
   if (s.condition === "paused") return "Trend paused. Applicable events are evaluated independently.";
   if (!r.trend) return r.eventEnabled ? "Continuous exposure is checked independently of flight trends." : "Context only. No relative trend.";
@@ -128,7 +145,7 @@ function runText(s: Sensor, r: Run) {
 }
 
 function events(s: Sensor, point: Assessment) {
-  const { eventEnabled, eventSeconds, eventThreshold, critical } = s.rule;
+  const { eventEnabled, eventSeconds, eventThreshold, critical, direction } = s.periodRules?.[point.period] ?? s.rule;
   const mismatch = critical && (critical.period !== point.period || critical.unit !== s.unit);
   const criticalText = !critical ? "Unset" : mismatch ? "Different setup or unit" : [
     critical.enabled ? "Enabled" : "Disabled",
@@ -141,14 +158,25 @@ function events(s: Sensor, point: Assessment) {
     const threshold = formatReading(s, eventThreshold);
     const test = s.role === "rail" ? "≤" + eventThreshold + "% of the initial 10 s median"
       : s.role === "servoCurrent" ? "≥" + threshold + " with a simultaneous voltage dip of ≥0.50 V"
-      : (s.rule.direction === "above" ? "≥" : "<") + threshold;
+      : (direction === "above" ? "≥" : "<") + threshold;
     event = `<p>Continuous exposure · ${esc(test)} for ≥${eventSeconds} s${s.role === "pathVfr" ? " on two consecutive qualified flights" : ""}.</p>`;
   }
   return event + `<p>Hardware Critical · ${esc(criticalText)}</p>`;
 }
 
-export function showDetails(ctx: EvidenceContext, flights: Flights, point: Assessment) {
+export function selectedContext(point: Assessment, anchor: Anchor) {
+  const sample = point[anchor];
+  if (!sample) return null;
+  return {
+    label: `${anchor === "raw" ? "Raw" : "Sustained"} · row ${sample.row}`,
+    values: anchor === "raw" && point.rawContext?.length ? point.rawContext : point.context,
+  };
+}
+
+export function showDetails(ctx: EvidenceContext, flights: Flights, point: Assessment, anchor: Anchor) {
   const { sensor: s, finding, snapshot } = ctx;
+  const context = selectedContext(point, anchor);
+  const rule = s.periodRules?.[point.period] ?? s.rule;
   const select = (id: string) => {
     const f = flights.get(id);
     return f ? `<button data-pick="${esc(id)}">${esc(flightLabel(f))}</button>` : "Unavailable";
@@ -179,20 +207,23 @@ export function showDetails(ctx: EvidenceContext, flights: Flights, point: Asses
       <p>${coverage(point)}. Each must reach 75% with a full contiguous window.</p>
       <p>${esc(point.reason ?? (point.hit ? "Trend hit" : point.qualified ? "Qualified" : "Evidence only"))}</p>
       ${choice ? `<p>Pilot decision · ${esc(choice.decision)} · ${esc(choice.reason)}</p>` : ""}
+      ${point.runs.some(r => r.rule.endsWith(" (unverified)")) ?
+        "<p>Some radio samples lack evidence of fresh updates. Only independently verified portions count toward alerts.</p>" : ""}
       ${point.runs.map(r => `<p>${esc(runText(s, r))}</p>`).join("")}
-      ${point.context.map(c => `<p>${esc(c.label)} · ${esc(contextValue(c))}</p>`).join("")}
+      ${context ? `<h3>Context · ${esc(context.label)}</h3>` : ""}
+      ${context?.values.map(c => `<p>${esc(c.label)} · ${esc(contextValue(c))}</p>`).join("") ?? ""}
       ${point.related.length ? "<p>Related channels · " + esc(point.related.join(", ")) + "</p>" : ""}
       ${s.calculation ? "<p>" + esc(s.calculation) + "</p>" : ""}
       ${s.warnings.map(w => "<p>" + esc(w) + "</p>").join("")}
     </article>
-    <article><h3>Effective rule</h3><p>${esc(ruleSummary(s))}</p>
-      ${s.rule.trend ? `<p>Reference median · ${esc(formatReading(s, point.median, rise))} · ${reference.length} of 15 members.
-        Scoring starts after seven qualified flights.</p>
+    <article><h3>Effective rule${s.periodRules?.[point.period] ? " · earlier setup" : ""}</h3><p>${esc(ruleSummary(s, point))}</p>
+      ${rule.trend ? `<p>Reference median · ${esc(formatReading(s, point.median, rise))} · ${reference.length} of 15 members.
+        Scoring starts after seven qualified reference flights. An open incident holds the reference until recovery or review.</p>
         <p>${reference.map(p => select(p.flightId)).join(" ")}</p>
         <p>Margin · ${esc(formatDelta(s, point.margin))}. The largest applicable floor, resolution or three times the median absolute deviation applies.</p>
         <p>Trigger · ${esc(formatReading(s, point.threshold, rise))} · ${point.hits} hits in ${point.denominator} scored flights.</p>
         <p>Recovery requires both the latest reading and the recent median on the clean side of the frozen trigger.</p>
-        ${s.rule.drift ? "<p>Drift uses 12 comparable flights. Two successive adverse slopes across 11 steps must reach the margin.</p>" : ""}` : ""}
+        ${rule.drift ? "<p>Drift uses 12 comparable flights. Two successive adverse slopes across 11 steps must reach the margin.</p>" : ""}` : ""}
       ${events(s, point)}
       ${s.markers.length ? "<p>Setup changes · " + s.markers.map(select).join(" ") + "</p>" : ""}
     </article>`);

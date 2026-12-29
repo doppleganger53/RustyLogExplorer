@@ -129,6 +129,19 @@ impl<'a> Draft<'a> {
             .ok_or_else(|| STALE.into())
     }
 
+    fn latest(&self, aircraft: &str) -> Result<&'a str, String> {
+        self.prior
+            .fleet
+            .flights
+            .iter()
+            .filter(|f| {
+                f.reason.is_none() && canonical(&self.prior.settings, &f.aircraft) == aircraft
+            })
+            .map(|f| f.display_start.as_str())
+            .max()
+            .ok_or_else(|| STALE.into())
+    }
+
     fn apply(&mut self, edit: &Edit) -> Result<&'static str, String> {
         match edit {
             Edit::Quality {
@@ -227,8 +240,12 @@ impl<'a> Draft<'a> {
                     return Err(STALE.into());
                 }
                 self.affected.insert(event.aircraft.clone());
+                let through = self.latest(&event.aircraft)?;
                 for id in observed_evidence_ids {
                     self.settings.reviewed.insert(id.clone());
+                    self.settings
+                        .reviewed_through
+                        .insert(id.clone(), through.to_owned());
                     self.settings
                         .review_batches
                         .insert(id.clone(), event_id.clone());
@@ -478,19 +495,7 @@ impl<'a> Draft<'a> {
             .iter()
             .find(|f| f.id == id && f.queue != Queue::History);
         let sensor = self.sensor(finding.map_or(id, |f| &f.sensor_id))?;
-        let latest = || {
-            self.prior
-                .fleet
-                .flights
-                .iter()
-                .filter(|f| {
-                    f.reason.is_none()
-                        && canonical(&self.prior.settings, &f.aircraft) == sensor.aircraft
-                })
-                .map(|f| f.display_start.clone())
-                .max()
-                .ok_or(STALE)
-        };
+        let latest = self.latest(&sensor.aircraft)?;
         if expiry.is_some() && action != Action::Snooze {
             return Err("Only a snooze has an expiry.".into());
         }
@@ -504,10 +509,12 @@ impl<'a> Draft<'a> {
                 match (action, active) {
                     (Action::Pause, None) => self.settings.pauses.push(Pause {
                         sensor_id: sensor.id.clone(),
-                        start: latest()?,
+                        start: latest.to_owned(),
                         end: None,
                     }),
-                    (Action::Resume, Some(p)) => p.end = Some(latest()?.max(p.start.clone())),
+                    (Action::Resume, Some(p)) => {
+                        p.end = Some(latest.max(p.start.as_str()).to_owned())
+                    }
                     _ => return Err(STALE.into()),
                 }
             }
@@ -535,7 +542,7 @@ impl<'a> Draft<'a> {
                         }
                         state.until = expiry;
                         state.flights = expiry.is_none().then_some(5);
-                        state.since = latest()?;
+                        state.since = latest.to_owned();
                         state.observed = item.evidence.iter().map(|e| e.id.clone()).collect();
                     }
                     Action::Wake => {
@@ -556,29 +563,48 @@ impl<'a> Draft<'a> {
 
     fn link(&mut self, ids: &[String], target: &str, resolution: &str) -> Result<(), String> {
         unique(ids)?;
+        self.affected.insert(target.to_owned());
+        if resolution == "unlink" {
+            // Recorded links remain reversible after either profile is no
+            // longer in the library. Only the persisted pair may be removed.
+            for id in ids {
+                if self.settings.aliases.get(id).map(String::as_str) != Some(target) {
+                    return Err(STALE.into());
+                }
+                self.affected.insert(id.clone());
+                self.settings.aliases.remove(id);
+            }
+            return Ok(());
+        }
         let fleet = &self.prior.fleet;
         let known = |name: &str| fleet.aircraft.iter().any(|a| a == name);
-        if !known(target) || self.settings.aliases.contains_key(target) {
+        if resolution != "link" || !known(target) || self.settings.aliases.contains_key(target) {
             return Err(STALE.into());
         }
-        self.affected.insert(target.to_owned());
         for id in ids {
-            if id == target || !known(id) || self.settings.aliases.values().any(|name| name == id) {
+            if id == target
+                || !known(id)
+                || self.settings.aliases.contains_key(id)
+                || self.settings.aliases.values().any(|name| name == id)
+            {
                 return Err("Choose distinct aircraft without a circular link.".into());
             }
             self.affected.insert(id.clone());
-            match resolution {
-                "link" if !self.settings.aliases.contains_key(id) => {
-                    self.settings.aliases.insert(id.clone(), target.to_owned());
-                }
-                "unlink" if self.settings.aliases.get(id).is_some_and(|v| v == target) => {
-                    self.settings.aliases.remove(id);
-                }
-                _ => return Err("Check the current aircraft links before continuing.".into()),
+            self.settings.aliases.insert(id.clone(), target.to_owned());
+        }
+        self.warnings.push(format!("Linked sensors use the rules and installation details for {target}. Source settings remain available when unlinked."));
+        let mut labels = BTreeSet::new();
+        let mut shared = BTreeSet::new();
+        for sensor in &self.prior.health.sensors {
+            if sensor.calculation.is_some()
+                && self.affected.contains(&sensor.aircraft)
+                && !labels.insert(&sensor.label)
+            {
+                shared.insert(sensor.label.as_str());
             }
         }
-        if resolution == "link" {
-            self.warnings.push(format!("Linked sensors use the rules and installation details for {target}. Source settings remain available when unlinked."));
+        if !shared.is_empty() {
+            self.warnings.push(format!("Calculated channels with matching names keep separate histories and assignments, including {}.", shared.into_iter().collect::<Vec<_>>().join(", ")));
         }
         let boundaries = self
             .settings

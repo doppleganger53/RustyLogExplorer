@@ -17,7 +17,7 @@ function badges(items: Incident[]) {
 
 function row(item: Incident, model: FleetModel, selected: Selection | null, flat: boolean, live: boolean) {
   const f = item.lead;
-  const active = item.members.find(member => member.id === selected?.finding);
+  const active = item.matches.find(member => member.id === selected?.finding);
   const target = active ?? f;
   const id = esc(target.id);
   const name = esc(f.aircraft);
@@ -33,7 +33,7 @@ function row(item: Incident, model: FleetModel, selected: Selection | null, flat
       data-acknowledged="${f.acknowledged}" aria-pressed="${!!active}" data-trend-focus="row-${esc(f.id)}">
       <span class="${flat ? "trend-flat-name" : "visually-hidden"}">${name}</span>
       <strong>${groups[f.group]}</strong>
-      <span class="trend-badge" data-state="${f.severity}">${conditionLabel(f.severity)}</span>
+      <span class="trend-badge" data-state="${item.severity}" title="Highest severity for this incident">${conditionLabel(item.severity)}</span>
       <span class="trend-caption">${esc(subtitle)}</span>
     </button>
     <div class="trend-row-actions">${memberLinks}
@@ -97,7 +97,7 @@ export function mountQueue(host: HTMLElement, hooks: QueueHooks) {
     const first = header.dataset.first!;
     const opening = !expanded[tab].delete(name);
     if (opening) expanded[tab].add(name);
-    if (opening && name !== selection?.aircraft) hooks.select(first);
+    if (opening && (name !== selection?.aircraft || (search.value.trim() && !exception.hidden))) hooks.select(first);
     else hooks.update();
     const replacement = Array.from(rail.querySelectorAll<HTMLButtonElement>("[data-aircraft-fold]"))
       .find(el => el.dataset.aircraftFold === name);
@@ -139,7 +139,7 @@ export function mountQueue(host: HTMLElement, hooks: QueueHooks) {
     const active = model?.tabs.active.size ?? 0;
     required(host, "[data-totals]").textContent = model ?
       `${model.aircraft.size} aircraft · ${model.accepted.toLocaleString()} flight${model.accepted === 1 ? "" : "s"} · ${active} active finding${active === 1 ? "" : "s"}` : "";
-    exception.hidden = !current || rows.some(item => item.members.some(f => f === finding));
+    exception.hidden = !current || rows.some(item => item.matches.some(f => f === finding));
     if (current && !exception.hidden) {
       required(exception, "span").textContent = current.aircraft + (finding ? " · outside filter" : " · browsing fleet");
       required(exception, "button").textContent = finding ? "Show" : "Fleet matrix";

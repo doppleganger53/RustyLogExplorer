@@ -3,12 +3,12 @@ import { groups, type ChartRange, type Condition, type Finding, type Group, type
 
 export const queues = { active: "Active", later: "Later", history: "History" };
 export const statusOrder: Condition[] = [
-  "critical", "investigate", "watch", "incomplete", "stale", "paused", "learning", "inRange", "unmapped", "unavailable",
+  "critical", "investigate", "watch", "incomplete", "stale", "paused", "learning", "inRange", "unmapped", "unavailable", "contextOnly",
 ];
 const conditions: Record<Condition, string> = {
   critical: "Critical", investigate: "Investigate", watch: "Watch", incomplete: "Incomplete",
   stale: "Stale", paused: "Paused", learning: "Learning", inRange: "In range",
-  unmapped: "Unmapped", unavailable: "Unavailable",
+  unmapped: "Unmapped", unavailable: "Unavailable", contextOnly: "Context only",
 };
 export const conditionLabel = (status: Condition) => conditions[status];
 export const groupKeys = Object.keys(groups) as Group[];
@@ -39,7 +39,8 @@ export interface Aircraft {
 export interface Incident {
   lead: Finding;
   members: Finding[];
-  search: string;
+  matches: Finding[];
+  severity: Severity;
 }
 
 export function disposition(finding: Finding, reviewed: string[] = []) {
@@ -87,26 +88,34 @@ export function fleetModel(snapshot: TrendSnapshot) {
     active: new Map(), later: new Map(), history: new Map(),
   };
   const findings = [...health.findings].sort((a, b) => compareFindings(a, b, dates));
+  const search = new Map<Finding, string>();
   for (const f of findings) {
     const sensor = sensors.get(f.sensorId);
-    const search = [f.aircraft, groups[f.group], f.title, f.kind, f.severity, disposition(f, settings.reviewed),
-      sensor?.label, sensor?.device, sensor?.originalUnit].join(" ").toLowerCase();
+    search.set(f, [f.aircraft, groups[f.group], f.title, f.kind, f.severity, disposition(f, settings.reviewed),
+      sensor?.label, sensor?.device, sensor?.originalUnit].join(" ").toLowerCase());
     const tab = tabs[f.queue];
     const item = tab.get(f.incidentId);
-    if (item) {
-      item.members.push(f);
-      item.search += " " + search;
-    } else tab.set(f.incidentId, { lead: f, members: [f], search });
+    if (item) item.members.push(f);
+    else {
+      const members = [f];
+      tab.set(f.incidentId, { lead: f, members, matches: members, severity: f.severity });
+    }
   }
-  return { aircraft, accepted, sensors, dates, tabs, findings, reviewed: settings.reviewed };
+  return { aircraft, accepted, sensors, dates, tabs, findings, search, reviewed: settings.reviewed };
 }
 export type FleetModel = ReturnType<typeof fleetModel>;
 
 export function queueRows(model: FleetModel, tab: Queue, query: string) {
   const tokens = query.trim().toLowerCase().split(/\s+/);
-  const rows = [...model.tabs[tab].values()].filter(item => tokens.every(t => item.search.includes(t)));
+  const rows: Incident[] = [];
   const byAircraft = new Map<string, Incident[]>();
-  for (const item of rows) {
+  for (const incident of model.tabs[tab].values()) {
+    // Filter members independently. Keep the incident's original severity and
+    // peer links, but open the highest-priority member that actually matched.
+    const matches = tokens[0] ? incident.members.filter(f => tokens.every(t => model.search.get(f)!.includes(t))) : incident.members;
+    if (!matches.length) continue;
+    const item = matches === incident.members ? incident : { ...incident, matches, lead: matches[0] };
+    rows.push(item);
     const name = item.lead.aircraft;
     const list = byAircraft.get(name);
     if (list) list.push(item);
@@ -117,7 +126,7 @@ export function queueRows(model: FleetModel, tab: Queue, query: string) {
 
 export function breakdown(items: Iterable<Incident>) {
   const counts: Record<Severity, number> = { critical: 0, investigate: 0, watch: 0 };
-  for (const item of items) counts[item.lead.severity]++;
+  for (const item of items) counts[item.severity]++;
   return counts;
 }
 

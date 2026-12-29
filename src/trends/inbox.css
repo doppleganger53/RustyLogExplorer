@@ -7,16 +7,6 @@
   --trend-text: 13px;
   --trend-small: calc(var(--trend-text) - 1px);
 }
-/* Use the effective viewport so display scaling keeps the compact layout available. */
-@media (min-width: 1500px) and (min-height: 850px) {
-  :root { --trend-text: clamp(14px, 12px + min(.15625vw, .278vh), 18px); }
-  .trend-inbox .trend-split { grid-template-columns: clamp(400px, 24vw, 36em) minmax(0, 1fr); }
-  .trend-inbox .trend-heading { padding: 1em; }
-  .trend-inbox .trend-queue button { min-height: 2.25em; }
-  .trend-inbox .trend-queue .trend-fold { padding: .85em 1em; }
-  .trend-inbox .trend-queue :is(footer, .trend-scan) { padding-inline: 1em; }
-  .trend-inbox .open-button, .trend-controls :is(.open-button, .primary-button) { font-size: inherit; }
-}
 #app:has(.trend-inbox:not([hidden])) { min-height: 0; }
 .trend-inbox {
   flex: 1;
@@ -195,6 +185,16 @@
   .trend-queue .trend-fold { gap: 5px; }
   .trend-filters { gap: 5px; }
   .trend-tabs button { font-size: var(--trend-small); }
+}
+/* Use the effective viewport so display scaling keeps the compact layout available. */
+@media (min-width: 1500px) and (min-height: 850px) {
+  :root { --trend-text: clamp(14px, 12px + min(.15625vw, .278vh), 18px); }
+  .trend-split { grid-template-columns: clamp(400px, 24vw, 36em) minmax(0, 1fr); }
+  .trend-heading { padding: 1em; }
+  .trend-inbox .trend-queue button { min-height: 2.25em; }
+  .trend-queue .trend-fold { padding: .85em 1em; }
+  .trend-queue :is(footer, .trend-scan) { padding-inline: 1em; }
+  .trend-inbox .open-button { font-size: inherit; }
 }
 @media (max-height: 849px) {
   #app:has(.trend-inbox:not([hidden])) .app-bar { min-height: 48px; }

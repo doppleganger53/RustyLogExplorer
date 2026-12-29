@@ -162,25 +162,24 @@ impl Original {
         }
     }
 
-    pub(super) fn suppress_duplicates(&self, health: &mut Health, data: &mut Stored) {
-        // Reviewed raw extrema are not evidence that a new sustained event
-        // was reviewed. Keep historical incidents visible without a new badge.
-        for finding in &mut health.findings {
-            if finding.queue != Queue::History
-                && self.seen.contains_key(&finding.latest)
-                && finding
-                    .evidence
-                    .iter()
-                    .all(|e| self.seen.contains_key(&e.flight_id))
-            {
-                data.settings
-                    .attention
-                    .entry(finding.id.clone())
-                    .or_default()
-                    .acknowledged = Some(finding.severity);
-                finding.acknowledged = true;
-            }
-        }
-        health::sort(health);
+    pub(super) fn suppress_duplicates(&self, health: &Health, changes: &mut Vec<Event>) {
+        // v1 transitions refer to a physical series, v2 to an episode. Only
+        // a matching trend transition can be a duplicate. A seen flight is
+        // neither a review of new evidence nor an acknowledgement.
+        let series: BTreeMap<_, _> = health
+            .findings
+            .iter()
+            .filter(|f| f.kind == Kind::Trend)
+            .map(|f| (&f.id, &f.sensor_id))
+            .collect();
+        changes.retain(|event| {
+            let Some(&sensor_id) = series.get(&event.series_id) else {
+                return true;
+            };
+            !self.transitions.contains(&Event {
+                series_id: sensor_id.clone(),
+                ..event.clone()
+            })
+        });
     }
 }

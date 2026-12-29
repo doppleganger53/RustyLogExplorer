@@ -54,8 +54,29 @@ test("search matches member channels, device, group and original unit, without l
   const model = makeModel();
   const { rows } = queueRows(model, "active", "  TRAINER  left  °C   CONTROLS ");
   assert.deepEqual(rows.map(r => r.lead.id), ["b"]);
-  assert.equal(queueRows(model, "active", "setup").rows[0].lead.severity, "investigate");
+  assert.equal(queueRows(model, "active", "setup").rows[0].severity, "investigate");
   assert.equal(queueRows(model, "active", "absent").rows.length, 0);
+});
+
+test("search cannot combine text from two members of one incident", () => {
+  const { rows, byAircraft } = queueRows(makeModel(), "active", "temperature setup");
+  assert.deepEqual(rows, []);
+  assert.equal(byAircraft.size, 0);
+});
+
+test("flat and grouped searches open the matching peer while preserving incident severity and links", () => {
+  const model = makeModel();
+  const { rows, byAircraft } = queueRows(model, "active", "Trainer port current watch");
+  for (const list of [rows, byAircraft.get("Trainer")]) {
+    assert.equal(list.length, 1);
+    const item = list[0];
+    assert.equal(item.lead.id, "a");
+    assert.deepEqual(item.matches.map(f => f.id), ["a", "c"]);
+    assert.deepEqual(item.members.map(f => f.id), ["b", "a", "c"]);
+    assert.deepEqual(breakdown(list), { critical: 0, investigate: 1, watch: 0 });
+    assert.equal(selectSensor(model, model.sensors.get(item.lead.sensorId), null, item.lead).sensor, "current");
+  }
+  assert.equal(model.tabs.active.get("one").lead.id, "b");
 });
 
 test("Later and History remain separate from Active, even for members sharing one incident", () => {
@@ -88,7 +109,11 @@ test("matrix includes quiet and incomplete aircraft, folds aliases and excludes 
 test("group lead ranks conditions without classifying missing channels as in range", () => {
   assert.equal(groupLeader([sensor, peer]), peer);
   assert.equal(groupLeader([]), undefined);
-  for (const state of ["unavailable", "unmapped", "learning", "paused", "stale", "incomplete"]) {
+  const rawCell = { ...sensor, condition: "contextOnly" };
+  const unconfirmedPack = { ...sensor, condition: "unavailable" };
+  assert.equal(groupLeader([rawCell, unconfirmedPack]), unconfirmedPack);
+  assert.equal(conditionLabel(rawCell.condition), "Context only");
+  for (const state of ["unavailable", "contextOnly", "unmapped", "learning", "paused", "stale", "incomplete"]) {
     assert.notEqual(conditionLabel(state), "In range");
   }
 });

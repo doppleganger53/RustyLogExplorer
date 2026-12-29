@@ -60,7 +60,7 @@ export type Role = "unmapped" | "receiverVfr" | "pathVfr" | "rssi" | "cellSpread
 
 export type Severity = "watch" | "investigate" | "critical";
 
-export type Condition = "unavailable" | "unmapped" | "learning" | "inRange" | "paused" | "stale" | "incomplete" | "watch" | "investigate" | "critical";
+export type Condition = "unavailable" | "contextOnly" | "unmapped" | "learning" | "inRange" | "paused" | "stale" | "incomplete" | "watch" | "investigate" | "critical";
 
 export type Kind = "trend" | "drift" | "event" | "setup" | "streak";
 
@@ -165,6 +165,7 @@ export interface Settings {
   attention: Record<string, Attention>;
   reviewed: string[];
   reviewBatches: Record<string, string>;
+  reviewedThrough: Record<string, string>;
   pauses: Pause[];
   assignments: Record<string, Assignment>;
   aliases: Record<string, string>;
@@ -235,6 +236,7 @@ export interface Assessment {
   threshold: number | null;
   margin: number | null;
   context: ContextValue[];
+  rawContext: ContextValue[];
   runs: Run[];
   contributors: string[];
   related: string[];
@@ -251,6 +253,7 @@ export interface Sensor {
   device: string;
   condition: Condition;
   rule: RuleSpec;
+  periodRules: Record<string, RuleSpec>;
   fleetScope: string;
   aircraftScope: string;
   groupScope: string;

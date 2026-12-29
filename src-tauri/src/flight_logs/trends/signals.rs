@@ -3,6 +3,7 @@
 mod context;
 mod derived;
 mod events;
+mod rf;
 mod source;
 #[cfg(test)]
 mod tests;
@@ -10,6 +11,8 @@ mod tests;
 use super::{measure::Input, model::*};
 pub(super) use source::convert;
 use source::{Aux, Source};
+
+pub(super) const UNVERIFIED_RF_WINDOW: &str = "RF freshness unverified during sustained window";
 
 // Subtracting decimal CSV voltages can make identical spreads sort differently
 // (5.15 - 5.10 versus 5.10 - 5.05). Restore a decimal only within the rounding
@@ -151,18 +154,15 @@ fn observe(input: &Input<'_>, settings: &Settings, all: &[Source], s: &Source) -
         .aliases
         .get(input.aircraft)
         .map_or(input.aircraft, String::as_str);
-    let canonical = if aircraft == input.aircraft {
+    // A calculation belongs to its original source chain. An alias with an
+    // identically named calculation cannot supply its meaning or limits.
+    let canonical = if aircraft == input.aircraft || s.role == Calculated {
         id.clone()
     } else {
         sensor_id(aircraft, &s.label, &s.original, s.role)
     };
     let assignment = (s.role == Calculated)
-        .then(|| {
-            settings
-                .assignments
-                .get(&canonical)
-                .or_else(|| settings.assignments.get(&id))
-        })
+        .then(|| settings.assignments.get(&id))
         .flatten()
         .filter(|a| assignable(&s.unit, a.role) && !a.confirmed_meaning.trim().is_empty());
     let role = assignment.map_or(s.role, |a| a.role);
@@ -238,10 +238,10 @@ fn observe(input: &Input<'_>, settings: &Settings, all: &[Source], s: &Source) -
     ) {
         context::rise(input, all, s, &mut o, &mut keys);
     }
+    context::describe(input, all, s, &mut o, &mut keys);
     if valid {
         events::evaluate(input, all, s, &rule, &mut o);
     }
-    context::describe(input, all, s, &mut o, &mut keys);
     o.context_key = key((role, keys));
     o
 }

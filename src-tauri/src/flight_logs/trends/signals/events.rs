@@ -7,6 +7,7 @@ struct Exposure<'a, 'b> {
     source: &'a Source,
     group: String,
     after: f64,
+    verified: Option<Vec<bool>>,
 }
 
 impl Exposure<'_, '_> {
@@ -19,10 +20,41 @@ impl Exposure<'_, '_> {
         seconds: f64,
         predicate: impl Fn(usize, f64) -> bool,
     ) {
-        for run in self
-            .input
-            .runs(|i| self.source.at(i).is_some_and(|v| predicate(i, v)))
-        {
+        let matches = |i| self.source.at(i).is_some_and(|v| predicate(i, v));
+        let raw = self.input.runs(matches);
+        let credited = |i| self.verified.as_ref().is_none_or(|mask| mask[i]);
+        // Keep a whole unsupported raw run for inspection alongside any
+        // separately verified portions. Only the latter can open a finding.
+        let mut spans = Vec::new();
+        for run in raw {
+            let first = run.first - self.input.start;
+            let last = run.last - self.input.start;
+            if (first..=last).all(credited) {
+                spans.push((run, false));
+                continue;
+            }
+            if severity != Severity::Critical {
+                spans.push((run, true));
+            }
+            let mut i = first;
+            while i <= last {
+                if !credited(i) {
+                    i += 1;
+                    continue;
+                }
+                let from = i;
+                while i <= last && credited(i) {
+                    i += 1;
+                }
+                let mut part = run;
+                part.first = self.input.start + from;
+                part.last = self.input.start + i - 1;
+                part.start = self.input.times[from].unwrap() as f64 / 1e6;
+                part.end = self.input.times[i].unwrap() as f64 / 1e6;
+                spans.push((part, false));
+            }
+        }
+        for (run, unverified) in spans {
             let start = run.start.max(self.after);
             if run.end <= start || ((run.end - start) * 1e6).round() / 1e6 < seconds {
                 continue;
@@ -37,7 +69,11 @@ impl Exposure<'_, '_> {
                 row += 1;
             }
             o.runs.push(Run {
-                rule: rule.into(),
+                rule: if unverified {
+                    format!("{rule} (unverified)")
+                } else {
+                    rule.into()
+                },
                 severity,
                 start,
                 end: run.end,
@@ -65,11 +101,19 @@ pub(super) fn evaluate(
         Group::Receiver => format!("Receiver power{}", s.suffix),
         _ => o.device.clone(),
     };
+    let verified =
+        matches!(o.role, ReceiverVfr | PathVfr).then(|| rf::verified(input, all, s, o.role));
+    if let (Some(mask), Some(w)) = (&verified, &o.sustained) {
+        if mask[w.start_row - input.start..=w.end_row - input.start].contains(&false) {
+            skip(o, UNVERIFIED_RF_WINDOW);
+        }
+    }
     let mut event = Exposure {
         input,
         source: s,
         group,
         after: 0.,
+        verified,
     };
     // Hardware and period binding are checked during replay, including after
     // an equipment edit. Emit absolute temperatures, never deltas, here.
@@ -81,8 +125,8 @@ pub(super) fn evaluate(
             limit.threshold,
             limit.seconds,
             |_, v| match limit.direction {
-                Direction::Above => v >= limit.threshold,
-                Direction::Below => v <= limit.threshold,
+                Direction::Above => at_least(v, limit.threshold),
+                Direction::Below => at_least(limit.threshold, v),
             },
         );
     }
@@ -101,7 +145,7 @@ pub(super) fn evaluate(
         PathVfr => {
             // Replay needs even short runs for the separate duration streak.
             event.record(o, "Path VFR low", Watch, limit, 0., |_, v| v < limit);
-            redundant(&event, all, o);
+            redundant(&mut event, all, o);
         }
         WeakestCell if rule.confirmed => {
             event.record(
@@ -124,12 +168,12 @@ pub(super) fn evaluate(
                 let threshold = v * limit / 100.;
                 event.after = 10.;
                 event.record(o, "Rail drop", Investigate, threshold, seconds, |_, v| {
-                    v <= threshold
+                    at_least(threshold, v)
                 });
             }
         }
         RailDifference => event.record(o, "Rail difference", Watch, limit, seconds, |_, v| {
-            v >= limit
+            at_least(v, limit)
         }),
         ServoCurrent => {
             let Some(voltage) = unique(all, |v| v.role == ServoVoltage && v.device == s.device)
@@ -153,23 +197,23 @@ pub(super) fn evaluate(
                     limit,
                     seconds,
                     |i, v| {
-                        v >= limit
+                        at_least(v, limit)
                             && paired[i] < median
-                            && voltage_difference(median, paired[i]) >= 0.50
+                            && at_least(voltage_difference(median, paired[i]), 0.50)
                     },
                 );
             }
         }
         TurbineEgt if rule.confirmed && !rule.installation.is_empty() => {
             event.record(o, "Turbine EGT", Investigate, limit, seconds, |_, v| {
-                v >= limit
+                at_least(v, limit)
             })
         }
         _ => {}
     }
 }
 
-fn redundant(event: &Exposure<'_, '_>, all: &[Source], o: &mut Observation) {
+fn redundant(event: &mut Exposure<'_, '_>, all: &[Source], o: &mut Observation) {
     let s = event.source;
     if source::band(&source::compact(&s.label)) != "2.4 GHz" {
         return;
@@ -181,25 +225,38 @@ fn redundant(event: &Exposure<'_, '_>, all: &[Source], o: &mut Observation) {
     }) else {
         return;
     };
-    // A zero-only inactive path does not demonstrate participation.
-    if ![s, other]
-        .iter()
-        .all(|p| p.values.iter().any(|&v| v > 0.) && context::fresh(all, p))
-    {
+    let Some(primary) = &mut event.verified else {
+        return;
+    };
+    let secondary = rf::verified(event.input, all, other, Role::PathVfr);
+    for (a, b) in primary.iter_mut().zip(secondary) {
+        *a &= b;
+    }
+    // Receiver availability classifies the complete joint run. A missing
+    // receiver row cannot divide two continuously low, participating paths.
+    let offset = o.runs.len();
+    event.record(
+        o,
+        "Both paths low",
+        Severity::Investigate,
+        55.,
+        4.,
+        |i, v| v < 55. && other.at(i).is_some_and(|p| p < 55.),
+    );
+    if o.runs.len() == offset {
         return;
     }
-    let receiver = unique(all, |r| r.role == Role::ReceiverVfr && r.suffix == s.suffix)
-        .filter(|r| context::fresh(all, r));
-    for support in [true, false] {
-        let rule = if support {
-            "Both paths low (support)"
-        } else {
-            "Both paths low"
-        };
-        event.record(o, rule, Severity::Investigate, 55., 4., |i, v| {
-            v < 55.
-                && other.at(i).is_some_and(|p| p < 55.)
-                && receiver.and_then(|r| r.at(i)).is_some() == support
-        });
+    let Some(receiver) = unique(all, |r| r.role == Role::ReceiverVfr && r.suffix == s.suffix)
+    else {
+        return;
+    };
+    let covered = rf::verified(event.input, all, receiver, Role::ReceiverVfr);
+    for run in &mut o.runs[offset..] {
+        if run.rule == "Both paths low"
+            && !covered[run.row - event.input.start..=run.end_row - event.input.start]
+                .contains(&false)
+        {
+            run.rule = "Both paths low (support)".into();
+        }
     }
 }

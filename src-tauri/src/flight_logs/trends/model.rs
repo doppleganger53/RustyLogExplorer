@@ -59,6 +59,7 @@ pub(crate) enum Severity {
 pub(crate) enum Condition {
     #[default]
     Unavailable,
+    ContextOnly,
     Unmapped,
     Learning,
     InRange,
@@ -232,6 +233,7 @@ pub(crate) struct Settings {
     pub attention: BTreeMap<String, Attention>,
     pub reviewed: BTreeSet<String>,
     pub review_batches: BTreeMap<String, String>,
+    pub reviewed_through: BTreeMap<String, String>,
     pub pauses: Vec<Pause>,
     pub assignments: BTreeMap<String, Assignment>,
     pub aliases: BTreeMap<String, String>,
@@ -314,6 +316,7 @@ pub(crate) struct Observation {
     pub reason: Option<String>,
     pub runs: Vec<Run>,
     pub context: Vec<ContextValue>,
+    pub raw_context: Vec<ContextValue>,
     pub contributors: Vec<String>,
     pub related: Vec<String>,
     pub calculation: Option<String>,
@@ -348,6 +351,7 @@ pub(crate) struct Assessment {
     pub threshold: Option<f64>,
     pub margin: Option<f64>,
     pub context: Vec<ContextValue>,
+    pub raw_context: Vec<ContextValue>,
     pub runs: Vec<Run>,
     pub contributors: Vec<String>,
     pub related: Vec<String>,
@@ -366,6 +370,7 @@ pub(crate) struct Sensor {
     pub device: String,
     pub condition: Condition,
     pub rule: RuleSpec,
+    pub period_rules: BTreeMap<String, RuleSpec>,
     pub fleet_scope: String,
     pub aircraft_scope: String,
     pub group_scope: String,
@@ -533,6 +538,12 @@ impl Role {
 
 pub(super) fn key(value: impl Serialize) -> String {
     sha256(&serde_json::to_vec(&value).expect("serialize Trends identity"))
+}
+
+// Derived decimal thresholds can differ by a few representable floats from
+// the same number in a CSV. Do not round readings to the displayed precision.
+pub(super) fn at_least(value: f64, bound: f64) -> bool {
+    value >= bound || (value - bound).abs() <= 4.0 * f64::EPSILON * value.abs().max(bound.abs())
 }
 
 // Keep the v1 key for physical channels, including the old choice of extremum.

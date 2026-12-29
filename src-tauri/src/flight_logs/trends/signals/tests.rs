@@ -75,8 +75,8 @@ fn default_rules_keep_adverse_direction_independent_from_window_statistic() {
 fn strict_rf_thresholds_common_runs_and_unknown_topology() {
     let rows = [
         "80,55,55,10",
-        "79,54,54,10",
-        "79,54,54,10",
+        "78,52,53,10",
+        "78,51,52,10",
         "79,54,54,10",
         "79,54,54,10",
         "80,55,55,11",
@@ -101,7 +101,7 @@ fn strict_rf_thresholds_common_runs_and_unknown_topology() {
     assert!(s.observations.last().unwrap().runs.is_empty());
     let none = sample(
         "VFR 2.4G(%),VFR LoRa(%)",
-        &["45,54", "46,54", "47,54", "48,54", "55,55"],
+        &["45,54", "46,53", "47,54", "48,54", "55,55"],
         &Settings::default(),
     );
     assert!(get(&none, PathVfr)
@@ -329,7 +329,10 @@ fn no_static_vfr_vote_or_borrowed_servo_voltage() {
         &Settings::default(),
     );
     assert!(get(&s, ReceiverVfr).reason.is_some());
-    assert!(get(&s, ReceiverVfr).runs.is_empty());
+    assert_eq!(
+        get(&s, ReceiverVfr).runs[0].rule,
+        "Receiver VFR low (unverified)"
+    );
     assert!(get(&s, ServoCurrent).runs.is_empty());
     assert!(get(&s, ServoCurrent).related.is_empty());
 }
@@ -455,4 +458,130 @@ fn hardware_predicates_follow_each_interval_in_one_recording() {
         assert!(get(&replay[0].2, role).runs.iter().any(|r| r.rule == rule));
         assert!(get(&replay[1].2, role).runs.is_empty());
     }
+}
+
+#[test]
+fn derived_rail_threshold_includes_decimal_equality_but_not_higher_values() {
+    let mut rows = vec!["4.01"; 10];
+    rows.extend(["3.208", "3.208", "3.20801", "3.20801", "4.01"]);
+    let s = sample("RxBatt(V)", &rows, &Settings::default());
+    let runs = &get(&s, Rail).runs;
+    assert_eq!(runs.len(), 1);
+    assert_eq!((runs[0].start, runs[0].end), (10., 12.));
+}
+
+#[test]
+fn joint_path_exposure_survives_a_midrun_gap_in_receiver_reporting() {
+    let s = sample(
+        "VFR 2.4G(%),VFR LoRa(%),Rx VFR(%)",
+        &[
+            "52,53,75", "53,51,76", "51,53,", "52,51,76", "53,52,77", "55,55,80",
+        ],
+        &Settings::default(),
+    );
+    let joint: Vec<_> = get(&s, PathVfr)
+        .runs
+        .iter()
+        .filter(|r| r.rule.starts_with("Both paths"))
+        .collect();
+    assert_eq!(joint.len(), 1);
+    assert_eq!(joint[0].rule, "Both paths low");
+    assert_eq!((joint[0].start, joint[0].end), (0., 5.));
+}
+
+#[test]
+fn a_positive_elsewhere_cannot_credit_a_dropout_or_a_stale_rate() {
+    let rows = [
+        "98,97,86", "0,50,49", "0,50,49", "0,50,49", "0,50,49", "98,97,86",
+    ];
+    let s = sample(
+        "VFR 2.4G(%),VFR LoRa(%),Rx VFR(%)",
+        &rows,
+        &Settings::default(),
+    );
+    for role in [PathVfr, ReceiverVfr] {
+        let o = get(&s, role);
+        assert_eq!(o.reason.as_deref(), Some(UNVERIFIED_RF_WINDOW));
+        assert!(!o.runs.is_empty());
+        assert!(o.runs.iter().all(|r| r.rule.ends_with(" (unverified)")));
+    }
+    assert!(get(&s, PathVfr)
+        .runs
+        .iter()
+        .any(|r| r.rule == "Both paths low (unverified)"));
+}
+
+#[test]
+fn steady_path_with_reporting_rssi_and_independent_dynamic_runs_still_count() {
+    let s = sample(
+        "VFR 2.4G(%),RSSI 2.4G(dB),VFR LoRa(%)",
+        &["50,70,54", "50,69,53", "50,70,54", "50,69,53", "50,70,55"],
+        &Settings::default(),
+    );
+    let path = get(&s, PathVfr);
+    assert!(path.reason.is_none());
+    assert!(path.runs.iter().any(|r| r.rule == "Both paths low"));
+    let s = sample(
+        "Rx VFR(%)",
+        &["0", "0", "0", "0", "65", "66", "67", "68", "80"],
+        &Settings::default(),
+    );
+    let runs = &get(&s, ReceiverVfr).runs;
+    assert!(runs
+        .iter()
+        .any(|r| r.rule == "Receiver VFR low (unverified)" && r.end == 8.));
+    assert!(runs
+        .iter()
+        .any(|r| r.rule == "Receiver VFR low" && r.start == 4. && r.end == 8.));
+}
+
+#[test]
+fn raw_context_uses_raw_row_without_duplicating_the_summary() {
+    let s = sample(
+        "SRV1 curr(A),SRV1 volt(V),Throttle",
+        &["1,6,10", "1,6,11", "5,5,12", "1,6,13", "1,6,14", "1,6,15"],
+        &Settings::default(),
+    );
+    let servo = get(&s, ServoCurrent);
+    let value =
+        |c: &[ContextValue], name: &str| c.iter().find(|p| p.label == name).and_then(|p| p.value);
+    assert_eq!(value(&servo.raw_context, "Throttle"), Some(12.));
+    assert_eq!(value(&servo.raw_context, "SRV1 volt(V)"), Some(5.));
+    assert_eq!(value(&servo.context, "Throttle"), Some(10.));
+    assert_eq!(value(&servo.raw_context, "Paired flight median"), None);
+    assert_eq!(value(&servo.context, "Paired flight median"), Some(6.));
+}
+
+#[test]
+fn linked_calculations_need_their_own_assignment() {
+    let mut settings = Settings::default();
+    settings.aliases.insert("Test".into(), "Canonical".into());
+    let label = "Calc(A)";
+    let original = sensor_id("Test", label, "A", Calculated);
+    let target = sensor_id("Canonical", label, "A", Calculated);
+    settings.assignments.insert(
+        target,
+        Assignment {
+            confirmed_meaning: "Other chain".into(),
+            role: ServoCurrent,
+            group: Group::Servos,
+            ..Default::default()
+        },
+    );
+    let rows = ["1", "2", "1", "2", "1", "2"];
+    let first = sample(label, &rows, &settings);
+    assert_eq!(get(&first, Calculated).id, original);
+    settings.assignments.insert(
+        original.clone(),
+        Assignment {
+            confirmed_meaning: "Own chain".into(),
+            role: ReceiverCurrent,
+            group: Group::Receiver,
+            ..Default::default()
+        },
+    );
+    let next = sample(label, &rows, &settings);
+    let o = get(&next, ReceiverCurrent);
+    assert_eq!(o.id, original);
+    assert_eq!(o.calculation.as_deref(), Some("Own chain"));
 }

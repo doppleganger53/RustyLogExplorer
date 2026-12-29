@@ -573,19 +573,28 @@ export async function verifyFleet(browser, options) {
   await waitUi('selective Kestrel save', () =>
     document.querySelector('[data-refresh-summary]')?.textContent.includes('10 flights to add') &&
     !document.querySelector('[data-refresh-save]').matches(':disabled'));
-  await click('[data-refresh-save]');
-  await waitUi('ten saved Kestrel flights', () =>
-    document.querySelectorAll('[data-history-row][data-history-state=Saved]').length === 10 &&
-    document.querySelectorAll('[data-history-row]').length === 10);
+  // Hold only the read after the save. Navigation must work during this
+  // interval, without starting a preview against the preceding revision.
+  await holdCommand(browser, 'trend_refresh', () => click('[data-refresh-save]'), async () => {
+    await waitUi('ten saved Kestrel flights', () =>
+      document.querySelectorAll('[data-history-row][data-history-state=Saved]').length === 10 &&
+      document.querySelectorAll('[data-history-row]').length === 10);
+    await click('[data-nav=trends]');
+    await dom(enter, search, '');
+    await waitUi('Moth receiver event after acceptance', showing, '[data-aircraft-fold=Moth]');
+    await click('[data-aircraft-fold=Moth][aria-expanded=false]');
+    await click('.trend-row[data-aircraft=Moth]');
+    assert(await dom(showing, '[data-trend-attention]:disabled'), 'Review waits for the saved flight list');
+    assert(await dom(showing, '[data-trend-chart]'), 'The selected reading remains visible');
+  });
+  await waitUi('post-save Moth event ready for review', selector =>
+    !!document.querySelector(selector) &&
+    document.querySelector('.trend-evidence h2')?.textContent === 'Moth' &&
+    !!document.querySelector('[data-trend-attention]:enabled'), ready);
   const saved = await hashTree(books);
   assert.deepEqual(Object.keys(saved), ['Kestrel-flight-log.md']);
   const text = await readFile(join(books, 'Kestrel-flight-log.md'), 'utf8');
   assert.equal([...text.matchAll(/\| 2026-07-\d\d /g)].length, 10);
-  await click('[data-nav=trends]');
-  await dom(enter, search, '');
-  await waitUi('Moth receiver event after acceptance', showing, '[data-aircraft-fold=Moth]');
-  await click('[data-aircraft-fold=Moth][aria-expanded=false]');
-  await click('.trend-row[data-aircraft=Moth]');
   await click('[data-trend-attention]');
   await dom(enter, control + ' [name=action]', 'reviewEvent');
   await commitDrawer(browser, waitUi);

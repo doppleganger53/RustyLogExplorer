@@ -5,7 +5,7 @@ mod incidents;
 mod tests;
 mod trend;
 
-use super::{model::*, Fleet, Flight};
+use super::{model::*, signals::UNVERIFIED_RF_WINDOW, Fleet, Flight};
 use crate::telemetry::time::parse_timestamp;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -94,15 +94,12 @@ fn replay(
         let mut channels = BTreeMap::new();
         for (index, flight) in flights.iter().enumerate() {
             for obs in &flight.summary.observations {
-                let id = if &flight.aircraft == aircraft {
+                // Equal labels do not establish equivalent calculations
+                // across linked histories, even after both are assigned.
+                let id = if &flight.aircraft == aircraft || obs.calculation.is_some() {
                     obs.id.clone()
                 } else {
-                    let role = if obs.calculation.is_some() {
-                        Role::Calculated
-                    } else {
-                        obs.role
-                    };
-                    sensor_id(aircraft, &obs.label, &obs.original_unit, role)
+                    sensor_id(aircraft, &obs.label, &obs.original_unit, obs.role)
                 };
                 let points = channels
                     .entry(id)
@@ -304,6 +301,9 @@ impl History<'_> {
         let mut learning = true;
         for (index, (flight, observation)) in self.flights.iter().zip(points).enumerate() {
             if boundaries.contains(flight.id.as_str()) {
+                sensor
+                    .period_rules
+                    .insert(period.to_owned(), sensor.rule.clone());
                 for finding in &mut findings[period_start..] {
                     if finding.queue != Queue::History {
                         finding.queue = Queue::History;
@@ -356,30 +356,44 @@ impl History<'_> {
                 point
                     .runs
                     .retain(|run| !needs_confirmation && incidents::applies(run, &sensor, period));
-                let event = !missing
-                    && !excluded
-                    && flight.reason.is_none()
-                    && events.push(&point, self.settings, &mut out);
+                if !missing && !excluded && flight.reason.is_none() {
+                    events.push(&point, self.settings, &mut out);
+                }
                 let trend = trends
                     .entry((obs.context_key.as_str(), obs.role, obs.unit.as_str()))
                     .or_insert_with(trend::Trend::default);
                 trend.reference(&mut point);
+                // An unsupported extreme can invalidate the sustained
+                // reading while a separate verified path run still votes.
+                let exposure_only = sensor.role == Role::PathVfr
+                    && obs.reason.as_deref() == Some(UNVERIFIED_RF_WINDOW)
+                    && point.runs.iter().any(|r| {
+                        r.rule == "Path VFR low"
+                            && run_duration(r) >= sensor.rule.event_seconds.unwrap_or(10.)
+                    });
                 if flight.reason.is_none() {
                     point.reason = if missing {
                         Some("Equipment change flight unavailable".into())
                     } else if needs_confirmation {
                         Some("Confirm the active path for this installation and setup".into())
                     } else {
-                        self.skip(&out, obs, choice)
+                        self.skip(&out, obs, choice, exposure_only)
                     };
                 }
-                point.qualified = point.reason.is_none();
-                if point.qualified {
+                if point.reason.is_none() {
                     trend.path_streak(&point, &mut out);
-                    if sensor.rule.trend {
-                        trend.score(&mut point, obs.resolution, event, &mut out);
+                    if exposure_only {
+                        point.reason.clone_from(&obs.reason);
+                    } else if sensor.rule.trend {
+                        trend.score(
+                            &mut point,
+                            obs.resolution,
+                            events.frozen_at(flight),
+                            &mut out,
+                        );
                     }
                 }
+                point.qualified = point.reason.is_none();
                 learning = trend.learning();
             } else {
                 if trends.len() == 1 {
@@ -407,6 +421,7 @@ impl History<'_> {
         out: &Episodes<'_>,
         obs: &Observation,
         choice: Option<&Choice>,
+        exposure_only: bool,
     ) -> Option<String> {
         let sensor = out.sensor;
         let rule = &sensor.rule;
@@ -414,7 +429,7 @@ impl History<'_> {
         if let Some(q) = choice.filter(|q| q.decision == Decision::Exclude) {
             return Some(format!("Excluded by pilot. {}", q.reason));
         }
-        if let Some(reason) = &obs.reason {
+        if let Some(reason) = obs.reason.as_ref().filter(|_| !exposure_only) {
             return Some(reason.clone());
         }
         if !(obs.row_coverage >= 0.75 && obs.time_coverage + f64::EPSILON >= 0.75) {
@@ -522,6 +537,8 @@ impl History<'_> {
         }
         if sensor.rule.trend && learning {
             Condition::Learning
+        } else if !sensor.rule.trend && !incidents::has_monitor(sensor, &latest.period) {
+            Condition::ContextOnly
         } else {
             Condition::InRange
         }
@@ -536,6 +553,7 @@ fn copy_evidence(point: &mut Assessment, obs: &Observation) {
     point.row_coverage = obs.row_coverage;
     point.time_coverage = obs.time_coverage;
     point.context.clone_from(&obs.context);
+    point.raw_context.clone_from(&obs.raw_context);
     point.runs.clone_from(&obs.runs);
     point.contributors.clone_from(&obs.contributors);
     point.related.clone_from(&obs.related);

@@ -5,6 +5,45 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Events {
     items: BTreeMap<(String, Option<String>), usize>,
+    open: bool,
+    reviewed_through: Option<String>,
+}
+
+fn critical_applies<'a>(sensor: &'a Sensor, period: &str) -> Option<&'a Critical> {
+    sensor.rule.critical.as_ref().filter(|limit| {
+        limit.enabled
+            && limit.period == period
+            && limit.unit == sensor.unit
+            && !limit.hardware.trim().is_empty()
+            && (limit.provenance == "pilot"
+                || limit.provenance == "manufacturer" && !limit.note.trim().is_empty())
+            && limit.threshold.is_finite()
+            && limit.seconds > 0.
+    })
+}
+
+pub(super) fn has_monitor(sensor: &Sensor, period: &str) -> bool {
+    let rule = &sensor.rule;
+    if critical_applies(sensor, period).is_some() {
+        return true;
+    }
+    rule.event_enabled
+        && rule.event_threshold.is_some_and(f64::is_finite)
+        && rule.event_seconds.is_some_and(|seconds| seconds > 0.)
+        && match sensor.role {
+            Role::TurbineEgt => {
+                rule.confirmed
+                    && !rule.installation.trim().is_empty()
+                    && rule.event_period == period
+            }
+            Role::Fuel | Role::WeakestCell => rule.confirmed,
+            Role::ReceiverVfr
+            | Role::PathVfr
+            | Role::Rail
+            | Role::RailDifference
+            | Role::ServoCurrent => true,
+            _ => false,
+        }
 }
 
 pub(super) fn applies(run: &Run, sensor: &Sensor, period: &str) -> bool {
@@ -13,16 +52,8 @@ pub(super) fn applies(run: &Run, sensor: &Sensor, period: &str) -> bool {
         return false;
     }
     if run.severity == Severity::Critical || run.rule == "Critical" {
-        return rule.critical.as_ref().is_some_and(|limit| {
-            limit.enabled
-                && limit.period == period
-                && limit.unit == sensor.unit
-                && !limit.hardware.trim().is_empty()
-                && (limit.provenance == "pilot"
-                    || limit.provenance == "manufacturer" && !limit.note.trim().is_empty())
-                && limit.threshold == run.threshold
-                && limit.seconds > 0.
-                && run_duration(run) >= limit.seconds
+        return critical_applies(sensor, period).is_some_and(|limit| {
+            limit.threshold == run.threshold && run_duration(run) >= limit.seconds
         });
     }
     if sensor.role == Role::TurbineEgt {
@@ -39,23 +70,44 @@ pub(super) fn applies(run: &Run, sensor: &Sensor, period: &str) -> bool {
 }
 
 impl Events {
-    pub(super) fn push(
-        &mut self,
-        point: &Assessment,
-        settings: &Settings,
-        out: &mut Episodes<'_>,
-    ) -> bool {
-        let mut incident = false;
+    // Keep the reference frozen for exactly the history the pilot saw at
+    // review. A single unreviewed run still holds the entire sensor.
+    pub(super) fn frozen_at(&self, flight: &Flight) -> bool {
+        self.open
+            || self
+                .reviewed_through
+                .as_ref()
+                .is_some_and(|end| &flight.display_start <= end)
+    }
+
+    pub(super) fn push(&mut self, point: &Assessment, settings: &Settings, out: &mut Episodes<'_>) {
         for run in &point.runs {
-            if matches!(
-                run.rule.as_str(),
-                "Path VFR low" | "Both paths low (support)"
-            ) {
+            if run.rule.ends_with(" (unverified)")
+                || matches!(
+                    run.rule.as_str(),
+                    "Path VFR low" | "Both paths low (support)"
+                )
+            {
                 continue;
             }
-            incident = true;
             let id = key((out.scope, &point.id, out.period, run));
             let reviewed = settings.reviewed.contains(&id);
+            if reviewed {
+                let at = &out.flight.display_start;
+                let through = settings
+                    .reviewed_through
+                    .get(&id)
+                    .map_or(at, |date| date.max(at));
+                if self
+                    .reviewed_through
+                    .as_ref()
+                    .is_none_or(|end| end < through)
+                {
+                    self.reviewed_through = Some(through.clone());
+                }
+            } else {
+                self.open = true;
+            }
             let batch = reviewed.then(|| {
                 settings
                     .review_batches
@@ -111,7 +163,6 @@ impl Events {
                 )
             };
         }
-        incident
     }
 }
 

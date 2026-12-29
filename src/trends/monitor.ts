@@ -137,20 +137,32 @@ export function monitorFleet(app: HTMLElement, hooks: Hooks) {
   let scanning = -1, cancelled = -1;
   let verifying = false, deferredSignal = false;
 
+  function waitingForUpgrade() {
+    return snapshot?.revision === 0 && !snapshot.checkedAt && snapshot.notices.length > 0;
+  }
+
   function message() {
     if (snapshot?.revision !== 0) return status;
-    const cached = snapshot.checkedAt ? "Cached Trends" : "Cached readings · Verifying previous library";
-    return cached + " · Read-only · " + status;
+    const state = waitingForUpgrade() ? "Settings upgrade waiting for all aircraft to be readable" :
+      snapshot.checkedAt ? "Cached Trends" : "Cached readings · Verifying previous library";
+    return [state, "Read-only", status].filter(Boolean).join(" · ");
   }
 
   function showReport() {
     const focus = (document.activeElement as HTMLElement | null)?.dataset.pendingId;
     if (snapshot?.revision) summary(body, snapshot, batch ?? snapshot);
-    else body.replaceChildren();
+    else {
+      body.replaceChildren();
+      if (snapshot?.fleet.incomplete.length) {
+        body.append(text("h3", "Incomplete aircraft"), text("p", snapshot.fleet.incomplete.join(" · ")));
+      }
+      for (const notice of snapshot?.notices ?? []) body.append(text("p", notice));
+    }
     if (snapshot && lastTrigger) body.prepend(text("p", lastTrigger));
     if (message()) body.prepend(text("p", message()));
-    required<HTMLButtonElement>(report, "[data-trend-review]").disabled = !snapshot?.revision;
+    required<HTMLButtonElement>(report, "[data-trend-review]").disabled = !snapshot?.revision || running;
     sources.hidden = !snapshot?.revision || !snapshot.fleet.conflicts.length;
+    sources.disabled = running;
     required<HTMLButtonElement>(report, "[data-report-retry]").disabled = opening;
     if (!report.open) report.showModal();
     if (focus) ([...body.querySelectorAll<HTMLButtonElement>("[data-pending-id]")]
@@ -216,8 +228,16 @@ export function monitorFleet(app: HTMLElement, hooks: Hooks) {
   required<HTMLButtonElement>(report, "[data-trend-review]").onclick = () => review();
 
   let counted: TrendSnapshot | null = null;
+  let refreshing: TrendSnapshot | null = null;
   function paint() {
-    inbox.setSnapshot(snapshot, message());
+    // A logbook save can finish before its new Trends revision arrives.
+    // Keep browsing and selection live, but don't open a draft or trace
+    // against a snapshot that is already being superseded. Reuse this
+    // read-only view across progress ticks so focus and scrolling stay put.
+    if (snapshot?.revision && running) {
+      if (!refreshing || counted !== snapshot) refreshing = { ...snapshot, revision: 0 };
+    } else refreshing = null;
+    inbox.setSnapshot(refreshing ?? snapshot, refreshing ? message() + " · Read-only" : message());
     const unread = snapshot?.health.unread ?? 0;
     badge.hidden = !unread;
     badge.textContent = String(unread);
@@ -231,7 +251,7 @@ export function monitorFleet(app: HTMLElement, hooks: Hooks) {
       );
     } else if (!snapshot) counts.textContent = message();
     counted = snapshot;
-    updates.dataset.cached = String(snapshot?.revision === 0);
+    updates.dataset.cached = String(snapshot?.revision === 0 && !waitingForUpgrade());
     updates.dataset.ready = String(!!snapshot?.revision && !running);
     updates.classList.toggle("is-busy", running);
     const conflicts = snapshot?.fleet.conflicts.filter(item => !item.selected).length ?? 0;
@@ -263,20 +283,20 @@ export function monitorFleet(app: HTMLElement, hooks: Hooks) {
       });
       if (request !== epoch) return;
       fullRequested = false;
-      if (verifying && snapshot?.revision === next.revision) {
+      if (verifying && next.revision && snapshot?.revision === next.revision) {
         // An unrelated write caused a native notification. No changed
         // recording, so do not flash progress or redraw the pilot's view.
         if (next.fleet.updates.some(file => file.retryable)) retryLater(path, "recording");
         return;
       }
-      if (!batch || next.fleet.libraryChanged || next.added.length || next.changes.length) batch = next;
+      if (next.revision && (!batch || next.fleet.libraryChanged || next.added.length || next.changes.length)) batch = next;
       snapshot = next;
       output = next.output;
       running = false;
       lastTrigger = full && trigger !== "retry" ? triggers.refresh : triggers[trigger];
       status = "";
       paint();
-      hooks.publish(next);
+      if (next.revision) hooks.publish(next);
       if (trigger === "files" || next.fleet.libraryChanged) hooks.reconcile(path);
       if (next.fleet.updates.some(file => file.retryable)) retryLater(path, "recording");
       else retries = 0;
@@ -309,6 +329,8 @@ export function monitorFleet(app: HTMLElement, hooks: Hooks) {
     timer = window.setTimeout(async () => {
       if (request !== epoch) return;
       if (probe) {
+        // Revision zero probes the in-memory scan during a deferred upgrade.
+        // Only a blocked logbook uses a null revision.
         const revision = probe === "book" ? null : snapshot?.revision;
         const ready = await invoke<boolean>("trend_retry_ready", { revision }).catch(() => false);
         if (request !== epoch) return;
