@@ -536,6 +536,95 @@ fn steady_path_with_reporting_rssi_and_independent_dynamic_runs_still_count() {
 }
 
 #[test]
+fn a_single_rssi_update_cannot_verify_a_frozen_ten_second_receiver_run() {
+    let mut rows = ["79,69"; 11];
+    rows[0] = "79,70";
+    let s = sample("Rx VFR(%),RSSI(dB)", &rows, &Settings::default());
+    let receiver = get(&s, ReceiverVfr);
+    assert_eq!(receiver.reason.as_deref(), Some(UNVERIFIED_RF_WINDOW));
+    assert_eq!(receiver.runs.len(), 1);
+    let run = &receiver.runs[0];
+    assert_eq!(run.rule, "Receiver VFR low (unverified)");
+    assert_eq!((run.start, run.end), (0., 10.));
+}
+
+#[test]
+fn established_rssi_updates_stop_credit_after_the_last_changed_observation() {
+    let mut rows = ["79,66"; 11];
+    rows[..4].copy_from_slice(&["79,70", "79,69", "79,68", "79,67"]);
+    let s = sample("Rx VFR(%),RSSI(dB)", &rows, &Settings::default());
+    let receiver = get(&s, ReceiverVfr);
+    assert!(receiver.reason.is_none());
+    assert_eq!(receiver.runs.len(), 2);
+    let raw = &receiver.runs[0];
+    assert_eq!(raw.rule, "Receiver VFR low (unverified)");
+    assert_eq!((raw.start, raw.end), (0., 10.));
+    let supported = &receiver.runs[1];
+    assert_eq!(supported.rule, "Receiver VFR low");
+    assert_eq!((supported.start, supported.end), (0., 5.));
+}
+
+#[test]
+fn rssi_support_never_crosses_peer_or_clock_gaps() {
+    let s = sample(
+        "Rx VFR(%),RSSI(dB)",
+        &[
+            "79,70", "79,69", "79,68", "79,", "79,67", "79,66", "79,65", "79,64",
+        ],
+        &Settings::default(),
+    );
+    let receiver = get(&s, ReceiverVfr);
+    assert_eq!(receiver.runs.len(), 1);
+    assert_eq!(receiver.runs[0].rule, "Receiver VFR low (unverified)");
+
+    let times = [0, 1, 2, 3, 4, 9, 10, 11, 12, 13].map(|v| Some(v * 1_000_000));
+    let mut text = "Time,Rx VFR(%),RSSI(dB)\n".to_owned();
+    for (i, rssi) in [70, 69, 68, 67, 66, 65, 65, 65, 65, 65].iter().enumerate() {
+        writeln!(text, "{i},79,{rssi}").unwrap();
+    }
+    let s = with_input(&text, "Test", 0, &times, |input| {
+        summarize(input, &Settings::default())
+    });
+    let runs = &get(&s, ReceiverVfr).runs;
+    assert_eq!(runs.len(), 2);
+    assert_eq!(
+        (runs[0].rule.as_str(), runs[0].start, runs[0].end),
+        ("Receiver VFR low", 0., 4.)
+    );
+    assert_eq!(
+        (runs[1].rule.as_str(), runs[1].start, runs[1].end),
+        ("Receiver VFR low (unverified)", 9., 13.)
+    );
+}
+
+#[test]
+fn peer_repeats_are_bounded_by_observed_time_instead_of_row_count() {
+    let times = [0, 500, 950, 1500, 2000, 2500, 3000, 3500, 4000].map(|ms| Some(ms * 1000));
+    for (first_change, expected) in [
+        (5, "Receiver VFR low"),
+        (6, "Receiver VFR low (unverified)"),
+    ] {
+        let mut text = "Time,Rx VFR(%),RSSI(dB)\n".to_owned();
+        for i in 0..times.len() {
+            let rssi = if i < first_change {
+                70
+            } else if i < 7 {
+                69
+            } else {
+                68
+            };
+            writeln!(text, "{i},79,{rssi}").unwrap();
+        }
+        let s = with_input(&text, "Test", 0, &times, |input| {
+            summarize(input, &Settings::default())
+        });
+        let runs = &get(&s, ReceiverVfr).runs;
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].rule, expected);
+    }
+}
+
+#[test]
 fn raw_context_uses_raw_row_without_duplicating_the_summary() {
     let s = sample(
         "SRV1 curr(A),SRV1 volt(V),Throttle",

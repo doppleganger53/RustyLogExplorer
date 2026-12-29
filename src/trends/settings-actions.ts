@@ -1,5 +1,5 @@
 import { groups } from "./api";
-import { reading } from "./chart-model";
+import { coveragePercent, reading } from "./chart-model";
 import type { Action, ControlContext, Decision, Group, Sensor, TrendFlight } from "./api";
 import { emptyPatch, equipmentOptions, limitText, qualityEdit, readLimit, ruleScale } from "./forms";
 import { box, check, field, flightName, input, node, numberValue, pair, row, select, sensorName } from "./settings-fields";
@@ -35,7 +35,7 @@ export function quality(body: HTMLElement, ctx: ControlContext, sensor: Sensor, 
       pair("Duration", selected.duration || "Unknown"),
       pair("Sustained", reading(sensor, point, "sustained")),
       pair("Raw extreme", reading(sensor, point, "raw")),
-      pair("Coverage · rows / time", Math.round(point.rowCoverage * 100) + "% / " + Math.round(point.timeCoverage * 100) + "%"),
+      pair("Coverage · rows / time", coveragePercent(point.rowCoverage) + " / " + coveragePercent(point.timeCoverage)),
       node("p", point.reason || (point.qualified ? "Qualified" : "Evidence only")),
     );
     if (choice) summary.append(pair("Current exception", (choice.decision === "include" ? "Included" : "Excluded") +

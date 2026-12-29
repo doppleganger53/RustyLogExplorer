@@ -257,10 +257,16 @@
 .te-drawer [data-trend-sensor] small { display: block; }
 .te-drawer [data-pick] { color: var(--accent); padding: 2px 4px; min-height: 25px; border-color: transparent; }
 .te-drawer[data-trend-flights] { width: min(85em, 98vw); }
+.te-drawer[data-trend-flights] section {
+  /* A sticky cell starts at the scroll container's inner padding edge.
+     Keep rows from showing through above the column labels. */
+  padding-top: 0;
+  scroll-padding-top: 3.5em;
+}
 .te-drawer table { border-collapse: collapse; width: 100%; }
 .te-drawer :is(td, th) { text-align: left; border-bottom: 1px solid var(--border); padding: 8px; }
 .te-drawer td small { display: block; }
-.te-drawer th { position: sticky; top: 0; background: var(--surface); }
+.te-drawer th { position: sticky; top: 0; z-index: 1; background: var(--surface); }
 .te-drawer tr[aria-current=true] { background: #183030; }
 .te-drawer [data-trend-hit=true] strong { color: var(--trend-investigate); }
 

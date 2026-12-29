@@ -1,7 +1,7 @@
 import { esc } from "../flight-history/workspace-views.js";
 import { describeError, icon, required } from "../ui.js";
 import type { Assessment, EvidenceContext, Run, Sensor, TrendFlight } from "./api";
-import { contextValue, exposureLabel, flightLabel, formatDelta, formatReading, numeric, reading, type Anchor } from "./chart-model.js";
+import { contextValue, coveragePercent, exposureLabel, flightLabel, formatDelta, formatReading, numeric, reading, type Anchor } from "./chart-model.js";
 import { conditionLabel, disposition } from "./list-model.js";
 
 type Flights = Map<string, TrendFlight>;
@@ -80,7 +80,7 @@ export function contributorChoice(sensor: Sensor, point: Assessment) {
 }
 
 const coverage = (point: Assessment) =>
-  `${numeric(point.rowCoverage * 100)}% valid rows · ${numeric(point.timeCoverage * 100)}% observed time`;
+  `${coveragePercent(point.rowCoverage)} valid rows · ${coveragePercent(point.timeCoverage)} observed time`;
 
 export function showReadings(ctx: EvidenceContext, flights: Flights, selected: Assessment, anchor: Anchor) {
   const { sensor: s, snapshot } = ctx;

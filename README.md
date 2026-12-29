@@ -99,7 +99,9 @@ Choose a sensor, then click a point or use the arrow keys to pin a flight. Switc
 
 #### How findings work
 
-A learned trend starts with seven qualified flights. The eighth can cast the first vote. A rolling rule opens Watch at two hits and Investigate at three within the most recent five qualified follow-ups. Consecutive rules require two eligible hits in a row. A gradual drift can open a separate Watch. A typical flight needs at least 45 seconds, sufficient valid rows and time coverage, and a complete window under comparable operating conditions. Continuous events can still appear during learning, short flights and trend pauses.
+A learned trend starts with seven clean, qualified flights. The eighth can cast the first vote. A rolling rule opens Watch at two hits and Investigate at three within the most recent five qualified follow-ups. Consecutive rules require two eligible hits in a row. A gradual drift can open a separate Watch. A typical flight needs at least 45 seconds, 75% coverage of both rows and flight time, and a complete window under comparable operating conditions. Continuous events can still appear during learning, short flights and trend pauses.
+
+An open incident holds the affected reference. Inspect the event before marking it reviewed. A flat VFR trace can reflect repeated samples. Trends checks for nearby updates on the same link and labels uncertain spans **unverified**. Verified portions can lie inside those spans. Only verified evidence contributes to alerts. **Context only** means a channel provides supporting readings without a monitoring rule.
 
 **Active** includes acknowledged findings. The badge counts unread, unsuppressed Critical and Investigate incidents. Acknowledge clears the unread marker. Reviewing an event covers only the evidence shown. Snooze defers attention, mute hides notifications while scoring continues, and pause suspends the trend. Check **Later** for deferred items and **History** for reviewed, recovered and setup-ended episodes.
 

@@ -2,7 +2,7 @@ import { esc } from "../flight-history/workspace-views";
 import { icon, required } from "../ui";
 import { groups, type Assessment, type EvidenceContext, type Group, type Sensor } from "./api";
 import { mountChart } from "./chart";
-import { contextValue, flightLabel, formatReading, reading, type Anchor } from "./chart-model";
+import { contextValue, coveragePercent, flightLabel, formatReading, reading, type Anchor } from "./chart-model";
 import { conditionLabel, groupKeys, groupLeader, statusOrder } from "./list-model";
 import {
   cancelInspection, contributorChoice, drawer, fresh, inspect, ruleSummary, selectedContext, showDetails, showReadings,
@@ -77,12 +77,12 @@ function stats(s: Sensor, p: Assessment, anchor: Anchor) {
   const raw = s.role === "rpm" || rule.direction === "above" ? "Raw peak" : "Raw low";
   const comparison = rule.trend
     ? metric(`Reference${rise ? " ΔT" : ""} · ${p.reference.length} flights`, plot(p.median))
-    : metric("Valid rows", Math.round(p.rowCoverage * 100) + "%");
+    : metric("Valid rows", coveragePercent(p.rowCoverage));
   const summary = rule.trend
     ? metric(p.threshold === null ? "Trend hits" :
       (rule.direction === "above" ? "At or above " : "At or below ") + plot(p.threshold),
       p.denominator ? `${p.hits} of ${p.denominator} flights` : p.qualified ? "Learning" : "Unscored")
-    : s.condition === "contextOnly" ? metric("Time coverage", Math.round(p.timeCoverage * 100) + "%")
+    : s.condition === "contextOnly" ? metric("Time coverage", coveragePercent(p.timeCoverage))
     : metric("Continuous runs", String(p.runs.length));
   return `${target("sustained", "Sustained · " + rule.window + " s")}${target("raw", raw)}
     <div>${comparison}</div><div>${summary}</div>`;
@@ -92,7 +92,7 @@ function context(p: Assessment, anchor: Anchor) {
   const selected = selectedContext(p, anchor);
   if (!selected) return '<strong>Gap · flight kept</strong>';
   const values = selected.values.map(c => `<div><small>${esc(c.label)}</small><strong>${esc(contextValue(c))}</strong></div>`);
-  return `<div><small>${esc(selected.label)}</small><strong>${Math.round(p.timeCoverage * 100)}% coverage</strong></div>
+  return `<div><small>${esc(selected.label)}</small><strong>${coveragePercent(p.timeCoverage)} coverage</strong></div>
     ${values.slice(0, 3).join("")}
     ${values.length > 3 ? `<button data-trend-more data-trend-focus="more-context">+${values.length - 3} more</button>` : ""}`;
 }

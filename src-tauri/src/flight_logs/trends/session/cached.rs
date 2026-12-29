@@ -167,7 +167,12 @@ pub(super) fn publish(
         .map_err(|e| e.to_string())?;
     }
     tx.execute(
-        "INSERT OR REPLACE INTO trend_snapshots_v2 VALUES (?1,?2,?3,?4,?5)",
+        "INSERT INTO trend_snapshots_v2 VALUES (?1,?2,?3,?4,?5)
+         ON CONFLICT(scope) DO UPDATE SET
+            display_version=excluded.display_version,
+            measurement_version=excluded.measurement_version,
+            preference_revision=excluded.preference_revision,
+            contents=excluded.contents",
         params![
             scope,
             DISPLAY_VERSION,

@@ -7,7 +7,7 @@ mod selection;
 mod stamp;
 
 // Bump when the detector, row alignment, or telemetry validation changes.
-pub(super) const MEASUREMENT_VERSION: i64 = 3;
+pub(super) const MEASUREMENT_VERSION: i64 = 4;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::OpenOptions;

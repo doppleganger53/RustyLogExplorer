@@ -3,10 +3,13 @@ import test from "node:test";
 import { defaults, setDisplayUnits } from "../test-results/js/display-units.js";
 import { cancelInspection, inspect, ruleSummary, selectedContext } from "../test-results/js/trends/readings.js";
 import {
-  chartGeometry, chartWindow, contextValue, exposureLabel, flightLabel, formatDelta, formatReading, pan, reading, zoom,
+  chartGeometry, chartWindow, contextValue, coveragePercent, exposureLabel, flightLabel, formatDelta, formatReading, pan, reading, zoom,
 } from "../test-results/js/trends/chart-model.js";
 
 const current = { label: "ELE L curr(A)", unit: "A", originalUnit: "A" };
+test("coverage labels distinguish the qualification and complete-coverage boundaries", () => {
+  assert.deepEqual([0, .74999, .75, .99999, 1].map(coveragePercent), ["0%", "74.9%", "75%", "99.9%", "100%"]);
+});
 test("summaries distinguish verified portions from the original unverified RF stretch", () => {
   const runs = [{rule: "Path VFR low (unverified)"}, {rule: "Path VFR low"}];
   assert.equal(exposureLabel({runs}), "1 verified · 1 unverified");

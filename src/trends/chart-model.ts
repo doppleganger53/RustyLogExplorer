@@ -19,6 +19,11 @@ export function flightLabel(flight: TrendFlight) {
 
 export const numeric = (value: number) => String(Number(value.toPrecision(8)));
 
+// Rounding must not turn insufficient support into a qualifying or complete reading.
+export function coveragePercent(fraction: number) {
+  return Math.floor(fraction * 1000) / 10 + "%";
+}
+
 export function formatReading(sensor: Sensor, value: number | null, difference = false) {
   if (value === null) return "—";
   if (sensor.unit === "°C") {
