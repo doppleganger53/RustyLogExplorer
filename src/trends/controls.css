@@ -1,100 +1,116 @@
-.trend-control {
-  width: min(680px, 96vw);
+.trend-controls {
+  margin: 0 0 0 auto;
+  width: min(38.5em, 100vw);
   max-width: none;
-  max-height: 94dvh;
+  height: 100dvh;
+  max-height: none;
   padding: 0;
-  border: 1px solid #415b68;
-  border-radius: 14px;
+  border: 0;
+  border-left: 1px solid #3b4f5e;
   background: var(--panel);
   color: var(--ink);
-  box-shadow: 0 20px 60px #0009;
-  font-size: 14px;
+  box-shadow: -15px 0 45px #0004;
+  font-size: var(--trend-text);
   line-height: 1.45;
   overflow-wrap: anywhere;
+  --tc-gutter: clamp(12px, 3vw, 22px);
 }
-.trend-control::backdrop { background: #02070bb3; }
-.trend-control[open] { display: flex; flex-direction: column; }
-.trend-control :is(header, footer, .tc-options, .tc-field) {
+.trend-controls[open] { display: flex; flex-direction: column; }
+.trend-controls::backdrop { background: #03080ead; }
+.trend-controls :is(header, footer) {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 10px;
+  padding: 16px var(--tc-gutter);
 }
-.trend-control :is(header, footer, .tc-body) { padding: 14px clamp(12px, 3vw, 24px); }
-.trend-control header { justify-content: space-between; padding-bottom: 0; }
-.trend-control h2 { font-size: 22px; letter-spacing: -.03em; }
-.trend-control h3 { font-size: 16px; }
-.trend-control :is(p, small, li, .tc-direction) { color: var(--muted); }
-.trend-control strong { color: var(--ink); }
-.trend-control .tc-body { overflow: auto; overscroll-behavior: contain; }
-.trend-control .tc-body > * + * { margin-top: 12px; }
-/* Preview height, the scrollbar and wrapping status text must not move a
-   flight choice between aiming at it and clicking it. */
-.trend-control.tc-quality { height: min(50rem, 94dvh); }
-.tc-quality .tc-body { flex: 1; scrollbar-gutter: stable; overflow-anchor: none; }
-.tc-quality .tc-preview:empty { visibility: hidden; }
-.tc-quality .tc-status { height: 2lh; align-content: center; }
-.tc-quality .tc-inclusion { flex: 0 0 5em; text-align: right; }
-.trend-control .tc-options { flex-wrap: wrap; justify-content: space-between; }
-.trend-control :is(.tc-candidate, .tc-gap) {
-  border-top: 1px solid var(--border);
-  padding: 9px 0;
+.trend-controls header { border-bottom: 1px solid var(--border); }
+.trend-controls footer { border-top: 1px solid var(--border); flex-wrap: wrap; }
+.trend-controls header .tc-link { font-size: 24px; line-height: 1; padding: 6px 10px; }
+.trend-controls h2 { font-size: 1.6em; letter-spacing: -.02em; }
+.trend-controls h3 { font-size: 1.15em; }
+.trend-controls small { font-size: var(--trend-small); color: var(--muted); font-weight: 400; }
+.trend-controls p { color: #b9ccdc; }
+.trend-controls .tc-body {
+  flex: 1;
+  padding: var(--tc-gutter);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  overflow-anchor: none;
 }
-.trend-control .tc-candidate input { flex: none; }
-.trend-control .tc-candidate > span { flex: 1; }
-.trend-control .tc-reason { display: block; color: var(--muted); }
-.trend-control .tc-candidate:has(:checked) .tc-inclusion { color: var(--accent); }
-.trend-control .tc-coverage { font-variant-numeric: tabular-nums; }
-.trend-control .tc-field { max-width: 100%; }
-.trend-control label { cursor: pointer; }
-.trend-control :is(select, input[type=number]) {
+.trend-controls :is(.tc-box, .tc-stack) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.trend-controls .tc-box {
+  border: 1px solid #374d5b;
+  border-radius: 9px;
+  padding: 13px 14px;
+  background: #18242d;
+  gap: 9px;
+}
+.trend-controls .tc-pair {
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  align-items: baseline;
+  color: #b9ccdc;
+  font-variant-numeric: tabular-nums;
+}
+.trend-controls .tc-pair strong { color: var(--ink); text-align: right; }
+.trend-controls .tc-pair span { flex: 0 0 auto; max-width: 45%; }
+.trend-controls .tc-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(11.5em, 100%), 1fr));
+  gap: 12px;
+}
+.trend-controls .tc-field { display: flex; flex-direction: column; gap: 5px; font-weight: 600; min-width: 0; }
+.trend-controls .tc-check { display: flex; gap: 9px; align-items: center; cursor: pointer; }
+.trend-controls input[type=checkbox] { flex: none; width: 17px; height: 17px; margin: 0; accent-color: var(--accent); }
+.trend-controls :is(select, input:not([type=checkbox])) {
+  width: 100%;
   min-width: 0;
-  max-width: 100%;
+  min-height: 34px;
   font: inherit;
-  color: inherit;
+  font-weight: 400;
   background: var(--background);
+  color: inherit;
   border: 1px solid #415b68;
   border-radius: 6px;
-  padding: 6px;
+  padding: 6px 8px;
+  text-overflow: ellipsis;
 }
-.trend-control input[type=number] { width: 7em; text-align: right; }
-.trend-control input[type=checkbox] { accent-color: var(--accent); width: 17px; height: 17px; margin: 0; }
-.trend-control :disabled { opacity: .6; }
-.trend-control .tc-rule {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, .8fr) auto;
-  gap: 8px;
-  align-items: center;
-  padding: 7px 0;
-  border-top: 1px solid var(--border);
+.trend-controls input::placeholder { color: #a7bdcc; }
+.trend-controls input[aria-invalid=true] { border-color: #ff8081; }
+.trend-controls :is(select, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.trend-controls .tc-link {
+  padding: 5px;
+  border-radius: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  text-align: left;
+  width: fit-content;
+  max-width: 100%;
 }
-.trend-control .tc-rule .tc-field:last-child { width: 10em; }
-.trend-control .tc-readings {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 102px), 1fr));
-  gap: 8px;
+.trend-controls .tc-link:hover { background: #243740; }
+.trend-controls .tc-drafts { display: flex; gap: 5px; flex-wrap: wrap; }
+.trend-controls .tc-drafts .tc-link { background: var(--surface); border: 1px solid var(--border); }
+.trend-controls .tc-status {
+  flex: 1 1 145px;
+  min-height: 2lh;
+  max-height: 15dvh;
+  overflow: auto;
+  align-content: center;
+  color: var(--accent);
 }
-.trend-control .tc-readings > div { border-left: 2px solid var(--border); padding-left: 8px; }
-.trend-control .tc-readings strong { display: block; font-size: 16px; }
-.trend-control .tc-preview {
-  border: 1px solid #374e59;
-  border-radius: 8px;
-  padding: 10px;
-  background: var(--surface);
-}
-.trend-control .tc-preview > * + * { margin-top: 6px; }
-.trend-control summary { cursor: pointer; color: var(--accent); }
-.trend-control ul { margin: 6px 0; padding-left: 20px; }
-.trend-control footer { border-top: 1px solid var(--border); flex-wrap: wrap; justify-content: end; }
-.trend-control .tc-status { flex: 1 1 160px; color: var(--accent); max-height: 18dvh; overflow: auto; }
-.trend-control .tc-status[role=alert] { color: #ffb9a2; }
-.trend-control .tc-link { border: 0; background: transparent; color: var(--accent); padding: 7px; }
-.trend-control .tc-link:hover { text-decoration: underline; }
-@media (max-width: 560px) {
-  .trend-control .tc-rule { grid-template-columns: minmax(0, 1fr) auto; gap: 3px; }
-  .trend-control .tc-direction { grid-area: 2 / 1; font-size: 12px; }
-  .trend-control .tc-rule .tc-field:last-child { grid-area: 1 / 2 / 3; width: 9em; }
-}
-@media (max-height: 640px) {
-  .trend-control :is(header, footer, .tc-body) { padding-block: 6px; }
-  .trend-control .tc-rule { padding-block: 3px; }
+.trend-controls :is(.tc-drafts, .tc-preview):empty { display: none; }
+.trend-controls .tc-preview { margin-top: 14px; background: var(--surface); }
+.trend-controls .tc-preview details { border-top: 1px solid var(--border); padding-top: 7px; }
+.trend-controls .tc-preview details > * + * { margin-top: 6px; }
+.trend-controls summary { color: var(--accent); cursor: pointer; }
+.trend-controls .tc-warn { color: #f7bb68; }
+.trend-controls :is(.tc-status[role=alert], .tc-link.tc-error) { color: #ffaca6; }
+@media (max-height: 850px) {
+  .trend-controls :is(header, footer) { padding-block: 9px; }
+  .trend-controls .tc-body { padding-block: 12px; }
+  .trend-controls .tc-stack { gap: 10px; }
 }

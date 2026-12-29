@@ -1,91 +1,111 @@
-import { displayScale } from "../display-units.js";
-import type { HistorySource } from "../flight-history/api";
-import type { ChartRange, Series, TrendFlight } from "./api";
+import { channelScale, displayScale } from "../display-units.js";
+import type { Assessment, ChartRange, ContextValue, ReadingRequest, Sensor, TrendFlight } from "./api";
+import { ruleScale } from "./forms.js";
 
-type Point = Series["points"][number];
+export type Anchor = ReadingRequest["anchor"];
 
 export function flightLabel(flight: TrendFlight) {
   return flight.number === null ? "In app · " + flight.displayStart : "Flight #" + flight.number;
 }
 
-function temperature(series: Series) {
-  return series.metric === "servoTemperature" || series.metric === "escTemperature"
-    ? displayScale("temperature", series.unit) : null;
-}
+export const numeric = (value: number) => String(Number(value.toPrecision(8)));
 
-export function numeric(value: number) {
-  return String(Number(value.toPrecision(8)));
-}
-
-export function formatReading(series: Series, value: number | null) {
+export function formatReading(sensor: Sensor, value: number | null, difference = false) {
   if (value === null) return "—";
-  const scale = temperature(series);
-  return numeric(scale ? scale.convert(value) : value) + " " + (scale?.unit ?? series.unit);
-}
-
-export function formatDelta(series: Series, delta: number | null) {
-  if (delta === null) return "—";
-  const scale = temperature(series);
-  const amount = scale ? scale.convert(delta) - scale.convert(0) : delta;
-  const unit = series.relative ? "%" : " " + (series.metric === "vfr" ? "pp" : scale?.unit ?? series.unit);
-  return (amount > 0 ? "+" : amount < 0 ? "−" : "") + Number(Math.abs(amount).toPrecision(4)) + unit;
-}
-
-const pairs: Partial<Record<Series["metric"], Series["metric"]>> = {
-  servoCurrent: "servoTemperature", servoTemperature: "servoCurrent",
-  rpm: "escTemperature", escTemperature: "rpm",
-};
-
-export function relatedSeries(series: Series, fleet: Series[], flightId: string) {
-  const opposite = pairs[series.metric];
-  if (!opposite || !series.component) return [];
-  const candidates = fleet.filter(s => s.aircraft === series.aircraft && s.metric === opposite
-    && s.component === series.component && s.points.some(p => p.flightId === flightId));
-  // Resolve against the selected interval. Offer explicit choices if there
-  // are two channels or only gaps, and never substitute another flight.
-  const present = candidates.filter(s => s.points.some(p => p.flightId === flightId && p.value !== null));
-  return present.length ? present : candidates;
-}
-
-export function sourceFor(series: Series, flight: TrendFlight, point: Point, sources: HistorySource[]) {
-  if (point.value === null || point.flightId !== flight.id || flight.aircraft !== series.aircraft) return;
-  for (const { candidate, interval, digest, decision } of sources) {
-    if (digest !== flight.digest || candidate.aircraft !== series.aircraft ||
-        candidate.startSourceRow !== flight.startSourceRow || candidate.endSourceRow !== flight.endSourceRow ||
-        decision !== "accept") continue;
-    const columns = interval.metrics.filter(m => m.label === series.label && m.unit === series.unit);
-    if (columns.length !== 1 || columns[0].duplicateHeader) continue;
-    const column = columns[0];
-    const { value, sourceRow } = column[series.peak ? "max" : "min"];
-    if (value === point.value && sourceRow >= flight.startSourceRow && sourceRow <= flight.endSourceRow) {
-      return { candidate, target: { channelId: column.channelId, sourceRow } };
-    }
+  if (sensor.unit === "°C") {
+    const scale = ruleScale(sensor, difference);
+    return numeric(value * scale.factor + scale.offset) + " " + scale.unit;
   }
+  const scale = channelScale(sensor);
+  return (numeric(scale.convert(value)) + " " + scale.unit).trim();
 }
 
-export function chartWindow(series: Series, requested: ChartRange) {
-  const marker = series.markers.at(-1);
-  const start = series.points.findIndex(p => p.flightId === marker);
-  const range = requested === "since" && start < 0 ? "lifetime" : requested;
-  const points = range === "last15" ? series.points.slice(-15) :
-    range === "since" ? series.points.slice(start) : series.points;
-  return { range, points, sinceAvailable: start >= 0 };
+export function formatDelta(sensor: Sensor, value: number | null) {
+  if (value === null) return "—";
+  return (value > 0 ? "+" : value < 0 ? "−" : "")
+    + formatReading(sensor, Math.abs(value), true).replace(/ %$/, " pp");
 }
 
-export function chartGeometry(points: Point[], fixed: number | null, threshold: number | null) {
-  const values = [fixed, threshold, ...points.map(p => p.value)].filter((v): v is number => v !== null);
+export function contextValue(item: ContextValue) {
+  if (item.value === null) return "Unavailable";
+  const scale = item.unit === "°C" ? displayScale("temperature", item.unit) : channelScale(item);
+  return (numeric(scale.convert(item.value)) + " " + scale.unit).trim();
+}
+
+export function reading(sensor: Sensor, point: Assessment, anchor: Anchor) {
+  const sample = point[anchor];
+  if (!sample) return "—";
+  const absolute = anchor === "raw" ? point.absoluteRaw : point.absoluteSustained;
+  return absolute === null ? formatReading(sensor, sample.value)
+    : formatReading(sensor, absolute) + " · ΔT " + formatDelta(sensor, sample.value);
+}
+
+export function chartWindow(sensor: Sensor, requested: ChartRange) {
+  const { points, markers } = sensor;
+  const boundary = points.findIndex(p => p.flightId === markers.at(-1));
+  const range = requested === "since" && boundary < 0 ? "all" : requested;
+  const first = range === "last20" ? Math.max(0, points.length - 20) : range === "since" ? boundary : 0;
+  return { range, first, count: points.length - first, sinceAvailable: boundary >= 0 };
+}
+
+export interface Span { first: number; count: number }
+
+export function pan(total: number, count: number, first: number): Span {
+  count = Math.min(total, Math.max(1, count));
+  return { count, first: Math.max(0, Math.min(total - count, Math.round(first))) };
+}
+
+export function zoom(total: number, span: Span, inward: boolean, anchor: number): Span {
+  if (inward && span.count <= 5) return span;
+  const count = Math.min(total, Math.max(5, Math.round(span.count * (inward ? .65 : 1.55))));
+  if (anchor < span.first || anchor >= span.first + span.count) anchor = span.first + Math.floor(span.count / 2);
+  const ratio = (anchor - span.first) / Math.max(1, span.count - 1);
+  return pan(total, count, anchor - ratio * (count - 1));
+}
+
+// An absolute-only temperature must never land on a rise axis.
+export function chartGeometry(points: Assessment[], rise: boolean) {
+  const raw = points.map(p => rise && p.absoluteRaw === null ? null : p.raw?.value ?? null);
+  const sustained = points.map(p => rise && p.absoluteSustained === null ? null : p.sustained?.value ?? null);
   let lo = Infinity, hi = -Infinity;
-  for (const value of values) {
-    lo = Math.min(lo, value);
-    hi = Math.max(hi, value);
-  }
-  if (!values.length) lo = hi = 0;
+  points.forEach((p, i) => {
+    for (const value of [raw[i], sustained[i], p.median, p.threshold]) {
+      if (value === null) continue;
+      lo = Math.min(lo, value);
+      hi = Math.max(hi, value);
+    }
+  });
+  const empty = lo === Infinity;
+  if (empty) lo = hi = 0;
   const margin = (hi - lo) * .12 || Math.abs(lo) * .05 || 1;
   lo -= margin;
   hi += margin;
   const x = (i: number) => points.length <= 1 ? 50 : 100 * i / (points.length - 1);
   const y = (value: number) => 100 * (hi - value) / (hi - lo);
-  const path = points.map(({ value }, i) => value === null ? "" :
-    (i === 0 || points[i - 1].value === null ? "M" : "L") + x(i) + " " + y(value)).join("");
-  return { x, y, path, lo, hi, empty: !values.length };
+  // Each reference and trigger belongs only to its own assessment.
+  const guide = (key: "threshold" | "median") => points.map((p, i) => {
+    if (p[key] === null) return "";
+    const start = i === 0 ? 0 : x(i - .5);
+    const end = i === points.length - 1 ? 100 : x(i + .5);
+    return `M${start} ${y(p[key])}H${end}`;
+  }).join("");
+  const path = sustained.map((value, i) => value === null ? "" :
+    (!i || sustained[i - 1] === null || points[i].period !== points[i - 1].period ? "M" : "L")
+      + x(i) + " " + y(value)).join("");
+  // Exposure and reference marks live at the plot edges. Only measured
+  // values use the sensor scale, which may be a very narrow voltage range.
+  function marks(i: number, member: boolean, selected: boolean) {
+    const result: { top: number; kind: string }[] = [];
+    const p = points[i];
+    if (raw[i] !== null) result.push({ top: y(raw[i]), kind: "te-raw" });
+    if (sustained[i] !== null) {
+      result.push({ top: y(sustained[i]), kind: p.hit ? "te-hit" : p.qualified ? "" : "te-skip" });
+    }
+    if (!result.length) result.push({ top: 95, kind: "te-missing" });
+    if (selected) result.push({ top: result.at(-1)!.top, kind: "te-picked" });
+    if (member) result.push({ top: 100, kind: "te-member" });
+    if (p.runs.length) result.push({ top: 0, kind: "te-event" });
+    return result;
+  }
+  return { x, y, path, guide, marks, raw, sustained, lo, hi, empty };
 }

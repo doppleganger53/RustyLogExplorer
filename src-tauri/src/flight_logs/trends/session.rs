@@ -1,5 +1,4 @@
-//! One published snapshot per window. Edits replay its measured intervals,
-//! never a flight list submitted by the frontend.
+//! One published snapshot per window. Only native accepted intervals are editable.
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -9,7 +8,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use tauri::{ipc::Channel, AppHandle, State};
 
-use super::{feed, score, Fleet, Period, Preferences, Rules, Series};
+use super::{feed, health, model::*, signals, Fleet, Flight, Metric, Preferences, Rules};
 use crate::flight_logs::{blocking, data_dir, decision_db};
 use crate::logbook::{self, ReadError};
 use crate::site_data::root_key;
@@ -17,13 +16,16 @@ use crate::site_data::root_key;
 #[cfg(test)]
 mod benchmark;
 mod cached;
+mod edits;
 mod legacy;
+mod preview;
+pub(crate) mod trace;
 
 #[cfg(test)]
 mod tests;
 
 const STALE: &str = "Flight history changed. Reopen Trends and try again.";
-const VERSION: i32 = 1;
+const VERSION: i32 = 2;
 
 #[derive(Default)]
 pub(crate) struct TrendSession {
@@ -39,24 +41,30 @@ struct Live {
     data: Stored,
     version: i64,
     snapshot: Arc<Snapshot>,
-    quality_undo: Option<QualityUndo>,
 }
 
-#[derive(Clone)]
-struct QualityUndo {
-    id: String,
-    omitted: BTreeSet<String>,
-}
-
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 struct Stored {
-    preferences: Preferences,
+    settings: Settings,
+    undo: Option<Change>,
+    notices: Vec<String>,
     seen: BTreeMap<String, String>,
     transitions: BTreeSet<Event>,
+    legacy_revision: i64,
 }
 
-// Keep the flight that crossed the rule, even when replay was triggered by
-// an older import. Previously observed events are not new on the next scan.
+// The previous undo pointer survives refreshes and restarts. A reversal adds
+// a row and moves the pointer back. Neither action modifies the original row.
+#[derive(Serialize, Deserialize)]
+struct Audit {
+    change: Change,
+    edit: Edit,
+    affected: BTreeSet<String>,
+    before: Settings,
+    after: Settings,
+    previous: Option<Change>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Event {
@@ -67,7 +75,7 @@ struct Event {
 }
 
 impl Stored {
-    fn reconcile(&mut self, fleet: &Fleet, series: &[Series]) -> (Vec<String>, Vec<Event>) {
+    fn reconcile(&mut self, fleet: &Fleet, health: &Health) -> (Vec<String>, Vec<Event>) {
         let mut seen: BTreeMap<_, _> = self
             .seen
             .iter()
@@ -86,283 +94,60 @@ impl Stored {
             .filter(|id| !self.seen.contains_key(*id))
             .cloned()
             .collect();
-        let mut transitions: BTreeSet<_> = self
-            .transitions
-            .iter()
-            .filter(|e| fleet.incomplete.contains(&e.aircraft))
-            .cloned()
-            .collect();
+        self.seen = seen;
+        // Keep an append-only record so an interval disappearing and returning
+        // cannot generate duplicate notifications.
         let mut changes = Vec::new();
-        for row in series {
-            for step in &row.transitions {
+        for finding in &health.findings {
+            for flight in [Some(&finding.opened), finding.recovered.as_ref()]
+                .into_iter()
+                .flatten()
+            {
                 let event = Event {
-                    aircraft: row.aircraft.clone(),
-                    series_id: row.id.clone(),
-                    flight_id: step.flight_id.clone(),
-                    recovered: step.status == super::Status::Recovered,
+                    aircraft: finding.aircraft.clone(),
+                    series_id: finding.id.clone(),
+                    flight_id: flight.clone(),
+                    recovered: finding.recovered.as_ref() == Some(flight),
                 };
-                if !self.transitions.contains(&event) {
-                    changes.push(event.clone());
+                if self.transitions.insert(event.clone()) {
+                    changes.push(event);
                 }
-                transitions.insert(event);
             }
         }
-        self.seen = seen;
-        self.transitions = transitions;
         (added, changes)
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Snapshot {
     root: PathBuf,
     output: PathBuf,
     revision: u64,
     fleet: Arc<Fleet>,
-    series: Vec<Series>,
-    rules: Rules,
-    factory: Rules,
-    omitted: std::collections::BTreeMap<String, BTreeSet<String>>,
+    defaults: BTreeMap<Role, RuleSpec>,
+    health: Health,
+    settings: Settings,
+    undo: Option<Change>,
+    notices: Vec<String>,
     checked_at: i64,
     added: Vec<String>,
     changes: Vec<Event>,
 }
 
-#[derive(Deserialize)]
-#[serde(
-    tag = "kind",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub(crate) enum Edit {
-    Rules {
-        rules: Rules,
-    },
-    Review {
-        id: String,
-        reviewed: bool,
-    },
-    Equipment {
-        id: String,
-        flight_id: String,
-    },
-    UndoEquipment {
-        id: String,
-    },
-    Quality {
-        id: String,
-        omitted: BTreeSet<String>,
-    },
-    UndoQuality {
-        id: String,
-    },
-    ResetReference {
-        id: String,
-    },
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(crate) enum EditResult {
+    Preview(Preview),
+    Applied(Arc<Snapshot>),
 }
 
-fn validate(rules: &Rules) -> Result<(), String> {
-    if !(3..=5).contains(&rules.repeat)
-        || !rules.defaults.keys().eq(Rules::default().defaults.keys())
-        || rules
-            .defaults
-            .values()
-            .chain(rules.overrides.values())
-            .any(|r| !r.limit.is_finite() || r.limit <= 0.0)
-    {
-        return Err("Choose positive limits and a repeat count between 3 and 5.".into());
-    }
-    Ok(())
-}
-
-fn load(db: &Connection, scope: &str) -> Result<(Stored, i64), String> {
-    // This table has its own schema version. Other features share the database.
-    db.execute_batch(
-        "CREATE TABLE IF NOT EXISTS trend_preferences (
-           scope TEXT PRIMARY KEY, schema_version INTEGER NOT NULL,
-           revision INTEGER NOT NULL, contents BLOB NOT NULL
-         );",
-    )
-    .map_err(|e| e.to_string())?;
-    read_stored(db, scope)
-}
-
-fn read_stored(db: &Connection, scope: &str) -> Result<(Stored, i64), String> {
-    let saved: Option<(i32, i64, Vec<u8>)> = db
-        .query_row(
-            "SELECT schema_version,revision,contents FROM trend_preferences WHERE scope=?1",
-            [scope],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()
-        .map_err(|e| e.to_string())?;
-    match saved {
-        None => Ok((Stored::default(), 0)),
-        Some((VERSION, version, bytes)) => {
-            let stored: Stored = serde_json::from_slice(&bytes)
-                .map_err(|e| format!("Could not read Trends settings: {e}"))?;
-            validate(&stored.preferences.rules)?;
-            Ok((stored, version))
-        }
-        Some(_) => {
-            Err("Trends settings use a different version. Update the app to continue.".into())
-        }
-    }
-}
-
-fn save(db: &Connection, scope: &str, version: i64, data: &Stored) -> Result<i64, String> {
-    let bytes = serde_json::to_vec(data).map_err(|e| e.to_string())?;
-    let changed = if version == 0 {
-        db.execute(
-            "INSERT OR IGNORE INTO trend_preferences VALUES(?1,?2,1,?3)",
-            params![scope, VERSION, bytes],
-        )
-    } else {
-        db.execute(
-            "UPDATE trend_preferences SET contents=?1, revision=revision+1
-          WHERE scope=?2 AND schema_version=?3 AND revision=?4",
-            params![bytes, scope, VERSION, version],
-        )
-    }
-    .map_err(|e| e.to_string())?;
-    if changed != 1 {
-        return Err(STALE.into());
-    }
-    Ok(version + 1)
-}
-
-fn apply(
-    prefs: &mut Preferences,
-    previous: &Snapshot,
-    quality_undo: &mut Option<QualityUndo>,
-    edit: Edit,
-) -> Result<(), String> {
-    let id = match &edit {
-        Edit::Rules { rules } => {
-            validate(rules)?;
-            for key in rules.overrides.keys() {
-                if !prefs.rules.overrides.contains_key(key)
-                    && !previous.series.iter().any(|s| &s.id == key)
-                {
-                    return Err(STALE.into());
-                }
-            }
-            prefs.rules = rules.clone();
-            *quality_undo = None;
-            return Ok(());
-        }
-        Edit::Review { id, .. }
-        | Edit::Equipment { id, .. }
-        | Edit::Quality { id, .. }
-        | Edit::UndoQuality { id }
-        | Edit::ResetReference { id }
-        | Edit::UndoEquipment { id } => id.clone(),
-    };
-    let series = previous.series.iter().find(|s| s.id == id).ok_or(STALE)?;
-    let periods = prefs.periods.get_mut(&id).ok_or(STALE)?;
-    let period = periods.last_mut().ok_or(STALE)?;
-    let period_start = || match &period.start {
-        None => Ok(0),
-        Some(old) => series
-            .points
-            .iter()
-            .position(|p| &p.flight_id == old)
-            .ok_or("Equipment change flight unavailable. Restore it or undo the change first."),
-    };
-    match edit {
-        Edit::Review { reviewed, .. } => {
-            period.reviewed = if reviewed {
-                Some(series.episode.clone().ok_or(STALE)?)
-            } else {
-                None
-            };
-        }
-        Edit::Equipment { flight_id, .. } => {
-            let start = series
-                .points
-                .iter()
-                .position(|p| p.flight_id == flight_id)
-                .ok_or(STALE)?;
-            if period.start.is_some() && start <= period_start()? {
-                return Err("Choose a flight after the last equipment change.".into());
-            }
-            let flight = previous
-                .fleet
-                .flights
-                .iter()
-                .find(|f| f.id == flight_id && f.aircraft == series.aircraft)
-                .ok_or(STALE)?;
-            periods.push(Period {
-                start: Some(flight_id),
-                start_date: Some(flight.display_start.clone()),
-                ..Default::default()
-            });
-            *quality_undo = None;
-        }
-        Edit::UndoEquipment { .. } => {
-            if periods.len() < 2 {
-                return Err("No equipment change to undo.".into());
-            }
-            periods.pop();
-        }
-        Edit::Quality { .. } | Edit::UndoQuality { .. } => {
-            let before = prefs.omitted.get(&id).cloned().unwrap_or_default();
-            let omitted = if let Edit::Quality { omitted, .. } = edit {
-                for added in omitted.difference(&before) {
-                    if !series
-                        .points
-                        .iter()
-                        .any(|p| p.flight_id == *added && p.suspect.is_some())
-                    {
-                        return Err("Only listed suspect flights can be omitted.".into());
-                    }
-                }
-                *quality_undo = Some(QualityUndo {
-                    id: id.clone(),
-                    omitted: before.clone(),
-                });
-                omitted
-            } else {
-                quality_undo
-                    .take()
-                    .filter(|undo| undo.id == id)
-                    .ok_or("No matching exclusions to undo.")?
-                    .omitted
-            };
-            // A user-requested preview can replace affected inputs. Ordinary
-            // refresh (including older imports) must never shift a locked set.
-            let first_in_period = period_start().ok();
-            let last_member = series
-                .points
-                .iter()
-                .rposition(|p| period.reference.contains(&p.flight_id));
-            let reference_span = first_in_period
-                .zip(last_member)
-                .and_then(|(first, last)| series.points.get(first..=last));
-            if before.symmetric_difference(&omitted).any(|f| {
-                period.reference.contains(f)
-                    || before.contains(f)
-                        && reference_span.is_some_and(|span| span.iter().any(|p| &p.flight_id == f))
-            }) {
-                period.reference.clear();
-                period.fixed = None;
-            }
-            prefs.omitted.insert(id, omitted);
-        }
-        Edit::ResetReference { .. } => {
-            period_start()?;
-            if previous.fleet.incomplete.contains(&series.aircraft) {
-                return Err("Wait for all recordings to be readable before rebuilding.".into());
-            }
-            period.fixed = None;
-            period.reference.clear();
-            period.reviewed = None;
-            *quality_undo = None;
-        }
-        Edit::Rules { .. } => unreachable!(),
-    }
-    Ok(())
+fn defaults(health: &Health) -> BTreeMap<Role, RuleSpec> {
+    health
+        .sensors
+        .iter()
+        .map(|s| (s.role, signals::defaults(s.role)))
+        .collect()
 }
 
 impl TrendSession {
@@ -411,33 +196,49 @@ impl TrendSession {
         *self.blocked_book.lock().map_err(|e| e.to_string())? = None;
         let scope = cached::scope(&root, &output);
         let mut db = decision_db(database)?;
+        let (mut data, version, migration) = cached::load(&db, &scope)?;
+        let before = data.clone();
         let fleet = feed::collect(
-            &root, &output, database, &mut db, &scope, scan, check, progress,
+            &root,
+            &output,
+            database,
+            &mut db,
+            &scope,
+            &data.settings,
+            scan,
+            check,
+            progress,
         );
         check()?;
         if let Err(ReadError::Blocked { path, .. }) = &fleet {
             *self.blocked_book.lock().map_err(|e| e.to_string())? =
                 Some((generation, path.clone()));
         }
-        // Do not publish partial membership or change a locked reference
-        // while a logbook is unavailable.
-        let fleet = Arc::new(fleet?);
-        let mut current = self.current.lock().map_err(|e| e.to_string())?;
-        let (mut data, version) = load(&db, &scope)?;
-        let before = serde_json::to_vec(&data).map_err(|e| e.to_string())?;
-        let series = score::evaluate(&fleet, &mut data.preferences);
-        let (added, changes) = data.reconcile(&fleet, &series);
+        let fleet = Arc::new(feed::project(fleet?, &data.settings));
+        if let Some(old) = &migration {
+            old.translate(&fleet, &mut data);
+        }
+        let mut health = health::evaluate(&fleet, &data.settings, &scope);
+        if let Some(old) = &migration {
+            old.suppress_duplicates(&mut health, &mut data);
+        }
+        let (added, mut changes) = data.reconcile(&fleet, &health);
+        if let Some(old) = &migration {
+            changes.retain(|e| !old.seen.contains_key(&e.flight_id));
+        }
         check()?;
-        let unchanged =
-            version != 0 && serde_json::to_vec(&data).map_err(|e| e.to_string())? == before;
+        let mut current = self.current.lock().map_err(|e| e.to_string())?;
+        let unchanged = version != 0 && data == before;
         let same = current.as_ref().filter(|live| {
             unchanged
+                && data == live.data
                 && live.scope == scope
                 && live.version == version
                 && !fleet.library_changed
-                && live.snapshot.fleet.pending == fleet.pending
+                && live.snapshot.fleet.pending_flights == fleet.pending_flights
                 && live.snapshot.fleet.manual == fleet.manual
                 && live.snapshot.fleet.errors == fleet.errors
+                && live.snapshot.fleet.incomplete == fleet.incomplete
                 && live
                     .snapshot
                     .fleet
@@ -445,6 +246,7 @@ impl TrendSession {
                     .iter()
                     .map(|f| (&f.id, f.number))
                     .eq(fleet.flights.iter().map(|f| (&f.id, f.number)))
+                && live.snapshot.health == health
         });
         let revision = same.map_or_else(
             || self.revision.fetch_add(1, Ordering::Relaxed) + 1,
@@ -454,40 +256,25 @@ impl TrendSession {
             root,
             output,
             fleet,
-            series,
+            defaults: defaults(&health),
+            health,
             revision,
-            rules: data.preferences.rules.clone(),
-            factory: Rules::default(),
-            omitted: data.preferences.omitted.clone(),
+            settings: data.settings.clone(),
+            undo: data.undo.clone(),
+            notices: data.notices.clone(),
             checked_at: chrono::Utc::now().timestamp_millis(),
             added,
             changes,
         });
         check()?;
         let version = if same.is_some() && scan == feed::Scan::Activity {
+            cached::check_version(&db, &scope, version, data.legacy_revision)?;
             version
         } else {
-            cached::publish_checked(
-                &mut db,
-                &scope,
-                version,
-                (!unchanged).then_some(&data),
-                &snapshot,
-                check,
-            )?
+            cached::publish(&mut db, &scope, version, &data, &snapshot, None, check)?
         };
-        // The final generation check is the publication boundary. Once SQLite
-        // commits, advance the live revision too, even if cancellation races it.
-        let quality_undo = current
-            .take()
-            .filter(|live| live.scope == scope)
-            .and_then(|live| {
-                live.quality_undo.filter(|undo| {
-                    live.snapshot.omitted.get(&undo.id) == snapshot.omitted.get(&undo.id)
-                })
-            });
+        // Once SQLite commits, advance the live revision even if cancellation races it.
         *current = Some(Live {
-            quality_undo,
             scope,
             data,
             version,
@@ -502,49 +289,130 @@ impl TrendSession {
         revision: u64,
         edit: Edit,
         preview: bool,
-    ) -> Result<Arc<Snapshot>, String> {
+    ) -> Result<EditResult, String> {
+        let generation = self.generation.load(Ordering::Acquire);
+        let check = || {
+            if self.generation.load(Ordering::Acquire) == generation {
+                Ok(())
+            } else {
+                Err(STALE.to_owned())
+            }
+        };
+        let _worker = self.worker.lock().map_err(|e| e.to_string())?;
         let mut current = self.current.lock().map_err(|e| e.to_string())?;
         let live = current
             .as_mut()
-            .filter(|l| l.snapshot.revision == revision)
+            .filter(|l| revision != 0 && l.snapshot.revision == revision)
             .ok_or(STALE)?;
+        check()?;
+        let mut db = Connection::open_with_flags(
+            database,
+            if preview {
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+            } else {
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE
+            },
+        )
+        .map_err(|e| e.to_string())?;
+        db.busy_timeout(std::time::Duration::from_secs(5))
+            .map_err(|e| e.to_string())?;
         let previous = &live.snapshot;
-        let mut prefs = live.data.preferences.clone();
-        let mut quality_undo = live.quality_undo.clone();
-        apply(&mut prefs, previous, &mut quality_undo, edit)?;
-        let series = score::evaluate(&previous.fleet, &mut prefs);
-        let result = Arc::new(Snapshot {
+        let (audit, undo, mut warnings) = edits::prepare(&db, live, edit, preview)?;
+        let settings = &audit.after;
+        let fleet = if feed::needs_remeasurement(&previous.fleet, &previous.settings, settings) {
+            Arc::new(feed::remeasure(
+                &previous.fleet,
+                &previous.root,
+                &previous.output,
+                database,
+                &previous.settings,
+                settings,
+            )?)
+        } else if settings.sources != previous.settings.sources
+            || settings.aliases != previous.settings.aliases
+        {
+            Arc::new(feed::resolve_sources(&previous.fleet, settings))
+        } else {
+            Arc::clone(&previous.fleet)
+        };
+        let mut health = health::evaluate_filtered(&fleet, settings, &live.scope, &audit.affected);
+        check()?;
+        if preview {
+            if settings.aliases != previous.settings.aliases {
+                for conflict in &fleet.conflicts {
+                    if audit.affected.contains(
+                        settings
+                            .aliases
+                            .get(&conflict.aircraft)
+                            .unwrap_or(&conflict.aircraft),
+                    ) && conflict.selected.is_none()
+                    {
+                        warnings.push(format!(
+                            "{} · {} · {}. Withheld until you choose a source.",
+                            conflict.aircraft, conflict.display_start, conflict.reason
+                        ));
+                    }
+                }
+                let duplicates = previous
+                    .fleet
+                    .flights
+                    .len()
+                    .saturating_sub(fleet.flights.len());
+                if duplicates > 0 {
+                    warnings.push(format!("{duplicates} duplicate or overlapping intervals will be withheld from the combined history."));
+                }
+            }
+            let diff = preview::diff(&previous.health, &health, &audit.affected, warnings);
+            cached::check_version(&db, &live.scope, live.version, live.data.legacy_revision)?;
+            return Ok(EditResult::Preview(diff));
+        }
+        health.sensors.extend(
+            previous
+                .health
+                .sensors
+                .iter()
+                .filter(|s| !audit.affected.contains(&s.aircraft))
+                .cloned(),
+        );
+        health.findings.extend(
+            previous
+                .health
+                .findings
+                .iter()
+                .filter(|f| !audit.affected.contains(&f.aircraft))
+                .cloned(),
+        );
+        health::sort(&mut health);
+        let mut data = live.data.clone();
+        data.settings = settings.clone();
+        data.undo = undo;
+        data.reconcile(&fleet, &health);
+        let snapshot = Arc::new(Snapshot {
             root: previous.root.clone(),
             output: previous.output.clone(),
-            fleet: Arc::clone(&previous.fleet),
-            series,
-            revision: if preview {
-                revision
-            } else {
-                self.revision.fetch_add(1, Ordering::Relaxed) + 1
-            },
-            rules: prefs.rules.clone(),
-            factory: Rules::default(),
-            omitted: prefs.omitted.clone(),
+            revision: self.revision.fetch_add(1, Ordering::Relaxed) + 1,
+            fleet,
+            defaults: defaults(&health),
+            health,
+            settings: settings.clone(),
+            undo: data.undo.clone(),
+            notices: data.notices.clone(),
             checked_at: previous.checked_at,
             added: previous.added.clone(),
             changes: previous.changes.clone(),
         });
-        if !preview {
-            let mut db = decision_db(database)?;
-            let mut data = Stored {
-                preferences: prefs,
-                seen: live.data.seen.clone(),
-                transitions: live.data.transitions.clone(),
-            };
-            data.reconcile(&result.fleet, &result.series);
-            live.version =
-                cached::publish(&mut db, &live.scope, live.version, Some(&data), &result)?;
-            live.data = data;
-            live.quality_undo = quality_undo;
-            live.snapshot = Arc::clone(&result);
-        }
-        Ok(result)
+        live.version = cached::publish(
+            &mut db,
+            &live.scope,
+            live.version,
+            &data,
+            &snapshot,
+            Some(&audit),
+            check,
+        )?;
+        live.data = data;
+        live.snapshot = Arc::clone(&snapshot);
+        Ok(EditResult::Applied(snapshot))
     }
 }
 
@@ -627,7 +495,7 @@ pub(crate) async fn trend_edit(
     preview: bool,
     app: AppHandle,
     session: State<'_, Arc<TrendSession>>,
-) -> Result<Arc<Snapshot>, String> {
+) -> Result<EditResult, String> {
     let database = data_dir(&app)?.join("rusty-state.sqlite3");
     let session = Arc::clone(&session);
     blocking(move || session.edit(&database, revision, edit, preview)).await

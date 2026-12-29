@@ -2,104 +2,97 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { defaults, setDisplayUnits } from "../test-results/js/display-units.js";
 import {
-  chartGeometry, chartWindow, formatDelta, formatReading, relatedSeries, sourceFor,
+  chartGeometry, chartWindow, contextValue, flightLabel, formatDelta, formatReading, pan, reading, zoom,
 } from "../test-results/js/trends/chart-model.js";
 
-const current = {
-  aircraft: "Trainer", metric: "servoCurrent", label: "ELE L curr(A)",
-  component: "device:elel", unit: "A", peak: true, relative: true,
-};
-const temperature = {
-  ...current, metric: "servoTemperature", label: "ELE L temp(°C)", unit: "°C", relative: false,
-  points: [{ flightId: "old", value: 0 }, { flightId: "new", value: null }],
-};
-const fahrenheit = {
-  ...temperature, label: "ELE L temp(°F)", unit: "°F",
-  points: [{ flightId: "old", value: null }, { flightId: "new", value: 68 }],
-};
+const current = { label: "ELE L curr(A)", unit: "A", originalUnit: "A" };
+const temperature = { label: "ELE L temp(°F)", unit: "°C", originalUnit: "°F" };
+function point(value, extra = {}) {
+  const window = value === null ? null : { value };
+  return { period: "first", raw: window, sustained: window, absoluteRaw: null, runs: [],
+    absoluteSustained: null, median: null, threshold: null, ...extra };
+}
 
-test("historical links choose the paired channel actually present, retaining gaps", () => {
-  const fleet = [fahrenheit, temperature, { ...temperature, aircraft: "Other" },
-    { ...temperature, component: "device:eler" }];
-  assert.deepEqual(relatedSeries(current, fleet, "old"), [temperature]);
-  assert.deepEqual(relatedSeries(current, fleet, "new"), [fahrenheit]);
-  assert.deepEqual(relatedSeries(current, [fahrenheit], "old"), [fahrenheit]);
-  assert.deepEqual(relatedSeries(current, fleet, "absent"), []);
-});
-
-test("Since change follows the latest marker or resets to Lifetime with all points", () => {
-  const points = Array.from({ length: 18 }, (_, i) => ({ flightId: String(i) }));
-  const series = { points, markers: ["4", "10"] };
-  assert.deepEqual(chartWindow(series, "since"), {
-    range: "since", points: points.slice(10), sinceAvailable: true,
-  });
+test("Last 20 counts gaps, Since change includes the latest marker and All keeps history", () => {
+  const points = Array.from({ length: 23 }, (_, i) => point(i % 3 ? i : null, { flightId: String(i) }));
+  const sensor = { points, markers: ["4", "10"] };
+  assert.deepEqual(chartWindow(sensor, "last20"), { range: "last20", first: 3, count: 20, sinceAvailable: true });
+  assert.deepEqual(chartWindow(sensor, "since"), { range: "since", first: 10, count: 13, sinceAvailable: true });
+  assert.deepEqual(chartWindow(sensor, "all"), { range: "all", first: 0, count: 23, sinceAvailable: true });
   for (const markers of [[], ["4", "missing"]]) {
     assert.deepEqual(chartWindow({ points, markers }, "since"), {
-      range: "lifetime", points, sinceAvailable: false,
-    });
-    assert.deepEqual(chartWindow({ points, markers }, "last15"), {
-      range: "last15", points: points.slice(-15), sinceAvailable: false,
+      range: "all", first: 0, count: 23, sinceAvailable: false,
     });
   }
 });
 
-test("current threshold precision and temperature changes use different display operations", () => {
-  assert.equal(formatReading(current, 1.344), "1.344 A");
-  assert.equal(formatReading(current, 1.34), "1.34 A");
-  assert.equal(formatDelta(current, 20), "+20%");
-  assert.equal(formatDelta({ metric: "vfr" }, -8), "−8 pp");
-  assert.equal(formatReading(temperature, 0), "32 °F");
-  assert.equal(formatDelta(temperature, 10), "+18 °F");
+test("panning is bounded and zoom keeps the selected flight inside the span", () => {
+  assert.deepEqual(pan(80, 20, -5), { first: 0, count: 20 });
+  assert.deepEqual(pan(80, 20, 65), { first: 60, count: 20 });
+  assert.deepEqual(pan(3, 20, 65), { first: 0, count: 3 });
+  for (const anchor of [15, 22, 34]) {
+    const span = zoom(80, { first: 15, count: 20 }, true, anchor);
+    assert.ok(span.first <= anchor && span.first + span.count > anchor);
+    assert.equal(span.count, 13);
+    const wider = zoom(80, span, false, anchor);
+    assert.ok(wider.first <= anchor && wider.first + wider.count > anchor);
+    assert.equal(wider.count, 20);
+  }
+  assert.deepEqual(zoom(3, { first: 0, count: 3 }, true, 0), { first: 0, count: 3 });
+  assert.deepEqual(zoom(30, { first: 29, count: 1 }, true, 29), { first: 29, count: 1 });
+});
+
+test("gaps and period boundaries break the line, raw extremes and per-flight guides set the scale", () => {
+  const plot = chartGeometry([point(5, { threshold: 4, median: 6 }), point(6, { raw: { value: 13 } }),
+    point(null), point(5), point(7, { period: "second", threshold: 3, median: 4 })], false);
+  assert.equal(plot.path.replace(/[^ML]/g, ""), "MLMM");
+  assert.deepEqual(plot.raw, [5, 13, null, 5, 7]);
+  assert.equal(plot.guide("threshold"), `M0 ${plot.y(4)}H12.5M87.5 ${plot.y(3)}H100`);
+  assert.ok(plot.lo > 0 && plot.lo < 3 && plot.hi > 13);
+  const zero = chartGeometry([point(0)], false);
+  assert.equal(zero.x(0), 50);
+  assert.equal(zero.y(0), 50);
+  assert.equal(chartGeometry([point(null)], false).empty, true);
+});
+
+test("reference, exposure and missing markers stay inside even a narrow voltage axis", () => {
+  const plot = chartGeometry([point(4.5, { runs: [{}] }), point(4.501), point(null)], false);
+  const marks = plot.marks(0, true, true);
+  assert.ok(marks.every(m => m.top >= 0 && m.top <= 100));
+  assert.equal(marks.find(m => m.kind === "te-member").top, 100);
+  assert.equal(marks.find(m => m.kind === "te-event").top, 0);
+  assert.equal(marks.find(m => m.kind === "te-picked").top, plot.y(4.5));
+  assert.deepEqual(plot.marks(2, false, true), [{ kind: "te-missing", top: 95 }, { kind: "te-picked", top: 95 }]);
+});
+
+test("temperature rises and absolute values stay distinct across display preferences and missing baselines", () => {
+  const measured = point(10, { absoluteRaw: 30, absoluteSustained: 30 });
+  const noBase = point(100);
+  const plot = chartGeometry([measured, noBase, measured], true);
+  assert.deepEqual(plot.sustained, [10, null, 10]);
+  assert.deepEqual(plot.raw, [10, null, 10]);
+  assert.ok(plot.hi < 100);
+  assert.equal(plot.path.replace(/[^ML]/g, ""), "MM");
+  assert.equal(reading(temperature, measured, "raw"), "86 °F · ΔT +18 °F");
+  assert.equal(reading(temperature, noBase, "sustained"), "212 °F");
   try {
     setDisplayUnits({ ...defaults, temperature: "°C" });
-    assert.equal(formatReading(fahrenheit, 68), "20 °C");
-    assert.equal(formatDelta(fahrenheit, -18), "−10 °C");
+    assert.equal(reading(temperature, measured, "sustained"), "30 °C · ΔT +10 °C");
+    setDisplayUnits({ ...defaults, temperature: "recorded" });
+    assert.equal(reading(temperature, measured, "sustained"), "86 °F · ΔT +18 °F");
+    assert.equal(reading({ ...temperature, originalUnit: "°C" }, measured, "raw"), "30 °C · ΔT +10 °C");
   } finally {
     setDisplayUnits(defaults);
   }
 });
 
-test("gaps break the path without skewing the numeric scale, and guides remain visible", () => {
-  const points = [5, 6, null, 5].map(value => ({ value }));
-  const plot = chartGeometry(points, 6, 4);
-  assert.equal(plot.path.replace(/[^ML]/g, ""), "MLM");
-  assert.ok(plot.lo > 0 && plot.lo < 4 && plot.hi > 6);
-  const zero = chartGeometry([{ value: 0 }], null, null);
-  assert.equal(zero.x(0), 50);
-  assert.equal(zero.y(0), 50);
-  assert.equal(chartGeometry([{ value: null }], null, null).empty, true);
-});
-
-test("inspection requires the exact recording, flight bounds, sensor and extremum", () => {
-  const flight = { id: "second", digest: "source", aircraft: "Trainer", startSourceRow: 30, endSourceRow: 45 };
-  const point = { flightId: "second", value: 1.34 };
-  const metric = { channelId: 9, label: current.label, unit: "A", max: { value: 1.34, sourceRow: 41 } };
-  const source = { digest: "source", candidate: flight, decision: "accept", interval: { metrics: [metric] } };
-  const invalid = [
-    { ...source, digest: "replaced" },
-    { ...source, candidate: { ...flight, startSourceRow: 1, endSourceRow: 20 } },
-    { ...source, interval: { metrics: [metric, metric] } },
-    { ...source, interval: { metrics: [{ ...metric, unit: "mA" }] } },
-    { ...source, interval: { metrics: [{ ...metric, duplicateHeader: true }] } },
-    { ...source, interval: { metrics: [{ ...metric, max: { value: 1.34, sourceRow: 46 } }] } },
-    { ...source, interval: { metrics: [{ ...metric, max: { value: 1.344, sourceRow: 41 } }] } },
-    { ...source, decision: "reject" },
-    { ...source, decision: "pending" },
-  ];
-  assert.equal(sourceFor(current, flight, point, invalid), undefined);
-  assert.deepEqual(sourceFor(current, flight, point, [...invalid, source]), {
-    candidate: flight, target: { channelId: 9, sourceRow: 41 },
-  });
-});
-
-test("Telemetry inspection targets the original minimum row and never substitutes another flight for a gap", () => {
-  const series = { aircraft: "Trainer", label: "Rx VFR(%)", unit: "%", peak: false };
-  const flight = { id: "first", digest: "source", aircraft: "Trainer", startSourceRow: 0, endSourceRow: 12 };
-  const point = { flightId: flight.id, value: 0 };
-  const metric = { channelId: 4, label: series.label, unit: series.unit,
-    min: { value: 0, sourceRow: 0 }, max: { value: 96, sourceRow: 7 } };
-  const sources = [{ digest: flight.digest, candidate: flight, decision: "accept", interval: { metrics: [metric] } }];
-  assert.deepEqual(sourceFor(series, flight, point, sources)?.target, { channelId: 4, sourceRow: 0 });
-  assert.equal(sourceFor(series, flight, { ...point, value: null }, sources), undefined);
-  assert.equal(sourceFor(series, flight, { ...point, flightId: "second" }, sources), undefined);
+test("readings preserve current precision, zero, percentages, RF units and explicit gaps", () => {
+  assert.equal(formatReading(current, 1.344), "1.344 A");
+  assert.equal(formatDelta({ label: "VFR(%)", unit: "%" }, -8), "−8 pp");
+  assert.equal(formatReading({ label: "RSSI", unit: "dB" }, 12), "12 dB");
+  assert.equal(reading(current, point(0), "raw"), "0 A");
+  assert.equal(reading(current, point(null), "raw"), "—");
+  assert.equal(contextValue({ label: "Drive demand", value: null, unit: "%" }), "Unavailable");
+  assert.equal(flightLabel({ displayStart: "Yesterday", number: null }), "In app · Yesterday");
+  assert.equal(flightLabel({ number: 12 }), "Flight #12");
 });

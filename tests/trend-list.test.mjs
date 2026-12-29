@@ -1,78 +1,120 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  active, browseAircraft, emptyMessage, inboxRows, learningProgress, sparkline, statusLabel,
+  breakdown, conditionLabel, disposition, fleetModel, groupKeys, groupLeader, queueRows, refreshedSelection, selectSensor,
 } from "../test-results/js/trends/list-model.js";
 
+const dates = ["2026-02-07 12:30:00", "2026-02-08 09:30:00", "2026-02-09 12:30:00"];
+const points = dates.map((_, index) => ({ flightId: "f" + index }));
 const sensor = {
-  aircraft: "Trainer 1", label: "Port", metric: "servoCurrent", unit: "A", unread: false,
+  aircraft: "Trainer", id: "current", group: "servos", condition: "watch",
+  label: "Port current", device: "Left", originalUnit: "A", points, markers: [],
 };
-const fleet = [
-  { ...sensor, id: "a", status: "recovered", unread: true },
-  { ...sensor, id: "b", status: "paused" },
-  { ...sensor, id: "c", status: "ongoing" },
-  { ...sensor, id: "d", status: "new", aircraft: "Sport", unread: true },
-  { ...sensor, id: "e", status: "unavailable" },
-  { ...sensor, id: "f", status: "learning", metric: "servoTemperature", unit: "°C" },
-  { ...sensor, id: "g", status: "inRange" },
+const peer = { ...sensor, id: "other", label: "Port temperature", originalUnit: "°C", condition: "investigate",
+  points: points.map((point, i) => i === 0 ? { ...point, raw: null, reason: "Gap" } : point) };
+const other = { ...sensor, aircraft: "Jet", id: "jet", condition: "critical" };
+const finding = {
+  aircraft: "Trainer", id: "a", incidentId: "one", sensorId: "current", latest: "f1", group: "servos",
+  title: "Current rise", kind: "trend", severity: "watch", queue: "active", acknowledged: true,
+};
+const findings = [
+  finding,
+  { ...finding, id: "b", sensorId: "other", severity: "investigate", title: "Temperature rise" },
+  { ...finding, id: "c", kind: "setup", title: "Possible setup change" },
+  { ...finding, id: "d", incidentId: "two", latest: "f2", severity: "investigate" },
+  { ...finding, id: "z", incidentId: "three", aircraft: "Jet", sensorId: "jet", severity: "critical", latest: "f0" },
+  { ...finding, id: "h", incidentId: "one", queue: "history", kind: "event", evidence: [{id: "run"}] },
+  { ...finding, id: "s", incidentId: "four", queue: "later", snoozed: true, acknowledged: false },
 ];
-const filters = { aircraft: "", metric: "", query: "", tab: "Changes" };
+function makeModel() {
+  return fleetModel({
+    health: { sensors: [sensor, peer, other], findings },
+    settings: { aliases: { Old: "Trainer" }, reviewed: ["run"] },
+    fleet: {
+      aircraft: ["Trainer", "Old", "Jet", "Quiet"], incomplete: ["Old", "Missing"],
+      pendingFlights: [{ aircraft: "Jet" }], conflicts: [{ aircraft: "Quiet", selected: null }, { aircraft: "Jet", selected: "f1" }],
+      flights: dates.map((displayStart, i) => ({
+        id: "f" + i, displayStart, reason: null, aircraft: i === 0 ? "Old" : "Trainer",
+      })).concat([{ id: "gap", aircraft: "Trainer", reason: "Archived flight", displayStart: "2026-12-15 10:00:00" }]),
+    },
+  });
+}
 
-test("fleet changes include recovery and reviewed flags, separate from active and unread totals", () => {
-  const { rows, groups } = inboxRows(fleet, filters);
-  assert.deepEqual(rows.map(s => s.id), ["d", "c", "a"]);
-  assert.deepEqual(groups.Unread.map(s => s.id), ["a", "d"]);
-  assert.equal(fleet.filter(active).length, 2);
-  assert.equal(groups.Learning.length, 1);
-  assert.equal(groups.All.length, 7);
-  assert.equal(statusLabel(rows[2].status), "Back in range");
+test("one row per incident, with device and setup details retained and active acknowledgements counted", () => {
+  const model = makeModel();
+  const { rows, byAircraft } = queueRows(model, "active", "");
+  assert.deepEqual(rows.map(item => item.lead.id), ["z", "d", "b"]);
+  assert.deepEqual([...byAircraft.keys()], ["Jet", "Trainer"]);
+  assert.deepEqual(rows[2].members.map(f => f.id), ["b", "a", "c"]);
+  assert.deepEqual(breakdown(byAircraft.get("Trainer")), { critical: 0, investigate: 2, watch: 0 });
+  assert.equal(disposition(rows[2].lead), "Acknowledged");
 });
 
-test("the aircraft, metric and search restrictions apply together across tabs", () => {
-  const narrowed = { ...filters, aircraft: "Trainer 1", query: "  PORT   servo ", metric: "servoCurrent" };
-  const { groups, rows } = inboxRows(fleet, narrowed);
-  assert.deepEqual(rows.map(s => s.id), ["c", "a"]);
-  assert.equal(groups.Learning.length, 0);
-  assert.equal(groups.All.length, 5);
-  assert.equal(inboxRows(fleet, { ...narrowed, tab: "Unread" }).rows[0].id, "a");
-  assert.equal(inboxRows(fleet, { ...filters, tab: "All", query: "°c" }).rows[0].id, "f");
-  assert.equal(inboxRows(fleet, { ...filters, aircraft: "Absent" }).rows.length, 0);
+test("search matches member channels, device, group and original unit, without losing severity", () => {
+  const model = makeModel();
+  const { rows } = queueRows(model, "active", "  TRAINER  left  °C   CONTROLS ");
+  assert.deepEqual(rows.map(r => r.lead.id), ["b"]);
+  assert.equal(queueRows(model, "active", "setup").rows[0].lead.severity, "investigate");
+  assert.equal(queueRows(model, "active", "absent").rows.length, 0);
 });
 
-test("aircraft stay together in priority order with naturally ordered sensors within each status", () => {
-  const extra = [
-    { ...sensor, id: "h", aircraft: "Sport", label: "Port 10", status: "ongoing" },
-    { ...sensor, id: "i", aircraft: "Sport", label: "Port 2", status: "ongoing" },
-    { ...sensor, id: "j", aircraft: "Alpha", status: "recovered" },
-  ];
-  const series = [...fleet, ...extra];
-  const { byAircraft, rows } = inboxRows(series, filters);
-  assert.deepEqual([...byAircraft.keys()], ["Sport", "Trainer 1", "Alpha"]);
-  assert.deepEqual(rows.map(s => s.id), ["d", "i", "h", "c", "a", "j"]);
-  assert.deepEqual(byAircraft.get("Trainer 1").map(s => s.status), ["ongoing", "recovered"]);
-  const unread = inboxRows(series, { ...filters, tab: "Unread" }).byAircraft;
-  assert.deepEqual([...unread.values()].map(group => group.map(s => s.id)), [["d"], ["a"]]);
+test("Later and History remain separate from Active, even for members sharing one incident", () => {
+  const model = makeModel();
+  assert.equal(disposition(queueRows(model, "later", "").rows[0].lead), "Snoozed");
+  const event = queueRows(model, "history", "").rows[0].lead;
+  assert.equal(disposition(event, model.reviewed), "Reviewed");
+  assert.equal(disposition(event, []), "Setup changed");
+  assert.equal(disposition({ queue: "later", muted: true }), "Muted");
+  assert.equal(disposition({ queue: "later", paused: true }), "Paused");
+  assert.equal(disposition({ queue: "history", kind: "trend", recovered: "f1" }), "Recovered");
+  assert.equal(disposition({ queue: "history", kind: "trend", recovered: null }), "Setup changed");
 });
 
-test("empty Learning distinguishes a filtered aircraft from one without readings", () => {
-  const learning = { ...filters, tab: "Learning", aircraft: "Sport" };
-  assert.match(emptyMessage(fleet, learning), /No sensors are learning for Sport.*five reference flights.*All for Sport/);
-  assert.match(emptyMessage(fleet, { ...learning, metric: "rpm" }), /No matching sensors are learning/);
-  assert.match(emptyMessage(fleet, { ...learning, aircraft: "Absent" }), /No sensor readings yet for Absent/);
-  assert.equal(browseAircraft(fleet, "Sport"), "Sport");
-  assert.equal(browseAircraft(fleet, "Absent"), "");
-  assert.equal(browseAircraft(fleet, ""), "");
+test("matrix includes quiet and incomplete aircraft, folds aliases and excludes logbook gaps", () => {
+  const { aircraft, accepted } = makeModel();
+  assert.deepEqual([...aircraft.keys()], ["Trainer", "Jet", "Quiet", "Missing"]);
+  assert.equal(aircraft.get("Trainer").incomplete, true);
+  assert.equal(aircraft.get("Missing").incomplete, true);
+  assert.equal(aircraft.get("Trainer").flights, 3);
+  assert.equal(aircraft.get("Trainer").last, dates[2]);
+  assert.equal(accepted, 3);
+  assert.equal(aircraft.get("Jet").pending, 1);
+  assert.equal(aircraft.get("Jet").conflicts, 0);
+  assert.equal(aircraft.get("Quiet").flights, 0);
+  assert.equal(aircraft.get("Quiet").conflicts, 1);
+  assert.deepEqual(groupKeys, ["rf", "pack", "receiver", "servos", "propulsion"]);
 });
 
-test("learning distinguishes the fixed reference from the configured follow-up count", () => {
-  assert.equal(learningProgress({ reference: ["1", "2"] }, 4), "2/5 reference");
-  assert.equal(learningProgress({ reference: ["1", "2", "3", "4", "5"], recent: ["6"] }, 4), "1/4 follow-up");
+test("group lead ranks conditions without classifying missing channels as in range", () => {
+  assert.equal(groupLeader([sensor, peer]), peer);
+  assert.equal(groupLeader([]), undefined);
+  for (const state of ["unavailable", "unmapped", "learning", "paused", "stale", "incomplete"]) {
+    assert.notEqual(conditionLabel(state), "In range");
+  }
 });
 
-test("sparklines preserve gaps, constant readings and real zeros", () => {
-  const path = values => sparkline(values.map(value => ({ value })));
-  assert.equal(path([null]), "");
-  assert.equal(path([0]), "M50.0 14.0h0");
-  assert.equal(path([0, null, 1]), "M2.0 25.0h0M98.0 3.0h0");
-  assert.equal(path([1, 1]), "M2.0 14.0h0L98.0 14.0");
+test("sensor changes pin even a gap, switching aircraft targets its own finding", () => {
+  const model = makeModel();
+  const first = selectSensor(model, sensor, null, finding);
+  assert.equal(first.flight, "f1");
+  const next = selectSensor(model, peer, { ...first, range: "all", flight: "f0" });
+  assert.equal(next.flight, "f0");
+  assert.equal(next.range, "all");
+  assert.equal(selectSensor(model, peer, { ...first, range: "since" }).range, "last20");
+  assert.equal(selectSensor(model, other, first).flight, "f0");
+  assert.equal(selectSensor(model, sensor, first, findings[3]).flight, "f2");
+});
+
+test("refresh retains episode, range and pin across snapshots but drops removed selections", () => {
+  const model = makeModel();
+  const first = refreshedSelection(model, null);
+  assert.equal(first.finding, "z");
+  const history = { ...selectSensor(model, sensor, null, findings[5]), flight: "f0", range: "all" };
+  assert.deepEqual(refreshedSelection(makeModel(), history), history);
+  const missing = refreshedSelection(model, { ...history, flight: "removed" });
+  assert.ok(sensor.points.some(point => point.flightId === missing.flight));
+  const cached = { ...history, aircraft: "Removed", sensor: "previous" };
+  assert.deepEqual(refreshedSelection(model, cached), first);
+  const empty = { ...history, aircraft: "Quiet", sensor: null, finding: null, flight: null };
+  assert.deepEqual(refreshedSelection(model, empty), empty);
 });

@@ -6,29 +6,33 @@ import { join } from 'node:path';
 import { waitFor } from '../shared/packaged-session.mjs';
 
 const books = join(process.env.APPDATA, 'io.github.doppleganger53.rustylogexplorer.portable', 'flight-logs');
-const search = '.trend-filters input[type=search]';
-const control = 'dialog.trend-control[open]';
+const search = '.trend-queue input[type=search]';
+const control = 'dialog.trend-controls[open]';
 const chart = '[data-trend-chart]';
-const kestrel = '.trend-aircraft > [data-aircraft-fold="Kestrel"]';
-const current = '.trend-group[data-state=new] .trend-row';
+const kestrel = '[data-aircraft-fold="Kestrel"]';
+const current = '.trend-row[data-aircraft=Kestrel]';
+const acknowledged = current + '[data-acknowledged=true]';
 const ready = '[data-trend-updates][data-ready=true]';
+const apply = control + ' [data-trend-apply]:enabled';
+const cancel = control + ' [data-trend-cancel]';
+const absolute = control + ' [name=absolute]';
 
-// Reuse the detector-confirmed frozen input. Give each airborne interval a
-// single known peak, an even higher ground value, and a paired temperature.
-// The July 6 file has two intervals, peaking at source rows 120 and 420.
-function recording(template, day, peak, { twice = false, suspect = false, seconds = twice ? 560 : 260 } = {}) {
+// Keep the detector-confirmed motion. The first six files plus the first
+// interval in day7.csv seed a 1 A reference. The next three flights each
+// sustain 1.60 A, with a separate single-row peak and higher ground values.
+// Flight eight's nearest, newest reference is in the very same recording.
+function recording(template, day, level, { twice = false, seconds = twice ? 560 : 260 } = {}) {
   const [header, ...lines] = template.trimEnd().split(/\r?\n/);
   const date = '2026-07-' + String(day).padStart(2, '0');
-  const fahrenheit = day <= 6;
+  const fahrenheit = day <= 7;
   const result = [header + ',ELE L curr(A),ELE L temp(' + (fahrenheit ? '°F' : '°C') + ')'];
   for (let second = 0; second < seconds; second++) {
     const t = twice ? second % 300 : second;
     const time = new Date(Date.UTC(2026, 6, day, 9, 0, second)).toISOString().slice(11, 19);
     const sensors = lines[Math.min(t, 259)].split(',').slice(2);
-    // An impossible VFR sample flags the flight without changing its servo peak.
-    if (suspect && t === 100) sensors[0] = 101;
-    const amps = t < 60 || t > 180 ? 99 : t === 120 ? peak : 0.5;
-    result.push([date, time, ...sensors, amps, fahrenheit ? 104 : 40].join(','));
+    const sustained = twice && second < 300 ? 1 : level;
+    const amps = t < 60 || t > 180 ? 99 : t === 120 ? sustained + 0.4 : sustained - (t % 8 === 0 ? 0.01 : 0);
+    result.push([date, time, ...sensors, amps.toFixed(2), (fahrenheit ? 104 : 40) + t % 2].join(','));
   }
   return result.join('\r\n') + '\r\n';
 }
@@ -69,71 +73,129 @@ function readableTicks() {
   });
 }
 
+// Use hit testing as well as bounding boxes. A clipped control can still
+// respond to .click() or report a non-empty layout rectangle.
+function reachable(selector, scroll) {
+  const element = document.querySelector(selector);
+  if (!element) return false;
+  if (scroll) element.scrollIntoView({ block: 'center', inline: 'nearest' });
+  const rect = element.getBoundingClientRect();
+  const x = rect.left + rect.width / 2;
+  const y = rect.top + rect.height / 2;
+  return rect.top >= -1 && rect.left >= -1 && rect.right <= innerWidth + 1 &&
+    rect.bottom <= innerHeight + 1 && element.contains(document.elementFromPoint(x, y)) && { x, y };
+}
+
+async function checkLayout({ cdp, dom, screenshot }, { waitUi, compactMetrics, desktopMetrics }) {
+  const screens = [{ ...desktopMetrics, width: 1366, height: 768 },
+    { ...desktopMetrics, width: 1920, height: 1080 }, compactMetrics];
+  for (const screen of screens) {
+    await cdp('Emulation.setDeviceMetricsOverride', screen);
+    await waitUi('fleet viewport ' + screen.width, ({ width, height, deviceScaleFactor }) =>
+      innerWidth === width && innerHeight === height && devicePixelRatio === deviceScaleFactor, screen);
+    for (const selector of ['[data-trend-chooser]', '[data-trend-range=last20]', chart, '.te-context',
+      '.trend-evidence [data-trend-inspect]', '[data-trend-compare]', '[data-trend-rule]', '[data-trend-equip]']) {
+      await waitUi(selector + ' reachable at ' + screen.width, reachable, selector, screen === compactMetrics);
+    }
+    assert(await dom(() => document.scrollingElement.scrollWidth <= innerWidth + 1),
+      'No page-wide horizontal overflow at ' + screen.width);
+    assert(await dom(readableTicks), 'Unwrapped and non-overlapping chart labels at ' + screen.width);
+    await screenshot('fleet-' + screen.width + 'x' + screen.height);
+  }
+  await cdp('Emulation.setDeviceMetricsOverride', desktopMetrics);
+  return screens;
+}
+
 function savedChannels() {
   return JSON.parse(localStorage.getItem('rusty-log-explorer.selected-columns') ?? 'null');
 }
 
-async function checkTrendSource(browser, waitUi, { trigger, flight, row, interval, screenshot }) {
+function checkedChannels() {
+  return [...document.querySelectorAll('[data-channel-list] input[aria-label^="Show "]:checked')]
+    .map(input => input.getAttribute('aria-label'));
+}
+
+async function checkTrendSource(browser, waitUi, { trigger, flight, row, interval, comparison = false, sustained = false }) {
   const { click, dom } = browser;
   const saved = await dom(savedChannels);
-  await click(trigger);
-  await waitUi('Telemetry pinned to day6.csv row ' + row, (row, interval) => {
-    const range = document.querySelector('[data-range].is-zoomed');
+  await trigger();
+  await waitUi('Telemetry pinned to day7.csv row ' + row, (row, interval, comparison) => {
     return document.querySelector('[data-nav=telemetry][aria-current=page]') &&
-      document.querySelector('[data-file-title]')?.textContent === 'day6.csv' &&
-      range?.textContent === interval &&
+      document.querySelector('[data-file-title]')?.textContent === 'day7.csv' &&
+      document.querySelector('[data-flight-origin-interval]')?.textContent === interval &&
+      (comparison || document.querySelector('[data-range]')?.textContent === '00:00 – 02:00 elapsed') &&
       document.querySelector('[data-inspector-status]')?.textContent === 'Pinned' &&
       document.querySelector('[data-inspector-row]')?.textContent === 'Source row ' + row &&
       !!document.querySelector('[data-tracks] .track-cursor.is-pinned:not([hidden])');
-  }, row, interval);
-  assert(!await dom(showing, 'dialog[data-inspector][open], dialog[data-trend-flights][open]'));
-  assert.deepEqual(await dom(() => [...document.querySelectorAll('[data-channel-list] input[aria-label^="Show "]:checked')]
-    .map(input => input.getAttribute('aria-label'))), ['Show ELE L curr (A)']);
+  }, row, interval, comparison);
+  const checked = await dom(checkedChannels);
+  if (comparison) assert(checked.includes('Show ELE L curr (A)'));
+  else assert.deepEqual(checked, ['Show ELE L curr (A)']);
+  assert.match(await dom(() => document.querySelector('[data-trace-anchor]').textContent),
+    sustained ? /sustained window/i : /raw extreme/i);
   assert.deepEqual(await dom(savedChannels), saved, 'Inspect preserves saved channels');
-  await browser.screenshot(screenshot);
-
-  // Make an explicit choice on the first visit. The other flight in this
-  // same recording must temporarily override it without saving the peak sensor.
-  if (flight === 6) {
+  if (comparison) {
+    await waitUi('aligned baseline from the first interval', () =>
+      document.querySelector('[data-compare-toggle]')?.checked &&
+      document.querySelector('[data-compare-alignment]')?.value === 'event' &&
+      document.querySelector('[data-inspector-comparison]')?.textContent.includes('Source row 120'));
+  }
+  await browser.screenshot(comparison ? 'fleet-comparison' : 'fleet-source-' + row);
+  if (flight === 7) {
+    // Even manual changes in a temporary trace leave the normal preset intact.
     await click('[data-clear]');
     await click('[data-channel-list] input[aria-label="Show Rx VFR (%)"]');
-    assert.deepEqual(await dom(savedChannels), ['Rx VFR(%)']);
+    assert.deepEqual(await dom(savedChannels), saved);
+  } else if (!comparison && !sustained) {
+    await click('[data-trace-related]');
+    await waitUi('paired servo temperature enabled', () =>
+      !!document.querySelector('[data-channel-list] input[aria-label^="Show ELE L temp"]:checked') &&
+      !!document.querySelector('[data-tracks][aria-busy=false] .track-cursor.is-pinned:not([hidden])'));
+    assert.equal(await dom(() => document.querySelector('[data-inspector-row]').textContent), 'Source row 420');
+    assert.deepEqual(await dom(savedChannels), saved, 'Adding companions preserves presets');
   }
-  const back = '[data-flight-origin-return]';
-  assert.equal(await dom(s => document.querySelector(s).textContent.trim(), back), 'Back to Trends');
-  await click(back);
-  await waitUi('returned to Trends chart', showing, chart);
-  await waitUi('returned to flight ' + flight, selected, flight, 8);
+  await click('[data-flight-origin-return]');
+  await waitUi('returned to flight ' + flight, selected, flight, 10);
   assert(!await dom(showing, 'dialog[data-trend-flights][open]'));
   assert(await dom(showing, kestrel + '[aria-expanded=true]'));
-  assert(await dom(showing, '.trend-tabs [data-tab=Changes][aria-pressed=true]'));
-  assert(await dom(showing, '[data-trend-range=last15][aria-pressed=true]'));
-  assert.match(await dom(() => document.querySelector('.trend-evidence h2').textContent), /ELE L curr/);
-  assert.deepEqual(await dom(() => [...document.querySelectorAll('.trend-filters input, .trend-filters select')]
-    .map(input => input.value)), ['ELE L', 'Kestrel', '']);
-  assert.deepEqual(await dom(savedChannels), ['Rx VFR(%)']);
+  assert(await dom(showing, '[data-trend-range=last20][aria-pressed=true]'));
+  assert.match(await dom(() => document.querySelector('.trend-evidence').innerText), /ELE L curr/);
+  assert.equal(await dom(s => document.querySelector(s).value, search), 'ELE L');
+  assert.deepEqual(await dom(savedChannels), saved);
+  assert(await dom(oneUnread), 'Opening evidence does not acknowledge it');
 }
 
-async function checkInbox(browser, options) {
+async function checkMatrix({ click, dom, screenshot }, waitUi) {
+  await click('[data-matrix]');
+  const cell = '[data-cell=servos][data-aircraft=Kestrel]';
+  await waitUi('matrix has five groups for Kestrel', showing, cell);
+  assert.deepEqual(await dom(() => [...document.querySelectorAll('[data-cell][data-aircraft=Kestrel]')]
+    .map(button => button.dataset.cell)), ['rf', 'pack', 'receiver', 'servos', 'propulsion']);
+  await dom(enter, '[data-matrix-search]', 'absent');
+  await waitUi('matrix no match', () => !document.querySelector('[data-cell]'));
+  await dom(enter, '[data-matrix-search]', 'Kest');
+  await click(cell);
+  await waitUi('servos opened from matrix', showing, '[data-trend-group=servos]');
+  await click('[data-matrix]');
+  await waitUi('matrix search and focus restored', s =>
+    document.querySelector('[data-matrix-search]')?.value === 'Kest' && document.activeElement.matches(s), cell);
+  await screenshot('fleet-matrix');
+  await click('[data-matrix-back]');
+}
+
+async function checkInbox(browser, options, last) {
   const { click, dom, select, screenshot, cdp } = browser;
   const { waitUi, pressKey, compactMetrics, desktopMetrics } = options;
   await click('[data-trend-shortcut]');
   await waitUi('collapsed aircraft in the inbox', showing, kestrel + '[aria-expanded=false]');
-  assert.match(await dom(s => document.querySelector(s).textContent, kestrel), /1 unread\s*New 1/);
-  assert(!await dom(showing, '.trend-queue .trend-row'));
-  assert(await dom(s => {
-    const button = document.querySelector(s);
-    button.focus();
-    return document.activeElement === button;
-  }, kestrel), 'Kestrel can receive keyboard focus');
-  // WebView2 needs the character event for native Enter activation.
+  assert(!await dom(showing, current));
+  await dom(s => document.querySelector(s).focus(), kestrel);
   const enterKey = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 };
   await cdp('Input.dispatchKeyEvent', { ...enterKey, type: 'keyDown', text: '\r', unmodifiedText: '\r' });
   await cdp('Input.dispatchKeyEvent', { ...enterKey, type: 'keyUp' });
-  await waitUi('new current change in the inbox', showing, current + ' .trend-unread');
+  await waitUi('unacknowledged Kestrel finding', showing, current + '[data-acknowledged=false]');
   assert(await dom(showing, kestrel + '[aria-expanded=true]:focus'));
   await screenshot('fleet-inbox');
-  assert(await dom(readableTicks), 'desktop axis labels fit without wrapping or overlap');
   // The wordmark and keyboard hint return at different widths. Check the
   // space available for the last tab with a real unread count present.
   for (const width of [681, 720, 750, 760, 1281, 1300, 1401, 1420, 1440]) {
@@ -147,96 +209,83 @@ async function checkInbox(browser, options) {
     }, width);
   }
   await cdp('Emulation.setDeviceMetricsOverride', desktopMetrics);
-  await click('[data-flags]');
-  const flags = await waitUi('fleet flags', () => {
-    const rows = document.querySelectorAll('.trend-dialog[open] tbody tr');
-    return rows.length && [...rows].map(row => [...row.cells].map(cell => cell.textContent));
-  });
-  assert.equal(flags.length, 1);
-  assert.equal(flags[0][0], 'Kestrel');
-  assert.match(flags[0][1], /ELE L curr/);
-  assert.deepEqual(flags[0].slice(2, 4), ['New', 'Unread']);
-  assert.deepEqual(flags[0].slice(4), ['1 A', '1.5 A', '+50%', '3/3']);
-  await pressKey('Escape', 27);
-  await click('.trend-tabs [data-tab=Learning]');
-  await waitUi('new temperature unit learns independently', () =>
-    [...document.querySelectorAll('.trend-row')].some(row =>
-      row.textContent.includes('ELE L temp') && row.textContent.includes('1/5 reference')));
-  await select('.trend-filters [data-aircraft]', 'Kestrel');
-  await select('.trend-filters [data-metric]', 'servoCurrent');
+  await select('select[data-grouping]', 'flat');
+  await waitUi('flat fleet list', s => !document.querySelector('[data-aircraft-fold]') &&
+    !!document.querySelector(s), current);
+  const finding = await dom(s => document.querySelector(s).innerText, current);
+  assert.match(finding, /Investigate/i);
+  await select('select[data-grouping]', 'aircraft');
+  await checkMatrix(browser, waitUi);
   await dom(enter, search, 'absent');
-  assert.match(await dom(() => document.querySelector('.trend-queue .trend-empty').innerText),
-    /No matching sensors are learning for Kestrel/);
-  await click('.trend-queue .trend-empty [data-browse]');
-  assert.deepEqual(await dom(() => [...document.querySelectorAll('.trend-filters input, .trend-filters select')]
-    .map(input => input.value)), ['', 'Kestrel', '']);
-  assert(await dom(showing, '.trend-tabs [data-tab=All][aria-pressed=true]'));
-  assert(await dom(showing, kestrel + '[aria-expanded=true]'));
-  assert(await dom(showing, current));
-  await click('.trend-tabs [data-tab=Changes]');
+  await waitUi('queue no match', s => !document.querySelector(s), kestrel);
   await dom(enter, search, 'ELE L');
+  await waitUi('aircraft expansion retained after filter', showing, kestrel + '[aria-expanded=true]');
   await click(current);
-  await waitUi('eight flights on the chart', showing, chart);
-  await cdp('Emulation.setDeviceMetricsOverride', { ...desktopMetrics, width: 1280, height: 720 });
-  await click('[data-trend-range=last15]');
+  await waitUi('ten flights on the chart', showing, chart + '[aria-valuemax="10"]');
+  await dom(s => document.querySelector(s).focus(), chart);
+  await pressKey('End', 35);
+  await waitUi('latest finding pinned', selected, 10, 10);
+  await checkDialogRoutes(browser, waitUi, last);
+  await click('[data-trend-range=last20]');
+  assert.equal(await dom(() => document.querySelectorAll('[data-trend-chart] .te-hit').length), 3);
+  await click('[data-trend-anchor=raw]');
   await click('[data-trend-readings]');
-  const hits = await waitUi('three hits in flight readings', () =>
-    document.querySelectorAll('dialog[data-trend-flights] tr[data-trend-hit=true]').length);
-  assert.equal(hits, 3);
-  await screenshot('fleet-readings');
-  // Newest first. Pick the earlier of the two July 6 peaks, not the
-  // current chart selection, to check that list inspection updates it.
-  const earlier = 'dialog[data-trend-flights][open] tr[data-index="2"][aria-current=false]';
+  const earlier = 'dialog[data-trend-flights][open] tr[data-index="3"]';
+  await waitUi('reference flight seven in readings', showing, earlier);
   assert.match(await dom(s => document.querySelector(s).textContent, earlier), /09:01/);
+  assert.deepEqual(await dom(() => [...document.querySelectorAll('dialog[data-trend-flights] tr[data-trend-hit=true]')]
+    .map(row => [row.cells[1].textContent, row.cells[2].textContent])), Array(3).fill(['1.6 A', '2 A']));
+  await screenshot('fleet-readings');
   await checkTrendSource(browser, waitUi, {
-    trigger: earlier + ' [data-trend-inspect]', flight: 6, row: 120,
-    interval: '01:00 – 03:00 elapsed', screenshot: 'fleet-readings-source',
+    trigger: () => click(earlier + ' [data-trend-inspect]'), flight: 7, row: 120, interval: '01:00–03:00 elapsed',
   });
   await dom(s => document.querySelector(s).focus(), chart);
-  await pressKey('End', 35);
-  await dom(s => document.querySelector(s).focus(), chart);
-  await pressKey('ArrowLeft', 37);
-  await waitUi('historical flight seven', selected, 7, 8);
+  await pressKey('ArrowRight', 39);
+  await waitUi('first scored flight', selected, 8, 10);
+  assert.equal(await dom(() => document.querySelectorAll('[data-trend-chart] .te-member').length), 7);
+  await click('[data-trend-anchor=raw]');
   await checkTrendSource(browser, waitUi, {
-    trigger: '.trend-evidence [data-trend-inspect]', flight: 7, row: 420,
-    interval: '06:00 – 08:00 elapsed', screenshot: 'fleet-source',
+    trigger: () => click('.trend-evidence [data-trend-inspect]'), flight: 8, row: 420, interval: '06:00–08:00 elapsed',
   });
-  await click('[data-trend-range=lifetime]');
-  await waitUi('paired historical temperature in original units', () =>
-    [...document.querySelectorAll('[data-trend-related]')].some(button => button.textContent.includes('°F')));
-  await click('[data-trend-related]');
-  await waitUi('paired flight seven', selected, 7, 8);
-  assert.match(await dom(() => document.querySelector('.trend-evidence h2').textContent), /ELE L temp.*°F/);
-  assert.equal(await dom(s => document.querySelector(s).value, search), 'ELE L');
+  await click('[data-trend-anchor=raw]');
+  await checkTrendSource(browser, waitUi, {
+    trigger: () => click('[data-trend-compare]'), flight: 8, row: 420, interval: '06:00–08:00 elapsed', comparison: true,
+  });
+  await click('[data-trend-anchor=sustained]');
+  // The earliest tied five-second window starts on row 360, which also
+  // carries its median. Enter should pin that row instead of the raw peak.
+  await dom(s => document.querySelector(s).focus(), chart);
+  await checkTrendSource(browser, waitUi, {
+    trigger: () => pressKey('Enter', 13), flight: 8, row: 360, interval: '06:00–08:00 elapsed', sustained: true,
+  });
+  const screens = await checkLayout(browser, options);
+  await click('[data-trend-range=all]');
+  // Only the Fahrenheit source was recorded on this flight. The Celsius
+  // source must show a gap without falling forward to the next flight.
+  for (const unit of ['°C', '°F']) {
+    await click('[data-trend-chooser]');
+    await dom(enter, 'dialog[open] [data-trend-search]', 'ELE L temp ' + unit);
+    await click('dialog[open] [data-trend-sensor]');
+    await waitUi('pinned temperature for flight eight in ' + unit, selected, 8, 10);
+    assert.match(await dom(() => document.querySelector('[data-trend-chooser]').textContent), /ELE L temp/);
+    assert.equal(await dom(() => document.querySelector('.trend-evidence [data-trend-inspect]').disabled), unit === '°C');
+    if (unit === '°C') assert(await dom(showing, '[data-trend-compare]:disabled'));
+  }
   await click(current);
-  await cdp('Emulation.setDeviceMetricsOverride', compactMetrics);
   await dom(s => document.querySelector(s).focus(), chart);
   await pressKey('End', 35);
-  await dom(s => document.querySelector(s).focus(), chart);
-  await pressKey('ArrowLeft', 37);
-  await waitUi('selection in compact layout', selected, 7, 8);
-  const point = await dom(() => {
-    const action = document.querySelector('[data-trend-equip]');
-    action.scrollIntoView({ block: 'center' });
-    const rect = action.getBoundingClientRect();
-    const x = rect.left + rect.width / 2;
-    const y = rect.top + rect.height / 2;
-    return action.contains(document.elementFromPoint(x, y)) && { x, y };
-  });
+  await waitUi('last flight selected', selected, 10, 10);
+  await cdp('Emulation.setDeviceMetricsOverride', compactMetrics);
+  const point = await dom(reachable, '[data-trend-equip]', true);
   assert(point, 'Equipment action is reachable at 150% scale');
-  await screenshot('fleet-compact');
-  assert(await dom(readableTicks), 'compact axis labels fit without wrapping or overlap');
   for (const type of ['mousePressed', 'mouseReleased']) {
     await cdp('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
   }
-  await waitUi('preview starts with flight seven', () => {
-    const first = document.querySelector('dialog.trend-control[open] select[name=start]');
-    return first?.selectedIndex === 7 && first.selectedOptions[0].text.includes('09:06');
-  });
-  await click(control + ' [data-cancel]');
+  await waitUi('compact equipment drawer', showing, control + ' [name=firstFlightId]');
+  await click(cancel);
   await cdp('Emulation.setDeviceMetricsOverride', desktopMetrics);
-  await waitUi('cancel retained selected flight', selected, 7, 8);
-  return flags;
+  await waitUi('cancel retained selected flight', selected, 10, 10);
+  return { finding, screens, sameFileComparison: { primaryRow: 420, referenceRow: 120 } };
 }
 
 // Gate a real command without fabricating its result. Hold refresh before
@@ -271,74 +320,6 @@ async function holdCommand({ dom }, command, trigger, whilePending) {
   }
 }
 
-async function holdQualityPreview(browser, trigger, whilePending) {
-  return holdCommand(browser, 'trend_edit', trigger, async () => {
-    const { dom } = browser;
-    assert(await dom(() => {
-      const dialog = document.querySelector('dialog.trend-control[open]');
-      return dialog.querySelector('.tc-status').textContent.includes('Calculating preview') &&
-        dialog.querySelector('[data-apply]').disabled;
-    }), 'A pending preview cannot be applied');
-    return whilePending();
-  });
-}
-
-function qualityTargets() {
-  const dialog = document.querySelector('dialog.trend-control[open]');
-  const center = element => {
-    const { x, y, width, height } = element.getBoundingClientRect();
-    return { x: x + width / 2, y: y + height / 2 };
-  };
-  return {
-    boxes: [...dialog.querySelectorAll('.tc-candidate input')].map(center),
-    cancel: center(dialog.querySelector('[data-cancel]')),
-    apply: center(dialog.querySelector('[data-apply]')),
-  };
-}
-
-async function checkDelayedQuality(browser, waitUi) {
-  const { click, dom, cdp, screenshot } = browser;
-  const pending = await holdQualityPreview(browser, () => click('[data-trend-quality]'), async () => {
-    const positions = await dom(qualityTargets);
-    assert.equal(positions.boxes.length, 3);
-    assert(await dom(({ x, y }) => document.elementFromPoint(x, y) ===
-      document.querySelector('.tc-candidate input'), positions.boxes[0]));
-    await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', ...positions.boxes[0] });
-    await screenshot('fleet-quality-pending');
-    return positions;
-  });
-  await waitUi('initial quality proposal ready', showing, control + ' [data-apply]:enabled');
-  assert.deepEqual(await dom(qualityTargets), pending, 'Proposal arrival keeps controls stationary');
-  await screenshot('fleet-quality-ready');
-  await holdQualityPreview(browser, async () => {
-    // Use the original coordinates, without re-querying or clicking a DOM node.
-    for (const type of ['mousePressed', 'mouseReleased']) {
-      await cdp('Input.dispatchMouseEvent', { type, ...pending.boxes[0], button: 'left', clickCount: 1 });
-    }
-  }, async () => {
-    assert.deepEqual(await dom(qualityTargets), pending, 'Recalculation keeps controls stationary');
-    const omitted = await dom(() => [...document.querySelectorAll('.tc-candidate:has(:checked) .tc-flight')]
-      .map(el => el.textContent));
-    assert.equal(omitted.length, 1);
-    assert.match(omitted[0], /2026-07-02/);
-  });
-  await waitUi('omission proposal ready', showing, control + ' [data-apply]:enabled');
-  const settled = await dom(qualityTargets);
-  assert.deepEqual(settled, pending, 'A changed proposal keeps controls stationary');
-  await click(control + ' [data-apply]');
-  await waitUi('only the intended flight was omitted', () => {
-    const gaps = document.querySelectorAll('[data-trend-chart] .te-missing');
-    return gaps.length === 1 && gaps[0].title.includes('2026-07-02') &&
-      document.querySelector('.trend-evidence h2')?.textContent.includes('ELE L curr') &&
-      document.querySelector('.trend-inbox [data-undo]')?.textContent === 'Undo exclusions';
-  });
-  await waitUi('selection retained after applying the omission', selected, 7, 8);
-  await click('.trend-inbox [data-undo]');
-  await waitUi('undo restored the reviewed alert', showing, current + ' [aria-label=Reviewed]');
-  await waitUi('undo kept the selected flight', selected, 7, 8);
-  return { pending, settled, omittedDay: 2 };
-}
-
 async function checkDialogRoutes({ click, dom, cdp }, waitUi, path) {
   await click('[data-trend-readings]');
   await waitUi('Flight readings before Ctrl+O', showing, 'dialog[data-trend-flights][open]');
@@ -357,131 +338,117 @@ async function checkDialogRoutes({ click, dom, cdp }, waitUi, path) {
   }
   await waitUi('Ctrl+O opened the selected log and closed Flight readings', () =>
     !!document.querySelector('[data-nav=telemetry][aria-current=page]') &&
-    document.querySelector('[data-file-title]')?.textContent === 'day8.csv' &&
+    document.querySelector('[data-file-title]')?.textContent === 'day9.csv' &&
     !document.querySelector('dialog[data-trend-flights][open]'));
+  // Use the ordinary viewer to save a real preset before opening any traces.
+  await click('[data-clear]');
+  await click('[data-channel-list] input[aria-label="Show Rx VFR (%)"]');
+  assert.deepEqual(await dom(savedChannels), ['Rx VFR(%)']);
   await click('[data-nav=trends]');
   await click('[data-trend-rule]');
   await waitUi('rule editor before Back', showing, control);
   await dom(() => history.back());
   await waitUi('Back closed the rule editor', () =>
-    !!document.querySelector('[data-nav=telemetry][aria-current=page]') && !document.querySelector('dialog.trend-control[open]'));
+    !!document.querySelector('[data-nav=telemetry][aria-current=page]') && !document.querySelector('dialog.trend-controls[open]'));
   await click('[data-nav=trends]');
-  await waitUi('returned to the same reading', selected, 7, 8);
+  await waitUi('returned to the same reading', selected, 10, 10);
 }
 
-async function checkRebuild({ click, dom }, waitUi) {
-  const rebuild = '[data-trend-reference]';
-  assert.equal(await dom(s => document.querySelector(s).textContent.trim(), rebuild), 'Rebuild Reference');
-  // The five 1 A readings already form the reference. Only Apply should replace the chart.
-  await dom(s => { document.querySelector(s).dataset.beforeRebuild = ''; }, chart);
-  await click(rebuild);
-  await waitUi('direct rebuild preview', showing, control + ' [data-apply]:enabled');
-  assert(!await dom(showing, control + ' select[name=start]'));
-  assert.match(await dom(s => document.querySelector(s).innerText, control), /cannot be undone/i);
-  assert.deepEqual(await dom(s => [...document.querySelectorAll(s)].map(el => el.textContent),
-    control + ' .tc-preview .tc-readings strong'), Array(5).fill('1 A'));
-  await click(control + ' [data-cancel]');
-  assert(await dom(showing, chart + '[data-before-rebuild]'));
-  assert(await dom(selected, 7, 8));
-  await click(rebuild);
-  await click(control + ' [data-apply]');
-  await waitUi('rebuild applied without starting a new period', showing, chart + ':not([data-before-rebuild])');
-  assert(await dom(selected, 7, 8));
-  assert(await dom(showing, '[data-trend-range=since]:disabled'));
+async function commitDrawer({ click }, waitUi) {
+  await waitUi('preview ready for apply', showing, apply);
+  await click(apply);
+  await waitUi('applied edit closed drawer', s => !document.querySelector(s), control);
 }
 
-async function checkControls(browser, { waitUi }) {
+async function checkControls(browser, { waitUi, pressKey }) {
   const { click, dom, screenshot } = browser;
-  await checkRebuild(browser, waitUi);
-  await click('[data-trend-reviewed]');
-  await waitUi('reviewed alert remains active', showing, current + ' [aria-label=Reviewed]');
+  await click('[data-trend-attention]');
+  await dom(enter, control + ' [name=action]', 'acknowledge');
+  await commitDrawer(browser, waitUi);
+  await waitUi('acknowledged finding remains active', showing, acknowledged);
   assert(!await dom(showing, '[data-trend-badge]'));
+  assert(await dom(showing, '[data-trend-range=since]:disabled'));
+
   await click('[data-trend-equip]');
-  await waitUi('five reference inputs and proposed learning period', () =>
-    document.querySelectorAll('dialog.trend-control[open] .tc-body > .tc-readings strong').length === 5 &&
-    /Learning/i.test(document.querySelector('dialog.trend-control[open] .tc-preview')?.innerText));
+  const first = control + ' select[name=firstFlightId]';
+  await waitUi('equipment boundary options', showing, first);
+  await dom(s => {
+    const field = document.querySelector(s);
+    const option = [...field.options].find(item => item.textContent.includes('09:06'));
+    if (!option) throw Error('Missing second interval in equipment picker');
+    field.value = option.value;
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  }, first);
+  await dom(enter, control + ' [name=note]', 'Replaced elevator servo');
+  await waitUi('new period preview', showing, apply);
   await screenshot('fleet-equipment');
-  await click(control + ' [data-apply]');
-  await waitUi('inclusive new period with only two readings', () =>
-    document.querySelector('[data-trend-chart]')?.getAttribute('aria-valuemax') === '2');
-  assert(await dom(selected, 1, 2));
-  assert(await dom(showing, '[data-trend-range=since][aria-pressed=true]'));
-  await click('[data-trend-equip]');
-  await waitUi('marker flight leaves only the later flight eligible', () => {
-    const start = document.querySelector('dialog.trend-control[open] select[name=start]');
-    return start?.selectedIndex === 0 && start.options[0].text === 'Choose first flight…' &&
-      start.options.length === 2 && start.options[1].text.includes('2026-07-08');
-  });
-  await click(control + ' [data-cancel]');
-  await click('[data-trend-related]');
-  await waitUi('unmarked temperature uses lifetime', selected, 7, 8);
-  assert.match(await dom(() => document.querySelector('.trend-evidence h2').textContent), /ELE L temp.*°F/);
-  assert(await dom(showing, '[data-trend-range=lifetime][aria-pressed=true]'));
-  assert(await dom(showing, '[data-trend-range=since][aria-pressed=false]:disabled'));
-  await click('[data-trend-related]');
-  await waitUi('returned to marked current sensor', showing, '[data-trend-undo]');
-  await click('[data-trend-range=lifetime]');
-  await waitUi('retained previous period', selected, 7, 8);
+  await commitDrawer(browser, waitUi);
+  await click('[data-trend-range=since]:enabled');
+  await waitUi('new period starts at flight eight', showing, '[data-trend-range=since][aria-pressed=true]');
+  assert.equal(await dom(() => document.querySelector('[data-trend-bounds]').textContent), '8–10 of 10');
+  await click('[data-trend-range=all]');
+  await waitUi('all ten flights retained', showing, chart + '[aria-valuemax="10"]');
   await click('.trend-inbox [data-undo]');
-  await waitUi('undo restored reviewed alert', showing, current + ' [aria-label=Reviewed]');
-  await waitUi('undo restored selection', selected, 7, 8);
-  await click('[data-customize]');
-  await waitUi('nine fleet rules', () =>
-    document.querySelectorAll('dialog.trend-control[open] .tc-rule input[type=number]').length === 9);
-  await dom(enter, control + ' select[name=repeat]', '4');
-  await waitUi('preview removes alert with only three hits', () =>
-    document.querySelector('dialog.trend-control .tc-preview')?.innerText.includes('ELE L curr'));
-  await screenshot('fleet-rules');
-  await click(control + ' [data-cancel]');
-  const delayedQuality = await checkDelayedQuality(browser, waitUi);
+  await waitUi('undo restored acknowledged finding', showing, acknowledged);
+  await waitUi('equipment boundary removed', showing, '[data-trend-range=since]:disabled');
+  await click(current);
+  await dom(s => document.querySelector(s).focus(), chart);
+  await pressKey('End', 35);
+  await waitUi('ordinary reading selected', selected, 10, 10);
+
+  // Exclude a qualified reading. Delay a real preview to ensure a previous
+  // proposal cannot authorize a write while the new reason is being checked.
   await click('[data-trend-quality]');
-  const suspect = control + ' .tc-candidate';
-  await waitUi('quality report', showing, suspect);
-  assert.match(await dom(s => document.querySelector(s).innerText, control + ' .tc-rows'),
-    /\d+ of [\d,]+ sample rows had exclusions/);
-  const quality = await dom(s => {
-    const row = [...document.querySelectorAll(s)].find(el => el.textContent.includes('1.5 A → 9 A'));
-    if (!row) return null;
-    const values = ['.tc-flight', '.tc-reason', '.tc-inclusion'].map(key => row.querySelector(key).innerText.trim());
-    row.querySelector('input[type=checkbox]').click();
-    return values;
-  }, suspect);
-  assert(quality, 'Quality report identifies the jump from 1.5 A to 9 A');
-  assert.match(quality[0], /Duration \d+:\d\d:\d\d/);
-  assert.match(quality[1], /Large step.*1\.5 A → 9 A/s);
-  assert.equal(quality[2], 'Included');
-  await waitUi('omitting the suspect peak leaves only two hits', () => {
-    const dialog = document.querySelector('dialog.trend-control[open]');
-    return dialog.querySelector('.tc-candidate:has(:checked) .tc-inclusion')?.innerText.trim() === 'Omitted' &&
-      dialog.querySelector('.tc-preview')?.innerText.includes('Proposed · Learning') &&
-      dialog.querySelector('.tc-coverage')?.innerText.includes('8/8 → 7/8 valid flights');
+  await dom(enter, control + ' [name=decision]', 'exclude');
+  await waitUi('ordinary exclusion preview ready', showing, apply);
+  const reason = control + ' [name=reason]';
+  const before = await dom(reachable, reason, true);
+  assert(before);
+  await holdCommand(browser, 'trend_edit', () => dom(enter, reason, 'Servo test on flight ten'), async () => {
+    assert(!await dom(showing, apply), 'Apply is blocked during recalculation');
+    await screenshot('fleet-quality-pending');
   });
-  await screenshot('fleet-quality');
-  await click(control + ' [data-cancel]');
-  await waitUi('quality preview preserved the original selection', selected, 7, 8);
-  assert.match(await dom(() => document.querySelector('.trend-evidence h2').textContent), /ELE L curr/);
+  await waitUi('replacement preview ready', showing, apply);
+  assert.equal(await dom(s => document.querySelector(s).value, reason), 'Servo test on flight ten');
+  const preview = await dom(s => document.querySelector(s + ' [data-trend-preview]').innerText, control);
+  assert.match(preview, /10 → 9/, 'One fewer qualified flight');
+  assert.match(preview, /3 → 2/, 'One fewer hit');
+  await screenshot('fleet-quality-ready');
+  await commitDrawer(browser, waitUi);
+  await waitUi('selection retained after exclusion', selected, 10, 10);
+  await click('[data-trend-quality]');
+  await waitUi('persisted exclusion and reason', (s, field) =>
+    document.querySelector(s + ' [name=decision]')?.value === 'exclude' &&
+    document.querySelector(field)?.value === 'Servo test on flight ten', control, reason);
+  await click(cancel);
+  await click('.trend-inbox [data-undo]');
+  await waitUi('undo restored all three hits', () =>
+    document.querySelectorAll('[data-trend-chart] .te-hit').length === 3);
+  await waitUi('undo restored original finding', showing, acknowledged);
+  await waitUi('undo kept the selected flight', selected, 10, 10);
+
   await click('[data-trend-rule]');
-  const limit = control + ' .tc-rule input[type=number]';
-  await waitUi('current sensor override', showing, limit);
-  await dom(enter, limit, '20');
-  await click(control + ' [data-apply]');
-  await waitUi('applied rule with selection retained', selected, 7, 8);
-  await waitUi('edited rule applied', showing, '.trend-inbox [data-undo]');
+  await waitUi('current sensor override', showing, absolute);
+  assert.equal(await dom(s => document.querySelector(s + ' [name="critical.enabled"]').value, control), '',
+    'No default hardware Critical limit');
+  assert.deepEqual(await dom(s => [...document.querySelector(s + ' [name=scopeId]').options].map(o => o.text),
+    control), ['Fleet', 'Aircraft', 'Sensor']);
+  await dom(enter, absolute, '0.55');
+  await waitUi('sensor rule preview ready', showing, apply);
+  await screenshot('fleet-rules');
+  await commitDrawer(browser, waitUi);
+  await waitUi('applied rule retained pin', selected, 10, 10);
   await click('[data-trend-rule]');
-  await waitUi('new sensor threshold', s => document.querySelector(s)?.valueAsNumber === 20, limit);
-  await click(control + ' [data-cancel]');
-  await waitUi('review state retained', showing, current + ' [aria-label=Reviewed]');
-  await click('[data-trend-reviewed]');
-  await waitUi('mark unread', oneUnread);
-  await click('[data-trend-reviewed]');
-  await waitUi('review state restored', showing, current + ' [aria-label=Reviewed]');
-  return delayedQuality;
+  await waitUi('new sensor threshold', s => document.querySelector(s)?.valueAsNumber === 0.55, absolute);
+  await click(cancel);
+  await waitUi('still acknowledged', showing, acknowledged);
+  return { omittedFlight: 10, sensorOverride: 0.55 };
 }
 
 async function checkDecisions(browser, { waitUi }) {
   const { click, dom, select, button } = browser;
   await click('.trend-inbox [data-updates]');
-  await click('[data-trend-report] [data-trend-review]');
+  await click('[data-trend-report] [data-pending-id]');
   const candidate = '[data-review-candidates] tr:has(select[aria-label*="Moth-2026-07-06.csv"])';
   const choice = candidate + ' select';
   await waitUi('pending Moth interval', s => document.querySelector(s)?.value === 'pending', choice);
@@ -510,8 +477,8 @@ async function checkDecisions(browser, { waitUi }) {
   await waitUi('manually accepted Moth flight included', () =>
     document.querySelector('[data-history-row][data-history-state="In app"]')?.textContent.includes('2026-07-06'));
   await click('[data-history-aircraft=Kestrel]');
-  await waitUi('eight distinct automatic flights', () =>
-    document.querySelectorAll('[data-history-row][data-history-state="In app"]').length === 8);
+  await waitUi('ten distinct automatic flights', () =>
+    document.querySelectorAll('[data-history-row][data-history-state="In app"]').length === 10);
 }
 
 async function checkReadCount({ click, dom }, expected) {
@@ -528,9 +495,9 @@ export async function verifyFleet(browser, options) {
   for (const name of ['Kestrel', 'Moth', 'Raven']) await mkdir(join(root, name), { recursive: true });
   await mkdir(books, { recursive: true });
   assert.deepEqual(await hashTree(books), {}, 'isolated runner starts with no default books');
-  for (let day = 1; day <= 5; day++) {
+  for (let day = 1; day <= 6; day++) {
     await writeFile(join(root, 'Kestrel', 'day' + day + '.csv'),
-      recording(template, day, 1, { suspect: day === 2 || day === 4 }));
+      recording(template, day, 1));
   }
   await click('[data-nav=library]');
   await pick('Open library', root);
@@ -541,9 +508,9 @@ export async function verifyFleet(browser, options) {
   await waitUi('Telemetry start screen', showing, '[data-trend-shortcut]');
   assert(!await dom(showing, '[data-trend-badge]'));
 
-  const two = recording(template, 6, 1.5, { twice: true });
-  const target = join(root, 'Kestrel', 'day6.csv');
-  const last = join(root, 'Kestrel', 'day8.csv');
+  const two = recording(template, 7, 1.6, { twice: true });
+  const target = join(root, 'Kestrel', 'day7.csv');
+  const last = join(root, 'Kestrel', 'day9.csv');
   // Leave one complete interval in the unfinished file until the watcher
   // acknowledges it. Both intervals must then arrive in the same update.
   await writeFile(target, two.split('\r\n').slice(0, 330).join('\r\n'));
@@ -552,14 +519,14 @@ export async function verifyFleet(browser, options) {
   await copyFile(uncertain, join(root, 'Moth', 'Moth-2026-07-06.csv'));
   const malformed = join(root, 'Raven', 'bad.csv');
   await writeFile(malformed, 'bad input\n');
-  // A scale jump offers a quality exclusion without moving the 1.5 A median.
-  await writeFile(last, recording(template, 8, 9));
+  await writeFile(join(root, 'Kestrel', 'day8.csv'), recording(template, 8, 1.6));
+  await writeFile(last, recording(template, 9, 1.6));
   await copyFile(last, join(root, 'Kestrel', 'copy.csv'));
   await writeFile(target, two);
   await waitUi('automatic alert before either feature opens', oneUnread);
   assert(await dom(showing, '[data-trend-shortcut]'));
   assert.deepEqual(await dom(() => [...document.querySelectorAll('[data-trend-shortcut] small span')]
-    .map(item => item.textContent)), ['1 new', '0 ongoing', '0 back in range']);
+    .map(item => item.textContent)), ['0 Critical', '1 Investigate', '0 Watch']);
   await click('[data-trend-updates]');
   const update = await waitUi('latest update counts', () => {
     const report = document.querySelector('[data-trend-report]');
@@ -568,7 +535,7 @@ export async function verifyFleet(browser, options) {
     if (!fields.every(Boolean)) return null;
     return Object.fromEntries(fields.map((field, i) => [keys[i], Number(field.textContent)]));
   });
-  assert.deepEqual(update, { automatic: 3, duplicates: 1, pending: 1, errors: 1 });
+  assert.deepEqual(update, { automatic: 4, duplicates: 1, pending: 1, errors: 1 });
   // Observe past the old five-second retry. Attribute history catches even a
   // check that finishes within a single observer delivery.
   await waitUi('settled batch with permanent input error', showing, ready);
@@ -592,54 +559,62 @@ export async function verifyFleet(browser, options) {
     document.querySelector('[data-trend-automatic]')?.textContent === '0');
   await click('[data-report-retry]');
   await waitUi('repeat scan settled', showing, ready);
-  // Five reference files, day6, day8, its duplicate, pending Moth and repaired Raven.
-  const fullReads = await checkReadCount(browser, 10);
+  // Six reference files, day7, day8, day9, its duplicate, pending Moth and repaired Raven.
+  const fullReads = await checkReadCount(browser, 12);
   assert.match(await dom(() => document.querySelector('[data-report-body]').innerText), /\b0 analyzed this scan/);
   await pressKey('Escape', 27);
-  const flags = await checkInbox(browser, options);
-  const delayedQuality = await checkControls(browser, options);
-  await checkDialogRoutes(browser, waitUi, last);
+  const inbox = await checkInbox(browser, options, last);
+  const edits = await checkControls(browser, options);
   await checkDecisions(browser, options);
   assert.deepEqual(await hashTree(root), original, 'passive analysis and decisions preserved recordings');
   assert.deepEqual(await hashTree(books), {}, 'no books written without explicit approval');
 
   await click('[data-history-save]');
   await waitUi('selective Kestrel save', () =>
-    document.querySelector('[data-refresh-summary]')?.textContent.includes('8 flights to add') &&
+    document.querySelector('[data-refresh-summary]')?.textContent.includes('10 flights to add') &&
     !document.querySelector('[data-refresh-save]').matches(':disabled'));
   await click('[data-refresh-save]');
-  await waitUi('eight saved Kestrel flights', () =>
-    document.querySelectorAll('[data-history-row][data-history-state=Saved]').length === 8 &&
-    document.querySelectorAll('[data-history-row]').length === 8);
+  await waitUi('ten saved Kestrel flights', () =>
+    document.querySelectorAll('[data-history-row][data-history-state=Saved]').length === 10 &&
+    document.querySelectorAll('[data-history-row]').length === 10);
   const saved = await hashTree(books);
   assert.deepEqual(Object.keys(saved), ['Kestrel-flight-log.md']);
   const text = await readFile(join(books, 'Kestrel-flight-log.md'), 'utf8');
-  assert.equal([...text.matchAll(/\| 2026-07-\d\d /g)].length, 8);
+  assert.equal([...text.matchAll(/\| 2026-07-\d\d /g)].length, 10);
   await click('[data-nav=trends]');
-  await waitUi('reviewed after save', showing, current + ' [aria-label=Reviewed]');
-  return { flags, update, saved, delayedQuality, fullReads };
+  await dom(enter, search, '');
+  await waitUi('Moth receiver event after acceptance', showing, '[data-aircraft-fold=Moth]');
+  await click('[data-aircraft-fold=Moth][aria-expanded=false]');
+  await click('.trend-row[data-aircraft=Moth]');
+  await click('[data-trend-attention]');
+  await dom(enter, control + ' [name=action]', 'reviewEvent');
+  await commitDrawer(browser, waitUi);
+  await click('[data-tab=history]');
+  await waitUi('reviewed event in History', showing, '[data-aircraft-fold=Moth]');
+  await click('[data-tab=active]');
+  await waitUi('acknowledged Kestrel still active', showing, acknowledged);
+  assert(!await dom(showing, '[data-trend-badge]'));
+  assert.deepEqual(await hashTree(books), saved, 'event review preserved the logbook');
+  assert.deepEqual(await hashTree(root), original, 'event review preserved the source library');
+  return { inbox, edits, update, saved, fullReads };
 }
 
-async function checkScrolling(browser, { root, waitUi, compactMetrics, pressKey }, template) {
+async function checkScrolling(browser, { root, waitUi, compactMetrics, desktopMetrics }, template) {
   const { click, dom, cdp, screenshot } = browser;
-  // Populate both scroll areas with real scored rows after the single-alert checks.
   const channels = Array.from({ length: 18 }, (_, i) => 'Servo ' + (i + 1) + ' curr(A)');
   await mkdir(join(root, 'Swift'));
   async function addSwift(day) {
     const lines = recording(template, day, 1).trimEnd().split('\r\n');
-    const values = channels.map(() => day >= 6 && day <= 8 ? 1.5 : 1).join(',');
-    const csv = lines.map((line, i) => line + ',' + (i ? values : channels.join(',')));
+    const level = day >= 8 && day <= 10 ? 1.6 : 1;
+    const csv = lines.map((line, i) => line + ',' + (i
+      ? channels.map(() => (level - (i % 8 ? 0 : .01)).toFixed(2)).join(',') : channels.join(',')));
     await writeFile(join(root, 'Swift', 'day' + day + '.csv'), csv.join('\r\n') + '\r\n');
   }
-  for (let day = 1; day <= 8; day++) await addSwift(day);
-  await waitUi('new aircraft collapsed alongside expanded Kestrel', showing,
-    '[data-aircraft-fold=Swift][aria-expanded=false]');
-  assert(await dom(showing, kestrel + '[aria-expanded=true]'));
+  for (let day = 1; day <= 10; day++) await addSwift(day);
+  await waitUi('new aircraft collapsed', showing, '[data-aircraft-fold=Swift][aria-expanded=false]');
   await click('[data-aircraft-fold=Swift]');
-  await waitUi('all Swift alerts visible', count =>
-    document.querySelectorAll('.trend-group[data-state=new] .trend-row').length === count, channels.length);
-  assert(await dom(() => document.scrollingElement.scrollHeight <= innerHeight + 1),
-    'Expanding a long aircraft group does not create blank space below the inbox');
+  await waitUi('all Swift findings visible', count =>
+    document.querySelectorAll('.trend-row[data-aircraft=Swift]').length === count, channels.length);
   await cdp('Emulation.setDeviceMetricsOverride', compactMetrics);
   assert(await dom(() => {
     const list = document.querySelector('.trend-groups');
@@ -647,49 +622,32 @@ async function checkScrolling(browser, { root, waitUi, compactMetrics, pressKey 
     const before = filters.getBoundingClientRect().top;
     list.scrollTop = list.scrollHeight;
     const bounds = list.getBoundingClientRect();
-    return document.scrollingElement.scrollHeight <= innerHeight + 1 &&
-      getComputedStyle(list).overscrollBehaviorY === 'contain' &&
-      list.scrollTop > 0 && list.clientHeight > 0 && bounds.bottom <= innerHeight + 1 &&
+    return list.scrollTop > 0 && list.clientHeight > 0 && bounds.bottom <= innerHeight + 1 &&
       filters.getBoundingClientRect().top === before && filters.getBoundingClientRect().bottom <= bounds.top + 1;
-  }), 'Fleet sensors scroll within the viewport while filters stay put');
+  }), 'Fleet findings scroll within the viewport while filters stay put');
   await screenshot('fleet-scrolled');
-  const recovered = kestrel + ' ~ .trend-group[data-state=recovered] .trend-row';
-  // Kestrel is below all 18 Swift rows. Scroll away from keyboard focus
-  // deliberately before Swift's first in-range flight arrives.
-  assert(await dom(s => {
-    const list = document.querySelector('.trend-groups');
-    const row = document.querySelector(s);
-    row.focus();
-    list.scrollTop = 0;
-    return document.activeElement === row && row.getBoundingClientRect().top >= list.getBoundingClientRect().bottom;
-  }, recovered));
-  await addSwift(9);
-  await waitUi('Swift alerts still ongoing', showing, '[data-aircraft-fold=Swift] ~ .trend-group[data-state=ongoing]');
-  assert(await dom(s => document.activeElement === document.querySelector(s) &&
-    document.querySelector('.trend-groups').scrollTop === 0, recovered), 'Background update respects deliberate scroll');
-  await dom(s => document.querySelector(s).scrollIntoView({ block: 'end' }), recovered);
-  // When Swift also recovers, alphabetic order moves Kestrel to the top.
-  await addSwift(10);
-  await addSwift(11);
-  await waitUi('Kestrel precedes recovered Swift', showing,
-    '.trend-aircraft:has(> [data-aircraft-fold=Kestrel]) + .trend-aircraft > [data-aircraft-fold=Swift] ~ .trend-group[data-state=recovered]');
-  assert(await dom(s => {
-    const list = document.querySelector('.trend-groups').getBoundingClientRect();
-    const row = document.querySelector(s);
-    const bounds = row.getBoundingClientRect();
-    return document.activeElement === row && bounds.top >= list.top - 1 && bounds.bottom <= list.bottom + 1;
-  }, recovered), 'Visible keyboard focus follows its sensor when aircraft reorder');
-  await click('[data-flags]');
+  await click('[data-trend-readings]');
+  await waitUi('compact flight list', showing, 'dialog[data-trend-flights][open]');
   assert(await dom(() => {
-    const body = document.querySelector('.trend-dialog[open] [data-body]');
+    const body = document.querySelector('dialog[data-trend-flights][open] section');
     body.scrollTop = body.scrollHeight;
     const bounds = body.getBoundingClientRect();
     const headings = [...body.querySelectorAll('th')];
-    return body.scrollTop > 0 && bounds.bottom <= innerHeight + 1 && headings.length === 8 &&
+    return body.scrollTop > 0 && bounds.bottom <= innerHeight + 1 && headings.length === 5 &&
       headings.every(th => Math.abs(th.getBoundingClientRect().top - bounds.top) <= 2);
-  }), 'All flags column headings remain pinned above scrolled readings');
-  await screenshot('fleet-flags-scrolled');
-  await pressKey('Escape', 27);
+  }), 'Flight list headings remain pinned above scrolled readings');
+  await screenshot('fleet-list-scrolled');
+  await click('dialog[data-trend-flights][open] [data-trend-close]');
+  await dom(() => {
+    const rows = document.querySelectorAll('.trend-row[data-aircraft=Swift]');
+    rows[rows.length - 1].focus();
+    document.querySelector('.trend-groups').scrollTop = 0;
+  });
+  await addSwift(11);
+  await waitUi('new Swift reading', showing, chart + '[aria-valuemax="11"]');
+  assert(await dom(() => document.activeElement.matches('.trend-row[data-aircraft=Swift]') &&
+    document.querySelector('.trend-groups').scrollTop === 0), 'Background refresh respects focus and deliberate scroll');
+  await cdp('Emulation.setDeviceMetricsOverride', desktopMetrics);
 }
 
 async function checkLockedBook(browser, { waitUi, hashTree, root }) {
@@ -711,7 +669,7 @@ async function checkLockedBook(browser, { waitUi, hashTree, root }) {
     await click('.trend-inbox [data-refresh]');
     await waitUi('waiting for the external logbook', () =>
       document.querySelector('.trend-inbox [data-status]').textContent.includes('Waiting for logbook access'));
-    assert(await dom(showing, current + ' [aria-label=Reviewed]'));
+    assert(await dom(showing, acknowledged));
   } finally {
     holder.stdin.end();
     assert.equal((await closed)[0], 0);
@@ -724,7 +682,7 @@ async function checkLockedBook(browser, { waitUi, hashTree, root }) {
       report.querySelector('[data-trend-errors]')?.textContent === '0';
   });
   await click('[data-trend-report] form button');
-  assert(await dom(showing, current + ' [aria-label=Reviewed]'));
+  assert(await dom(showing, acknowledged));
   assert.deepEqual(await hashTree(root), original);
 }
 
@@ -775,7 +733,37 @@ async function switchDuringScan({ dom, pick, click }, waitUi, source, destinatio
   return result;
 }
 
-async function checkCachedReopen(browser, { root, waitUi, ground, pressKey }, template) {
+async function checkSourceConflict(browser, waitUi, other, template, hashTree) {
+  const { click, dom, screenshot } = browser;
+  await mkdir(join(other, 'Osprey'));
+  for (const level of [1, 2]) {
+    await writeFile(join(other, 'Osprey', 'source' + level + '.csv'), recording(template, 1, level));
+  }
+  const before = await hashTree(other);
+  await click('[data-nav=trends]');
+  await click('.trend-inbox [data-updates]');
+  await click('[data-review-sources]:enabled');
+  const source = control + ' [name=flightId]';
+  await waitUi('both conflicting sources available', s =>
+    document.querySelector(s)?.options.length === 3, source);
+  await dom(s => {
+    const choice = document.querySelector(s);
+    choice.selectedIndex = 1;
+    choice.dispatchEvent(new Event('input', { bubbles: true }));
+  }, source);
+  await waitUi('source preview ready', showing, apply);
+  await screenshot('fleet-sources');
+  await commitDrawer(browser, waitUi);
+  await waitUi('one accepted interval after choosing a source', () =>
+    /\b1 flight\b/.test(document.querySelector('.trend-queue [data-totals]')?.textContent));
+  await click('.trend-inbox [data-undo]');
+  await waitUi('undo restored conflict', () =>
+    /\b0 flights\b/.test(document.querySelector('.trend-queue [data-totals]')?.textContent));
+  assert.deepEqual(await hashTree(other), before, 'Source review left both recordings unchanged');
+  await click('[data-nav=library]');
+}
+
+async function checkCachedReopen(browser, { root, waitUi, ground, pressKey, hashTree }, template) {
   const { click, pick, dom, screenshot } = browser;
   const other = join(root, '..', 'Other Fleet');
   await mkdir(join(other, 'Raven'), { recursive: true });
@@ -784,12 +772,14 @@ async function checkCachedReopen(browser, { root, waitUi, ground, pressKey }, te
   const midScan = await switchDuringScan(browser, waitUi, join(root, '..', 'Cold Fleet'), other, template);
   assert(!await dom(s => !!document.querySelector(s), kestrel), 'No Kestrel alert in the other library');
 
+  await checkSourceConflict(browser, waitUi, other, template, hashTree);
+
   // Add a flight while this library is inactive, outside the watcher.
-  await writeFile(join(root, 'Kestrel', 'day9.csv'), recording(template, 9, 1));
+  await writeFile(join(root, 'Kestrel', 'day10.csv'), recording(template, 10, 1));
   const cachedFlights = await holdCommand(browser, 'trend_refresh', () => pick('Open library', root), async () => {
     await click('[data-nav=trends]');
     await waitUi('cached Kestrel before refresh', showing, kestrel);
-    await waitUi('eight cached Kestrel flights', showing, chart + '[aria-valuemax="8"]');
+    await waitUi('ten cached Kestrel flights', showing, chart + '[aria-valuemax="10"]');
     assert(await dom(showing, '.trend-inbox [data-status]'));
     assert(await dom(() =>
       document.querySelector('.trend-inbox [data-status]').innerText.includes('Cached') &&
@@ -799,7 +789,7 @@ async function checkCachedReopen(browser, { root, waitUi, ground, pressKey }, te
     return Number(await dom(s => document.querySelector(s).getAttribute('aria-valuemax'), chart));
   });
   await waitUi('reconciled fleet', showing, ready);
-  await waitUi('new Kestrel flight', showing, chart + '[aria-valuemax="9"]');
+  await waitUi('new Kestrel flight', showing, chart + '[aria-valuemax="11"]');
   assert(await dom(showing, '.trend-inbox [data-customize]:enabled'));
   const addedReads = await checkReadCount(browser, 1);
   await pressKey('Escape', 27);
@@ -816,26 +806,28 @@ export async function verifyFleetRestart(browser, options, evidence) {
   await options.pressKey('Escape', 27);
   await click('[data-nav=trends]');
   await click(kestrel + '[aria-expanded=false]');
-  await waitUi('reviewed after restart', showing, current + ' [aria-label=Reviewed]');
+  await waitUi('acknowledged after restart', showing, acknowledged);
   assert(!await dom(showing, '[data-trend-badge]'));
   await click(current);
-  await waitUi('saved and in-app records still represent eight flights', () =>
-    document.querySelector('[data-trend-chart]')?.getAttribute('aria-valuemax') === '8');
+  await waitUi('saved and in-app records still represent ten flights', () =>
+    document.querySelector('[data-trend-chart]')?.getAttribute('aria-valuemax') === '10');
   await click('[data-trend-rule]');
-  await waitUi('persisted sensor override', () =>
-    document.querySelector('dialog.trend-control[open] .tc-rule input[type=number]')?.valueAsNumber === 20);
-  await click(control + ' [data-cancel]');
+  await waitUi('persisted sensor override', s => document.querySelector(s)?.valueAsNumber === 0.55, absolute);
+  await click(cancel);
   await checkLockedBook(browser, options);
   evidence.externalLogbookRecovered = true;
   const template = await readFile(flight, 'utf8');
   evidence.reopen = await checkCachedReopen(browser, options, template);
-  for (const day of [10, 11]) {
+  for (const day of [11, 12]) {
     await writeFile(join(root, 'Kestrel', 'day' + day + '.csv'), recording(template, day, 1));
   }
-  await waitUi('three in-range readings reopen unread state', showing,
-    '.trend-group[data-state=recovered] .trend-row .trend-unread');
-  assert(await dom(oneUnread));
+  await waitUi('three clean readings after three hits', showing, chart + '[aria-valuemax="13"]');
+  await click('[data-tab=history]');
+  await click(kestrel + '[aria-expanded=false]');
+  await waitUi('recovered Kestrel finding', s => document.querySelector(s)?.textContent.includes('Recovered'), current);
+  assert(!await dom(showing, '[data-trend-badge]'), 'Recovery does not add to unread active findings');
   await browser.screenshot('fleet-recovered');
+  await click('[data-tab=active]');
   await checkScrolling(browser, options, template);
   assert.deepEqual(await hashTree(books), evidence.saved, 'recovery left the saved book unchanged');
 }

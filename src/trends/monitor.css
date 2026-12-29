@@ -12,7 +12,7 @@
 [data-trend-shortcut] small { display: flex; gap: 10px; font-size: 12px; font-weight: 500; color: var(--muted); }
 [data-trend-shortcut] small span:first-child { color: #ff9f91; }
 [data-trend-shortcut] small span:nth-child(2) { color: #ffd18a; }
-[data-trend-shortcut] small span:last-child { color: var(--accent); }
+[data-trend-shortcut] small span:last-child { color: var(--trend-watch); }
 .viewer-heading:has(.file-info:not([hidden])) [data-trend-shortcut] { display: none; }
 [data-trend-updates] {
   color: var(--accent); background: transparent; display: grid;
@@ -26,8 +26,8 @@
 }
 @keyframes monitoring { to { transform: rotate(-360deg); } }
 .trend-report {
-  width: min(650px, 92vw); max-height: 86vh; overflow: auto;
-  padding: 18px; background: var(--panel); font-size: 13px; color: var(--ink);
+  width: min(50em, 92vw); max-height: 86vh; overflow: auto;
+  padding: 18px; background: var(--panel); font-size: var(--trend-text); color: var(--ink);
   border: 1px solid #426070; border-radius: 12px; overflow-wrap: anywhere;
 }
 .trend-report::backdrop { background: #04090dcc; }
@@ -39,15 +39,20 @@
 .trend-report summary { cursor: pointer; color: var(--accent); }
 .trend-report a { text-decoration: none; }
 .trend-report li { margin: 5px 0; }
+.trend-report [data-pending-id] {
+  background: none; border: none; color: var(--accent); padding: 4px;
+  text-align: left; overflow-wrap: anywhere;
+}
+.trend-report [data-pending-id]:hover { text-decoration: underline; }
 .trend-report ul { padding-inline-start: 20px; }
-.trend-stats { padding: 10px; background: var(--surface); font-size: 12px; }
-.trend-stats strong { display: block; font-size: 18px; color: var(--accent); }
+.trend-stats { padding: 10px; background: var(--surface); font-size: var(--trend-small); }
+.trend-stats strong { display: block; font-size: 1.5em; color: var(--accent); }
 #app .app-bar { grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; }
 #app .app-nav { justify-content: safe center; container: app-tabs / inline-size; }
 #app .app-nav a { padding-inline: clamp(6px, .75vw, 14px); }
 /* The wordmark, shortcut and badge each change the space left for tabs.
    Collapse the decoration based on actual space, including between breakpoints. */
-@container app-tabs (max-width: 920px) {
+@container app-tabs (max-width: 1050px) {
   #app .app-nav a svg { display: none; }
 }
 @container app-tabs (max-width: 705px) {

@@ -1,93 +1,170 @@
-import type { Series } from "./api";
+import { groups, type ChartRange, type Condition, type Finding, type Group, type Queue, type Sensor,
+  type Severity, type TrendSnapshot } from "./api.js";
 
-const metrics: Record<Series["metric"], string> = {
-  servoCurrent: "Servo current", servoTemperature: "Servo temperature",
-  vfr: "VFR", rpm: "RPM", receiverVoltage: "Receiver voltage",
-  escTemperature: "ESC temperature", packVoltage: "Pack voltage",
-  cellVoltage: "Cell voltage", rssi: "RSSI",
+export const queues = { active: "Active", later: "Later", history: "History" };
+export const statusOrder: Condition[] = [
+  "critical", "investigate", "watch", "incomplete", "stale", "paused", "learning", "inRange", "unmapped", "unavailable",
+];
+const conditions: Record<Condition, string> = {
+  critical: "Critical", investigate: "Investigate", watch: "Watch", incomplete: "Incomplete",
+  stale: "Stale", paused: "Paused", learning: "Learning", inRange: "In range",
+  unmapped: "Unmapped", unavailable: "Unavailable",
 };
+export const conditionLabel = (status: Condition) => conditions[status];
+export const groupKeys = Object.keys(groups) as Group[];
 
-const statuses: Record<Series["status"], string> = {
-  new: "New", ongoing: "Ongoing", recovered: "Back in range", learning: "Learning",
-  inRange: "In range", paused: "Paused", unavailable: "Unavailable",
-};
+const order = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+const severity = (a: Condition, b: Condition) => statusOrder.indexOf(a) - statusOrder.indexOf(b);
 
-export const statusLabel = (status: Series["status"]) => statuses[status];
-export const metricLabel = (metric: Series["metric"]) => metrics[metric];
-export const statusOrder = Object.keys(statuses) as Series["status"][];
-export const tabs = ["Changes", "Unread", "Learning", "All"] as const;
-export type Tab = typeof tabs[number];
-export interface Filters { tab: Tab; aircraft: string; metric: string; query: string }
-
-export const active = (s: Series) => s.status === "new" || s.status === "ongoing";
-export const flagged = (s: Series) => active(s) || s.status === "recovered";
-const names = new Intl.Collator(undefined, { numeric: true });
-
-export function browseAircraft(series: Series[], aircraft: string) {
-  return series.some(s => s.aircraft === aircraft) ? aircraft : "";
+export function groupLeader(sensors: Sensor[]): Sensor | undefined {
+  return sensors.reduce<Sensor | undefined>((best, next) => !best ||
+    severity(next.condition, best.condition) < 0 ? next : best, undefined);
 }
 
-export function emptyMessage(series: Series[], filters: Filters) {
-  if (!series.length) return "No sensor readings yet.";
-  const { aircraft, metric, query, tab } = filters;
-  const scope = aircraft ? ` for ${aircraft}` : "";
-  if (aircraft && !browseAircraft(series, aircraft)) {
-    return `No sensor readings yet${scope}. Browse sensors across the fleet.`;
-  }
-  const narrowed = metric || query.trim();
-  if (tab === "Learning") {
-    return `No ${narrowed ? "matching " : ""}sensors are learning${scope}. ` +
-      "Learning shows sensors still collecting five reference flights or enough follow-up readings. " +
-      `Browse sensors opens All${scope}.`;
-  }
-  if (narrowed) return `No matching sensors${scope}.`;
-  return tab === "Unread" ? `No unread changes${scope}.` : `No changes to review${scope}.`;
+export function compareFindings(a: Finding, b: Finding, dates?: ReadonlyMap<string, string>) {
+  return severity(a.severity, b.severity) ||
+    order(dates?.get(b.latest) ?? "", dates?.get(a.latest) ?? "") || order(a.id, b.id);
 }
 
-export function inboxRows(series: Series[], filters: Filters) {
-  const { aircraft, metric, query, tab } = filters;
-  const tokens = query.trim().toLowerCase().split(/\s+/);
-  const all = series.filter(s => {
-    if ((aircraft && aircraft !== s.aircraft) || (metric && metric !== s.metric)) return false;
-    const text = [s.aircraft, s.label, s.unit, metricLabel(s.metric)].join(" ").toLowerCase();
-    return tokens.every(token => text.includes(token));
-  });
-  const groups = {
-    Changes: all.filter(flagged),
-    Unread: all.filter(s => s.unread),
-    Learning: all.filter(s => s.status === "learning"),
-    All: all,
+export interface Aircraft {
+  name: string;
+  flights: number;
+  last: string;
+  pending: number;
+  conflicts: number;
+  incomplete: boolean;
+  sensors: Sensor[];
+}
+
+export interface Incident {
+  lead: Finding;
+  members: Finding[];
+  search: string;
+}
+
+export function disposition(finding: Finding, reviewed: string[] = []) {
+  if (finding.queue === "history") {
+    // An equipment boundary closes even an unreviewed event. Never imply
+    // that the pilot reviewed the evidence or a trend recovered in that case.
+    if (finding.kind === "event" && finding.evidence.every(e => reviewed.includes(e.id))) return "Reviewed";
+    return finding.recovered ? "Recovered" : "Setup changed";
+  }
+  return [finding.snoozed && "Snoozed", finding.muted && "Muted", finding.paused && "Paused",
+    finding.acknowledged && "Acknowledged"].filter(Boolean).join(" · ");
+}
+
+// Resolve aliases for display only. Native flight IDs and source aircraft remain unchanged.
+export function fleetModel(snapshot: TrendSnapshot) {
+  const { fleet, health, settings } = snapshot;
+  const aircraft = new Map<string, Aircraft>();
+  function row(source: string) {
+    const name = Object.hasOwn(settings.aliases, source) ? settings.aliases[source] : source;
+    let value = aircraft.get(name);
+    if (!value) {
+      value = { name, flights: 0, last: "", pending: 0, conflicts: 0, incomplete: false, sensors: [] };
+      aircraft.set(name, value);
+    }
+    return value;
+  }
+  fleet.aircraft.forEach(row);
+  for (const name of fleet.incomplete) row(name).incomplete = true;
+  for (const pending of fleet.pendingFlights) row(pending.aircraft).pending++;
+  for (const conflict of fleet.conflicts) if (!conflict.selected) row(conflict.aircraft).conflicts++;
+  const dates = new Map<string, string>();
+  let accepted = 0;
+  for (const flight of fleet.flights) {
+    dates.set(flight.id, flight.displayStart);
+    if (flight.reason !== null) continue; // Archived, rejected, pending and logbook-only gaps.
+    const item = row(flight.aircraft);
+    item.flights++;
+    accepted++;
+    if (flight.displayStart > item.last) item.last = flight.displayStart;
+  }
+  const sensors = new Map(health.sensors.map(sensor => [sensor.id, sensor]));
+  for (const sensor of health.sensors) row(sensor.aircraft).sensors.push(sensor);
+
+  const tabs: Record<Queue, Map<string, Incident>> = {
+    active: new Map(), later: new Map(), history: new Map(),
   };
-  const sorted = groups[tab].slice().sort((a, b) =>
-    statusOrder.indexOf(a.status) - statusOrder.indexOf(b.status) ||
-    names.compare(a.aircraft, b.aircraft) || names.compare(a.label, b.label) ||
-    names.compare(a.unit, b.unit) || a.id.localeCompare(b.id));
-  // First appearance ranks aircraft by their highest priority visible status.
-  const byAircraft = new Map<string, Series[]>();
-  for (const sensor of sorted) {
-    const list = byAircraft.get(sensor.aircraft);
-    if (list) list.push(sensor);
-    else byAircraft.set(sensor.aircraft, [sensor]);
+  const findings = [...health.findings].sort((a, b) => compareFindings(a, b, dates));
+  for (const f of findings) {
+    const sensor = sensors.get(f.sensorId);
+    const search = [f.aircraft, groups[f.group], f.title, f.kind, f.severity, disposition(f, settings.reviewed),
+      sensor?.label, sensor?.device, sensor?.originalUnit].join(" ").toLowerCase();
+    const tab = tabs[f.queue];
+    const item = tab.get(f.incidentId);
+    if (item) {
+      item.members.push(f);
+      item.search += " " + search;
+    } else tab.set(f.incidentId, { lead: f, members: [f], search });
   }
-  const rows = [...byAircraft.values()].flat();
-  return { groups, rows, byAircraft };
+  return { aircraft, accepted, sensors, dates, tabs, findings, reviewed: settings.reviewed };
+}
+export type FleetModel = ReturnType<typeof fleetModel>;
+
+export function queueRows(model: FleetModel, tab: Queue, query: string) {
+  const tokens = query.trim().toLowerCase().split(/\s+/);
+  const rows = [...model.tabs[tab].values()].filter(item => tokens.every(t => item.search.includes(t)));
+  const byAircraft = new Map<string, Incident[]>();
+  for (const item of rows) {
+    const name = item.lead.aircraft;
+    const list = byAircraft.get(name);
+    if (list) list.push(item);
+    else byAircraft.set(name, [item]);
+  }
+  return { rows, byAircraft };
 }
 
-export function learningProgress(s: Series, repeat: number) {
-  return s.reference.length < 5 ? `${s.reference.length}/5 reference` :
-    `${Math.min(repeat, s.recent.length)}/${repeat} follow-up`;
+export function breakdown(items: Iterable<Incident>) {
+  const counts: Record<Severity, number> = { critical: 0, investigate: 0, watch: 0 };
+  for (const item of items) counts[item.lead.severity]++;
+  return counts;
 }
 
-// Keep missing flights at their true x position. A gap starts a new subpath.
-export function sparkline(points: Series["points"]) {
-  const values = points.flatMap(p => p.value === null ? [] : [p.value]);
-  if (!values.length) return "";
-  const low = Math.min(...values), high = Math.max(...values);
-  return points.map(({ value }, i) => {
-    if (value === null) return "";
-    const x = points.length === 1 ? 50 : 2 + i * 96 / (points.length - 1);
-    const y = high === low ? 14 : 25 - 22 * (value - low) / (high - low);
-    const start = !i || points[i - 1].value === null;
-    return `${start ? "M" : "L"}${x.toFixed(1)} ${y.toFixed(1)}${start ? "h0" : ""}`;
-  }).join("");
+export interface Selection {
+  aircraft: string;
+  group: Group;
+  sensor: string | null;
+  finding: string | null;
+  flight: string | null;
+  range: ChartRange;
+}
+
+// A queue entry targets an episode. A channel change instead follows the pinned
+// flight, even when the new sensor has no measurement on that flight.
+export function selectSensor(model: FleetModel, sensor: Sensor, previous?: Selection | null, target?: Finding) {
+  const keep = previous?.aircraft === sensor.aircraft && !target;
+  const matching = model.findings.filter(f => f.sensorId === sensor.id);
+  const finding = target ?? matching.find(f => f.queue === "active") ?? matching.find(f => f.queue === "later");
+  const pinned = keep && sensor.points.some(p => p.flightId === previous.flight);
+  const flight = pinned ? previous.flight : finding?.latest ?? sensor.points.at(-1)?.flightId ?? null;
+  const range = keep ? previous.range : "last20";
+  const selected: Selection = {
+    aircraft: sensor.aircraft, group: sensor.group, sensor: sensor.id, finding: finding?.id ?? null, flight,
+    range: range === "since" && !sensor.markers.length ? "last20" : range,
+  };
+  return selected;
+}
+
+export function refreshedSelection(model: FleetModel, previous: Selection | null): Selection | null {
+  if (previous) {
+    const sensor = previous.sensor && model.sensors.get(previous.sensor);
+    if (sensor) {
+      const match = model.findings.find(f => f.id === previous.finding && f.sensorId === sensor.id);
+      const next = selectSensor(model, sensor, previous);
+      if (match) next.finding = match.id;
+      return next;
+    }
+    const aircraft = model.aircraft.get(previous.aircraft);
+    if (aircraft) {
+      const leader = groupLeader(aircraft.sensors.filter(s => s.group === previous.group));
+      if (leader) return selectSensor(model, leader, previous);
+      // An empty matrix cell is a deliberate selection. A removed cached
+      // sensor should instead fall back to the live fleet.
+      if (!previous.sensor) return previous;
+    }
+  }
+  const first = model.tabs.active.values().next().value?.lead;
+  const sensor = first ? model.sensors.get(first.sensorId) : groupLeader([...model.sensors.values()]);
+  return sensor ? selectSensor(model, sensor, null, first) : null;
 }

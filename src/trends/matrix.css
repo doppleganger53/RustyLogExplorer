@@ -1,0 +1,57 @@
+.trend-matrix {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  overflow: hidden;
+}
+.trend-matrix header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border);
+}
+.trend-matrix header > div { margin-right: auto; }
+.trend-matrix header p, .trend-matrix footer { color: #adc1cf; }
+.trend-matrix-scroll {
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+  scroll-padding: 50px 0 0 18%;
+  overscroll-behavior: contain;
+}
+.trend-matrix table { width: 100%; min-width: 996px; border-spacing: 0; }
+.trend-matrix th, .trend-matrix td {
+  border-bottom: 1px solid var(--border);
+  padding: .65em .55em;
+  text-align: left;
+}
+.trend-matrix th { position: sticky; background: var(--panel); z-index: 1; font-weight: 600; }
+.trend-matrix thead th { top: 0; background: #1a2833; color: #d1dee6; }
+.trend-matrix th:first-child { left: 0; width: 18%; padding-left: 16px; }
+.trend-matrix thead th:first-child { z-index: 2; }
+.trend-matrix thead th:nth-child(n + 4) { text-align: center; }
+.trend-matrix td:nth-child(n + 4) { width: 12%; }
+.trend-matrix tbody tr:hover :is(th, td) { background: #18272f; }
+.trend-matrix tbody button { border: 0; border-radius: 6px; padding: .55em; }
+.trend-matrix tbody th button {
+  color: var(--accent);
+  background: transparent;
+  text-align: left;
+  overflow-wrap: anywhere;
+  padding-left: 0;
+  font-size: calc(var(--trend-text) + 1px);
+  font-weight: 650;
+}
+.trend-matrix tbody th button:hover { text-decoration: underline; }
+.trend-matrix tbody small { display: block; color: var(--trend-investigate); font-size: var(--trend-small); }
+.trend-matrix [data-cell] { width: 100%; min-width: 110px; }
+.trend-matrix [data-cell]:hover { outline: 1px solid currentColor; }
+.trend-matrix [data-cell][data-state=unavailable]::before { display: none; }
+.trend-matrix footer { padding: 12px 18px; border-top: 1px solid var(--border); }
+@media (max-width: 1250px), (max-height: 849px) {
+  .trend-matrix header { padding: 9px 12px; gap: 6px; }
+  .trend-matrix header .open-button { padding: 5px 8px; min-height: 30px; gap: 6px; }
+  .trend-matrix th, .trend-matrix td { padding-block: 5px; }
+}

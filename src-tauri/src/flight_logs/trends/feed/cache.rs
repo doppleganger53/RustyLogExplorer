@@ -2,9 +2,8 @@ use std::collections::BTreeMap;
 
 use rusqlite::{params, Connection, OptionalExtension};
 
-use super::MEASUREMENT_VERSION;
+use super::{predicates, Measurements, Settings, MEASUREMENT_VERSION};
 use crate::flight_detection::MetricPolicy;
-use crate::flight_logs::history::Measurements;
 
 pub(super) fn prepare(db: &Connection) -> Result<(), String> {
     db.execute_batch(
@@ -16,9 +15,10 @@ pub(super) fn prepare(db: &Connection) -> Result<(), String> {
             library TEXT NOT NULL, relative TEXT NOT NULL, digest TEXT NOT NULL, stamp TEXT NOT NULL,
             PRIMARY KEY(library, relative)
         );
-        CREATE TABLE IF NOT EXISTS trend_measurements (
+        CREATE TABLE IF NOT EXISTS trend_measurements_v2 (
             scope TEXT NOT NULL, aircraft TEXT NOT NULL, digest TEXT NOT NULL,
-            version INTEGER NOT NULL, policy TEXT NOT NULL, intervals BLOB NOT NULL,
+            version INTEGER NOT NULL, policy TEXT NOT NULL, predicates TEXT NOT NULL,
+            intervals BLOB NOT NULL,
             PRIMARY KEY(scope, aircraft, digest)
         );",
     )
@@ -108,7 +108,7 @@ pub(super) fn publish(
         )?;
     }
     tx.execute(
-        "DELETE FROM trend_measurements WHERE scope=?1
+        "DELETE FROM trend_measurements_v2 WHERE scope=?1
          AND digest NOT IN (SELECT digest FROM trend_files WHERE library=?2)",
         params![scope, library],
     )?;
@@ -131,16 +131,18 @@ pub(super) struct Analysis<'a> {
     pub scope: &'a str,
     pub aircraft: &'a str,
     pub policy: &'a MetricPolicy,
-    pub settings: String,
+    pub policy_json: String,
+    pub settings: &'a Settings,
 }
 
 impl Analysis<'_> {
     pub fn cached(&self, digest: &str) -> Result<Option<Summary>, String> {
-        let data: Option<Vec<u8>> = self
+        let data: Option<(Vec<u8>, String)> = self
             .db
             .prepare_cached(
-                "SELECT intervals FROM trend_measurements WHERE scope=?1 AND aircraft=?2
-             AND digest=?3 AND version=?4 AND policy=?5 AND typeof(intervals)='blob'",
+                "SELECT intervals,predicates FROM trend_measurements_v2 WHERE scope=?1 AND aircraft=?2
+             AND digest=?3 AND version=?4 AND policy=?5 AND typeof(intervals)='blob'
+             AND typeof(predicates)='text'",
             )
             .and_then(|mut query| {
                 query
@@ -150,18 +152,22 @@ impl Analysis<'_> {
                             self.aircraft,
                             digest,
                             MEASUREMENT_VERSION,
-                            self.settings
+                            self.policy_json
                         ],
-                        |row| row.get(0),
+                        |row| Ok((row.get(0)?,row.get(1)?)),
                     )
                     .optional()
             })
             .map_err(|error| error.to_string())?;
-        let Some(data) = data else { return Ok(None) };
+        let Some((data, fingerprint)) = data else {
+            return Ok(None);
+        };
         let flights = if let Ok(flights) = serde_json::from_slice::<Measurements>(&data) {
-            if flights
-                .iter()
-                .any(|(candidate, _)| candidate.aircraft != self.aircraft)
+            if flights.iter().any(|(candidate, interval, _)| {
+                candidate.aircraft != self.aircraft
+                    || interval.timing.start_timestamp.as_ref() != Some(&candidate.start)
+                    || interval.timing.end_timestamp.as_ref() != Some(&candidate.end)
+            }) || fingerprint != predicates::fingerprint(self.aircraft, &flights, self.settings)
             {
                 return Ok(None);
             }
@@ -183,11 +189,13 @@ impl Analysis<'_> {
         digest: String,
         mut flights: Result<Measurements, String>,
     ) -> Result<Summary, String> {
-        // Preserve the original array format. Only errors from analysis of
-        // stable bytes are cacheable, never file access or database failures.
+        // Only errors from analysis of stable bytes are cacheable, never
+        // file access or database failures.
+        let mut fingerprint = String::new();
         let data = match &mut flights {
             Ok(items) => {
-                for (candidate, _) in items.iter_mut() {
+                fingerprint = predicates::fingerprint(self.aircraft, items, self.settings);
+                for (candidate, _, _) in items.iter_mut() {
                     candidate.metrics.clear();
                     candidate.path.clear();
                 }
@@ -199,9 +207,9 @@ impl Analysis<'_> {
         }
         .map_err(|error| error.to_string())?;
         self.db.execute(
-            "INSERT OR REPLACE INTO trend_measurements(scope, aircraft, digest, version, policy, intervals)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![self.scope, self.aircraft, digest, MEASUREMENT_VERSION, self.settings, data],
+            "INSERT OR REPLACE INTO trend_measurements_v2(scope, aircraft, digest, version, policy, predicates, intervals)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![self.scope, self.aircraft, digest, MEASUREMENT_VERSION, self.policy_json, fingerprint, data],
         )
         .map_err(|error| error.to_string())?;
         Ok(Summary {

@@ -1,80 +1,92 @@
 import { displayScale } from "../display-units.js";
-import type { Metric, Point, Series, TrendFlight } from "./api";
+import type { Assessment, Critical, Decision, Edit, Patch, Sensor, TrendFlight } from "./api";
 
-export function qualitySummary(points: Point[], flights: Map<string, TrendFlight>, omitted: Set<string>) {
-  let rows = 0, excluded = 0, affected = 0, valid = 0, missing = 0, includedSuspects = 0;
-  for (const point of points) {
-    const flight = flights.get(point.flightId);
-    // A saved gap has no interval. Its default row bounds (0, 0) are placeholders.
-    if (flight && !flight.reason) {
-      rows += flight.endSourceRow - flight.startSourceRow + 1;
-      excluded += flight.excludedRows;
-      if (flight.excludedRows) affected++;
-    }
-    if (point.value !== null) {
-      valid++;
-      if (point.suspect) includedSuspects++;
-    } else if (!omitted.has(point.flightId)) missing++;
+export function emptyPatch(): Patch {
+  return {
+    enabled: null, drift: null, absolute: null, fraction: null, minimumScale: null,
+    minimumDuration: null, confirmed: null, installation: null, eventEnabled: null,
+    eventThreshold: null, eventSeconds: null, eventPeriod: null, critical: null, reset: [],
+  };
+}
+
+export type Setting = Exclude<keyof Patch, "reset">;
+
+function equalValue(a: Patch[Setting], b: Patch[Setting]) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  return (Object.keys(a) as (keyof Critical)[]).every(key => a[key] === b[key]);
+}
+
+// A missing draft field wasn't rendered. A blank rendered field removes only
+// that override. Zero and false both carry an explicit pilot decision.
+export function diffPatch(saved: Patch | undefined, values: Partial<Omit<Patch, "reset">>): Patch | null {
+  const patch = emptyPatch();
+  let changed = false;
+  function compare<K extends Setting>(key: K) {
+    const next = values[key] ?? null;
+    if (equalValue(saved?.[key] ?? null, next)) return;
+    if (next === null) patch.reset.push(key);
+    else patch[key] = next;
+    changed = true;
   }
-  return { rows, excluded, affected, valid, missing, includedSuspects, omitted: points.length - valid - missing };
+  for (const key of Object.keys(values) as Setting[]) compare(key);
+  return changed ? patch : null;
 }
 
-export function setupPoints(series: Series) {
-  const marker = series.markers.at(-1);
-  if (!marker) return series.points;
-  const start = series.points.findIndex(p => p.flightId === marker);
-  return start < 0 ? [] : series.points.slice(start);
-}
-
-export function equipmentPoints(series: Series) {
-  return series.markers.length ? setupPoints(series).slice(1) : series.points;
-}
-
-export function equipmentOptions(series: Series, flights: Map<string, TrendFlight>, selected: string | null) {
-  return equipmentPoints(series).flatMap(point => {
+export function equipmentOptions(sensor: Sensor, flights: Map<string, TrendFlight>, selected: string | null) {
+  const last = sensor.markers.at(-1);
+  const boundary = last ? sensor.points.findIndex(p => p.flightId === last) : -1;
+  if (last && boundary < 0) return [];
+  return sensor.points.slice(boundary + 1).flatMap(point => {
     const flight = flights.get(point.flightId);
-    return flight ? [{ flight, gap: point.value === null, selected: point.flightId === selected }] : [];
+    return flight && !flight.reason ? [{ flight, gap: !point.raw, selected: point.flightId === selected }] : [];
   });
 }
 
-export function coverageChange(before: Point[], after: Point[]) {
-  const coverage = (points: Point[]) => points.filter(p => p.value !== null).length + "/" + points.length;
-  return coverage(before) + " → " + coverage(after) + " valid flights";
-}
-
-export function ruleDirection(metric: Metric) {
-  if (metric === "rpm") return "Peak falls by";
-  if (metric === "servoCurrent" || metric === "servoTemperature" || metric === "escTemperature") {
-    return "Peak rises by";
+export function qualityEdit(sensor: Sensor, point: Assessment, wholeFlight: boolean,
+  decision: Decision, reason: string): Edit {
+  const choice = { decision, reason: reason.trim(), flightId: point.flightId };
+  if (wholeFlight) {
+    if (decision === "exclude") throw new Error("Exclude readings one sensor at a time.");
+    return { kind: "qualify", aircraftId: sensor.aircraft, ...choice };
   }
-  return "Minimum falls by";
+  return { kind: "quality", sensorId: sensor.id, ...choice };
 }
 
-// Limits are differences. The fleet rule spans mixed recorded units, so in
-// Recorded mode it uses the stored °F limit. A sensor uses its own unit.
-export function ruleScale(metric: Metric, recordedUnit = "°F") {
-  switch (metric) {
-    case "escTemperature":
-    case "servoTemperature": {
-      const unit = displayScale("temperature", recordedUnit).unit;
-      const celsius = /^(?:°?c|℃|celsius)$/iu.test(unit.trim());
-      return { unit, factor: celsius ? 5 / 9 : 1 };
+export function criticalLimit(sensor: Sensor, draft: Omit<Critical, "unit" | "period">): Critical {
+  if (!draft.hardware.trim()) throw new Error("Identify the hardware for this limit.");
+  if (draft.provenance === "manufacturer" && !draft.note.trim()) throw new Error("Add a manufacturer reference.");
+  if (!Number.isFinite(draft.threshold) || !(draft.seconds > 0 && draft.seconds <= 86400)) {
+    throw new Error("Enter a limit and positive continuous exposure up to one day.");
+  }
+  return {
+    enabled: draft.enabled, threshold: draft.threshold, unit: sensor.unit, direction: draft.direction,
+    seconds: draft.seconds, hardware: draft.hardware.trim(), period: sensor.points.at(-1)?.period ?? "initial",
+    provenance: draft.provenance, note: draft.note.trim(),
+  };
+}
+
+export function periodBound(sensor: Sensor) {
+  return sensor.role === "turbineEgt" || (sensor.role === "pathVfr" && sensor.device.startsWith("Unspecified path"));
+}
+
+export function ruleScale(sensor: Sensor, difference: boolean) {
+  if (sensor.unit === "°C") {
+    const unit = displayScale("temperature", sensor.originalUnit || sensor.unit).unit;
+    if (/^(?:°?f|℉|fahrenheit)$/iu.test(unit.trim())) {
+      return { unit: "°F", factor: 1.8, offset: difference ? 0 : 32 };
     }
-    case "vfr": return { unit: "pp", factor: 1 };
-    case "rssi": return { unit: "dB", factor: 1 };
-    case "receiverVoltage":
-    case "cellVoltage": return { unit: "V", factor: 1 };
-    default: return { unit: "%", factor: 1 };
   }
+  return { unit: difference && sensor.unit === "%" ? "percentage points" : sensor.unit, factor: 1, offset: 0 };
 }
 
-export function limitText(limit: number, factor: number) {
-  return String(Number((limit * factor).toPrecision(10)));
+type Scale = ReturnType<typeof ruleScale>;
+export function limitText(limit: number, scale: Scale) {
+  return String(Number((limit * scale.factor + scale.offset).toPrecision(12)));
 }
 
-// Keep the exact stored threshold when editing a different field. Re-parsing
-// rounded Celsius text here can move an inclusive borderline hit.
-export function readLimit(value: number, original: number, factor: number) {
-  if (value === Number(limitText(original, factor))) return original;
-  return value / factor;
+// Keep untouched thresholds bit-for-bit when another field changes.
+export function readLimit(value: number, original: number | null, scale: Scale) {
+  if (original !== null && value === Number(limitText(original, scale))) return original;
+  return (value - scale.offset) / scale.factor;
 }

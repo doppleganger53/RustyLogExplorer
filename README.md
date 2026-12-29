@@ -89,36 +89,31 @@ The viewer remembers explicit channel selections locally. When a new file contai
 
 #### Monitor the fleet
 
-Open **Trends** from the navigation bar or the Telemetry start screen. The badge counts unread changes. Expand an aircraft to see its sensors grouped by **New**, **Ongoing** and **Back in range**. Filter by aircraft or measurement, search by sensor name or open **All flags**. **Mark reviewed** clears the unread marker for this change. The sensor keeps monitoring.
+Open **Trends** to see **Fleet health**. Expand an aircraft for its findings, or choose **All findings** to scan the whole queue. Search by aircraft, sensor or subsystem. **Fleet matrix** includes quiet aircraft and gaps in coverage. Select a cell to inspect its channels. An unavailable or learning sensor has insufficient evidence for an in-range assessment.
 
-Each sensor starts with a fixed reference, the median of its first five valid in-flight readings on that aircraft. The latest five follow-ups show its current level. The preceding five give short-term context. Earlier imports do not move a locked reference. If a contributing recording becomes unavailable, inspect the gaps and restore it or choose **Rebuild Reference**. Review the first five valid flights in the current equipment period before confirming. Rebuilding ignores the selected flight, keeps all equipment markers and permanently replaces the reference.
+Choose a sensor, then click a point or use the arrow keys to pin a flight. Switch channels to look at the same flight, including any missing readings. **Last 20** includes gaps. **All flights** shows earlier equipment periods. **Since change** starts with the first flight on the current setup.
 
-By default, three of the last five valid follow-ups must reach the adverse limit. A change can open as early as the eighth usable flight. Each flight counts once. Three consecutive valid readings inside the limit return it to range. A missing reading does not advance either count. **Learning** shows only sensors that still need reference or follow-up readings. When none are learning, **Browse sensors** opens **All** for the selected aircraft if it has sensors.
+- **Evidence** shows the rule, supporting flights and reference members. A raw extreme is a single sample. The sustained reading comes from a complete time-weighted window. Separate continuous events require an uninterrupted run, so a brief dip and a sustained change can tell different stories.
+- **Open In Telemetry** pins the original reading. **Add related channels** brings in available companions. **Compare vs. Baseline** aligns an eligible reference flight at its own event, including when both flights share a recording. The two clocks are independent. **Back to Trends** restores your selection. Your saved Telemetry presets stay intact.
+- **Flight list** lets you check earlier readings. **Data quality** can exclude an ordinary reading or include a short flight. Including a flight keeps invalid channels and narrower exclusions out of the reference. **Equipment log** starts a new period for a sensor, subsystem or aircraft. Preview changes before applying them. **Undo** restores earlier settings.
 
-| In-flight reading | Default change from the fixed reference |
-| --- | --- |
-| Peak servo current / temperature | +40% / +20 °F |
-| Minimum VFR / RSSI per link | −8 percentage points / −7 dB |
-| Peak motor RPM / ESC temperature | −10% / +25 °F |
-| Minimum receiver / pack / cell voltage | −0.30 V / −6% / −0.25 V |
+#### How findings work
 
-Use **Customize** for fleet settings and **Edit rule** to override one sensor. Preview the effect before applying. Thresholds use unrounded readings. A brief minimum or peak says little about duration. Inspect the trace and compare throttle, range, pack, weather and flight duration.
+A learned trend starts with seven qualified flights. The eighth can cast the first vote. A rolling rule opens Watch at two hits and Investigate at three within the most recent five qualified follow-ups. Consecutive rules require two eligible hits in a row. A gradual drift can open a separate Watch. A typical flight needs at least 45 seconds, sufficient valid rows and time coverage, and a complete window under comparable operating conditions. Continuous events can still appear during learning, short flights and trend pauses.
 
-**Data quality** lists suspect flights with their duration and the reason for review. A short flight lasts less than 30 seconds or less than half the aircraft’s median flight duration. Sample row exclusions can affect other channels while this sensor still has a usable reading. An unchecked suspect flight counts toward coverage. Check it to preview omitting that flight for this sensor, then Apply or Cancel. Expand missing flights to see which readings were already unavailable.
+**Active** includes acknowledged findings. The badge counts unread, unsuppressed Critical and Investigate incidents. Acknowledge clears the unread marker. Reviewing an event covers only the evidence shown. Snooze defers attention, mute hides notifications while scoring continues, and pause suspends the trend. Check **Later** for deferred items and **History** for reviewed, recovered and setup-ended episodes.
 
-Choose **Inspect** on a chart point or in **Flight readings** to open **Telemetry** at that flight. Only the contributing sensor is selected, with its peak or minimum pinned to the original sample. Your saved channel choices stay unchanged unless you change them yourself. **Back to Trends** returns to the reading and your filters.
-
-After replacing equipment, select the first flight with the new setup and choose **Mark Equip. Change**. Preview the new reference and apply it to that sensor. **Since change** rescales the chart and **Lifetime** keeps earlier flights visible. Rules, reference membership, markers and reviewed state stay local to the library and logbook folder. Distinct sensor labels and recorded units keep independent histories.
+**Fleet defaults**, **Profile** and **Sensor rule** let you change a rule at increasing levels of specificity. A reset removes the local override. Hardware Critical limits start unset. Only configure them for the intended sensor and equipment period. In the matrix, confirm calculated channels and their source information before sharing settings. **Link history** previews the effects of connecting names for the same aircraft. **Updates** routes pending decisions to Flight Logs and lets you compare conflicting sources for Trends.
 
 #### Automatic library updates
 
-When you reopen a library, **Trends** shows the last cached inbox for that library and logbook folder while it checks for changes. Browse the cached readings immediately. Inspection and edits become available when the current results arrive. On the first upgrade from an older cache, matching saved readings can appear before flight numbers and gaps. Trends verifies each old recording once to establish its file identity.
+On reopening a library, **Trends** shows its last verified display while it checks for changes. Inspection and edits require a current scan. Upgrading preserves previous settings and evidence separately, then remeasures recordings for sustained references. Check **Updates** for settings that need review. Using an older version keeps its changes separate from the newer history.
 
 Routine checks compare file metadata and reuse saved analyses. Trends reads new or changed recordings and files whose cached measurements are missing, invalid or incompatible. It also checks logbooks, decisions, archive membership and deletions. Allow time for copies to finish. Locked files are retried when readable. The update button beside **Settings** reports how many recordings Trends read and how many it analyzed. Other features such as inspection and Site maps load their own data.
 
 Use **Full refresh** in Trends or **Refresh** in Library to read and verify every active recording. Trends checks up to eight recordings at a time. Choose **Cancel refresh** in Trends to keep the previous results. Work already in progress can finish before the next scan starts. File identity and change times can detect replacements that retain the original size and last-write time. On drives with limited file metadata, unexplained folder activity can trigger extra content checks. If a sync provider preserves all available metadata and sends no notification, use Full refresh after a replacement. Unchanged content can still reuse its analysis.
 
-Newly confirmed or accepted flights appear as **In app** in Flight Logs and contribute to Trends. A duplicate copy adds no flight. Uncertain, conflicting, rejected and archived sources do not contribute.
+Newly confirmed or accepted flights appear as **In app** in Flight Logs and contribute to Trends. A duplicate copy adds no flight. Pending, unresolved, rejected and archived sources do not contribute. Choosing a source in Trends leaves Flight Logs decisions unchanged.
 
 Use **Review flights** to inspect uncertain intervals and revise decisions. Only an explicit save writes Markdown. **Saved** identifies entries already in a book. Automatic analysis does not move files, overwrite notes or replace a pending save plan.
 

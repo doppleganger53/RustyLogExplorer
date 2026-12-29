@@ -8,6 +8,7 @@ import type { DisplayScale } from "./display-units";
 import type { FlightInterval, PlotData } from "./flight-api";
 import { alignValues, comparisonDash } from "./log-comparison";
 import type { ComparisonSet, HorizontalAxis } from "./log-comparison";
+import type { TraceView } from "./trends/trace";
 import "uplot/dist/uPlot.min.css";
 
 export interface TrackStyle {
@@ -132,6 +133,25 @@ function scaleBounds(scale: uPlot.Scale): WindowBounds | null {
   return { min, max };
 }
 
+// Clock gaps lack an intervening CSV row. Clip the stroke without inventing
+// a sample that the inspector could step to. uPlot supplies pixel-space gaps.
+function clockGaps(chart: uPlot, missing: uPlot.Series.Gaps, gaps?: [number, number][]) {
+  if (!gaps?.length) return missing;
+  const all = missing.slice();
+  for (const [start, end] of gaps) {
+    const left = Math.max(chart.bbox.left, chart.valToPos(start, "x", true));
+    const right = Math.min(chart.bbox.left + chart.bbox.width, chart.valToPos(end, "x", true));
+    if (left < right) all.push([left, right]);
+  }
+  const merged: uPlot.Series.Gaps = [];
+  for (const gap of all.sort((a, b) => a[0] - b[0])) {
+    const last = merged.at(-1);
+    if (last && gap[0] <= last[1]) last[1] = Math.max(last[1], gap[1]);
+    else merged.push(gap);
+  }
+  return merged;
+}
+
 function describeValues(values: (number | null)[]) {
   let min: number | null = null;
   let max: number | null = null;
@@ -193,12 +213,13 @@ export class TelemetryChart {
     private extremaScope: ExtremaScope,
     private readonly flightInterval: FlightInterval | null,
     private readonly comparisonColors: string[],
+    private readonly trace: TraceView | null = null,
   ) {
     this.x = comparison?.plotX ?? data.x;
     this.sampleX = comparison?.primaryX ?? data.x;
     this.sampleOrder = comparison?.primaryOrder ?? null;
     this.orderedSampleX = this.sampleOrder?.map((index) => this.sampleX[index]) ?? this.sampleX;
-    this.flightRows = flightInterval
+    this.flightRows = flightInterval && !trace
       ? rowsInRange(data.sourceRows, flightInterval.startSourceRow, flightInterval.endSourceRow)
       : null;
     const first = this.x[0];
@@ -488,6 +509,8 @@ export class TelemetryChart {
           width: dash ? 1.35 : 1.55,
           dash,
           spanGaps: false,
+          gaps: (chart, _series, _first, _last, missing) =>
+            clockGaps(chart, missing, dash ? this.trace?.baseline?.gaps : this.trace?.gaps),
           points: {
             show: false,
             size: 4.5,
@@ -561,7 +584,21 @@ export class TelemetryChart {
       scales,
       cursor: { show: false },
       legend: { show: false },
-      hooks: { draw: [this.onRangesChanged] },
+      hooks: {
+        draw: [this.onRangesChanged],
+        drawClear: [chart => {
+          if (!this.trace?.window) return;
+          const [start, end] = this.trace.window;
+          const { left, top, width, height } = chart.bbox;
+          const x = Math.max(left, chart.valToPos(start, "x", true));
+          const right = Math.min(left + width, chart.valToPos(end, "x", true));
+          if (right <= x) return;
+          chart.ctx.save();
+          chart.ctx.fillStyle = "rgba(101, 223, 202, 0.22)";
+          chart.ctx.fillRect(x, top, Math.max(1, right - x), height);
+          chart.ctx.restore();
+        }],
+      },
       axes: [{
         stroke: "#91a5b0",
         font: axisFont,
@@ -571,7 +608,7 @@ export class TelemetryChart {
         size: 27,
         values: (_chart, splits) => splits.map((value) => {
           if (this.axisKind === "sampleIndex" && (value < 0 || !Number.isInteger(value))) return "";
-          if (value < 0 && !comparison) return "";
+          if (value < 0 && !comparison && !this.trace?.baseline) return "";
           return formatAxisPosition(value, this.axisKind);
         }),
       }, ...axes],
