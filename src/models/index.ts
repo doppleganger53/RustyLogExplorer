@@ -10,13 +10,22 @@ import { renderAvailability } from "./availability";
 import { renderDiagnostics } from "./diagnostics";
 import { pickModel, sourceName, type ModelSource, type Snapshot } from "./api";
 import { mountDiscovery } from "./discovery";
+import { mountModelLibrary } from "./library";
+import { mountFleetDiagnostics } from "./fleet-diagnostics";
+import { mountModelStandards } from "./standards";
 import { mountInspector, showHealth } from "./inspector";
 import { mountDependencies } from "./dependencies";
 import { mountSensors } from "./sensors";
 import { decoderStopSummary, telemetrySummary } from "./rows";
 import "./models.css";
 
-export function mountModels(host: HTMLElement): void {
+export interface ModelsBridge {
+  telemetryAircraft?: () => string[];
+  openFlightLogs?: (aircraft: string) => void;
+  openTrends?: (aircraft: string) => void;
+}
+
+export function mountModels(host: HTMLElement, bridge: ModelsBridge = {}): void {
   host.innerHTML = `
     <div class="models-heading models-tools">
       <h1>Model Explorer</h1>
@@ -36,8 +45,12 @@ export function mountModels(host: HTMLElement): void {
     <div data-model-navigation hidden>
       <button data-model-back type="button">← Back</button>
       <nav data-model-crumbs aria-label="Model investigation"></nav>
+      <button data-model-return-fleet type="button" hidden style="margin-left:auto"></button>
     </div>
     <div class="model-work">
+      <section data-model-library hidden></section>
+      <section data-model-fleet-diag hidden></section>
+      <section data-model-standards hidden></section>
       <section data-model-browser hidden></section>
       <section data-model-intro>
         <h2>Inspect an ETHOS model</h2>
@@ -99,7 +112,12 @@ export function mountModels(host: HTMLElement): void {
   const signalPanel = get("[data-model-signal]");
   const sensors = get("[data-model-sensors]");
   const find = get("[data-model-find-panel]");
+  const libraryPanel = get("[data-model-library]");
+  const fleetDiagPanel = get("[data-model-fleet-diag]");
+  const standardsPanel = get("[data-model-standards]");
+  const returnFleetBtn = button("[data-model-return-fleet]");
   let doc: Snapshot | undefined;
+  let fleetOrigin: "library" | "fleet-diagnostics" | "standards" | null = null;
   const browser = get("[data-model-browser]");
   const search = required<HTMLInputElement>(host, "[data-model-search]");
   const mode = required<HTMLSelectElement>(host, "[data-model-mode]");
@@ -177,17 +195,51 @@ export function mountModels(host: HTMLElement): void {
   }, inspect);
   mountDiscovery(find, (source, earlier, slot, readOnly, runtime) =>
     run(() => load(source, earlier, slot, readOnly, runtime)));
+  const modelLibrary = mountModelLibrary(libraryPanel, {
+    telemetryAircraft: bridge.telemetryAircraft,
+    openFlightLogs: bridge.openFlightLogs,
+    openTrends: bridge.openTrends,
+    openModel: async (source, earlier) => {
+      fleetOrigin = "library";
+      await run(() => load(source, earlier, undefined, !!earlier));
+    },
+  });
+  const fleetDiagnostics = mountFleetDiagnostics(fleetDiagPanel, {
+    jumpToObject: async (source, objectId, settingPath) => {
+      fleetOrigin = "fleet-diagnostics";
+      await run(async () => {
+        await load(source, undefined, undefined, true);
+        if (settingPath) actions.setting(settingPath);
+        else if (objectId) actions.trace(objectId);
+      });
+    },
+  });
+  const modelStandards = mountModelStandards(standardsPanel, {
+    getModels: () => modelLibrary.snapshot()?.models ?? [],
+    openModel: async (source) => {
+      fleetOrigin = "standards";
+      await run(() => load(source, undefined, undefined, true));
+    },
+  });
+
+  returnFleetBtn.onclick = () => {
+    const dest = fleetOrigin;
+    fleetOrigin = null;
+    if (dest) visit(dest);
+  };
+
+  const fleetTabs = new Set<string>(["find", "library", "fleet-diagnostics", "standards"]);
 
   function controls() {
     mode.disabled = search.disabled = open.disabled = busy;
-    mode.hidden = search.hidden = !doc;
+    mode.hidden = search.hidden = !doc || fleetTabs.has(active);
     if (doc && mode.options.length <= 1) mode.hidden = true;
     compare.disabled = busy || !doc;
     clear.hidden = !doc?.earlier;
     clear.disabled = busy;
     for (const tab of nav) {
       const id = tab.dataset.modelTab;
-      tab.disabled = busy || (id !== "find" && !doc) || (id === "differences" && !doc?.earlier);
+      tab.disabled = busy || (!fleetTabs.has(id ?? "") && !doc) || (id === "differences" && !doc?.earlier);
       tab.setAttribute("aria-pressed", String(id === active && !tab.disabled));
     }
   }
@@ -202,14 +254,26 @@ export function mountModels(host: HTMLElement): void {
     search.value = page === "search" ? path ?? "" : "";
     error.textContent = "";
     controls();
-    intro.hidden = !!doc || page === "find";
+    const isFleetPage = fleetTabs.has(page);
+    returnFleetBtn.hidden = !fleetOrigin || isFleetPage;
+    if (!returnFleetBtn.hidden) {
+      returnFleetBtn.textContent = `← Back to ${tabs[fleetOrigin!]}`;
+      get("[data-model-navigation]").hidden = false;
+    }
+    intro.hidden = !!doc || isFleetPage;
     inspector.hidden = !doc || (page !== "settings" && page !== "differences");
     sensors.hidden = page !== "sensors";
     health.hidden = page !== "health";
     dependencies.hidden = page !== "dependencies";
     signalPanel.hidden = page !== "signal";
     find.hidden = page !== "find";
+    libraryPanel.hidden = page !== "library";
+    fleetDiagPanel.hidden = page !== "fleet-diagnostics";
+    standardsPanel.hidden = page !== "standards";
     browser.hidden = !doc || !["summary", "list", "search", "availability", "diagnostics", "details"].includes(page);
+    if (page === "library") { void modelLibrary.show(); return; }
+    if (page === "fleet-diagnostics") { void fleetDiagnostics.show(); return; }
+    if (page === "standards") { void modelStandards.show(); return; }
     if (!doc) return;
     // Only signal inspection can see verified slots preceding a sensor stop.
     // Keep the incomplete collection out of ordinary search and comparison.

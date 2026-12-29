@@ -1,6 +1,7 @@
 import { newTrace, type TraceState } from "./explorer";
 
 export const tabs = {
+  library: "Model library", "fleet-diagnostics": "Fleet diagnostics", standards: "Standards",
   summary: "Summary", signal: "Diagrams", list: "List", settings: "Model settings",
   differences: "Differences", sensors: "Manage sensors", dependencies: "Dependencies", health: "Health check", find: "Find models",
 };

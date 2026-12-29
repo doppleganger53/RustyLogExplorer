@@ -196,3 +196,222 @@ fn rejects_unsupported_or_corrupt_models_without_changing_the_open_model() {
         assert!(session.get(opened.revision).is_ok());
     }
 }
+
+fn write_bin_with_board(
+    dir: &std::path::Path,
+    name: &str,
+    base_fixture: &str,
+    board: Option<u16>,
+) -> PathBuf {
+    let mut bytes = fixture(base_fixture).load().unwrap().to_bytes();
+    if let Some(b) = board {
+        bytes[12..14].copy_from_slice(&b.to_le_bytes());
+        let crc = ethos_model::crc16(&bytes[16..]);
+        bytes[14..16].copy_from_slice(&crc.to_le_bytes());
+    }
+    let path = dir.join(name);
+    std::fs::write(&path, bytes).unwrap();
+    path
+}
+
+#[test]
+fn model_library_indexes_incrementally_persists_across_reopen_and_tracks_duplicates_and_links() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("state.sqlite3");
+    let models_a = dir.path().join("models-a");
+    let models_b = dir.path().join("models-b");
+    let backups = dir.path().join("backups");
+    let b1 = backups.join("2026-08-01/radio/models");
+    let b2 = backups.join("2026-09-01/radio/models");
+    std::fs::create_dir_all(&models_a).unwrap();
+    std::fs::create_dir_all(&models_b).unwrap();
+    std::fs::create_dir_all(&b1).unwrap();
+    std::fs::create_dir_all(&b2).unwrap();
+
+    let p_aw = write_bin_with_board(&models_a, "bench-aw.bin", "throttle-after", None);
+    let _p_rs = write_bin_with_board(&models_b, "bench-rs.bin", "throttle-after", Some(0x1581));
+    std::fs::write(models_b.join("corrupt.bin"), b"not-an-ethos-model").unwrap();
+    write_bin_with_board(&b1, "bench.bin", "throttle-before", None);
+    write_bin_with_board(&b2, "bench.bin", "throttle-after", None);
+
+    let before_bytes = std::fs::read(&p_aw).unwrap();
+    let store = library::ModelStore::open(&db).unwrap();
+    store
+        .add_root(&models_a, library::RootKind::Models)
+        .unwrap();
+    store
+        .add_root(&models_b, library::RootKind::Models)
+        .unwrap();
+    store
+        .add_root(&backups, library::RootKind::Backups)
+        .unwrap();
+
+    let snap = store.scan_and_sync(&["Bench".into()]).unwrap();
+    assert_eq!(snap.models.len(), 2);
+    assert_eq!(snap.unreadable.len(), 1);
+    assert_eq!(snap.stats.redecoded_count, 3);
+    assert!(snap.models.iter().all(|m| m.duplicate_name));
+    assert!(snap.models.iter().all(|m| m.backup_count == 2));
+    assert!(snap
+        .models
+        .iter()
+        .all(|m| m.suggested_aircraft.as_deref() == Some("Bench")));
+
+    // Incremental rescan without file changes decodes zero files.
+    let rescan = store.scan_and_sync(&["Bench".into()]).unwrap();
+    assert_eq!(rescan.stats.redecoded_count, 0);
+    assert_eq!(rescan.stats.cached_count, 3);
+
+    // Pin & confirm telemetry link, then reopen store to verify persistence.
+    let key = snap.models[0].model_key.clone();
+    store.set_pin(&key, true).unwrap();
+    store.set_aircraft_link(&key, Some("Bench"), None).unwrap();
+    drop(store);
+
+    let reopened = library::ModelStore::open(&db).unwrap();
+    let cached = reopened.load_cached(&["Bench".into()]).unwrap();
+    assert_eq!(cached.models.len(), 2);
+    let pinned = cached.models.iter().find(|m| m.model_key == key).unwrap();
+    assert!(pinned.pinned);
+    assert_eq!(pinned.linked_aircraft.as_deref(), Some("Bench"));
+    assert_eq!(std::fs::read(&p_aw).unwrap(), before_bytes);
+}
+
+#[test]
+fn fleet_diagnostics_detects_broken_references_and_keeps_partial_models_unverified() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("state.sqlite3");
+    let models = dir.path().join("models");
+    std::fs::create_dir_all(&models).unwrap();
+
+    // 1. Complete model with duplicate S.Port key defect.
+    let original = fixture("layout-references").load().unwrap();
+    let dup_model = original
+        .paste_sensor(&original.copy_sensor(1).unwrap())
+        .unwrap();
+    let dup_path = models.join("dup.bin");
+    std::fs::write(&dup_path, dup_model.to_bytes()).unwrap();
+
+    // 2. Partially decoded model (unknown S.Port ID): must produce zero confirmed findings.
+    let complete = fixture("throttle-before").load().unwrap();
+    let field = complete
+        .field("telemetry.sensors[1].application_id")
+        .unwrap();
+    let mut partial_bytes = complete.to_bytes();
+    partial_bytes[field.range.clone()].copy_from_slice(&0xfeeeu16.to_le_bytes());
+    let crc = ethos_model::crc16(&partial_bytes[16..]);
+    partial_bytes[14..16].copy_from_slice(&crc.to_le_bytes());
+    std::fs::write(models.join("partial.bin"), &partial_bytes).unwrap();
+
+    let store = library::ModelStore::open(&db).unwrap();
+    store.add_root(&models, library::RootKind::Models).unwrap();
+    store.scan_and_sync(&[]).unwrap();
+
+    let fleet = store.fleet_diagnostics().unwrap();
+    assert_eq!(fleet.total_models, 2);
+    let dup_entry = fleet
+        .models
+        .iter()
+        .find(|m| m.path.ends_with("dup.bin"))
+        .unwrap();
+    assert!(dup_entry.report.broken_count >= 1);
+    assert!(dup_entry
+        .report
+        .findings
+        .iter()
+        .any(|f| f.confirmed && f.category == diagnostics::DiagnosticCategory::DuplicateSportKey));
+
+    let partial_entry = fleet
+        .models
+        .iter()
+        .find(|m| m.path.ends_with("partial.bin"))
+        .unwrap();
+    assert_eq!(partial_entry.report.broken_count, 0);
+    assert_eq!(partial_entry.report.unused_count, 0);
+    assert!(partial_entry.report.findings.iter().all(|f| !f.confirmed));
+}
+
+#[test]
+fn standards_compare_matches_by_role_detects_diffs_and_never_matches_uncertain() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("state.sqlite3");
+    let models = dir.path().join("models");
+    std::fs::create_dir_all(&models).unwrap();
+
+    let p_ref = write_bin_with_board(&models, "ref.bin", "throttle-after", None);
+    let p_reordered = write_bin_with_board(&models, "reordered.bin", "throttle-reordered", None);
+
+    // Partial model triggers CannotDetermine on TelemetryAlarms.
+    let complete = fixture("throttle-before").load().unwrap();
+    let field = complete
+        .field("telemetry.sensors[1].application_id")
+        .unwrap();
+    let mut partial_bytes = complete.to_bytes();
+    partial_bytes[field.range.clone()].copy_from_slice(&0xfeeeu16.to_le_bytes());
+    let crc = ethos_model::crc16(&partial_bytes[16..]);
+    partial_bytes[14..16].copy_from_slice(&crc.to_le_bytes());
+    let p_partial = models.join("partial.bin");
+    std::fs::write(&p_partial, &partial_bytes).unwrap();
+
+    let store = library::ModelStore::open(&db).unwrap();
+    store.add_root(&models, library::RootKind::Models).unwrap();
+    let snap = store.scan_and_sync(&[]).unwrap();
+
+    let key_for = |p: &PathBuf| {
+        let s = p.to_string_lossy().into_owned();
+        snap.models
+            .iter()
+            .find(|m| m.path == s)
+            .unwrap()
+            .source_key
+            .clone()
+    };
+    let ref_key = key_for(&p_ref);
+    let reordered_key = key_for(&p_reordered);
+    let partial_key = key_for(&p_partial);
+
+    let report = store
+        .compare_standards(
+            &ref_key,
+            &[reordered_key.clone(), partial_key.clone()],
+            "core-safety-controls",
+        )
+        .unwrap();
+    assert_eq!(report.targets.len(), 2);
+    assert!(report.cannot_determine_count >= 1);
+
+    let partial_col = report
+        .targets
+        .iter()
+        .find(|t| t.source_key == partial_key)
+        .unwrap();
+    assert_eq!(
+        partial_col.cells[&standards::StandardRole::TelemetryAlarms].status,
+        standards::CompareStatus::CannotDetermine
+    );
+
+    // Custom standard persistence.
+    let saved = store
+        .save_standard(&standards::StandardDefinition {
+            id: String::new(),
+            name: "Custom Safety".into(),
+            description: "Quick check".into(),
+            builtin: false,
+            roles: vec![
+                standards::StandardRole::ThrottleCut,
+                standards::StandardRole::Failsafe,
+            ],
+        })
+        .unwrap();
+    assert!(store
+        .list_standards()
+        .unwrap()
+        .iter()
+        .any(|s| s.id == saved.id));
+    store.delete_standard(&saved.id).unwrap();
+    assert!(!store
+        .list_standards()
+        .unwrap()
+        .iter()
+        .any(|s| s.id == saved.id));
+}

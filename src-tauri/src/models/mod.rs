@@ -1,6 +1,9 @@
 //! In-memory ETHOS documents. Model operations never replace either recording slot.
+pub mod diagnostics;
 pub mod discovery;
+pub mod library;
 pub mod sensors;
+pub mod standards;
 
 use ethos_model::{
     compare, open_zip_model, zip_model_members, Difference, GraphFormat, Model, PhysicalControl,
