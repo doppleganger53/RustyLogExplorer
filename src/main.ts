@@ -506,7 +506,14 @@ async function setRoute(): Promise<void> {
       try {
         const { mountModels } = await import("./models");
         if (revision !== routeRevision) return;
-        mountModels(modelsPage);
+        mountModels(modelsPage, {
+          telemetryAircraft: () => {
+            const snap = monitor.snapshot();
+            return snap ? [...new Set(snap.fleet.aircraft)].sort() : [];
+          },
+          openFlightLogs: () => { location.hash = "flight-logs"; },
+          openTrends: () => { location.hash = "trends"; },
+        });
         modelsMounted = true;
       } catch (error) {
         if (revision === routeRevision) showError(`Could not open Model Explorer. ${describeError(error)}`);

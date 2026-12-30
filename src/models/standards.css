@@ -1,0 +1,88 @@
+[data-model-standards] {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 100%;
+  min-height: 0;
+}
+.ms-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ms-top h2 { font-size: 18px; }
+.ms-setup {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+}
+.ms-setup label { display: inline-flex; align-items: center; gap: 6px; }
+.ms-counts { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+.ms-split {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(320px, 1fr);
+  gap: 12px;
+}
+.ms-matrix {
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+}
+.ms-matrix table { width: max-content; min-width: 100%; }
+.ms-matrix th, .ms-matrix td { min-width: 118px; }
+.ms-matrix th:first-child, .ms-matrix td:first-child { min-width: 165px; white-space: nowrap; }
+.ms-matrix th:nth-child(2), .ms-matrix td:nth-child(2) { min-width: 170px; }
+.ms-cell-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 4px 6px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  text-align: left;
+}
+.ms-cell-btn[aria-pressed="true"] {
+  background: #173032;
+  border-color: var(--accent);
+}
+.ms-diff-pane {
+  min-height: 0;
+  overflow: auto;
+  padding: 14px;
+  border-radius: 8px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ms-note {
+  padding: 8px 11px;
+  border-radius: 7px;
+  background: #142429;
+  border: 1px solid #2e4b54;
+}
+.ms-note.uncertain { background: #191d21; border: 1px dashed #6b5e47; }
+.ms-steps { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; }
+.ms-targets-pop {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.ms-targets-pop label { display: inline-flex; align-items: center; gap: 5px; }
+.ms-badge-uncertain { border: 1px dashed #6b5e47 !important; background: #1e2429 !important; color: #d6c29f !important; }
+@media (max-width: 920px) {
+  .ms-split { grid-template-columns: minmax(0, 1fr); }
+}

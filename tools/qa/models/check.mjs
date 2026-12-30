@@ -10,6 +10,7 @@ import { checkSignalTrace } from './signal-trace.mjs';
 import { createPackagedSession, waitFor } from '../shared/packaged-session.mjs';
 import { checkDependencies } from './dependencies.mjs';
 import { checkCoverage } from './coverage.mjs';
+import { checkLibraryAndFleet } from './library-fleet.mjs';
 
 const [exe, destination, revision] = process.argv.slice(2);
 assert(exe && destination && revision, 'Usage: node tools/qa/models/check.mjs EXE OUTPUT REVISION');
@@ -303,7 +304,11 @@ try {
   phase = 'verify telemetry coverage on loose files and ZIP members';
   evidence.coverage = {};
   await checkCoverage(session, { click, choose, visible, sha256 }, fixtures, scratch, evidence.coverage);
-  console.log('Verified packaged models, telemetry coverage, search, comparisons, sensor export and telemetry isolation');
+
+  phase = 'verify model library, fleet diagnostics, and standards';
+  evidence.libraryFleet = {};
+  await checkLibraryAndFleet(session, { click, choose, visible, fill }, fixtures, scratch, evidence.libraryFleet);
+  console.log('Verified packaged models, telemetry coverage, search, comparisons, sensor export, model library, fleet diagnostics, standards, and telemetry isolation');
 } catch (error) {
   evidence.failure = { phase, message: error.message };
   if (session.isConnected()) await screenshot('models-failure').catch(() => {});

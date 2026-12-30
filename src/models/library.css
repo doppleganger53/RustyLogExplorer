@@ -1,0 +1,172 @@
+[data-model-library] {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 100%;
+  min-height: 0;
+}
+.ml-roots {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+}
+.ml-root-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid #364f5a;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.ml-root-chip button {
+  min-height: 20px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+.ml-root-chip button:hover { color: #ff8f7d; }
+.ml-index-status { margin-left: auto; color: var(--muted); font-size: 12px; }
+.ml-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ml-filters input[type="search"] { min-width: 210px; flex: 1; max-width: 300px; }
+.ml-pills { display: flex; gap: 5px; flex-wrap: wrap; }
+.ml-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid #364f5a;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.ml-pill[aria-pressed="true"] {
+  background: #173630;
+  border-color: #467a70;
+  color: var(--accent);
+}
+.ml-split {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(320px, 1fr);
+  gap: 12px;
+}
+.ml-table-pane {
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ml-group {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  overflow: hidden;
+}
+.ml-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 12px;
+  background: #15222a;
+  border-bottom: 1px solid var(--border);
+  font-weight: 650;
+}
+.ml-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid transparent;
+}
+.ml-badge.ok { color: #76e1ca; background: #173630; border-color: #3e6967; }
+.ml-badge.warn { color: #f3c488; background: #2c2317; border-color: #7a5d32; }
+.ml-badge.err { color: #ff8f7d; background: #331c1d; border-color: #7d3d3c; }
+.ml-badge.muted { color: var(--muted); background: #16222a; border-color: var(--border); }
+.ml-cov {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ml-cov-track {
+  width: 42px;
+  height: 6px;
+  border-radius: 3px;
+  background: #1c2c35;
+  overflow: hidden;
+}
+.ml-cov-fill { height: 100%; background: var(--accent); }
+.ml-cov-fill.partial { background: #f3c488; }
+.ml-inspector {
+  min-height: 0;
+  overflow: auto;
+  padding: 14px;
+  border-radius: 8px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ml-link-card {
+  padding: 10px 12px;
+  border-radius: 7px;
+  border: 1px solid #355852;
+  background: #132524;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ml-link-card.suggested { border-color: #7a5d32; background: #231d14; }
+.ml-link-card.none { border-color: var(--border); background: var(--surface); }
+.ml-timeline { display: flex; flex-direction: column; gap: 6px; }
+.ml-snap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.ml-snap.is-earlier { border-color: #35547a; background: #132030; }
+.ml-snap.is-later { border-color: #3e6967; background: #132624; }
+.ml-unreadable {
+  border: 1px solid #594426;
+  border-radius: 8px;
+  background: #181715;
+  padding: 8px 12px;
+}
+.ml-unreadable summary { color: #f3c488; font-weight: 600; }
+.ml-unreadable-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 0;
+  border-top: 1px solid #2b261d;
+  margin-top: 5px;
+}
+@media (max-width: 920px) {
+  .ml-split { grid-template-columns: minmax(0, 1fr); }
+}
