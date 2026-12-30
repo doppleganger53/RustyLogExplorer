@@ -1,6 +1,6 @@
 import { esc } from "../flight-history/workspace-views";
 import { describeError, icon, required } from "../ui";
-import { groups, type ControlKind, type Group, type TrendActions, type TrendSnapshot, type TrendsView } from "./api";
+import { groups, type ControlKind, type Edit, type Group, type TrendActions, type TrendSnapshot, type TrendsView } from "./api";
 import { openControls } from "./controls";
 import { renderEvidence } from "./evidence";
 import { mountQueue } from "./list";
@@ -45,10 +45,11 @@ export function mountTrends(host: HTMLElement, actions: TrendActions): Inbox {
     <h3>Understand a finding</h3>
     <p>Trends compare qualified flights with a learned reference. Learning starts with seven flights.
     Events check continuous exposure independently, even during learning. An unavailable sensor cannot confirm normal operation.</p>
-    <h3>Manage attention</h3>
-    <p>The badge counts unread Critical and Investigate incidents. Acknowledging keeps a finding active.
-    Snoozed, muted and paused items appear in Later. Pausing a trend leaves event checks running.
-    History keeps recovered findings, reviewed events and setup changes.</p>
+    <h3>Manage findings</h3>
+    <p>Unread includes Watch. Only unread Critical and Investigate incidents count toward the badge.
+    Use the checkbox to mark a finding read or unread. Use the ban icon to mute or unmute a sensor.
+    Active includes read findings and lists muted sensors under Muted at the bottom.
+    Review event closes an event. History keeps recovered findings, reviewed events and setup changes.</p>
   </dialog>`;
   const get = (selector: string) => required<HTMLElement>(host, selector);
   const button = (key: string) => required<HTMLButtonElement>(host, `[data-${key}]`);
@@ -85,7 +86,7 @@ export function mountTrends(host: HTMLElement, actions: TrendActions): Inbox {
     return model?.sensors.get(selection?.sensor ?? "") ?? null;
   }
 
-  function choose(id: string, attention = false) {
+  function choose(id: string) {
     const finding = model?.findings.find(f => f.id === id);
     const sensor = finding && model?.sensors.get(finding.sensorId);
     if (!model || !finding || !sensor) return;
@@ -94,8 +95,7 @@ export function mountTrends(host: HTMLElement, actions: TrendActions): Inbox {
       detail.scrollTop = 0;
       render();
     }
-    if (attention) control("attention");
-    else if (window.matchMedia("(max-width: 840px)").matches) detail.focus();
+    if (window.matchMedia("(max-width: 840px)").matches) detail.focus();
   }
 
   function inspect(name: string, group?: Group, findingId?: string) {
@@ -156,19 +156,32 @@ export function mountTrends(host: HTMLElement, actions: TrendActions): Inbox {
   button("help").onclick = () => help.showModal();
   button("updates").onclick = button("issues").onclick = actions.updates;
   button("refresh").onclick = actions.retry;
-  button("undo").onclick = async () => {
-    if (writing || !snapshot?.revision || !snapshot.undo) return;
+  async function write(edit: Edit) {
+    if (writing || !snapshot?.revision) return;
+    host.setAttribute("aria-busy", "true");
     writing = button("undo").disabled = true;
     try {
-      await actions.edit(snapshot, { kind: "undo", changeId: snapshot.undo.id }, false);
+      await actions.edit(snapshot, edit, false);
     } catch (error) {
       actions.error(describeError(error));
     } finally {
+      host.removeAttribute("aria-busy");
       writing = false;
       button("undo").disabled = !snapshot?.revision;
-      if (button("undo").hidden && !host.hidden) detail.focus({ preventScroll: true });
+      if (edit.kind === "undo" && button("undo").hidden && !host.hidden) detail.focus({ preventScroll: true });
     }
+  }
+  button("undo").onclick = () => {
+    if (snapshot?.undo) void write({ kind: "undo", changeId: snapshot.undo.id });
   };
+  host.addEventListener("click", event => {
+    const target = (event.target as Element).closest<HTMLButtonElement>("[data-attention-action]");
+    if (!target || target.disabled) return;
+    const { attentionAction: action, attentionId: findingId } = target.dataset;
+    if (findingId && (action === "mute" || action === "unmute" || action === "markRead" || action === "markUnread")) {
+      void write({ kind: "attention", action, findingId });
+    }
+  });
 
   function heading(status: string) {
     const check = get("[data-checked]");
@@ -199,7 +212,9 @@ export function mountTrends(host: HTMLElement, actions: TrendActions): Inbox {
     const key = lastFocus.dataset.trendFocus;
     const replacement = key && Array.from(host.querySelectorAll<HTMLElement>("[data-trend-focus]"))
       .find(el => el.dataset.trendFocus === key);
-    const target = lastFocus.isConnected ? lastFocus : replacement || (split.hidden ? get("[data-matrix-search]") : detail);
+    const fallback = split.hidden ? get("[data-matrix-search]")
+      : key?.startsWith("row-") ? get('[data-tab][aria-pressed="true"]') : detail;
+    const target = lastFocus.isConnected ? lastFocus : replacement || fallback;
     target.focus({ preventScroll: true });
   }
   host.addEventListener("focusin", event => {

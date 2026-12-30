@@ -10,13 +10,7 @@ use crate::telemetry::time::parse_timestamp;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn evaluate(fleet: &Fleet, settings: &Settings, scope: &str) -> Health {
-    replay(
-        fleet,
-        settings,
-        scope,
-        None,
-        chrono::Utc::now().timestamp_millis(),
-    )
+    replay(fleet, settings, scope, None)
 }
 
 pub(super) fn evaluate_filtered(
@@ -25,13 +19,7 @@ pub(super) fn evaluate_filtered(
     scope: &str,
     affected: &BTreeSet<String>,
 ) -> Health {
-    replay(
-        fleet,
-        settings,
-        scope,
-        Some(affected),
-        chrono::Utc::now().timestamp_millis(),
-    )
+    replay(fleet, settings, scope, Some(affected))
 }
 
 pub(super) fn sort(health: &mut Health) {
@@ -45,7 +33,7 @@ pub(super) fn sort(health: &mut Health) {
         .findings
         .iter()
         .filter(|f| {
-            f.queue == Queue::Active && !f.acknowledged && f.severity >= Severity::Investigate
+            f.queue == Queue::Active && !f.read && !f.muted && f.severity >= Severity::Investigate
         })
         .map(|f| &f.incident_id)
         .collect::<BTreeSet<_>>()
@@ -67,7 +55,6 @@ struct History<'a> {
     settings: &'a Settings,
     scope: &'a str,
     incomplete: bool,
-    now: i64,
 }
 
 fn replay(
@@ -75,7 +62,6 @@ fn replay(
     settings: &Settings,
     scope: &str,
     affected: Option<&BTreeSet<String>>,
-    now: i64,
 ) -> Health {
     let mut health = Health::default();
     let mut groups = BTreeMap::new();
@@ -117,7 +103,6 @@ fn replay(
             flights,
             settings,
             scope,
-            now,
         };
         for (id, points) in channels {
             let sensor = history.score_sensor(id, aircraft, points, &mut health.findings);
@@ -347,7 +332,7 @@ impl History<'_> {
                     findings,
                 };
                 // Supported raw exposure is independent of the trend's
-                // duration, coverage, context, reference and pause interval.
+                // duration, coverage, context and reference.
                 let needs_confirmation = sensor.role == Role::PathVfr
                     && sensor.device.starts_with("Unspecified path")
                     && (!sensor.rule.confirmed
@@ -409,13 +394,7 @@ impl History<'_> {
             }
             sensor.points.push(point);
         }
-        incidents::attention(
-            &sensor,
-            &self.flights,
-            &mut findings[start..],
-            self.settings,
-            self.now,
-        );
+        incidents::attention(&sensor, &mut findings[start..], self.settings);
         sensor.condition = self.condition(&sensor, &findings[period_start..], learning, missing);
         sensor
     }
@@ -473,14 +452,16 @@ impl History<'_> {
         if !rule.enabled && rule.trend {
             return Some("Trend disabled".into());
         }
-        if self.settings.pauses.iter().any(|p| {
+        // Honor completed historical exclusions. A retired open pause
+        // cannot prevent new flights from being scored.
+        if self.settings.historical_exclusions.iter().any(|p| {
             p.sensor_id == sensor.id
                 && flight.display_start > p.start
                 && p.end
                     .as_ref()
-                    .is_none_or(|end| &flight.display_start <= end)
+                    .is_some_and(|end| &flight.display_start <= end)
         }) {
-            return Some("Trend paused for this flight".into());
+            return Some("Excluded by a past trend setting".into());
         }
         None
     }
@@ -497,7 +478,7 @@ impl History<'_> {
         }
         if let Some(level) = findings
             .iter()
-            .filter(|f| f.queue != Queue::History && !f.paused)
+            .filter(|f| f.queue != Queue::History)
             .map(|f| f.severity)
             .max()
         {
@@ -513,14 +494,8 @@ impl History<'_> {
         {
             return Condition::Unmapped;
         }
-        if self
-            .settings
-            .pauses
-            .iter()
-            .any(|p| p.sensor_id == sensor.id && p.end.is_none())
-            || (sensor.rule.trend && !sensor.rule.enabled)
-        {
-            return Condition::Paused;
+        if sensor.rule.trend && !sensor.rule.enabled {
+            return Condition::Unavailable;
         }
         let Some(latest) = sensor.points.last() else {
             return Condition::Unavailable;

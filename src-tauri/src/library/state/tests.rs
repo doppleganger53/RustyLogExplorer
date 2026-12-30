@@ -145,6 +145,53 @@ fn active_catalog_persists_boundaries_and_rejects_stale_or_corrupt_rows() {
 }
 
 #[test]
+fn summary_batches_keep_request_order_and_retry_missing_files() {
+    let f = Fixture::new();
+    let cold: Vec<_> = (0..6)
+        .map(|i| f.write(&format!("Trainer/{i}.csv"), recordings(i % 2 == 0)))
+        .collect();
+    let cached = f.write("Trainer/cached.csv", recordings(false));
+    let missing = f.write("Trainer/missing.csv", recordings(true));
+    let archived = f.write("Trainer/archived.csv", recordings(true));
+    f.files();
+    recording_summaries(&f.root, &f.database, vec![cached.clone()]).unwrap();
+    f.action(
+        LibraryAction::Archive,
+        std::slice::from_ref(&archived),
+        None,
+        vec![],
+    );
+    fs::remove_file(&missing).unwrap();
+
+    let mut paths = cold;
+    paths.reverse();
+    paths.insert(1, cached);
+    paths.insert(3, missing.clone());
+    let mut request = paths.clone();
+    request.insert(2, archived);
+    let summaries = recording_summaries(&f.root, &f.database, request).unwrap();
+    assert!(summaries.iter().map(|s| &s.path).eq(&paths));
+    assert_eq!(
+        serde_json::to_value(&summaries[3]).unwrap()["classification"],
+        "unreadable"
+    );
+    let db = Connection::open(&f.database).unwrap();
+    assert_eq!(
+        db.query_row(
+            "SELECT COUNT(*) FROM library_catalog WHERE summary IS NOT NULL",
+            [],
+            |row| row.get::<_, i64>(0)
+        )
+        .unwrap(),
+        7
+    );
+
+    f.write("Trainer/missing.csv", recordings(true));
+    let retried = recording_summaries(&f.root, &f.database, vec![missing]).unwrap();
+    assert_eq!(serde_json::to_value(&retried[0]).unwrap()["flightCount"], 1);
+}
+
+#[test]
 fn unavailable_archive_sources_prevent_individual_and_partial_aircraft_restore() {
     let f = Fixture::new();
     let individual = f.write("Sky/individual.csv", recordings(true));

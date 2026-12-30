@@ -91,6 +91,12 @@ pub(crate) struct IndexRecord {
     source: Source,
 }
 
+impl IndexRecord {
+    pub(crate) fn input_bytes(&self) -> u64 {
+        self.source.fingerprint.size
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Status {

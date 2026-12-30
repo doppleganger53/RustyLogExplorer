@@ -58,7 +58,8 @@ struct Stored {
 #[derive(Serialize, Deserialize)]
 struct Audit {
     change: Change,
-    edit: Edit,
+    // Undo restores the snapshots. Historical actions may have been retired.
+    edit: serde_json::Value,
     affected: BTreeSet<String>,
     before: Settings,
     after: Settings,

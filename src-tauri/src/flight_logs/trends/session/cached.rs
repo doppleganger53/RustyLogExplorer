@@ -3,8 +3,8 @@
 use super::*;
 use rusqlite::OpenFlags;
 
-// Rebuild the fitted drift lines from cached measurements on upgrade.
-const DISPLAY_VERSION: i64 = 3;
+// Rebuild findings from cached measurements with the new queue and read fields.
+const DISPLAY_VERSION: i64 = 4;
 
 pub(super) fn scope(root: &Path, output: &Path) -> String {
     serde_json::to_string(&(root_key(root), root_key(output))).expect("string scope keys")

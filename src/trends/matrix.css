@@ -1,11 +1,15 @@
 .trend-matrix {
-  --matrix-text: max(14px, var(--trend-text));
+  --matrix-base: min(var(--trend-text), 14px);
+  --matrix-text: 14px;
+  width: min(100%, 1524px);
+  margin-inline: auto;
+  font-size: var(--matrix-base);
   display: flex;
   flex-direction: column;
   flex: 1;
   overflow: auto;
 }
-.trend-matrix[data-size=large] { --matrix-text: calc(var(--trend-text) + 4px); }
+.trend-matrix[data-size=large] { --matrix-text: calc(var(--matrix-base) + 4px); }
 .trend-matrix[data-size=compact] { --matrix-text: 13px; }
 .trend-matrix header {
   display: flex;

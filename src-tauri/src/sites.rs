@@ -192,7 +192,7 @@ async fn run_query(
     site_id: i64,
     kind: QueryKind,
     parameters: Value,
-    make: impl FnOnce(&Site, &dyn Fn() -> bool) -> Result<Value, String> + Send + 'static,
+    make: impl FnOnce(&Site, &(dyn Fn() -> bool + Sync)) -> Result<Value, String> + Send + 'static,
 ) -> Result<Value, String> {
     let index_epoch = session.generation.load(Ordering::SeqCst);
     let ticket = session.slot(kind).generation.fetch_add(1, Ordering::SeqCst) + 1;
@@ -276,7 +276,7 @@ pub(crate) async fn site_history(
         site_id,
         QueryKind::History,
         Value::Null,
-        site_aggregate::history,
+        |site, cancelled| site_aggregate::history(site, cancelled),
     )
     .await
 }

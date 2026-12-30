@@ -1,6 +1,6 @@
 import type { ControlContext, ControlKind, Edit, Preview, TrendFlight } from "./api";
 import { formatReading } from "./chart-model";
-import { assign, attention, equipment, link, quality, sources } from "./settings-actions";
+import { assign, equipment, link, quality, reviewEvent, sources } from "./settings-actions";
 import { box, button, flightName, node, pair, sensorName } from "./settings-fields";
 import type { ReadEdit } from "./settings-fields";
 import { rules } from "./settings-rules";
@@ -8,7 +8,7 @@ import "./controls.css";
 
 const titles: Record<ControlKind, string> = {
   settings: "Fleet defaults", rule: "Sensor rule", equipment: "Equipment change", quality: "Data quality",
-  attention: "Review and attention", assign: "Calculated sensors", link: "Link aircraft history",
+  review: "Review event", assign: "Calculated sensors", link: "Link aircraft history",
   sources: "Review sources", flights: "Flight readings", explain: "Reading explanation",
 };
 
@@ -23,7 +23,7 @@ function editForm(body: HTMLElement, ctx: ControlContext, flights: Map<string, T
   if (kind === "link") return link(body, ctx);
   if (kind === "settings" || kind === "rule") return rules(body, ctx);
   if (sensor) {
-    if (kind === "attention") return attention(body, ctx, sensor, flights);
+    if (kind === "review") return reviewEvent(body, ctx, sensor, flights);
     if (kind === "equipment") return equipment(body, ctx, sensor, flights);
     return quality(body, ctx, sensor, flights);
   }
@@ -91,18 +91,19 @@ export function openControls(ctx: ControlContext): void {
   const status = node("span", "", "tc-status");
   const cancel = button("Cancel", () => dialog.close(), "open-button");
   cancel.dataset.trendCancel = "";
+  const applyLabel = kind === "review" ? "Mark reviewed" : "Apply";
   const undo = button("Undo", () => {
     form.hidden = !form.hidden;
     undoPrompt.hidden = !form.hidden;
     undo.textContent = form.hidden ? "Back" : "Undo";
-    apply.textContent = form.hidden ? "Apply undo" : "Apply";
+    apply.textContent = form.hidden ? "Apply undo" : applyLabel;
     body.scrollTop = 0;
     update();
   });
   undo.dataset.trendUndo = "";
   undo.hidden = !snapshot.undo;
   if (snapshot.undo) undo.title = "Undo · " + snapshot.undo.label;
-  const apply = button("Apply", () => void commit(), "primary-button");
+  const apply = button(applyLabel, () => void commit(), "primary-button");
   apply.dataset.trendApply = "";
   footer.append(status, cancel, undo, apply);
   dialog.append(header, body, footer);

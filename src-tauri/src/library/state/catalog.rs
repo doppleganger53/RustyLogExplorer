@@ -1,11 +1,14 @@
 //! The Library stores file inventory separately from its disposable analysis.
 //! Archive membership and all decisions still live in the original state tables.
 use caseless::default_case_fold_str as fold;
+use rayon::prelude::*;
+use std::collections::VecDeque;
 use std::path::Component;
 
 use super::*;
 use crate::library::analysis::{InspectedRecording, RecordingSummary};
 use crate::library::inventory;
+use crate::recording_batch::{MAX_BYTES, MAX_FILES};
 use crate::telemetry::read_recording_bytes;
 
 // Bump when parsing, flight detection or summary semantics change.
@@ -435,6 +438,16 @@ fn unchanged(path: &Path, before: &fs::Metadata) -> bool {
         .is_ok_and(|current| current.len() == before.len() && modified_ns(&current) == Some(stamp))
 }
 
+struct PendingSummary {
+    index: usize,
+    path: PathBuf,
+    bytes: Vec<u8>,
+    before: fs::Metadata,
+    key: String,
+    size: i64,
+    stamp: Option<i64>,
+}
+
 pub(in crate::library) fn recording_summaries(
     root: &Path,
     database: &Path,
@@ -453,86 +466,129 @@ pub(in crate::library) fn recording_summaries(
              WHERE library=?1 AND relative=?2",
             )
             .map_err(database_error)?;
-        for path in paths {
-            let Ok(relative) = path.strip_prefix(root) else {
-                continue;
-            };
-            if !valid_relative(relative) || relative.iter().any(crate::library::is_archive_name) {
-                continue;
-            }
-            let key = path_key(relative);
-            // A queued request may predate an archive action. Read membership
-            // again before opening each file. Release this lease between files.
-            let _lease = lock_library(database)?;
-            let generation = db
-                .pragma_query_value(None, "data_version", |r| r.get::<_, i64>(0))
-                .map_err(database_error)?;
-            if last_version != Some(generation) {
-                policy = archive_policy_for_db(root, &db)?;
-                last_version = Some(generation);
-            }
-            if policy.archived(root, &path) {
-                continue;
-            }
-            let row = lookup
-                .query_row(params![scope, key], |r| {
-                    Ok((
-                        r.get::<_, i64>(0)?,
-                        r.get::<_, Option<i64>>(1)?,
-                        r.get::<_, i64>(2)?,
-                        r.get::<_, Option<String>>(3)?,
-                    ))
-                })
-                .optional()
-                .map_err(database_error)?;
-            let Some((size, stamp, version, cached)) = row else {
-                continue;
-            };
-            let before = match fs::metadata(&path) {
-                Ok(before) => before,
-                Err(error) => {
-                    results.push(RecordingSummary::unreadable(path, error.to_string()));
+        let mut paths = VecDeque::from(paths);
+        while !paths.is_empty() {
+            let mut batch = Vec::with_capacity(MAX_FILES);
+            let mut remaining = MAX_BYTES;
+            while let Some(path) = paths.pop_front() {
+                let Ok(relative) = path.strip_prefix(root) else {
+                    continue;
+                };
+                if !valid_relative(relative) || relative.iter().any(crate::library::is_archive_name)
+                {
                     continue;
                 }
-            };
-            if version == VERSION
-                && stamp.is_some()
-                && size == before.len() as i64
-                && stamp == modified_ns(&before)
-            {
-                if let Some(summary) = decode(cached.as_deref(), &path) {
-                    results.push(summary);
+                let key = path_key(relative);
+                // A queued request may predate an archive action. Read membership
+                // again before opening each file. Release this lease between files.
+                let _lease = lock_library(database)?;
+                let generation = db
+                    .pragma_query_value(None, "data_version", |r| r.get::<_, i64>(0))
+                    .map_err(database_error)?;
+                if last_version != Some(generation) {
+                    policy = archive_policy_for_db(root, &db)?;
+                    last_version = Some(generation);
+                }
+                if policy.archived(root, &path) {
                     continue;
                 }
-            }
-            let bytes = match read_recording_bytes(&path) {
-                Ok(bytes) => bytes,
-                Err(error) => {
-                    // Retry transient file access failures on the next refresh.
-                    results.push(RecordingSummary::unreadable(path, error));
+                let row = lookup
+                    .query_row(params![scope, key], |r| {
+                        Ok((
+                            r.get::<_, i64>(0)?,
+                            r.get::<_, Option<i64>>(1)?,
+                            r.get::<_, i64>(2)?,
+                            r.get::<_, Option<String>>(3)?,
+                        ))
+                    })
+                    .optional()
+                    .map_err(database_error)?;
+                let Some((size, stamp, version, cached)) = row else {
                     continue;
+                };
+                let before = match fs::metadata(&path) {
+                    Ok(before) => before,
+                    Err(error) => {
+                        results.push(Some(RecordingSummary::unreadable(path, error.to_string())));
+                        continue;
+                    }
+                };
+                if version == VERSION
+                    && stamp.is_some()
+                    && size == before.len() as i64
+                    && stamp == modified_ns(&before)
+                {
+                    if let Some(summary) = decode(cached.as_deref(), &path) {
+                        results.push(Some(summary));
+                        continue;
+                    }
                 }
-            };
-            let summary = match InspectedRecording::from_bytes(root, &path, &bytes) {
-                Ok(inspected) => inspected.summary(path.clone()),
-                Err(error) => RecordingSummary::unreadable(path.clone(), error),
-            };
-            if unchanged(&path, &before)
-                && size == before.len() as i64
-                && stamp == modified_ns(&before)
-            {
-                updates.push((
+                // Retry under a fresh lease when this file needs the next batch.
+                if !batch.is_empty() && before.len() > remaining {
+                    paths.push_front(path);
+                    break;
+                }
+                let bytes = match read_recording_bytes(&path) {
+                    Ok(bytes) => bytes,
+                    Err(error) => {
+                        // Retry transient file access failures on the next refresh.
+                        results.push(Some(RecordingSummary::unreadable(path, error)));
+                        continue;
+                    }
+                };
+                // A writer can grow a file between metadata and the read.
+                if !batch.is_empty() && bytes.len() as u64 > remaining {
+                    paths.push_front(path);
+                    break;
+                }
+                remaining = remaining.saturating_sub(bytes.len() as u64);
+                batch.push(PendingSummary {
+                    index: results.len(),
+                    path,
+                    bytes,
+                    before,
                     key,
                     size,
                     stamp,
-                    serde_json::to_string(&summary).map_err(|e| e.to_string())?,
-                ));
+                });
+                results.push(None);
+                if batch.len() == MAX_FILES || remaining == 0 {
+                    break;
+                }
             }
-            results.push(summary);
+            // The lease ends with each read. Workers only parse owned bytes.
+            let parsed = batch
+                .into_par_iter()
+                .map(|job| {
+                    let summary = match InspectedRecording::from_bytes(root, &job.path, &job.bytes)
+                    {
+                        Ok(inspected) => inspected.summary(job.path),
+                        Err(error) => RecordingSummary::unreadable(job.path, error),
+                    };
+                    (job.index, summary, job.before, job.key, job.size, job.stamp)
+                })
+                .collect::<Vec<_>>();
+            for (index, summary, before, key, size, stamp) in parsed {
+                if size == before.len() as i64 && stamp == modified_ns(&before) {
+                    updates.push((
+                        index,
+                        before,
+                        key,
+                        serde_json::to_string(&summary).map_err(|e| e.to_string())?,
+                    ));
+                }
+                results[index] = Some(summary);
+            }
         }
     }
+    let results: Vec<_> = results
+        .into_iter()
+        .map(|s| s.expect("every batch completed"))
+        .collect();
     if !updates.is_empty() {
         let _lease = lock_library(database)?;
+        // A recording may have been archived or replaced while workers parsed it.
+        let policy = archive_policy_for_db(root, &db)?;
         let tx = db.transaction().map_err(database_error)?;
         {
             let mut update = tx
@@ -541,9 +597,20 @@ pub(in crate::library) fn recording_summaries(
                  WHERE library=?1 AND relative=?2 AND size=?3 AND modified_ns=?4",
                 )
                 .map_err(database_error)?;
-            for (key, size, stamp, encoded) in updates {
+            for (index, before, key, encoded) in updates {
+                let path = &results[index].path;
+                if policy.archived(root, path) || !unchanged(path, &before) {
+                    continue;
+                }
                 update
-                    .execute(params![scope, key, size, stamp, VERSION, encoded])
+                    .execute(params![
+                        scope,
+                        key,
+                        before.len() as i64,
+                        modified_ns(&before),
+                        VERSION,
+                        encoded
+                    ])
                     .map_err(database_error)?;
             }
         }

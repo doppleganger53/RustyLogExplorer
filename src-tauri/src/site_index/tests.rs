@@ -341,6 +341,24 @@ fn combined_heatmap_groups_indexed_channels_across_recordings() {
     let suffix_only = combined(site, &query, &|| false).unwrap();
     assert_eq!(suffix_only["logs_used"], 1);
     assert_eq!(suffix_only["cells"][0]["value"], 70.0);
+
+    query.date_from.clear();
+    query.reference = Some("Aux.1".into());
+    query.mode = Some("difference".into());
+    fs::remove_file(root.join("unrelated.csv")).unwrap();
+    let referenced = combined(site, &query, &|| false).unwrap();
+    assert_eq!(referenced["logs_used"], 1);
+    assert_eq!(referenced["missing_channel_count"], 1);
+    assert_eq!(referenced["missing_reference_count"], 1);
+    assert_eq!(referenced["error_count"], 0);
+
+    // An eligible source must still load before a missing reference is counted.
+    fs::remove_file(root.join("suffix-only.csv")).unwrap();
+    let changed = combined(site, &query, &|| false).unwrap();
+    assert_eq!(changed["logs_used"], 1);
+    assert_eq!(changed["missing_channel_count"], 1);
+    assert_eq!(changed["missing_reference_count"], 0);
+    assert_eq!(changed["error_count"], 1);
 }
 
 #[test]

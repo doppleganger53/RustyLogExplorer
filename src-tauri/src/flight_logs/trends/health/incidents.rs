@@ -232,27 +232,16 @@ pub(super) fn group_events(health: &mut Health) {
     }
 }
 
-pub(super) fn attention(
-    sensor: &Sensor,
-    flights: &[&Flight],
-    findings: &mut [Finding],
-    settings: &Settings,
-    now: i64,
-) {
+pub(super) fn attention(sensor: &Sensor, findings: &mut [Finding], settings: &Settings) {
     let muted = settings.attention.get(&sensor.id).is_some_and(|a| a.muted);
-    let paused = settings
-        .pauses
-        .iter()
-        .any(|pause| pause.sensor_id == sensor.id && pause.end.is_none());
     for finding in findings.iter_mut().filter(|f| f.queue != Queue::History) {
         finding.muted = muted;
-        finding.paused = paused && finding.kind != Kind::Event;
-        // A newly discovered older run can move the opening flight without
-        // replacing the event the pilot snoozed. Keep its action target so
-        // Wake, review and undo still address the same item.
+        // Backfill may move the opening flight. Preserve the read target
+        // when the event still contains evidence the pilot has seen.
         if finding.kind == Kind::Event && !settings.attention.contains_key(&finding.id) {
             if let Some((id, _)) = settings.attention.iter().find(|(_, state)| {
-                !state.observed.is_empty()
+                state.read_through.is_some()
+                    && !state.observed.is_empty()
                     && finding
                         .evidence
                         .iter()
@@ -263,31 +252,12 @@ pub(super) fn attention(
             }
         }
         if let Some(state) = settings.attention.get(&finding.id) {
-            finding.acknowledged = state
-                .acknowledged
-                .is_some_and(|level| level >= finding.severity);
-            let new_critical = finding.evidence.iter().any(|e| {
-                e.run.severity == Severity::Critical
-                    && !state.observed.contains(&e.id)
-                    && flights
-                        .iter()
-                        .any(|f| f.id == e.flight_id && f.display_start >= state.since)
-            });
-            finding.snoozed = !new_critical
-                && (state.until.is_some_and(|until| until > now)
-                    || state.flights.is_some_and(|n| {
-                        sensor
-                            .points
-                            .iter()
-                            .zip(flights)
-                            .filter(|(p, f)| p.qualified && f.display_start > state.since)
-                            .take(n)
-                            .count()
-                            < n
-                    }));
-        }
-        if finding.muted || finding.paused || finding.snoozed {
-            finding.queue = Queue::Later;
+            finding.read = state
+                .read_through
+                .is_some_and(|level| level >= finding.severity)
+                && !finding.evidence.iter().any(|e| {
+                    e.run.severity == Severity::Critical && !state.observed.contains(&e.id)
+                });
         }
     }
     // A setup suggestion is also a shortcut on the underlying open finding.

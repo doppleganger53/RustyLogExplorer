@@ -135,7 +135,6 @@ export function showReadings(ctx: EvidenceContext, flights: Flights, selected: A
 export function ruleSummary(s: Sensor, point: Assessment) {
   const r = s.periodRules?.[point.period] ?? s.rule;
   if (s.condition === "incomplete") return "Incomplete scan. Review Updates before editing this aircraft.";
-  if (s.condition === "paused") return "Trend paused. Applicable events are evaluated independently.";
   if (!r.trend) return r.eventEnabled ? "Continuous exposure is checked independently of flight trends." : "Context only. No relative trend.";
   if (!r.enabled) return "Trend disabled.";
   const fraction = r.fraction ? ` and ${numeric(r.fraction * 100)}%` +

@@ -840,7 +840,7 @@ try {
   evidence.fleet = await verifyFleet(browser, fleet);
   complete();
 
-  phase = 'acknowledged fleet finding and reference survive restart';
+  phase = 'fleet read status and reference survive restart';
   await restartSession('fleetRestart', fleetProfile);
   assert.deepEqual(evidence.sessions.fleet.webviewExceptions, [], 'Fleet WebView exceptions');
   await verifyFleetRestart(browser, fleet, evidence.fleet);

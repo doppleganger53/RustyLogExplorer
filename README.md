@@ -89,9 +89,15 @@ The viewer remembers explicit channel selections locally. When a new file contai
 
 #### Monitor the fleet
 
-Open **Trends** to see **Fleet health**. Expand an aircraft for its findings, or choose **All findings** to scan the whole queue. Search by aircraft, sensor or subsystem. **Fleet matrix** includes quiet aircraft and gaps in coverage. Select a cell to inspect its channels. An unavailable or learning sensor has insufficient evidence for an in-range assessment.
+Open **Trends** to see **Fleet health**.
 
-Filter the queue or matrix by **Critical**, **Investigate** or **Watch**. The matrix includes open findings, including snoozed and muted ones. A cell keeps its highest status and shows a second label when your filter matches another finding. Select it to open the match. In the matrix, **Text size** remembers your choice of **Compact**, **Regular** or **Large**.
+- **Unread** opens by default. It shows unread open findings from unmuted sensors, including **Watch**. The navigation badge counts only **Critical** and **Investigate** incidents in Unread.
+- **Active** shows all open findings. Use the checkbox to mark a finding read or unread. The circle with a slash mutes a sensor while scoring continues. In either grouping, expand **Muted** at the bottom of Active to find and unmute sensors.
+- **History** shows closed findings. **Review event** covers only the evidence shown. Marking an event read keeps it open.
+
+Expand an aircraft for its findings, or choose **All findings** to scan the whole queue. Search by aircraft, sensor or subsystem. **Fleet matrix** includes quiet aircraft and gaps in coverage. Select a cell to inspect its channels. An unavailable or learning sensor has insufficient evidence for an in-range assessment.
+
+Filter the queue or matrix by **Critical**, **Investigate** or **Watch**. The matrix includes all open findings, even on muted sensors. A cell keeps its highest status and shows a second label when your filter matches another finding. Select it to open the match. In the matrix, **Text size** remembers your choice of **Compact**, **Regular** or **Large**.
 
 Choose a sensor, then click a point or use the arrow keys to pin a flight. Switch channels to look at the same flight, including any missing readings. **Last 20** includes gaps. **All flights** shows earlier equipment periods. **Since change** starts with the first flight on the current setup.
 
@@ -103,11 +109,9 @@ Choose a sensor, then click a point or use the arrow keys to pin a flight. Switc
 
 #### How findings work
 
-A learned trend starts with seven clean, qualified flights. The eighth can cast the first vote. A rolling rule opens Watch at two hits and Investigate at three within the most recent five qualified follow-ups. Consecutive rules require two eligible hits in a row. A gradual drift can open a separate Watch. A typical flight needs at least 45 seconds, 75% coverage of both rows and flight time, and a complete window under comparable operating conditions. Continuous events can still appear during learning, short flights and trend pauses.
+A learned trend starts with seven clean, qualified flights. The eighth can cast the first vote. A rolling rule opens Watch at two hits and Investigate at three within the most recent five qualified follow-ups. Consecutive rules require two eligible hits in a row. A gradual drift can open a separate Watch. A typical flight needs at least 45 seconds, 75% coverage of both rows and flight time, and a complete window under comparable operating conditions. Continuous events can still appear during learning and on short flights.
 
 An open incident holds the affected reference. Inspect the event before marking it reviewed. A flat VFR trace can reflect repeated samples. Trends checks for nearby updates on the same link and labels uncertain spans **unverified**. Verified portions can lie inside those spans. Only verified evidence contributes to alerts. **Context only** means a channel provides supporting readings without a monitoring rule.
-
-**Active** includes acknowledged findings. The badge counts unread, unsuppressed Critical and Investigate incidents. Acknowledge clears the unread marker. Reviewing an event covers only the evidence shown. Snooze defers attention, mute hides notifications while scoring continues, and pause suspends the trend. Check **Later** for deferred items and **History** for reviewed, recovered and setup-ended episodes.
 
 **Fleet defaults**, **Profile** and **Sensor rule** let you change a rule at increasing levels of specificity. A reset removes the local override. Hardware Critical limits start unset. Only configure them for the intended sensor and equipment period. In the matrix, confirm calculated channels and their source information before sharing settings. **Link history** previews the effects of connecting names for the same aircraft. **Updates** routes pending decisions to Flight Logs and lets you compare conflicting sources for Trends.
 
