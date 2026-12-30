@@ -8,6 +8,7 @@ mod geometry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::NaiveDate;
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -412,7 +413,7 @@ struct CombinedCounts {
 pub(crate) fn combined(
     site: &Site,
     query: &CombinedQuery,
-    cancel: &dyn Fn() -> bool,
+    cancel: &(dyn Fn() -> bool + Sync),
 ) -> Result<Value, String> {
     let edge = validate_edge(query.edge)?;
     validate_dates(&query.date_from, &query.date_to)?;
@@ -436,6 +437,13 @@ pub(crate) fn combined(
     let mut counts = CombinedCounts::default();
     let mut stats = NormalizationStats::default();
 
+    let indexed = |record: &IndexRecord, channel: &str| {
+        record
+            .channels
+            .iter()
+            .any(|name| site.combined_channel(name) == channel)
+    };
+    let mut eligible = Vec::new();
     for record in site.records.iter().filter(|record| {
         (query.date_from.is_empty() || record.date >= query.date_from)
             && (query.date_to.is_empty() || record.date <= query.date_to)
@@ -443,84 +451,95 @@ pub(crate) fn combined(
         check_cancelled(cancel)?;
         counts.logs_considered += 1;
         counts.date_inferred_count += usize::from(record.inferred);
-        let indexed = |channel| {
-            record
-                .channels
-                .iter()
-                .any(|name| site.combined_channel(name) == channel)
-        };
-        if !indexed(query.channel.as_str()) {
+        if !indexed(record, &query.channel) {
             counts.missing_channel_count += 1;
             continue;
         }
-        let data = match load_recording(record) {
-            Ok(data) => data,
-            Err(_) => {
-                counts.error_count += 1;
+        eligible.push(record);
+    }
+
+    let mut remaining = eligible.as_slice();
+    while !remaining.is_empty() {
+        let len =
+            crate::recording_batch::batch_len(remaining.iter().map(|record| record.input_bytes()));
+        let (batch, rest) = remaining.split_at(len);
+        remaining = rest;
+        // Keep each result paired with its indexed channels, in site order.
+        let loaded = batch
+            .par_iter()
+            .map(|record| check_cancelled(cancel).map(|_| load_recording(record)))
+            .collect::<Vec<_>>();
+        for (record, result) in batch.iter().zip(loaded) {
+            check_cancelled(cancel)?;
+            let data = match result? {
+                Ok(data) => data,
+                Err(_) => {
+                    counts.error_count += 1;
+                    continue;
+                }
+            };
+            let columns_for = |channel| {
+                data.channels
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, (name, _))| {
+                        (site.combined_channel(name) == channel).then_some(index)
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let columns = columns_for(query.channel.as_str());
+            if columns.is_empty() || data.gps.is_empty() {
+                counts.missing_channel_count += 1;
                 continue;
             }
-        };
-        let columns_for = |channel| {
-            data.channels
-                .iter()
-                .enumerate()
-                .filter_map(|(index, (name, _))| {
-                    (site.combined_channel(name) == channel).then_some(index)
-                })
-                .collect::<Vec<_>>()
-        };
-        let columns = columns_for(query.channel.as_str());
-        if columns.is_empty() || data.gps.is_empty() {
-            counts.missing_channel_count += 1;
-            continue;
-        }
-        let reference_columns = query
-            .reference
-            .as_deref()
-            .map(columns_for)
-            .unwrap_or_default();
-        if query
-            .reference
-            .as_deref()
-            .is_some_and(|name| !indexed(name) || reference_columns.is_empty())
-        {
-            counts.missing_reference_count += 1;
-            continue;
-        }
-        let (fixes, off_site) = site_fixes(&data, site.center, cancel)?;
-        counts.off_site_sample_count += off_site;
-        let paired = paired_values(
-            &data,
-            &fixes,
-            &columns,
-            &reference_columns,
-            mode,
-            &mut stats,
-            cancel,
-        )?;
-        if let Some(source) = source {
-            let (binned, record_coverage) =
-                bin_cubes(&data, &fixes, &paired, site.center, edge, source, cancel)?;
-            for (key, values) in binned {
-                cubes.entry(key).or_default().push(values);
+            let reference_columns = query
+                .reference
+                .as_deref()
+                .map(columns_for)
+                .unwrap_or_default();
+            if query
+                .reference
+                .as_deref()
+                .is_some_and(|name| !indexed(record, name) || reference_columns.is_empty())
+            {
+                counts.missing_reference_count += 1;
+                continue;
             }
-            coverage.merge(record_coverage);
-        } else {
-            let mut binned = Bins::<GroundKey>::new();
-            for (index, (fix, value)) in fixes.iter().zip(paired).enumerate() {
-                if index % 4096 == 0 {
-                    check_cancelled(cancel)?;
+            let (fixes, off_site) = site_fixes(&data, site.center, cancel)?;
+            counts.off_site_sample_count += off_site;
+            let paired = paired_values(
+                &data,
+                &fixes,
+                &columns,
+                &reference_columns,
+                mode,
+                &mut stats,
+                cancel,
+            )?;
+            if let Some(source) = source {
+                let (binned, record_coverage) =
+                    bin_cubes(&data, &fixes, &paired, site.center, edge, source, cancel)?;
+                for (key, values) in binned {
+                    cubes.entry(key).or_default().push(values);
                 }
-                if value.is_finite() {
-                    binned
-                        .entry(ground_key(fix.position, site.center, edge))
-                        .or_default()
-                        .push(value);
+                coverage.merge(record_coverage);
+            } else {
+                let mut binned = Bins::<GroundKey>::new();
+                for (index, (fix, value)) in fixes.iter().zip(paired).enumerate() {
+                    if index % 4096 == 0 {
+                        check_cancelled(cancel)?;
+                    }
+                    if value.is_finite() {
+                        binned
+                            .entry(ground_key(fix.position, site.center, edge))
+                            .or_default()
+                            .push(value);
+                    }
                 }
-            }
-            counts.logs_used += usize::from(!binned.is_empty());
-            for (key, values) in binned {
-                ground.entry(key).or_default().push(values);
+                counts.logs_used += usize::from(!binned.is_empty());
+                for (key, values) in binned {
+                    ground.entry(key).or_default().push(values);
+                }
             }
         }
     }
