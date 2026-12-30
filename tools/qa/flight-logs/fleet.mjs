@@ -11,7 +11,8 @@ const control = 'dialog.trend-controls[open]';
 const chart = '[data-trend-chart]';
 const kestrel = '[data-aircraft-fold="Kestrel"]';
 const current = '.trend-row[data-aircraft=Kestrel]';
-const readFinding = current + '[data-read=true]';
+const findingRow = id => current + '[data-finding="' + id + '"]';
+const member = id => '.trend-incident [data-member="' + id + '"]';
 const ready = '[data-trend-updates][data-ready=true]';
 const apply = control + ' [data-trend-apply]:enabled';
 const cancel = control + ' [data-trend-cancel]';
@@ -397,14 +398,25 @@ async function commitDrawer({ click }, waitUi) {
 async function checkControls(browser, { waitUi, pressKey }) {
   const { click, dom, screenshot } = browser;
   const rowAction = '.trend-incident:has(' + current + ') [data-attention-action=';
-  const unreadFinding = current + '[data-read=false]';
+  // Repeated change and Possible setup change share an incident and sensor.
+  // Reading affects one member, while muting affects both.
+  const { trend, setup } = await dom(s => {
+    const row = document.querySelector(s);
+    const peers = row.closest('.trend-incident').querySelectorAll('[data-member]');
+    return { trend: row.dataset.finding, setup: [...peers].find(b => b.textContent === 'Setup?')?.dataset.member };
+  }, current);
+  assert(trend && setup && trend !== setup);
+  const unreadFinding = findingRow(trend) + '[data-read=false]';
+  const readFinding = findingRow(trend) + '[data-read=true]';
+  assert(await dom(showing, unreadFinding + ' [data-state=investigate]'));
   await click(rowAction + 'markRead][aria-label^="Mark read"]');
-  await waitUi('read finding leaves Unread', s => !document.querySelector(s), kestrel);
+  await waitUi('unread setup Watch remains', showing, findingRow(setup) + '[data-read=false] [data-state=watch]');
+  assert(await dom(showing, '[data-tab=unread][aria-pressed=true]'));
+  assert(await dom(s => !document.querySelector(s), findingRow(trend) + ', ' + member(trend)));
   assert(!await dom(showing, '[data-trend-badge]'));
   await click('.trend-inbox [data-undo]');
-  await waitUi('undo restores aircraft', showing, kestrel);
-  if (await dom(showing, kestrel + '[aria-expanded=false]')) await click(kestrel);
   await waitUi('undo returns finding to Unread', showing, unreadFinding);
+  assert(await dom(showing, member(setup)));
   assert(await dom(oneUnread));
 
   await click(rowAction + 'mute][aria-label^="Mute sensor"]');
@@ -415,6 +427,7 @@ async function checkControls(browser, { waitUi, pressKey }) {
   await click('[data-muted-results] ' + kestrel + '[aria-expanded=false]');
   const muted = '[data-muted-results] ' + current + '[data-muted=true]';
   await waitUi('muted sensor grouped by aircraft', showing, muted);
+  assert(await dom(showing, member(trend)) && await dom(showing, member(setup)));
   await browser.select('select[data-grouping]', 'flat');
   if (await dom(showing, '[data-muted-fold][aria-expanded=false]')) await click('[data-muted-fold]');
   await waitUi('muted sensor in flat list', showing, muted);
@@ -505,7 +518,7 @@ async function checkControls(browser, { waitUi, pressKey }) {
   await waitUi('new sensor threshold', s => document.querySelector(s)?.valueAsNumber === 0.55, absolute);
   await click(cancel);
   await waitUi('still marked read', showing, readFinding);
-  return { omittedFlight: 10, sensorOverride: 0.55 };
+  return { trend, setup, omittedFlight: 10, sensorOverride: 0.55 };
 }
 
 async function checkDecisions(browser, { waitUi }) {
@@ -670,7 +683,7 @@ export async function verifyFleet(browser, options) {
   await click('[data-tab=history]');
   await waitUi('reviewed event in History', showing, '[data-aircraft-fold=Moth]');
   await click('[data-tab=active]');
-  await waitUi('read Kestrel still active', showing, readFinding);
+  await waitUi('read Kestrel still active', showing, findingRow(edits.trend) + '[data-read=true]');
   assert(!await dom(showing, '[data-trend-badge]'));
   assert.deepEqual(await hashTree(books), saved, 'event review preserved the logbook');
   assert.deepEqual(await hashTree(root), original, 'event review preserved the source library');
@@ -728,7 +741,7 @@ async function checkScrolling(browser, { root, waitUi, compactMetrics, desktopMe
   await cdp('Emulation.setDeviceMetricsOverride', desktopMetrics);
 }
 
-async function checkLockedBook(browser, { waitUi, hashTree, root }) {
+async function checkLockedBook(browser, { waitUi, hashTree, root }, readFinding) {
   const { click, dom } = browser;
   const original = await hashTree(root);
   // The default book is outside the watched library. Release a read-only
@@ -841,7 +854,7 @@ async function checkSourceConflict(browser, waitUi, other, template, hashTree) {
   await click('[data-nav=library]');
 }
 
-async function checkCachedReopen(browser, { root, waitUi, ground, pressKey, hashTree }, template) {
+async function checkCachedReopen(browser, { root, waitUi, ground, pressKey, hashTree }, template, trend) {
   const { click, pick, dom, screenshot } = browser;
   const other = join(root, '..', 'Other Fleet');
   await mkdir(join(other, 'Raven'), { recursive: true });
@@ -859,6 +872,9 @@ async function checkCachedReopen(browser, { root, waitUi, ground, pressKey, hash
     await waitUi('cached fleet available', () => !!document.querySelector('[data-trend-updates][data-cached=true]'));
     await click('[data-tab=active]');
     await waitUi('cached Kestrel before refresh', showing, kestrel);
+    await click(kestrel + '[aria-expanded=false]');
+    await click(member(trend));
+    await waitUi('cached trend is read', showing, findingRow(trend) + '[data-read=true]');
     await waitUi('ten cached Kestrel flights', showing, chart + '[aria-valuemax="10"]');
     assert(await dom(showing, '.trend-inbox [data-status]'));
     assert(await dom(() =>
@@ -971,8 +987,14 @@ export async function verifyFleetRestart(browser, options, evidence) {
   assert.equal((await dom(cellMetrics, '[data-cell=servos][data-aircraft=Kestrel]')).font,
     evidence.inbox.matrix.compact.font);
   await click('[data-matrix-back]');
+  const { trend, setup } = evidence.edits;
+  const readFinding = findingRow(trend) + '[data-read=true]';
+  await click(kestrel + '[aria-expanded=false]');
+  await waitUi('setup remains unread after restart', showing, findingRow(setup) + '[data-read=false]');
   await click('[data-tab=active]');
   await click(kestrel + '[aria-expanded=false]');
+  // Active initially shows the selected unread setup member of the incident.
+  await click(member(trend));
   await waitUi('read status after restart', showing, readFinding);
   assert(!await dom(showing, '[data-trend-badge]'));
   await click(current);
@@ -981,17 +1003,17 @@ export async function verifyFleetRestart(browser, options, evidence) {
   await click('[data-trend-rule]');
   await waitUi('persisted sensor override', s => document.querySelector(s)?.valueAsNumber === 0.55, absolute);
   await click(cancel);
-  await checkLockedBook(browser, options);
+  await checkLockedBook(browser, options, readFinding);
   evidence.externalLogbookRecovered = true;
   const template = await readFile(flight, 'utf8');
-  evidence.reopen = await checkCachedReopen(browser, options, template);
+  evidence.reopen = await checkCachedReopen(browser, options, template, trend);
   for (const day of [11, 12]) {
     await writeFile(join(root, 'Kestrel', 'day' + day + '.csv'), recording(template, day, 1));
   }
   await waitUi('three clean readings after three hits', showing, chart + '[aria-valuemax="13"]');
   await click('[data-tab=history]');
   await click(kestrel + '[aria-expanded=false]');
-  await waitUi('recovered Kestrel finding', s => document.querySelector(s)?.textContent.includes('Recovered'), current);
+  await waitUi('recovered Kestrel finding', s => document.querySelector(s)?.textContent.includes('Recovered'), findingRow(trend));
   assert(!await dom(showing, '[data-trend-badge]'), 'Recovery does not add to unread active findings');
   await browser.screenshot('fleet-recovered');
   await click('[data-tab=active]');
