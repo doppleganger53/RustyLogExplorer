@@ -153,6 +153,17 @@
 .trend-row-actions > span { margin-right: auto; }
 .trend-row-actions button { overflow-wrap: anywhere; text-align: left; }
 .trend-row-actions button[aria-pressed=true] { background: #274548; }
+.trend-queue [data-muted-fold] { border-top: 1px solid var(--border); color: #a8becb; }
+.trend-inbox button[data-attention-action] {
+  display: inline-grid;
+  place-items: center;
+  padding: 4px;
+  min-width: 30px;
+  min-height: 30px;
+}
+.trend-inbox button[data-attention-action] svg { width: 18px; height: 18px; }
+.trend-inbox button[data-attention-action=unmute] { color: #ffc683; }
+.trend-inbox[aria-busy=true] button[data-attention-action] { cursor: wait; opacity: .55; }
 .trend-queue footer, .trend-scan {
   padding: 9px 10px;
   border-top: 1px solid var(--border);

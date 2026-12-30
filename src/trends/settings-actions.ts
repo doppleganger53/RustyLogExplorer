@@ -1,6 +1,6 @@
 import { groups } from "./api";
 import { coveragePercent, findingSummary, reading } from "./chart-model";
-import type { Action, ControlContext, Decision, Group, Sensor, TrendFlight } from "./api";
+import type { ControlContext, Decision, Group, Sensor, TrendFlight } from "./api";
 import { emptyPatch, equipmentOptions, limitText, qualityEdit, readLimit, ruleScale } from "./forms";
 import { box, check, field, flightName, input, node, numberValue, pair, row, select, sensorName } from "./settings-fields";
 import type { ReadEdit } from "./settings-fields";
@@ -116,60 +116,22 @@ export function equipment(body: HTMLElement, ctx: ControlContext, sensor: Sensor
     note: note.value.trim(), proposalId: proposal?.opened === first.value ? proposal.id : null } : null;
 }
 
-export function attention(body: HTMLElement, ctx: ControlContext, sensor: Sensor, flights: Flights): ReadEdit {
+export function reviewEvent(body: HTMLElement, ctx: ControlContext, sensor: Sensor, flights: Flights): ReadEdit {
   const finding = ctx.finding;
-  const { settings } = ctx.snapshot;
-  const muted = settings.attention[sensor.id]?.muted || finding?.muted;
-  const paused = settings.pauses.some(p => p.sensorId === sensor.id && !p.end);
-  const choices: [string, string, string][] = [];
-  if (finding && finding.queue !== "history") {
-    body.append(box(finding.title, node("p", findingSummary(sensor, finding))));
-    if (finding.kind === "event" && finding.evidence.length) {
-      choices.push(["reviewEvent", "Mark reviewed", "Close only the runs listed below. Later evidence opens a new review."]);
-    }
-    choices.push(finding.acknowledged ?
-      ["unacknowledge", "Mark unread", "Restore unread status for this finding."] :
-      ["acknowledge", "Acknowledge", "Clear unread status. The finding stays open."]);
-    choices.push(finding.snoozed ?
-      ["wake", "End snooze", "Return this finding to the active queue."] :
-      ["snooze", "Snooze", "New Critical breaches can still demand attention."]);
+  if (finding?.kind !== "event" || finding.queue !== "active" || finding.sensorId !== sensor.id || !finding.evidence.length) {
+    body.append(node("p", "No open event to review for this sensor."));
+    return () => null;
   }
-  choices.push(muted ? ["unmute", "Unmute sensor", "Show attention for this sensor again."] :
-    ["mute", "Mute sensor", "Hide attention for this sensor. Scoring continues."]);
-  if (sensor.rule.trend || paused) choices.push(paused ?
-    ["resume", "Resume trend", "Paused flights stay unscored."] :
-    ["pause", "Pause trend", "Suspend trend scoring on this sensor. Event checks continue."]);
-  const action = select("action", choices.map(([id, title]) => [id, title]));
-  const expiryMode = select("expiryMode", [["flights", "5 future qualified flights"], ["date", "Until a date"]]);
-  const expiry = input("expiry", "", "date");
-  const dateField = field("Resume at local midnight", expiry);
-  const snooze = box("", field("Snooze for", expiryMode), dateField);
-  const description = node("p");
   const evidence = box("Runs covered by this review");
-  for (const e of finding?.evidence ?? []) {
+  for (const e of finding.evidence) {
     evidence.append(pair(flightName(flights.get(e.flightId)), e.run.start.toFixed(2) + "–" + e.run.end.toFixed(2) + " s"));
   }
-  function fill() {
-    description.textContent = choices[action.selectedIndex][2];
-    snooze.hidden = action.value !== "snooze";
-    evidence.hidden = action.value !== "reviewEvent";
-    dateField.hidden = expiryMode.value !== "date";
-  }
-  action.oninput = expiryMode.oninput = fill;
-  fill();
-  body.append(field("Action", action), description, snooze, evidence);
-  return () => {
-    if (action.value === "reviewEvent" && finding) return { kind: "reviewEvent", eventId: finding.id,
-      observedEvidenceIds: finding.evidence.map(e => e.id) };
-    let until = null;
-    if (action.value === "snooze" && expiryMode.value === "date") {
-      until = new Date(expiry.value + "T00:00:00").getTime();
-      if (!(until > Date.now())) throw new Error("Choose a future date.");
-    }
-    const sensorAction = ["mute", "unmute", "pause", "resume"].includes(action.value);
-    return { kind: "attention", findingId: sensorAction ? sensor.id : finding!.id, action: action.value as Action, expiry: until };
-  };
+  body.append(box(finding.title, node("p", findingSummary(sensor, finding))),
+    node("p", "Close only the runs listed below. Later evidence opens a new review."), evidence);
+  const observedEvidenceIds = finding.evidence.map(e => e.id);
+  return () => ({ kind: "reviewEvent", eventId: finding.id, observedEvidenceIds });
 }
+
 export function assign(body: HTMLElement, { snapshot, sensor }: ControlContext): ReadEdit {
   const channels = snapshot.health.sensors.filter(s => s.calculation !== null);
   if (!channels.length) {

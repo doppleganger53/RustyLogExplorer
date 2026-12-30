@@ -58,7 +58,7 @@ export function mountMatrix(host: HTMLElement, hooks: MatrixHooks) {
     <thead><tr><th scope="col">Aircraft</th><th scope="col">Last flown</th><th scope="col">Flights</th>
       ${groupKeys.map(group => `<th scope="col">${groups[group]}</th>`).join("")}
     </tr></thead><tbody></tbody></table></div>
-  <footer>Choose an aircraft or subsystem to inspect it. Severity includes muted and snoozed findings and skips paused findings and history.
+  <footer>Choose an aircraft or subsystem to inspect it. Severity filters include read and muted findings in Active and exclude History.
     Flights count accepted intervals. A dash means no data.</footer>`;
   const search = required<HTMLInputElement>(host, "input");
   const severity = required<HTMLSelectElement>(host, "[data-matrix-severity]");

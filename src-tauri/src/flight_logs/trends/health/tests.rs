@@ -67,7 +67,7 @@ fn obs(f: &mut Fleet, i: usize) -> &mut Observation {
 }
 
 fn replay_at(f: &Fleet, settings: &Settings) -> Health {
-    replay(f, settings, "library", None, 500)
+    evaluate(f, settings, "library")
 }
 
 fn finding(health: &Health, kind: Kind) -> &Finding {
@@ -358,7 +358,7 @@ fn events_ignore_trend_gates_and_review_only_seen_runs() {
     settings
         .review_batches
         .insert(event.evidence[0].id.clone(), event.id.clone());
-    settings.pauses.push(Pause {
+    settings.historical_exclusions.push(HistoricalExclusion {
         sensor_id: event.sensor_id.clone(),
         start: f.flights[0].display_start.clone(),
         end: None,
@@ -368,8 +368,8 @@ fn events_ignore_trend_gates_and_review_only_seen_runs() {
     let h = replay_at(&f, &settings);
     assert_eq!(h.findings.len(), 2);
     assert_eq!(h.unread, 1);
-    assert!(!h.sensors[0].points[1].qualified);
-    settings.pauses[0].end = Some(f.flights[1].display_start.clone());
+    assert!(h.sensors[0].points[1].qualified);
+    settings.historical_exclusions[0].end = Some(f.flights[1].display_start.clone());
     f.flights.push(f.flights[1].clone());
     f.flights.reverse();
     let h = replay_at(&f, &settings);
@@ -415,34 +415,22 @@ fn only_common_overlap_groups_and_device_review_survives() {
 }
 
 #[test]
-fn snooze_counts_only_distinct_future_qualified_flights_and_ack_clears_on_escalation() {
-    let mut f = scored(Role::ReceiverVfr, 99., &[89., 89., 89., 89., 89., 89., 89.]);
-    let h = replay_at(&f, &Settings::default());
-    let trend = finding(&h, Kind::Trend);
-    let mut settings = Settings::default();
-    let state = Attention {
-        since: f.flights[8].display_start.clone(),
-        acknowledged: Some(Severity::Watch),
-        flights: Some(5),
-        ..Attention::default()
-    };
-    settings.attention.insert(trend.id.clone(), state);
-    let h = replay_at(&f, &settings);
-    assert_eq!(h.unread, 1);
-    assert!(!finding(&h, Kind::Trend).acknowledged);
-    obs(&mut f, 10).time_coverage = 0.1;
-    f.flights.push(f.flights[11].clone());
+fn read_and_mute_leave_scoring_active_and_escalation_reopens_unread() {
+    let f = scored(Role::ReceiverVfr, 99., &[89.; 7]);
+    let original = replay_at(&f, &Settings::default());
+    let trend = finding(&original, Kind::Trend);
+    let mut settings: Settings = serde_json::from_value(serde_json::json!({
+        "attention": { (trend.id.clone()): {"acknowledged":"investigate","flights":5,"until":1000} }
+    }))
+    .unwrap();
     let h = replay_at(&f, &settings);
     assert_eq!(h.unread, 0);
-    assert!(finding(&h, Kind::Trend).snoozed);
-    settings.attention.insert(
-        trend.id.clone(),
-        Attention {
-            until: Some(500),
-            ..Attention::default()
-        },
-    );
-    assert_eq!(replay_at(&f, &settings).unread, 1);
+    assert!(finding(&h, Kind::Trend).read);
+    assert_eq!(finding(&h, Kind::Trend).queue, Queue::Active);
+    settings.attention.get_mut(&trend.id).unwrap().read_through = Some(Severity::Watch);
+    let h = replay_at(&f, &settings);
+    assert_eq!(h.unread, 1);
+    assert!(!finding(&h, Kind::Trend).read);
     settings.attention.insert(
         trend.sensor_id.clone(),
         Attention {
@@ -452,11 +440,14 @@ fn snooze_counts_only_distinct_future_qualified_flights_and_ack_clears_on_escala
     );
     let h = replay_at(&f, &settings);
     assert_eq!(h.unread, 0);
-    assert_eq!(finding(&h, Kind::Trend).severity, Severity::Investigate);
+    let muted = finding(&h, Kind::Trend);
+    assert!(muted.muted && !muted.read);
+    assert_eq!(muted.queue, Queue::Active);
+    assert_eq!(h.sensors, original.sensors);
 }
 
 #[test]
-fn critical_requires_period_binding_and_new_evidence_breaks_snooze() {
+fn critical_requires_period_binding_and_new_evidence_resets_read() {
     let mut f = fleet(Role::ReceiverVfr, &[90.; 3]);
     let critical = Run {
         rule: "Critical".into(),
@@ -500,11 +491,18 @@ fn critical_requires_period_binding_and_new_evidence_breaks_snooze() {
     settings.attention.insert(
         event.id.clone(),
         Attention {
-            until: Some(501),
-            observed: BTreeSet::from([event.evidence[0].id.clone()]),
+            read_through: Some(Severity::Critical),
             ..Attention::default()
         },
     );
+    // Older acknowledgements did not record which critical runs were seen.
+    assert_eq!(replay_at(&f, &settings).unread, 1);
+    settings
+        .attention
+        .get_mut(&event.id)
+        .unwrap()
+        .observed
+        .insert(event.evidence[0].id.clone());
     assert_eq!(replay_at(&f, &settings).unread, 0);
     obs(&mut f, 1).runs.push(critical.clone());
     assert_eq!(replay_at(&f, &settings).unread, 1);
@@ -714,7 +712,7 @@ fn generic_path_confirmation_expires_at_equipment_change() {
 }
 
 #[test]
-fn backfilled_runs_do_not_consume_or_replace_a_snooze() {
+fn backfilled_noncritical_runs_preserve_the_read_target() {
     let mut f = fleet(Role::ReceiverVfr, &[90.; 4]);
     obs(&mut f, 2).runs.push(run(0., 5.));
     let mut settings = Settings::default();
@@ -723,8 +721,7 @@ fn backfilled_runs_do_not_consume_or_replace_a_snooze() {
     settings.attention.insert(
         event.id.clone(),
         Attention {
-            since: f.flights[2].display_start.clone(),
-            flights: Some(2),
+            read_through: Some(event.severity),
             observed: BTreeSet::from([event.evidence[0].id.clone()]),
             ..Attention::default()
         },
@@ -733,7 +730,7 @@ fn backfilled_runs_do_not_consume_or_replace_a_snooze() {
     let updated = replay_at(&f, &settings);
     assert_eq!(updated.unread, 0);
     assert_eq!(updated.findings[0].id, event.id);
-    assert!(updated.findings[0].snoozed);
+    assert!(updated.findings[0].read);
 }
 
 #[test]

@@ -1,14 +1,15 @@
-import { groups, type ChartRange, type Condition, type Finding, type Group, type Queue, type Sensor,
+import { groups, type ChartRange, type Condition, type Finding, type Group, type Sensor,
   type Severity, type TrendSnapshot } from "./api.js";
 
-export const queues = { active: "Active", later: "Later", history: "History" };
+export const queues = { unread: "Unread", active: "Active", history: "History" };
+export type Tab = keyof typeof queues;
 export type SeverityFilter = "all" | Severity;
 export const statusOrder: Condition[] = [
-  "critical", "investigate", "watch", "incomplete", "stale", "paused", "learning", "inRange", "unmapped", "unavailable", "contextOnly",
+  "critical", "investigate", "watch", "incomplete", "stale", "learning", "inRange", "unmapped", "unavailable", "contextOnly",
 ];
 const conditions: Record<Condition, string> = {
   critical: "Critical", investigate: "Investigate", watch: "Watch", incomplete: "Incomplete",
-  stale: "Stale", paused: "Paused", learning: "Learning", inRange: "In range",
+  stale: "Stale", learning: "Learning", inRange: "In range",
   unmapped: "Unmapped", unavailable: "Unavailable", contextOnly: "Context only",
 };
 export const conditionLabel = (status: Condition) => conditions[status];
@@ -52,8 +53,16 @@ export function disposition(finding: Finding, reviewed: string[] = []) {
     if (finding.kind === "event" && finding.evidence.every(e => reviewed.includes(e.id))) return "Reviewed";
     return finding.recovered ? "Recovered" : "Setup changed";
   }
-  return [finding.snoozed && "Snoozed", finding.muted && "Muted", finding.paused && "Paused",
-    finding.acknowledged && "Acknowledged"].filter(Boolean).join(" · ");
+  return [finding.muted && "Muted", finding.read && "Read"].filter(Boolean).join(" · ");
+}
+
+function addIncident(tab: Map<string, Incident>, f: Finding) {
+  const item = tab.get(f.incidentId);
+  if (item) item.members.push(f);
+  else {
+    const members = [f];
+    tab.set(f.incidentId, { lead: f, members, matches: members, severity: f.severity });
+  }
 }
 
 // Resolve aliases for display only. Native flight IDs and source aircraft remain unchanged.
@@ -86,26 +95,26 @@ export function fleetModel(snapshot: TrendSnapshot) {
   const sensors = new Map(health.sensors.map(sensor => [sensor.id, sensor]));
   for (const sensor of health.sensors) row(sensor.aircraft).sensors.push(sensor);
 
-  const tabs: Record<Queue, Map<string, Incident>> = {
-    active: new Map(), later: new Map(), history: new Map(),
+  const tabs: Record<Tab, Map<string, Incident>> = {
+    unread: new Map(), active: new Map(), history: new Map(),
   };
+  // Active counts each incident once, even when its sensors span both sections.
+  const unmuted = new Map<string, Incident>();
+  const muted = new Map<string, Incident>();
   const findings = [...health.findings].sort((a, b) => compareFindings(a, b, dates));
   const search = new Map<Finding, string>();
   for (const f of findings) {
     const sensor = sensors.get(f.sensorId);
-    // Match the native condition calculation, including muted and snoozed alerts.
-    if (sensor && f.queue !== "history" && !f.paused) row(sensor.aircraft).open.push(f);
+    addIncident(tabs[f.queue], f);
+    if (f.queue === "active") {
+      if (sensor) row(sensor.aircraft).open.push(f);
+      addIncident(f.muted ? muted : unmuted, f);
+      if (!f.muted && !f.read) addIncident(tabs.unread, f);
+    }
     search.set(f, [f.aircraft, groups[f.group], f.title, f.kind, f.severity, disposition(f, settings.reviewed),
       sensor?.label, sensor?.device, sensor?.originalUnit].join(" ").toLowerCase());
-    const tab = tabs[f.queue];
-    const item = tab.get(f.incidentId);
-    if (item) item.members.push(f);
-    else {
-      const members = [f];
-      tab.set(f.incidentId, { lead: f, members, matches: members, severity: f.severity });
-    }
   }
-  return { aircraft, accepted, sensors, dates, tabs, findings, search, reviewed: settings.reviewed };
+  return { aircraft, accepted, sensors, dates, tabs, unmuted, muted, findings, search, reviewed: settings.reviewed };
 }
 export type FleetModel = ReturnType<typeof fleetModel>;
 
@@ -120,11 +129,12 @@ export function matrixRows(model: FleetModel, query: string, level: SeverityFilt
     .sort((a, b) => a.item.name.localeCompare(b.item.name, undefined, { numeric: true }));
 }
 
-export function queueRows(model: FleetModel, tab: Queue, query: string, level: SeverityFilter = "all") {
+export function queueRows(model: FleetModel, tab: Tab | "unmuted" | "muted", query: string, level: SeverityFilter = "all") {
   const tokens = query.trim().toLowerCase().split(/\s+/);
   const rows: Incident[] = [];
   const byAircraft = new Map<string, Incident[]>();
-  for (const incident of model.tabs[tab].values()) {
+  const section = tab === "unmuted" || tab === "muted" ? model[tab] : model.tabs[tab];
+  for (const incident of section.values()) {
     // Filter members independently. Keep the incident's original severity and
     // peer links, but open the highest-priority member that actually matched.
     const matches = tokens[0] || level !== "all" ? incident.members.filter(f =>
@@ -160,7 +170,7 @@ export interface Selection {
 export function selectSensor(model: FleetModel, sensor: Sensor, previous?: Selection | null, target?: Finding) {
   const keep = previous?.aircraft === sensor.aircraft && !target;
   const matching = model.findings.filter(f => f.sensorId === sensor.id);
-  const finding = target ?? matching.find(f => f.queue === "active") ?? matching.find(f => f.queue === "later");
+  const finding = target ?? matching.find(f => f.queue === "active");
   const pinned = keep && sensor.points.some(p => p.flightId === previous.flight);
   const flight = pinned ? previous.flight : finding?.latest ?? sensor.points.at(-1)?.flightId ?? null;
   const range = keep ? previous.range : "last20";
@@ -189,7 +199,8 @@ export function refreshedSelection(model: FleetModel, previous: Selection | null
       if (!previous.sensor) return previous;
     }
   }
-  const first = model.tabs.active.values().next().value?.lead;
+  const first = model.tabs.unread.values().next().value?.lead ?? model.unmuted.values().next().value?.lead
+    ?? model.muted.values().next().value?.lead;
   const sensor = first ? model.sensors.get(first.sensorId) : groupLeader([...model.sensors.values()]);
   return sensor ? selectSensor(model, sensor, null, first) : null;
 }

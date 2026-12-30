@@ -63,7 +63,6 @@ pub(crate) enum Condition {
     Unmapped,
     Learning,
     InRange,
-    Paused,
     Stale,
     Incomplete,
     Watch,
@@ -87,7 +86,6 @@ pub(crate) enum Kind {
 pub(crate) enum Queue {
     #[default]
     Active,
-    Later,
     History,
 }
 
@@ -113,14 +111,10 @@ pub(crate) enum Decision {
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Action {
     #[default]
-    Acknowledge,
-    Unacknowledge,
-    Snooze,
+    MarkRead,
+    MarkUnread,
     Mute,
     Unmute,
-    Pause,
-    Resume,
-    Wake,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -197,12 +191,9 @@ pub(crate) struct Boundary {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct Attention {
-    pub acknowledged: Option<Severity>,
+    #[serde(rename = "acknowledged")]
+    pub read_through: Option<Severity>,
     pub muted: bool,
-    pub paused: bool,
-    pub until: Option<i64>,
-    pub flights: Option<usize>,
-    pub since: String,
     pub observed: BTreeSet<String>,
 }
 
@@ -217,7 +208,7 @@ pub(crate) struct Assignment {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
-pub(crate) struct Pause {
+pub(crate) struct HistoricalExclusion {
     pub sensor_id: String,
     pub start: String,
     pub end: Option<String>,
@@ -226,6 +217,8 @@ pub(crate) struct Pause {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct Settings {
+    #[serde(rename = "pauses")]
+    pub historical_exclusions: Vec<HistoricalExclusion>,
     pub overrides: BTreeMap<String, Patch>,
     pub archived_limits: BTreeMap<String, Patch>,
     pub quality: BTreeMap<String, Choice>,
@@ -235,7 +228,6 @@ pub(crate) struct Settings {
     pub reviewed: BTreeSet<String>,
     pub review_batches: BTreeMap<String, String>,
     pub reviewed_through: BTreeMap<String, String>,
-    pub pauses: Vec<Pause>,
     pub assignments: BTreeMap<String, Assignment>,
     pub aliases: BTreeMap<String, String>,
     pub sources: BTreeMap<String, String>,
@@ -416,10 +408,8 @@ pub(crate) struct Finding {
     pub recovered: Option<String>,
     pub title: String,
     pub explanation: String,
-    pub acknowledged: bool,
+    pub read: bool,
     pub muted: bool,
-    pub paused: bool,
-    pub snoozed: bool,
     pub evidence: Vec<Evidence>,
     pub drift: Option<DriftLine>,
 }
@@ -507,7 +497,6 @@ pub(crate) enum Edit {
     Attention {
         finding_id: String,
         action: Action,
-        expiry: Option<i64>,
     },
     ReviewEvent {
         event_id: String,

@@ -1,6 +1,7 @@
 import { esc } from "../flight-history/workspace-views";
 import { icon, required } from "../ui";
 import { groups, type Assessment, type EvidenceContext, type Group, type Sensor } from "./api";
+import { attentionButtons, muteButton } from "./attention-buttons";
 import { mountChart } from "./chart";
 import { contextValue, coveragePercent, findingSummary, flightLabel, formatReading, reading, type Anchor } from "./chart-model";
 import { conditionLabel, groupKeys, groupLeader, statusOrder } from "./list-model";
@@ -111,17 +112,21 @@ export function renderEvidence(host: HTMLElement, ctx: EvidenceContext) {
   const peers = family.filter(peer => peer !== s && ["critical", "investigate", "watch"].includes(peer.condition));
   const p = selectedId === null ? s.points.at(-1) : s.points.find(item => item.flightId === selectedId);
   const f = p && flights.get(p.flightId);
+  const cached = !snapshot.revision ? "Refresh the cached view to continue" : "";
+  const locked = cached || (s.condition === "incomplete" ? "Refresh this incomplete aircraft before editing" : "");
+  const buttons = finding?.queue === "active"
+    ? attentionButtons(finding, s.label, "detail", !locked)
+    : muteButton(s.id, s.label, !!snapshot.settings.attention[s.id]?.muted, "detail", !locked);
   if (!p || !f) {
-    host.innerHTML = '<div class="trend-empty">Flight unavailable. Choose another finding or aircraft.</div>';
+    host.innerHTML = `<div class="trend-evidence"><div class="te-row">${esc(s.label)}${buttons}</div>
+      <div class="trend-empty">Flight unavailable. Choose another finding or aircraft.</div></div>`;
     return;
   }
   const index = s.points.indexOf(p);
   const baseline = baselineFor(s, p);
-  const cached = !snapshot.revision ? "Refresh the cached view to continue" : "";
-  const locked = cached || (s.condition === "incomplete" ? "Refresh this incomplete aircraft before editing" : "");
   const missing = cached || f.reason || (!p.raw && !p.sustained ? "No reading on this flight" : "");
   const setup = finding?.kind === "setup" && finding.queue !== "history";
-  const review = finding?.kind === "event" && finding.queue !== "history";
+  const review = finding?.kind === "event" && finding.queue === "active" && finding.evidence.length > 0;
   const rise = s.points.some(item => item.absoluteRaw !== null || item.absoluteSustained !== null);
   const summary = [assessmentReason(p, snapshot.settings), s.warnings.at(0), finding ? findingSummary(s, finding) : ruleSummary(s, p)]
     .filter(Boolean).join(" · ");
@@ -150,7 +155,8 @@ export function renderEvidence(host: HTMLElement, ctx: EvidenceContext) {
           ${action("details", "Evidence", "", "file")}
           ${action("readings", "Flight list", "", "sort")}
           ${action("rule", "Sensor rule", locked, "adjust")}
-          ${action("attention", review ? "Review event" : "Attention", locked)}
+          ${review ? action("review-event", "Review event", locked) : ""}
+          ${buttons}
         </div>
         ${peers.length ? `<div class="te-peers"><small>Flagged</small>
           ${peers.slice(0, 4).map((peer, i) =>
@@ -213,7 +219,8 @@ export function renderEvidence(host: HTMLElement, ctx: EvidenceContext) {
   bind("compare", button => open(button, true));
   bind("profile", () => ctx.control("settings"));
   bind("equip", () => ctx.control("equipment"));
-  for (const kind of ["rule", "quality", "attention"] as const) bind(kind, () => ctx.control(kind));
+  bind("review-event", () => ctx.control("review"));
+  for (const kind of ["rule", "quality"] as const) bind(kind, () => ctx.control(kind));
   for (const button of host.querySelectorAll<HTMLButtonElement>("[data-trend-group]")) {
     const leader = groupLeader(sensors.filter(item => item.group === button.dataset.trendGroup));
     if (leader) button.onclick = () => ctx.selectSensor(leader.id, p.flightId);

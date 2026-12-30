@@ -243,7 +243,7 @@ fn cache_is_scoped_versioned_and_repaired_only_by_reconciliation() {
         .is_none());
     let db = decision_db(&library.db).unwrap();
     for mutation in [
-        "display_version=2",
+        "display_version=3",
         "measurement_version=0",
         "preference_revision=0",
         "contents=x'00'",
@@ -492,7 +492,6 @@ fn last_generation_check_rolls_back_all_writes_and_stale_process_cannot_publish(
     let edit = Edit::Attention {
         finding_id: vfr(&first).id.clone(),
         action: Action::Mute,
-        expiry: None,
     };
     let (audit, _, _) = edits::prepare(
         &db,
@@ -757,6 +756,78 @@ fn superseded_and_cancelled_refreshes_keep_the_last_complete_snapshot() {
 }
 
 #[test]
+fn retired_attention_actions_are_only_accepted_in_audit_history() {
+    let library = Library::new();
+    let session = TrendSession::default();
+    let first = library.scan(&session);
+    let sensor = vfr(&first);
+    let muted = library.apply(
+        &session,
+        &first,
+        Edit::Attention {
+            finding_id: sensor.id.clone(),
+            action: Action::Mute,
+        },
+    );
+    let db = decision_db(&library.db).unwrap();
+    let scope = cached::scope(&library.root, &library.output);
+    let (mut data, version, _) = cached::load(&db, &scope).unwrap();
+    let change = Change {
+        id: "legacy".into(),
+        label: "Attention settings".into(),
+    };
+    let edit = serde_json::json!({"kind":"attention","findingId":sensor.id,"action":"pause","expiry":null});
+    assert!(serde_json::from_value::<Edit>(edit.clone()).is_err());
+    let mut after = serde_json::to_value(&data.settings).unwrap();
+    after["pauses"] = serde_json::json!([{"sensorId":sensor.id,"start":"2026","end":null}]);
+    let audit = serde_json::json!({
+        "change":change, "edit":edit, "affected":[sensor.aircraft],
+        "before":data.settings, "after":after, "previous":data.undo
+    });
+    data.undo = Some(change.clone());
+    data.settings = serde_json::from_value(after).unwrap();
+    db.execute(
+        "INSERT INTO trend_audit_v2 VALUES (?1,?2,?3,0,?4)",
+        params![
+            scope,
+            change.id,
+            version + 1,
+            serde_json::to_vec(&audit).unwrap()
+        ],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE trend_preferences_v2 SET revision=?1,contents=?2 WHERE scope=?3",
+        params![version + 1, serde_json::to_vec(&data).unwrap(), scope],
+    )
+    .unwrap();
+    let restarted = TrendSession::default();
+    let warm = library.scan(&restarted);
+    assert_eq!(warm.health, muted.health);
+    let restored = library.apply(
+        &restarted,
+        &warm,
+        Edit::Undo {
+            change_id: change.id,
+        },
+    );
+    assert_eq!(restored.settings, muted.settings);
+    assert_eq!(
+        restored.undo.as_ref().unwrap().id,
+        muted.undo.as_ref().unwrap().id
+    );
+    let unmuted = library.apply(
+        &restarted,
+        &restored,
+        Edit::Attention {
+            finding_id: sensor.id.clone(),
+            action: Action::Unmute,
+        },
+    );
+    assert_eq!(unmuted.settings, first.settings);
+}
+
+#[test]
 fn native_intents_check_scope_evidence_and_incomplete_aircraft() {
     let library = Library::new();
     let session = TrendSession::default();
@@ -802,21 +873,20 @@ fn native_intents_check_scope_evidence_and_incomplete_aircraft() {
     let attention = |action| Edit::Attention {
         finding_id: "event".into(),
         action,
-        expiry: None,
     };
-    let snooze = check(attention(Action::Snooze)).unwrap();
-    assert_eq!(snooze.attention["event"].since, latest);
-    assert_eq!(snooze.attention["event"].flights, Some(5));
-    assert!(snooze.attention["event"].observed.contains("run B"));
+    let read = check(attention(Action::MarkRead)).unwrap();
     assert_eq!(
-        check(attention(Action::Acknowledge)).unwrap().attention["event"].acknowledged,
+        read.attention["event"].read_through,
         Some(Severity::Investigate)
     );
-    assert!(check(attention(Action::Mute)).unwrap().attention[&sensor.id].muted);
-    assert_eq!(
-        check(attention(Action::Pause)).unwrap().pauses[0].start,
-        latest
-    );
+    assert!(read.attention["event"].observed.contains("run B"));
+    assert!(read.reviewed.is_empty());
+    assert!(check(attention(Action::Mute)).is_err());
+    let mute = Edit::Attention {
+        finding_id: sensor.id.clone(),
+        action: Action::Mute,
+    };
+    assert!(check(mute).unwrap().attention[&sensor.id].muted);
     let review = |id: &str| Edit::ReviewEvent {
         event_id: "event".into(),
         observed_evidence_ids: vec![id.into()],
@@ -871,6 +941,9 @@ fn native_intents_check_scope_evidence_and_incomplete_aircraft() {
         check(qualify(Decision::Include)).unwrap().qualified[&first.id].decision,
         Decision::Include
     );
+    Arc::get_mut(&mut live.snapshot).unwrap().settings = read;
+    let (audit, _, _) = edits::prepare(&db, live, attention(Action::MarkUnread), false).unwrap();
+    assert!(!audit.after.attention.contains_key("event"));
     let snap = Arc::get_mut(&mut live.snapshot).unwrap();
     Arc::get_mut(&mut snap.fleet)
         .unwrap()
@@ -952,7 +1025,7 @@ fn upgrade_keeps_new_events_unread_even_on_a_known_flight() {
         .iter()
         .find(|f| f.kind == Kind::Event && &f.opened == flight)
         .unwrap();
-    assert!(!event.acknowledged && upgraded.health.unread > 0);
+    assert!(!event.read && upgraded.health.unread > 0);
     assert!(upgraded.settings.attention.is_empty());
     assert!(upgraded.changes.iter().any(|e| e.series_id == event.id));
     assert!(!upgraded.added.contains(flight));
@@ -1004,7 +1077,6 @@ fn locked_first_recording_defers_activation_until_the_upgrade_can_be_verified() 
     let edit = Edit::Attention {
         finding_id: sensor.id.clone(),
         action: Action::Mute,
-        expiry: None,
     };
     assert!(session
         .edit(&library.db, pending.revision, edit, false)

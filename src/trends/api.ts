@@ -60,17 +60,17 @@ export type Role = "unmapped" | "receiverVfr" | "pathVfr" | "rssi" | "cellSpread
 
 export type Severity = "watch" | "investigate" | "critical";
 
-export type Condition = "unavailable" | "contextOnly" | "unmapped" | "learning" | "inRange" | "paused" | "stale" | "incomplete" | "watch" | "investigate" | "critical";
+export type Condition = "unavailable" | "contextOnly" | "unmapped" | "learning" | "inRange" | "stale" | "incomplete" | "watch" | "investigate" | "critical";
 
 export type Kind = "trend" | "drift" | "event" | "setup" | "streak";
 
-export type Queue = "active" | "later" | "history";
+export type Queue = "active" | "history";
 
 export type Direction = "above" | "below";
 
 export type Decision = "inherit" | "include" | "exclude" | "explainable";
 
-export type Action = "acknowledge" | "unacknowledge" | "snooze" | "mute" | "unmute" | "pause" | "resume" | "wake";
+export type Action = "markRead" | "markUnread" | "mute" | "unmute";
 
 export interface Critical {
   enabled: boolean;
@@ -134,13 +134,7 @@ export interface Boundary {
 }
 
 export interface Attention {
-  acknowledged: Severity | null;
   muted: boolean;
-  paused: boolean;
-  until: number | null;
-  flights: number | null;
-  since: string;
-  observed: string[];
 }
 
 export interface Assignment {
@@ -148,12 +142,6 @@ export interface Assignment {
   confirmedMeaning: string;
   role: Role;
   defaults: Patch | null;
-}
-
-export interface Pause {
-  sensorId: string;
-  start: string;
-  end: string | null;
 }
 
 export interface Settings {
@@ -166,7 +154,6 @@ export interface Settings {
   reviewed: string[];
   reviewBatches: Record<string, string>;
   reviewedThrough: Record<string, string>;
-  pauses: Pause[];
   assignments: Record<string, Assignment>;
   aliases: Record<string, string>;
   sources: Record<string, string>;
@@ -292,10 +279,8 @@ export interface Finding {
   recovered: string | null;
   title: string;
   explanation: string;
-  acknowledged: boolean;
+  read: boolean;
   muted: boolean;
-  paused: boolean;
-  snoozed: boolean;
   evidence: Evidence[];
   drift?: DriftLine | null;
 }
@@ -337,7 +322,7 @@ export type Edit =
   | {kind: "qualify"; aircraftId: string; flightId: string; decision: Decision; reason: string}
   | {kind: "configure"; scopeId: string; patch: Patch}
   | {kind: "equipment"; scopeId: string; firstFlightId: string; note: string; proposalId: string | null}
-  | {kind: "attention"; findingId: string; action: Action; expiry: number | null}
+  | {kind: "attention"; findingId: string; action: Action}
   | {kind: "reviewEvent"; eventId: string; observedEvidenceIds: string[]}
   | {kind: "assign"; calculationIds: string[]; group: Group; confirmedMeaning: string; role: Role; defaults: Patch | null}
   | {kind: "linkHistory"; sourceIds: string[]; canonicalId: string; resolution: string}
@@ -371,7 +356,7 @@ export interface TrendsView {
   refreshUnits(): void;
 }
 export type ChartRange = "all" | "last20" | "since";
-export type ControlKind = "settings" | "rule" | "equipment" | "quality" | "explain" | "attention" | "assign" | "link" | "sources" | "flights";
+export type ControlKind = "settings" | "rule" | "equipment" | "quality" | "explain" | "review" | "assign" | "link" | "sources" | "flights";
 export interface ControlContext {
   snapshot: TrendSnapshot;
   sensor: Sensor | null;

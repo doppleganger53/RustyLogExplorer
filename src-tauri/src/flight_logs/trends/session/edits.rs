@@ -42,7 +42,9 @@ pub(super) fn prepare(
     } else {
         (draft.apply(&edit)?, None)
     };
-    if !preview && draft.settings == snapshot.settings {
+    // Retired actions can have identical effective settings. Undo still
+    // needs to advance the pointer to the preceding change.
+    if !preview && inverse.is_none() && draft.settings == snapshot.settings {
         return Err("There are no changes to apply.".into());
     }
     if draft.affected.is_empty() {
@@ -63,7 +65,7 @@ pub(super) fn prepare(
     let undo = inverse.unwrap_or_else(|| Some(change.clone()));
     let audit = Audit {
         change,
-        edit,
+        edit: serde_json::to_value(edit).map_err(|e| e.to_string())?,
         affected: draft.affected,
         before: snapshot.settings.clone(),
         after: draft.settings,
@@ -214,12 +216,8 @@ impl<'a> Draft<'a> {
                 self.equipment(scope_id, first_flight_id, note, proposal_id.as_deref())?;
                 Ok("Equipment change")
             }
-            Edit::Attention {
-                finding_id,
-                action,
-                expiry,
-            } => {
-                self.attention(finding_id, *action, *expiry)?;
+            Edit::Attention { finding_id, action } => {
+                self.attention(finding_id, *action)?;
                 Ok("Attention settings")
             }
             Edit::ReviewEvent {
@@ -491,76 +489,39 @@ impl<'a> Draft<'a> {
         Ok(())
     }
 
-    fn attention(&mut self, id: &str, action: Action, expiry: Option<i64>) -> Result<(), String> {
-        let finding = self
-            .prior
-            .health
-            .findings
-            .iter()
-            .find(|f| f.id == id && f.queue != Queue::History);
-        let sensor = self.sensor(finding.map_or(id, |f| &f.sensor_id))?;
-        let latest = self.latest(&sensor.aircraft)?;
-        if expiry.is_some() && action != Action::Snooze {
-            return Err("Only a snooze has an expiry.".into());
-        }
-        match action {
-            Action::Pause | Action::Resume => {
-                let active = self
-                    .settings
-                    .pauses
-                    .iter_mut()
-                    .find(|p| p.sensor_id == sensor.id && p.end.is_none());
-                match (action, active) {
-                    (Action::Pause, None) => self.settings.pauses.push(Pause {
-                        sensor_id: sensor.id.clone(),
-                        start: latest.to_owned(),
-                        end: None,
-                    }),
-                    (Action::Resume, Some(p)) => {
-                        p.end = Some(latest.max(p.start.as_str()).to_owned())
-                    }
-                    _ => return Err(STALE.into()),
-                }
-            }
+    fn attention(&mut self, id: &str, action: Action) -> Result<(), String> {
+        let state = match action {
             Action::Mute | Action::Unmute => {
-                let entry = self
-                    .settings
-                    .attention
-                    .entry(sensor.id.clone())
-                    .or_default();
-                entry.muted = action == Action::Mute;
-                if *entry == Attention::default() {
-                    self.settings.attention.remove(&sensor.id);
+                self.sensor(id)?;
+                Attention {
+                    muted: action == Action::Mute,
+                    ..Default::default()
                 }
             }
-            _ => {
-                let item = finding.ok_or(STALE)?;
-                let state = self.settings.attention.entry(item.id.clone()).or_default();
-                match action {
-                    Action::Acknowledge => state.acknowledged = Some(item.severity),
-                    Action::Unacknowledge => state.acknowledged = None,
-                    Action::Snooze => {
-                        if expiry.is_some_and(|time| time <= chrono::Utc::now().timestamp_millis())
-                        {
-                            return Err("Choose a future snooze date.".into());
-                        }
-                        state.until = expiry;
-                        state.flights = expiry.is_none().then_some(5);
-                        state.since = latest.to_owned();
-                        state.observed = item.evidence.iter().map(|e| e.id.clone()).collect();
+            Action::MarkRead | Action::MarkUnread => {
+                let item = self
+                    .prior
+                    .health
+                    .findings
+                    .iter()
+                    .find(|f| f.id == id && f.queue == Queue::Active)
+                    .ok_or(STALE)?;
+                self.sensor(&item.sensor_id)?;
+                if action == Action::MarkRead {
+                    Attention {
+                        read_through: Some(item.severity),
+                        observed: item.evidence.iter().map(|e| e.id.clone()).collect(),
+                        ..Default::default()
                     }
-                    Action::Wake => {
-                        state.until = None;
-                        state.flights = None;
-                        state.since.clear();
-                        state.observed.clear();
-                    }
-                    _ => unreachable!(),
-                }
-                if *state == Attention::default() {
-                    self.settings.attention.remove(&item.id);
+                } else {
+                    Attention::default()
                 }
             }
+        };
+        if state == Attention::default() {
+            self.settings.attention.remove(id);
+        } else {
+            self.settings.attention.insert(id.to_owned(), state);
         }
         Ok(())
     }
