@@ -1,358 +1,304 @@
+import { esc } from "../flight-history/workspace-views";
 import { describeError, icon, required } from "../ui";
-import type {
-  ChartRange, ControlKind, Edit, Series, TrendActions, TrendSnapshot, TrendsView,
-} from "./api";
-import { chartWindow } from "./chart-model";
-import { openControl } from "./controls";
+import { groups, type ControlKind, type Group, type TrendActions, type TrendSnapshot, type TrendsView } from "./api";
+import { openControls } from "./controls";
 import { renderEvidence } from "./evidence";
-import { active, inboxRows, statusLabel } from "./list-model";
-import { browseButton, flagTable, mountQueue } from "./list";
+import { mountQueue } from "./list";
+import { breakdown, fleetModel, groupKeys, groupLeader, refreshedSelection, selectSensor,
+  type FleetModel, type Selection } from "./list-model";
+import { mountMatrix } from "./matrix";
 import "./inbox.css";
 
-interface Selection {
-  id: string;
-  flight: string | null;
-  range: ChartRange;
+interface Inbox extends TrendsView {
+  reviewSources(): void;
+  activeCounts(): ReturnType<typeof breakdown>;
 }
 
-interface Undo {
-  label: string;
-  edit: Edit;
-  selection: Selection | null;
-}
-
-const help = `<p>Each sensor starts with the median of its first five valid flights. Compare this fixed reference
-  with the latest five follow-up flights and the five before those.</p>
-  <p>Rebuild Reference recalculates the median from the first five valid flights in the current equipment
-  period, regardless of your selection. Mark Equip. Change starts a new period at the flight you choose.</p>
-  <p>Individual readings count toward the repeat rule. An open alert stays ongoing until three consecutive
-  valid readings are inside the limit. Missing readings do not advance the count.</p>
-  <p>Mark reviewed clears the unread marker. Monitoring continues. Select a flight to inspect its source.</p>
-  <p>Check flight duration, range, throttle, weather and pack changes before drawing conclusions.
-  A minimum or peak cannot tell you how long it lasted or whether the aircraft was at full throttle.</p>`;
-
-export function mountTrends(host: HTMLElement, actions: TrendActions): TrendsView {
+export function mountTrends(host: HTMLElement, actions: TrendActions): Inbox {
   host.classList.add("trend-inbox");
-  host.innerHTML = `<header class="trend-heading">
-    <div><h1>Trend inbox</h1><p data-totals></p><p data-checked></p></div>
-    <nav aria-label="Trend actions">
-      <button class="open-button" data-flags>All flags</button>
-      <button class="open-button" data-help>How it works</button>
-      <button class="open-button" data-updates>Updates</button>
-      <button class="open-button" data-refresh title="Read and verify every active recording">${icon("reset")} Full refresh</button>
-      <button class="open-button" data-customize>${icon("adjust")} Customize</button>
-    </nav></header>
-    <div class="trend-notice" role="status" hidden><span data-status></span>
-      <button class="open-button" data-trend-cancel hidden>Cancel refresh</button>
-      <button class="open-button" data-undo hidden></button></div>
-    <div class="trend-split">
-      <aside class="trend-queue" aria-label="Fleet sensors"></aside>
-      <section class="trend-detail" tabindex="-1" aria-label="Sensor details">
-        <div class="trend-notice" data-exception hidden><span></span>
-          <button class="open-button" data-return>Return to list</button></div>
-        <div data-evidence></div>
-      </section>
-    </div>
-    <dialog class="trend-dialog" aria-labelledby="trend-dialog-heading"><header>
-      <h2 id="trend-dialog-heading"></h2><button class="open-button" data-close>Close</button></header>
-      <div data-body></div>
-    </dialog>`;
+  host.innerHTML = `<div class="trend-split">
+    <aside class="trend-queue" aria-label="Fleet health">
+      <div data-rail></div>
+      <div class="trend-scan">
+        <div><span data-checked></span><button data-updates>Updates</button>
+          <button data-refresh title="Verify all active recordings">${icon("reset")} Full refresh</button>
+          <button data-trend-cancel hidden>Cancel refresh</button></div>
+        <p role="status" data-status hidden></p>
+        <div><button data-issues hidden></button><button data-undo hidden>Undo</button></div>
+      </div>
+      <footer>
+        <button data-quality>${icon("activity")} Data quality</button>
+        <button data-customize>${icon("adjust")} Fleet defaults</button>
+        <button data-help>How it works</button>
+      </footer>
+    </aside>
+    <section class="trend-detail" tabindex="-1" aria-label="Sensor details"><div data-evidence></div></section>
+  </div>
+  <section class="trend-matrix" aria-label="Fleet matrix" hidden></section>
+  <dialog class="trend-dialog" aria-labelledby="trend-help-heading">
+    <form method="dialog"><h2 id="trend-help-heading">How it works</h2><button class="open-button">Close</button></form>
+    <h3>Find an aircraft</h3>
+    <p>Expand an aircraft to see its findings. All findings shows the flat list. Fleet matrix includes aircraft with no open findings.</p>
+    <h3>Explore a reading</h3>
+    <p>Select a point to pin its flight. Change sensors to check the same flight, including missing readings.
+    Compare sustained changes with brief extremes and check the original recording in Telemetry.</p>
+    <h3>Understand a finding</h3>
+    <p>Trends compare qualified flights with a learned reference. Learning starts with seven flights.
+    Events check continuous exposure independently, even during learning. An unavailable sensor cannot confirm normal operation.</p>
+    <h3>Manage attention</h3>
+    <p>The badge counts unread Critical and Investigate incidents. Acknowledging keeps a finding active.
+    Snoozed, muted and paused items appear in Later. Pausing a trend leaves event checks running.
+    History keeps recovered findings, reviewed events and setup changes.</p>
+  </dialog>`;
   const get = (selector: string) => required<HTMLElement>(host, selector);
   const button = (key: string) => required<HTMLButtonElement>(host, `[data-${key}]`);
-  const dialog = required<HTMLDialogElement>(host, ".trend-dialog");
-  const dialogBody = get("[data-body]");
+  const split = get(".trend-split");
+  const matrixHost = get(".trend-matrix");
   const detail = get(".trend-detail");
   const evidence = get("[data-evidence]");
-  const queueHost = get(".trend-queue");
-  const queue = mountQueue(queueHost, render, choose);
+  const help = required<HTMLDialogElement>(host, ".trend-dialog");
   let snapshot: TrendSnapshot | null = null;
-  let status = "";
+  let model: FleetModel | null = null;
   let selection: Selection | null = null;
-  let previous: Selection | null = null;
-  let undo: Undo | null = null;
-  let writing = false;
   let lastFocus: HTMLElement | null = null;
-  let flagsScroll = { top: 0, left: 0 };
-
-  function selected() {
-    return snapshot?.series.find(s => s.id === selection?.id) ?? null;
-  }
-
-  function choose(id: string) {
-    previous = null;
-    if (selection?.id !== id) {
-      selection = { id, flight: null, range: "lifetime" };
-      detail.scrollTop = 0;
-    }
-    render();
-    if (window.matchMedia("(max-width: 790px)").matches) detail.focus();
-  }
-
-  function closeDialogs() {
-    dialog.close();
-    for (const modal of document.querySelectorAll<HTMLDialogElement>(
-      "dialog.trend-control[open], dialog[data-trend-flights][open]"
-    )) modal.close();
-  }
-
-  function showDialog(flags: boolean) {
-    get("#trend-dialog-heading").textContent = flags ? "All flags" : "How it works";
-    dialog.toggleAttribute("data-table", flags);
-    dialogBody.innerHTML = flags ? flagTable(snapshot?.series ?? []) : help;
-    dialog.showModal();
-    dialogBody.scrollTo(flags ? flagsScroll : { top: 0, left: 0 });
-  }
-  dialogBody.onscroll = () => {
-    if (dialog.open && dialog.hasAttribute("data-table")) {
-      flagsScroll = { top: dialogBody.scrollTop, left: dialogBody.scrollLeft };
-    }
-  };
-  button("flags").onclick = () => showDialog(true);
-  button("help").onclick = () => showDialog(false);
-  button("close").onclick = () => dialog.close();
-  button("updates").onclick = actions.updates;
-  button("refresh").onclick = actions.retry;
-  button("customize").onclick = () => control("customize");
-  dialog.onclick = event => {
-    const id = (event.target as Element).closest<HTMLButtonElement>("[data-series]")?.dataset.series;
-    if (!id) return;
-    dialog.close();
-    choose(id);
-    detail.focus({ preventScroll: true });
-  };
-
-  function returnToQueue(browse: boolean) {
-    if (browse) queue.browse(snapshot?.series ?? []);
-    const { rows } = inboxRows(snapshot?.series ?? [], queue.filters());
-    const target = rows.find(s => s.id === (browse ? selection : previous)?.id) ?? rows[0];
-    // Browsing a different aircraft should not replace a flight under inspection.
-    if (!browse) {
-      if (!target) selection = null;
-      else if (target.id === previous?.id) selection = previous;
-      else if (target.id !== selection?.id) selection = { id: target.id, flight: null, range: "lifetime" };
-      previous = null;
-    }
-    if (target) queue.expand(target);
-    render();
-    const focus = queueHost.querySelector<HTMLElement>('.trend-row[aria-pressed="true"]') ??
-      queueHost.querySelector<HTMLElement>(".trend-row") ??
-      required<HTMLElement>(queueHost, "input");
-    focus.focus();
-  }
-  button("return").onclick = () => returnToQueue(false);
-  host.addEventListener("click", event => {
-    if ((event.target as Element).closest("[data-browse]")) returnToQueue(true);
+  let writing = false;
+  const queue = mountQueue(get("[data-rail]"), {
+    update: renderQueue,
+    select: choose,
+    matrix() {
+      split.hidden = true;
+      matrix.show();
+    },
+  });
+  const matrix = mountMatrix(matrixHost, {
+    back() {
+      matrix.hide();
+      split.hidden = false;
+      button("matrix").focus();
+    },
+    inspect,
+    control: kind => control(kind, undefined, true),
+    updates: actions.updates,
   });
 
-  function control(kind: ControlKind, flightId?: string) {
-    if (!snapshot?.revision || writing) return;
-    if (flightId && selection && flightId !== selection.flight) {
-      selection = { ...selection, flight: flightId };
+  function selected() {
+    return model?.sensors.get(selection?.sensor ?? "") ?? null;
+  }
+
+  function choose(id: string, attention = false) {
+    const finding = model?.findings.find(f => f.id === id);
+    const sensor = finding && model?.sensors.get(finding.sensorId);
+    if (!model || !finding || !sensor) return;
+    if (selection?.finding !== finding.id) {
+      selection = selectSensor(model, sensor, null, finding);
+      detail.scrollTop = 0;
       render();
     }
-    const before = snapshot;
-    const saved = selection;
-    openControl(kind, {
-      snapshot, series: selected(), selectedId: saved?.flight ?? null, actions,
+    if (attention) control("attention");
+    else if (window.matchMedia("(max-width: 840px)").matches) detail.focus();
+  }
+
+  function inspect(name: string, group?: Group, findingId?: string) {
+    const aircraft = model?.aircraft.get(name);
+    if (!model || !aircraft) return;
+    const match = aircraft.open.find(f => f.id === findingId);
+    const leader = match ? model.sensors.get(match.sensorId)
+      : groupLeader(aircraft.sensors.filter(s => !group || s.group === group));
+    selection = leader ? selectSensor(model, leader, selection, match) :
+      { aircraft: name, group: group ?? "rf", sensor: null, finding: null,
+        flight: selection?.aircraft === name ? selection.flight : null, range: "last20" };
+    matrix.hide();
+    split.hidden = false;
+    detail.scrollTop = 0;
+    render();
+    detail.focus({ preventScroll: true });
+  }
+
+  function unavailable(current: Selection) {
+    const item = model?.aircraft.get(current.aircraft);
+    evidence.innerHTML = `<div class="trend-empty"><h2>${esc(current.aircraft)} · ${groups[current.group]}</h2>
+      <p>${item?.incomplete ? "Analysis incomplete. See Updates for details." :
+        "No sensor readings available for this subsystem."}</p>
+      ${groupKeys.map(group => `<button class="open-button" data-inspect="${group}"
+        ${item?.sensors.some(s => s.group === group) ? "" : "disabled"}>${groups[group]}</button>`).join("")}
+      <button class="open-button" data-view-matrix>Fleet matrix</button></div>`;
+    for (const target of evidence.querySelectorAll<HTMLButtonElement>("[data-inspect]")) {
+      target.onclick = () => inspect(current.aircraft, target.dataset.inspect as Group);
+    }
+    button("view-matrix").onclick = () => button("matrix").click();
+  }
+
+  function control(kind: ControlKind, flight?: string, fleet = false) {
+    const base = snapshot;
+    if (!base?.revision || writing) return;
+    if (flight && selection && selection.flight !== flight) {
+      selection = { ...selection, flight };
+      renderPoint();
+    }
+    const current = selection;
+    openControls({
+      snapshot: base, actions, kind,
+      sensor: fleet ? null : selected(),
+      finding: fleet ? null : model?.findings.find(f => f.id === current?.finding) ?? null,
+      selectedId: fleet ? null : current?.flight ?? null,
+      isCurrent: () => base === snapshot && current === selection,
       applied(edit, result) {
-        if (snapshot?.root !== result.root || snapshot.output !== result.output) return;
-        if (edit.kind === "equipment") {
-          undo = { label: "equipment change", edit: { kind: "undoEquipment", id: edit.id }, selection: saved };
-          selection = { id: edit.id, flight: edit.flightId, range: "since" };
-        } else if (edit.kind === "rules") {
-          undo = { label: "rule changes", edit: { kind: "rules", rules: before.rules }, selection: saved };
-        } else if (edit.kind === "quality") {
-          undo = { label: "exclusions", selection: saved,
-            edit: { kind: "undoQuality", id: edit.id } };
-        } else {
-          undo = null;
+        if (snapshot !== result || !selection || edit.kind !== "equipment") return;
+        if (selected()?.markers.includes(edit.firstFlightId)) {
+          selection = { ...selection, flight: edit.firstFlightId, range: "since" };
+          renderPoint();
         }
-        render();
       },
     });
   }
-
-  async function apply(edit: Edit, restore?: Undo) {
-    if (writing || !snapshot?.revision) return;
-    writing = true;
+  button("customize").onclick = () => control("settings", undefined, true);
+  button("quality").onclick = () => control("quality");
+  button("help").onclick = () => help.showModal();
+  button("updates").onclick = button("issues").onclick = actions.updates;
+  button("refresh").onclick = actions.retry;
+  button("undo").onclick = async () => {
+    if (writing || !snapshot?.revision || !snapshot.undo) return;
+    writing = button("undo").disabled = true;
     try {
-      const result = await actions.edit(snapshot, edit, false);
-      if (snapshot?.root !== result.root || snapshot.output !== result.output) return;
-      if (restore) {
-        undo = null;
-        selection = restore.selection;
-        render();
-        detail.focus({ preventScroll: true });
-      }
+      await actions.edit(snapshot, { kind: "undo", changeId: snapshot.undo.id }, false);
     } catch (error) {
       actions.error(describeError(error));
     } finally {
       writing = false;
+      button("undo").disabled = !snapshot?.revision;
+      if (button("undo").hidden && !host.hidden) detail.focus({ preventScroll: true });
     }
-  }
-  button("undo").onclick = () => { if (undo) void apply(undo.edit, undo); };
+  };
 
-  function showSeries(data: TrendSnapshot, series: Series, current: Selection) {
-    const chart = chartWindow(series, current.range);
-    if (chart.range !== current.range) selection = current = { ...current, range: chart.range };
-    renderEvidence(evidence, {
-      snapshot: data, series, selectedId: current.flight, ...chart,
-      // A passive rescan or another aircraft's arrival can replace the snapshot
-      // while the pilot is reading an unchanged series in a modal.
-      isCurrent: () => selection === current && (snapshot === data ||
-        (snapshot?.root === data.root && snapshot.output === data.output &&
-          JSON.stringify(selected()) === JSON.stringify(series))),
-      openReading: actions.openReading, control,
-      selectFlight(flight) {
-        selection = { ...current, flight };
-        renderPoint();
-      },
-      selectSeries(id, flight) {
-        previous = current;
-        selection = { ...current, id, flight };
-        render();
-      },
-      setRange(range) {
-        selection = { ...current, range };
-        renderPoint();
-      },
-      toggleReview() {
-        void apply({ kind: "review", id: series.id, reviewed: series.unread });
-      },
-      undoEquipment() {
-        const same = undo?.edit.kind === "undoEquipment" && undo.edit.id === series.id;
-        void apply({ kind: "undoEquipment", id: series.id }, same && undo ? undo : undefined);
-      },
-    });
-  }
-
-  // Arrowing along a chart should not rebuild the fleet list or disturb its scroll.
-  function renderPoint() {
-    const current = selected();
-    if (!snapshot || !selection || !current) return;
-    const focused = evidence.contains(document.activeElement);
-    const scroll = detail.scrollTop;
-    showSeries(snapshot, current, selection);
-    detail.scrollTop = scroll;
-    if (focused) restoreFocus();
-  }
-
-  function heading() {
-    const { series, fleet, checkedAt } = snapshot ?? {};
-    const alerts = series?.filter(active).length ?? 0;
-    const unread = series?.filter(s => s.unread).length ?? 0;
-    get("[data-totals]").textContent = series && fleet ?
-      `${fleet.aircraft.length} aircraft · ${fleet.flights.length} flight${fleet.flights.length === 1 ? "" : "s"} · ${alerts} active alert${alerts === 1 ? "" : "s"} · ` +
-      `${unread} unread change${unread === 1 ? "" : "s"}` : "";
-    get("[data-checked]").textContent = checkedAt ? "Last checked " + new Date(checkedAt).toLocaleString() : "";
-    const incomplete = fleet && (fleet.errors.length || fleet.pending) ?
-      `Incomplete analysis · ${fleet.pending} pending · ${fleet.errors.length} issue${fleet.errors.length === 1 ? "" : "s"}` : "";
-    get("[data-status]").textContent = [status, incomplete].filter(Boolean).join(" · ");
+  function heading(status: string) {
+    const check = get("[data-checked]");
+    check.title = snapshot?.checkedAt ? new Date(snapshot.checkedAt).toLocaleString() : "";
+    check.textContent = snapshot?.checkedAt ?
+      "Checked " + new Date(snapshot.checkedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+    const fleet = snapshot?.fleet;
+    const conflicts = fleet?.conflicts.filter(item => !item.selected).length;
+    const issues = [fleet?.pending && fleet.pending + " pending", conflicts && conflicts + " unresolved",
+      fleet?.incomplete.length && fleet.incomplete.length + " incomplete",
+      fleet?.errors.length && fleet.errors.length + (fleet.errors.length === 1 ? " issue" : " issues"),
+      snapshot?.notices.length && "View notices"].filter(Boolean).join(" · ");
+    button("issues").textContent = issues;
+    button("issues").hidden = !issues;
+    const message = get("[data-status]");
+    message.textContent = status;
+    message.hidden = !status;
+    button("matrix").disabled = !snapshot;
     button("customize").disabled = !snapshot?.revision;
-    button("flags").disabled = !snapshot;
-    button("undo").hidden = !undo;
-    button("undo").textContent = undo ? "Undo " + undo.label : "";
-    get(".trend-notice").hidden = !status && !incomplete && !undo;
+    button("quality").disabled = !snapshot?.revision || !selected();
+    button("undo").disabled = !snapshot?.revision || writing;
+    button("undo").hidden = !snapshot?.undo;
+    button("undo").title = snapshot?.undo ? "Undo " + snapshot.undo.label : "";
   }
 
-  function restoreFocus(keepInView = false) {
-    if (!lastFocus || !host.getClientRects().length) return;
+  function restoreFocus() {
+    if (!lastFocus || host.hidden) return;
     const key = lastFocus.dataset.trendFocus;
     const replacement = key && Array.from(host.querySelectorAll<HTMLElement>("[data-trend-focus]"))
       .find(el => el.dataset.trendFocus === key);
-    const target = lastFocus.isConnected ? lastFocus : replacement || detail;
+    const target = lastFocus.isConnected ? lastFocus : replacement || (split.hidden ? get("[data-matrix-search]") : detail);
     target.focus({ preventScroll: true });
-    if (keepInView && queueHost.contains(target)) target.scrollIntoView({ block: "nearest" });
   }
   host.addEventListener("focusin", event => {
-    if (event.target instanceof HTMLElement && !dialog.contains(event.target)) lastFocus = event.target;
+    if (event.target instanceof HTMLElement && !help.contains(event.target)) lastFocus = event.target;
   });
-  // A background refresh may have replaced the opener while a modal was inspecting a flight.
+  // A live update can replace the modal opener while the pilot is inspecting a draft.
   document.addEventListener("close", event => {
     if (event.target instanceof HTMLDialogElement && document.activeElement === document.body &&
         lastFocus && !lastFocus.isConnected) restoreFocus();
   }, true);
 
-  function render() {
+  function renderQueue() {
     const focused = document.activeElement;
-    const hadFocus = !!focused && host.contains(focused) && !dialog.contains(focused);
-    // Aircraft can change rank during a scan. Follow visible focus only, so
-    // scrolling away from a focused button still leaves the pilot in place.
-    const keepInView = queue.focusInView();
-    const detailScroll = detail.scrollTop;
-    const series = snapshot?.series ?? [];
-    if (!selection) {
-      const first = inboxRows(series, queue.filters()).rows[0];
-      if (first) selection = { id: first.id, flight: null, range: "lifetime" };
+    const rail = get(".trend-groups");
+    const bounds = rail.getBoundingClientRect();
+    const before = focused && rail.contains(focused) ? focused.getBoundingClientRect() : null;
+    queue.render(model, selection, !!snapshot?.revision);
+    if (focused && !focused.isConnected) {
+      restoreFocus();
+      if (before && before.bottom > bounds.top && before.top < bounds.bottom && rail.contains(document.activeElement)) {
+        document.activeElement?.scrollIntoView({ block: "nearest" });
+      }
     }
-    const current = selected();
-    const rows = queue.render(series, selection?.id ?? null, snapshot?.rules.repeat ?? 3);
-    const exception = get("[data-exception]");
-    exception.hidden = !selection || (!!current && rows.includes(current));
-    if (!exception.hidden) {
-      required(exception, "span").textContent = current ?
-        `Temporarily showing ${current.label} outside the current filters · ${statusLabel(current.status)}.` :
-        "This sensor is no longer available in the current fleet.";
-      button("return").textContent = rows.length ? "Return to list" : "Clear selection";
-    }
-    heading();
-    if (snapshot && current && selection) showSeries(snapshot, current, selection);
-    else evidence.innerHTML = `<div class="trend-empty"><h2>${!snapshot ? "Waiting for library data" :
-      !series.length ? "No sensor data yet" : "No sensor selected"}</h2>
-      <p>Monitoring continues automatically as recordings arrive.</p>${series.length ? browseButton : ""}</div>`;
-    detail.scrollTop = detailScroll;
-    if (hadFocus && !focused.isConnected) restoreFocus(keepInView);
+  }
+
+  function renderPoint() {
+    const data = snapshot;
+    const current = selection;
+    const sensor = selected();
+    const focused = evidence.contains(document.activeElement);
+    const scroll = detail.scrollTop;
+    if (data && current && sensor) {
+      renderEvidence(evidence, {
+        snapshot: data, sensor, selectedId: current.flight, range: current.range, actions,
+        finding: model?.findings.find(f => f.id === current.finding) ?? null,
+        isCurrent: () => snapshot === data && selection === current && !split.hidden && !host.hidden,
+        control,
+        selectFlight(flight) {
+          selection = { ...current, flight };
+          renderPoint();
+        },
+        selectSensor(id, flight) {
+          const next = model?.sensors.get(id);
+          if (!model || !next) return;
+          selection = selectSensor(model, next, current);
+          if (flight) selection.flight = flight;
+          render();
+        },
+        setRange(range) {
+          selection = { ...current, range };
+          renderPoint();
+        },
+      });
+    } else if (current) unavailable(current);
+    else evidence.innerHTML = `<div class="trend-empty"><h2>${data ? "No sensor readings yet" : "Waiting for library data"}</h2>
+      <p>Trends checks accepted flights automatically as recordings arrive.</p></div>`;
+    detail.scrollTop = scroll;
+    if (focused) restoreFocus();
+  }
+
+  function render() {
+    button("quality").disabled = !snapshot?.revision || !selected();
+    renderQueue();
+    renderPoint();
+  }
+
+  function closeDialogs() {
+    help.close();
+    for (const modal of document.querySelectorAll<HTMLDialogElement>(
+      "dialog.trend-controls[open], dialog.te-drawer[open]"
+    )) modal.close();
   }
 
   render();
   return {
     setSnapshot(next, message) {
-      status = message;
-      if (snapshot === next) {
-        heading();
-        return;
-      }
-      if (snapshot && (snapshot.root !== next?.root || snapshot.output !== next.output)) {
-        queue.reset("Changes");
-        flagsScroll = { top: 0, left: 0 };
-        selection = previous = undo = lastFocus = null;
-        detail.scrollTop = 0;
-        closeDialogs();
-      } else if (undo?.edit.kind === "undoQuality") {
-        const id = undo.edit.id;
-        // The backend serializes omissions in sorted order.
-        if (JSON.stringify(snapshot?.omitted[id] ?? []) !== JSON.stringify(next?.omitted[id] ?? [])) undo = null;
-      } else if (snapshot?.revision === 0 && next?.revision && selection) {
-        // The cached default selection may have been deleted or archived
-        // while the app was closed. Do not strand the inbox on a dead row.
-        const current = next.series.find(s => s.id === selection?.id);
-        if (!current) {
-          selection = previous = null;
+      if (snapshot !== next) {
+        if (snapshot && (snapshot.root !== next?.root || snapshot.output !== next.output)) {
+          closeDialogs();
+          queue.reset();
+          matrix.reset();
+          split.hidden = false;
+          selection = lastFocus = null;
           detail.scrollTop = 0;
-        } else if (selection.flight && !current.points.some(p => p.flightId === selection?.flight)) {
-          selection = { ...selection, flight: null };
         }
+        snapshot = next;
+        model = next && fleetModel(next);
+        selection = model && refreshedSelection(model, selection);
+        const focused = matrixHost.contains(document.activeElement);
+        matrix.render(model, !!next?.revision);
+        if (focused) restoreFocus();
+        render();
       }
-      snapshot = next;
-      queue.refresh(next?.fleet.aircraft ?? [], next?.series ?? []);
-      if (dialog.open && dialog.hasAttribute("data-table")) {
-        const focused = dialog.contains(document.activeElement);
-        const key = (document.activeElement as HTMLElement | null)?.dataset.trendFocus;
-        const top = dialogBody.scrollTop, left = dialogBody.scrollLeft;
-        dialogBody.innerHTML = flagTable(next?.series ?? []);
-        dialogBody.scrollTo(left, top);
-        if (focused && key) {
-          const target = Array.from(dialog.querySelectorAll<HTMLElement>("[data-trend-focus]"))
-            .find(el => el.dataset.trendFocus === key);
-          (target ?? button("close")).focus({ preventScroll: true });
-        }
-      }
-      render();
+      heading(message);
     },
     hide: closeDialogs,
-    show() {
-      restoreFocus();
-    },
-    refreshUnits: render,
+    show: restoreFocus,
+    refreshUnits: renderPoint,
+    reviewSources: () => control("sources", undefined, true),
+    activeCounts: () => breakdown(model?.tabs.active.values() ?? []),
   };
 }

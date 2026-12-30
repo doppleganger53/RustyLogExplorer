@@ -1,14 +1,17 @@
 //! Passive fleet monitoring. No command in this module writes a logbook.
 mod feed;
-mod score;
+mod health;
+mod measure;
+mod model;
 pub(crate) mod session;
+mod signals;
 pub(crate) use session::TrendSession;
 
 use crate::telemetry::RecordingInterval;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Fleet {
     aircraft: Vec<String>,
@@ -21,8 +24,15 @@ struct Fleet {
     manual: usize,
     library_changed: bool,
     updates: Vec<FileUpdate>,
-    #[serde(skip)]
+    #[serde(default)]
     incomplete: BTreeSet<String>,
+    #[serde(default)]
+    pending_flights: Vec<model::PendingFlight>,
+    #[serde(default)]
+    conflicts: Vec<model::SourceConflict>,
+    // Flight Logs always sees the original decisions even after a Trends-only resolution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    original_flights: Option<Vec<Flight>>,
     errors: Vec<String>,
 }
 
@@ -57,6 +67,14 @@ struct Flight {
     manual: bool,
     #[serde(skip)]
     interval: Option<RecordingInterval>,
+    #[serde(skip)]
+    summary: model::Summary,
+    #[serde(skip)]
+    path: std::path::PathBuf,
+    #[serde(default)]
+    source_name: String,
+    #[serde(skip)]
+    conflict: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -111,64 +129,35 @@ struct Period {
     metric: Option<Metric>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-enum Status {
-    Learning,
-    New,
-    Ongoing,
-    Recovered,
-    InRange,
-    Paused,
-    Unavailable,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Point {
-    flight_id: String,
-    suspect: Option<String>,
-    value: Option<f64>,
-    reason: Option<String>,
-    hit: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Transition {
-    flight_id: String,
-    status: Status,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Series {
-    id: String,
-    aircraft: String,
-    label: String,
-    unit: String,
-    metric: Metric,
-    // Same component independent of units. Pair only within aircraft and metric family.
-    component: String,
-    peak: bool,
-    relative: bool,
-    rule: Rule,
-    points: Vec<Point>,
-    markers: Vec<String>,
-    reference: Vec<String>,
-    recent: Vec<String>,
-    previous: Vec<String>,
-    fixed: Option<f64>,
-    current: Option<f64>,
-    change: Option<f64>,
-    previous_change: Option<f64>,
-    threshold: Option<f64>,
-    status: Status,
-    hits: usize,
-    recovery: usize,
-    opened: Option<String>,
-    episode: Option<String>,
-    unread: bool,
-    transitions: Vec<Transition>,
-    warnings: Vec<String>,
+// Factory values in the previous preferences schema, used only during import.
+impl Default for Rules {
+    fn default() -> Self {
+        use Metric::*;
+        Self {
+            repeat: 3,
+            defaults: [
+                (ServoCurrent, 40.0),
+                (ServoTemperature, 20.0),
+                (Vfr, 8.0),
+                (Rpm, 10.0),
+                (ReceiverVoltage, 0.30),
+                (EscTemperature, 25.0),
+                (PackVoltage, 6.0),
+                (CellVoltage, 0.25),
+                (Rssi, 7.0),
+            ]
+            .into_iter()
+            .map(|(metric, limit)| {
+                (
+                    metric,
+                    Rule {
+                        enabled: true,
+                        limit,
+                    },
+                )
+            })
+            .collect(),
+            overrides: BTreeMap::new(),
+        }
+    }
 }

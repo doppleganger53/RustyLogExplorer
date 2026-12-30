@@ -1,6 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { openLogPath, openLogSet, pickLog, releaseLog, sameLogPath, type FlightInterval, type FlightLog } from "./flight-api";
-import { historyApi } from "./flight-history/api";
 import { mountFlightLogs, type OpenedFlight } from "./flight-logs";
 import { mountLibrary } from "./library";
 import { mountPreview, type PreviewRequest } from "./library-preview";
@@ -14,7 +13,8 @@ import { Viewer } from "./viewer";
 import { mountSettings } from "./settings";
 import { monitorFleet, reportMarkup, updatesButton } from "./trends/monitor";
 import type { ReadingRequest } from "./trends/api";
-import { flightLabel, sourceFor } from "./trends/chart-model";
+import { flightLabel } from "./trends/chart-model";
+import { traceView, type TrendTrace, type TraceView } from "./trends/trace";
 import "./style.css";
 
 const app = required<HTMLDivElement>(document, "#app");
@@ -120,7 +120,7 @@ let siteView: ReturnType<typeof mountSites> | null = null;
 let mountedFlight: { log: FlightLog; host: HTMLElement; dispose?: () => void; pause?: () => void; refreshUnits?: () => void } | null = null;
 
 const viewer = new Viewer(telemetryPage, () => void browse(), showError);
-let reviewUpdates = false;
+let reviewUpdates: [aircraft?: string, candidateId?: string] | null = null;
 required(telemetryPage, ".viewer-heading").insertAdjacentHTML("beforeend",
   `<a href="#trends" data-trend-shortcut>${icon("activity")}<span>Trends<small></small></span>${icon("chevronRight")}</a>`);
 const monitor = monitorFleet(app, {
@@ -128,10 +128,10 @@ const monitor = monitorFleet(app, {
   settled: (path): Promise<boolean> => library.whenSettled(path),
   reconcile: (path): void => library.refreshPassive(path),
   publish: data => logbookView?.fleetUpdated(data),
-  review() {
-    if (!flightLogsPage.hidden && logbookView) logbookView.reviewUpdates();
+  review(aircraft, candidateId) {
+    if (!flightLogsPage.hidden && logbookView) logbookView.reviewUpdates(aircraft, candidateId);
     else {
-      reviewUpdates = true;
+      reviewUpdates = [aircraft, candidateId];
       location.hash = "flight-logs";
     }
   },
@@ -145,7 +145,12 @@ const library = mountLibrary(required(libraryPage, "[data-library-content]"), as
   } else if (request.role === "compare") {
     if (!currentLog) throw new Error("Open the primary recording first or check the logs to compare in Library.");
     if (sameLogPath(request.path, currentLog.sourcePath)) throw new Error("Choose a different recording from the primary.");
-    viewer.setComparison(await openLogPath(request.path, "compare"));
+    const primary = currentLog;
+    const comparison = await openLogPath(request.path, "compare");
+    if (currentLog !== primary) return;
+    if (flightOrigin && "returnTo" in flightOrigin && flightOrigin.returnTo === "trends") {
+      showRecording(currentLog, null, { comparisons: [comparison] });
+    } else viewer.setComparison(comparison);
     location.hash = "telemetry";
   } else {
     showRecording(await openLogPath(request.path));
@@ -281,33 +286,41 @@ async function openPreview({ path, destination, flight, target }: PreviewRequest
   } : null, { destination, target });
 }
 
-async function openTrendReading({ snapshot, series, flight, point, isCurrent }: ReadingRequest): Promise<boolean> {
+async function openTrendReading({ snapshot, point, anchor, findingId, baselineFlightId, contributor, isCurrent }: ReadingRequest): Promise<boolean> {
   const request = ++readingRequest;
   const route = routeRevision;
+  const previousLogId = currentLog?.logId ?? null;
   const current = () => request === readingRequest && route === routeRevision &&
-    location.hash === "#trends" && !browsing && isCurrent();
-  const { root, output } = snapshot;
-  const history = await historyApi.load(root, output, series.aircraft);
+    location.hash === "#trends" && !browsing && isCurrent() && monitor.snapshot() === snapshot &&
+    (currentLog?.logId ?? null) === previousLogId;
   if (!current()) return false;
-  const match = sourceFor(series, flight, point, history.sources);
-  const stale = "This reading is no longer available. Refresh Trends and try again.";
-  if (!match) throw new Error(stale);
+  const trace = await invoke<TrendTrace>("trend_trace", {
+    revision: snapshot.revision, pointId: point.id, anchor, findingId, baselineFlightId,
+  });
+  if (!current()) return false;
+  const { primary, baseline } = trace;
+  const flight = snapshot.fleet.flights.find(f => f.id === point.flightId);
+  const reference = baseline && snapshot.fleet.flights.find(f => f.id === baselineFlightId);
+  if (!flight || primary.flightId !== point.flightId || primary.anchorRow !== point[anchor]?.row
+      || baseline?.flightId !== baselineFlightId || (baseline && !reference)) {
+    throw new Error("This reading is no longer available. Refresh Trends and try again.");
+  }
 
   // Keep the existing Telemetry recording usable if the pilot moves on while
   // this file opens. Release only the unused ID after validating the result.
-  const { candidate, target } = match;
-  const previousLogId = currentLog?.logId ?? null;
-  const log = await openLogPath(candidate.path, "primary", {
-    root, aircraft: series.aircraft, digest: flight.digest, previousLogId,
+  const log = await openLogPath(primary.path, "primary", {
+    root: snapshot.root, aircraft: primary.aircraft, digest: primary.digest, previousLogId,
   });
   let unused: string | null = log.logId;
   try {
-    if (!current() || (currentLog?.logId ?? null) !== previousLogId) return false;
-    if (!log.channels.some(c => c.id === target.channelId)) throw new Error(stale);
+    if (!current()) return false;
+    const view = traceView(log, trace, reference ? flightLabel(reference) : "", contributor);
+    const { path, startSeconds, endSeconds, startSourceRow, endSourceRow } = primary;
     clearError();
     showRecording(log, {
-      source: candidate, aircraft: series.aircraft, label: flightLabel(flight), sourceLabel: log.fileName, returnTo: "trends",
-    }, { destination: "telemetry", target: { ...target, onlyChannel: true } });
+      source: { path, startSeconds, endSeconds, startSourceRow, endSourceRow }, aircraft: primary.aircraft,
+      label: flightLabel(flight), sourceLabel: log.fileName, returnTo: "trends",
+    }, { destination: "telemetry", target: { channelId: view.selected[0], sourceRow: primary.anchorRow, onlyChannel: true }, trace: view });
     unused = previousLogId;
     return true;
   } finally {
@@ -316,7 +329,7 @@ async function openTrendReading({ snapshot, series, flight, point, isCurrent }: 
 }
 
 function showRecording(log: FlightLog, origin: OpenedFlight | ViewerFlight | null = null,
-  { destination, target, comparisons }: { destination?: PreviewRequest["destination"]; target?: SampleTarget; comparisons?: FlightLog[] } = {}): void {
+  { destination, target, comparisons, trace }: { destination?: PreviewRequest["destination"]; target?: SampleTarget; comparisons?: FlightLog[]; trace?: TraceView } = {}): void {
   mountedFlight?.dispose?.();
   mountedFlight = null;
   flightPage.replaceChildren();
@@ -325,7 +338,7 @@ function showRecording(log: FlightLog, origin: OpenedFlight | ViewerFlight | nul
   focusFlightOrigin = origin !== null;
   returnTarget = null;
   siteView?.setRecording(log.sourcePath);
-  viewer.setLog(log, origin ? { ...origin.source, label: origin.label } : null, target, comparisons);
+  viewer.setLog(log, origin ? { ...origin.source, label: origin.label } : null, target, comparisons, trace);
   if (destination && location.hash !== "#" + destination) location.hash = destination;
   else if (location.hash === "#flight-map" || location.hash === "#telemetry") void setRoute();
   else location.hash = "telemetry";
@@ -406,6 +419,7 @@ async function browse(): Promise<void> {
   }
 
   clearError();
+  ++readingRequest;
   browsing = true;
   openButton.disabled = true;
   openLabel.textContent = "Opening…";
@@ -471,8 +485,8 @@ async function setRoute(): Promise<void> {
     }
     if (route === "flight-logs") logbookView?.show();
     if (route === "flight-logs" && reviewUpdates) {
-      reviewUpdates = false;
-      logbookView?.reviewUpdates();
+      logbookView?.reviewUpdates(...reviewUpdates);
+      reviewUpdates = null;
     }
     if (route === "flight-logs" && returnTarget) {
       logbookView?.returnToSource(returnTarget);
@@ -495,7 +509,7 @@ async function setRoute(): Promise<void> {
         mountModels(modelsPage, {
           telemetryAircraft: () => {
             const snap = monitor.snapshot();
-            return snap ? [...new Set(snap.series.map(s => s.aircraft))].sort() : [];
+            return snap ? [...new Set(snap.fleet.aircraft)].sort() : [];
           },
           openFlightLogs: () => { location.hash = "flight-logs"; },
           openTrends: () => { location.hash = "trends"; },

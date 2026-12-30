@@ -1,5 +1,6 @@
 use std::fs;
 
+use super::super::model::{Patch, Role};
 use super::*;
 use crate::flight_detection::{analyze_bytes, MetricPolicy};
 use crate::flight_logs::{decision_db, history::tests::synthetic, remember};
@@ -9,6 +10,10 @@ fn scan(root: &Path) -> Fleet {
 }
 
 fn scan_mode(root: &Path, mode: Scan) -> Fleet {
+    scan_with(root, mode, &Settings::default())
+}
+
+fn scan_with(root: &Path, mode: Scan, settings: &Settings) -> Fleet {
     READS.with_borrow_mut(Vec::clear);
     let database = root.join("state.sqlite3");
     let fleet = collect(
@@ -17,6 +22,7 @@ fn scan_mode(root: &Path, mode: Scan) -> Fleet {
         &database,
         &mut decision_db(&database).unwrap(),
         "scope",
+        settings,
         mode,
         || Ok(()),
         |_, _| {},
@@ -128,12 +134,13 @@ fn unstamped_or_invalid_analysis_is_verified_once() {
     let db = decision_db(&root.join("state.sqlite3")).unwrap();
     for mutation in [
         "DROP TABLE trend_file_stamps",
-        "UPDATE trend_measurements SET intervals=x'00'",
-        "UPDATE trend_measurements SET version=0",
-        "UPDATE trend_measurements SET policy='other'",
-        "UPDATE trend_measurements SET aircraft='other'",
-        "UPDATE trend_measurements SET scope='other' WHERE scope='scope'",
-        "DELETE FROM trend_measurements",
+        "UPDATE trend_measurements_v2 SET intervals=x'00'",
+        "UPDATE trend_measurements_v2 SET version=0",
+        "UPDATE trend_measurements_v2 SET policy='other'",
+        "UPDATE trend_measurements_v2 SET predicates='other'",
+        "UPDATE trend_measurements_v2 SET aircraft='other'",
+        "UPDATE trend_measurements_v2 SET scope='other' WHERE scope='scope'",
+        "DELETE FROM trend_measurements_v2",
     ] {
         db.execute(mutation, []).unwrap();
         let repaired = scan(root);
@@ -158,6 +165,7 @@ fn replacement_during_warm_replay_does_not_publish_stale_analysis() {
         &database,
         &mut decision_db(&database).unwrap(),
         "scope",
+        &Settings::default(),
         Scan::Incremental,
         || Ok(()),
         |done, _| {
@@ -245,6 +253,34 @@ fn replay_save_and_renumber_keep_exact_in_flight_identity() {
         .as_ref()
         .unwrap()
         .contains("Conflicting"));
+    let candidates = &conflict.conflicts[0];
+    assert_eq!(candidates.options.len(), 2);
+    let mut settings = Settings::default();
+    settings
+        .sources
+        .insert(candidates.id.clone(), flight.id.clone());
+    let selected = resolve_sources(&conflict, &settings);
+    assert_eq!(selected.flights.len(), 1);
+    assert_eq!(selected.flights[0].id, flight.id);
+    assert_eq!(selected.flights[0].number, Some(8));
+    assert_eq!(selected.flights[0].path, original);
+    assert_eq!(
+        selected.original_flights.as_ref().unwrap()[0].id,
+        conflict.flights[0].id
+    );
+    let restored = resolve_sources(&selected, &Settings::default());
+    assert_eq!(restored.flights.len(), 1);
+    assert_eq!(restored.flights[0].id, conflict.flights[0].id);
+    assert!(restored.conflicts[0].selected.is_none());
+    fs::write(
+        root.join("Falcon-2026-08-03.csv"),
+        synthetic().replace(";123;", ";125;"),
+    )
+    .unwrap();
+    let third = resolve_sources(&scan(root), &settings);
+    assert_eq!(third.conflicts[0].options.len(), 3);
+    assert!(third.conflicts[0].selected.is_none());
+    assert!(third.flights[0].interval.is_none());
 }
 
 #[test]
@@ -277,10 +313,450 @@ fn a_revised_decision_applies_to_all_copies_without_reparsing() {
     let mut aircraft = Aircraft::default();
     let mut fleet = Fleet::default();
     let interval = scan(root).flights.remove(0).interval.unwrap();
-    aircraft.observe(&mut fleet, &analysis.sha256, pending, interval, None);
+    aircraft.observe(
+        &mut fleet,
+        &analysis.sha256,
+        (pending, interval, Summary::default()),
+        "flight.csv",
+        None,
+    );
     aircraft.finish("Falcon", &mut fleet);
     assert_eq!(fleet.pending, 1);
+    assert_eq!(fleet.pending_flights[0].candidate_id, candidate.id);
+    assert_eq!(fleet.pending_flights[0].path, "flight.csv");
     assert!(fleet.flights.is_empty());
+}
+
+#[test]
+fn v2_cache_uses_channel_predicates_and_keeps_legacy_measurements() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    let db = decision_db(&root.join("state.sqlite3")).unwrap();
+    db.execute_batch(
+        "CREATE TABLE trend_measurements (intervals BLOB);
+                      INSERT INTO trend_measurements VALUES (x'0123');",
+    )
+    .unwrap();
+    fs::write(root.join("Falcon-2026-08-01.csv"), synthetic()).unwrap();
+    fs::write(root.join("Wren-2026-08-01.csv"), synthetic()).unwrap();
+    let fleet = scan(root);
+    let id = receiver(&fleet.flights[0]).id.clone();
+    let mut settings = Settings::default();
+    settings.overrides.insert(
+        id.clone(),
+        Patch {
+            absolute: Some(12.),
+            ..Default::default()
+        },
+    );
+    assert!(!needs_remeasurement(
+        &fleet,
+        &Settings::default(),
+        &settings
+    ));
+    assert_eq!(scan_with(root, Scan::Incremental, &settings).read_count, 0);
+    let before = settings.clone();
+    settings.overrides.get_mut(&id).unwrap().event_threshold = Some(99.);
+    assert!(needs_remeasurement(&fleet, &before, &settings));
+    let changed = scan_with(root, Scan::Incremental, &settings);
+    assert_eq!((changed.read_count, changed.analyzed), (1, 1));
+    assert_eq!(receiver(&changed.flights[0]).id, id);
+    assert_eq!(scan_with(root, Scan::Incremental, &settings).read_count, 0);
+    settings.overrides.get_mut(&id).unwrap().event_seconds = Some(6.);
+    assert_eq!(scan_with(root, Scan::Incremental, &settings).read_count, 1);
+    let original: Vec<u8> = db
+        .query_row("SELECT intervals FROM trend_measurements", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(original, [1, 35]);
+}
+
+fn receiver(flight: &Flight) -> &super::super::model::Observation {
+    flight
+        .summary
+        .observations
+        .iter()
+        .find(|o| o.role == Role::ReceiverVfr)
+        .unwrap()
+}
+
+#[test]
+fn enablement_edits_reuse_raw_runs_but_threshold_edits_remeasure() {
+    use super::super::model::{Critical, Direction, Severity};
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    fs::write(root.join("Falcon-2026-08-01.csv"), synthetic()).unwrap();
+    let id = receiver(&scan(root).flights[0]).id.clone();
+    let mut disabled = Settings::default();
+    disabled.overrides.insert(
+        id.clone(),
+        Patch {
+            event_enabled: Some(false),
+            event_threshold: Some(99.),
+            critical: Some(Critical {
+                enabled: false,
+                threshold: 95.,
+                direction: Direction::Below,
+                seconds: 3.,
+                unit: "%".into(),
+                period: "initial".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    );
+    let fleet = scan_with(root, Scan::Incremental, &disabled);
+    let runs = &receiver(&fleet.flights[0]).runs;
+    assert!(runs.iter().any(|r| r.severity == Severity::Critical));
+    assert!(runs.iter().any(|r| r.severity == Severity::Investigate));
+    let mut enabled = disabled.clone();
+    let patch = enabled.overrides.get_mut(&id).unwrap();
+    patch.event_enabled = Some(true);
+    let limit = patch.critical.as_mut().unwrap();
+    limit.enabled = true;
+    assert!(!needs_remeasurement(&fleet, &disabled, &enabled));
+    let warm = scan_with(root, Scan::Incremental, &enabled);
+    assert_eq!(warm.read_count, 0);
+    assert_eq!(receiver(&warm.flights[0]).runs, *runs);
+    let mut stricter = enabled.clone();
+    stricter
+        .overrides
+        .get_mut(&id)
+        .unwrap()
+        .critical
+        .as_mut()
+        .unwrap()
+        .seconds = 30.;
+    assert!(needs_remeasurement(&fleet, &enabled, &stricter));
+    let changed = scan_with(root, Scan::Incremental, &stricter);
+    assert_eq!(changed.read_count, 1);
+    assert!(!receiver(&changed.flights[0])
+        .runs
+        .iter()
+        .any(|r| r.severity == Severity::Critical));
+}
+
+#[test]
+fn one_recording_can_have_different_hardware_predicates_across_a_boundary() {
+    use super::super::model::{period_key, Boundary, Critical, Direction, Severity};
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    let mut text = synthetic();
+    let second = text.replace("2026-08-01T09:", "2026-08-01T10:");
+    text.push_str(second.split_once('\n').unwrap().1);
+    fs::write(root.join("Falcon-2026-08-01.csv"), text).unwrap();
+    let initial = scan(root);
+    let second = &initial.flights[1];
+    let id = &receiver(second).id;
+    let mut before = Settings::default();
+    before.equipment.push(Boundary {
+        scope_id: id.clone(),
+        first_flight_id: second.id.clone(),
+        start: second.display_start.clone(),
+        ..Default::default()
+    });
+    let critical = |period: &str, threshold| Patch {
+        critical: Some(Critical {
+            enabled: true,
+            threshold,
+            direction: Direction::Below,
+            seconds: 3.,
+            unit: "%".into(),
+            period: period.into(),
+            hardware: "Test receiver".into(),
+            provenance: "pilot".into(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let archived = period_key(id, "initial");
+    before
+        .archived_limits
+        .insert(archived.clone(), critical("initial", 75.));
+    let fleet = scan_with(root, Scan::Incremental, &before);
+    let mut after = before.clone();
+    after
+        .overrides
+        .insert(id.clone(), critical(&second.id, 95.));
+    assert!(needs_remeasurement(&fleet, &before, &after));
+    let preview = remeasure(
+        &fleet,
+        root,
+        &root.join("books"),
+        &root.join("state.sqlite3"),
+        &before,
+        &after,
+    )
+    .unwrap();
+    let hit = |f: &Flight| {
+        receiver(f)
+            .runs
+            .iter()
+            .any(|r| r.severity == Severity::Critical)
+    };
+    assert!(!hit(&preview.flights[0]));
+    assert!(hit(&preview.flights[1]));
+    let refreshed = scan_with(root, Scan::Incremental, &after);
+    assert_eq!(refreshed.read_count, 1);
+    for (a, b) in refreshed.flights.iter().zip(&preview.flights) {
+        assert_eq!(a.summary, b.summary);
+    }
+    assert_eq!(scan_with(root, Scan::Incremental, &after).read_count, 0);
+    let mut old_limit = after.clone();
+    old_limit
+        .archived_limits
+        .insert(archived, critical("initial", 90.));
+    assert!(needs_remeasurement(&refreshed, &after, &old_limit));
+    let updated = scan_with(root, Scan::Incremental, &old_limit);
+    assert_eq!(updated.read_count, 1);
+    assert!(hit(&updated.flights[0]));
+    assert_eq!(updated.flights[1].summary, refreshed.flights[1].summary);
+}
+
+#[test]
+fn exposure_preview_verifies_only_affected_recordings_and_never_replaces_cached_summaries() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    let falcon = root.join("Falcon-2026-08-01.csv");
+    let wren = root.join("Wren-2026-08-01.csv");
+    fs::write(&falcon, synthetic()).unwrap();
+    fs::write(&wren, synthetic()).unwrap();
+    let fleet = scan(root);
+    let before = Settings::default();
+    let mut after = before.clone();
+    after.overrides.insert(
+        receiver(&fleet.flights[0]).id.clone(),
+        Patch {
+            event_threshold: Some(99.),
+            ..Default::default()
+        },
+    );
+    let preview = || {
+        remeasure(
+            &fleet,
+            root,
+            &root.join("books"),
+            &root.join("state.sqlite3"),
+            &before,
+            &after,
+        )
+    };
+    fs::remove_file(&wren).unwrap();
+    let result = preview().unwrap();
+    assert!(receiver(&fleet.flights[0]).runs.is_empty());
+    assert!(!receiver(&result.flights[0]).runs.is_empty());
+    assert_eq!(result.flights[1].summary, fleet.flights[1].summary);
+    assert_eq!(scan(root).read_count, 0);
+    fs::write(&falcon, synthetic().replace(";123;", ";125;")).unwrap();
+    assert!(preview().unwrap_err().contains("changed"));
+}
+
+#[test]
+fn linked_aircraft_dedupe_copies_and_withhold_later_overlaps_until_resolved() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    let alias = root.join("Swift-2026-08-01.csv");
+    fs::write(root.join("Falcon-2026-08-01.csv"), synthetic()).unwrap();
+    fs::write(&alias, synthetic()).unwrap();
+    let mut settings = Settings::default();
+    settings.aliases.insert("Swift".into(), "Falcon".into());
+    let linked = resolve_sources(&scan(root), &settings);
+    assert_eq!(linked.original_flights.as_ref().unwrap().len(), 2);
+    assert_eq!(linked.flights.len(), 1);
+    assert_eq!(linked.flights[0].aircraft, "Falcon");
+    assert!(linked.conflicts.is_empty());
+    fs::write(&alias, synthetic().replace(";123;", ";125;")).unwrap();
+    let conflict = resolve_sources(&scan(root), &settings);
+    assert!(conflict.flights.is_empty());
+    assert_eq!(conflict.conflicts.len(), 1);
+    let choice = &conflict.conflicts[0];
+    settings
+        .sources
+        .insert(choice.id.clone(), choice.options[1].id.clone());
+    let selected = resolve_sources(&conflict, &settings);
+    assert_eq!(selected.flights.len(), 1);
+    assert_eq!(selected.flights[0].aircraft, "Swift");
+    assert_eq!(selected.conflicts.len(), 1);
+    let unlinked = resolve_sources(&selected, &Settings::default());
+    assert_eq!(unlinked.flights.len(), 2);
+    assert!(unlinked.conflicts.is_empty());
+}
+
+#[test]
+fn partial_overlap_in_distinct_recordings_requires_a_choice_and_keeps_originals() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    fs::write(root.join("Falcon-2026-08-01.csv"), synthetic()).unwrap();
+    let offset = synthetic()
+        .replace("T09:03:", "T09:04:")
+        .replace("T09:02:", "T09:03:")
+        .replace("T09:01:", "T09:02:")
+        .replace("T09:00:", "T09:01:");
+    fs::write(root.join("Falcon-2026-08-02.csv"), offset).unwrap();
+    let mut settings = Settings::default();
+    let unresolved = project(scan(root), &settings);
+    assert_eq!(unresolved.original_flights.as_ref().unwrap().len(), 2);
+    assert!(unresolved.flights.is_empty());
+    let conflict = &unresolved.conflicts[0];
+    let id = &conflict.options[0].id;
+    settings.sources.insert(conflict.id.clone(), id.clone());
+    let resolved = resolve_sources(&unresolved, &settings);
+    assert_eq!(resolved.flights.len(), 1);
+    assert_eq!(&resolved.flights[0].id, id);
+    assert_eq!(resolved.original_flights.as_ref().unwrap().len(), 2);
+    let undo = resolve_sources(&resolved, &Settings::default());
+    assert!(undo.flights.is_empty());
+    assert_eq!(undo.conflicts.len(), 1);
+}
+
+#[test]
+fn linked_calculations_keep_source_assignments_across_edits_and_cache_reuse() {
+    use super::super::model::{sensor_id, Assignment, Group};
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    fs::write(
+        root.join("Swift-2026-08-01.csv"),
+        synthetic().replace("Load(A)", "Calc(A)"),
+    )
+    .unwrap();
+    let mut settings = Settings::default();
+    settings.aliases.insert("Swift".into(), "Falcon".into());
+    let fleet = scan_with(root, Scan::Incremental, &settings);
+    let f = &fleet.flights[0];
+    let o = f
+        .summary
+        .observations
+        .iter()
+        .find(|o| o.role == Role::Calculated)
+        .unwrap();
+    let target = sensor_id("Falcon", &o.label, &o.original_unit, Role::Calculated);
+    let mut target_only = settings.clone();
+    target_only.assignments.insert(
+        target.clone(),
+        Assignment {
+            role: Role::ReceiverCurrent,
+            group: Group::Receiver,
+            confirmed_meaning: "Receiver load".into(),
+            ..Default::default()
+        },
+    );
+    assert!(!needs_remeasurement(&fleet, &settings, &target_only));
+    assert_eq!(
+        scan_with(root, Scan::Incremental, &target_only).read_count,
+        0
+    );
+    let mut assigned = target_only.clone();
+    assigned.assignments.insert(
+        o.id.clone(),
+        Assignment {
+            role: Role::ServoCurrent,
+            group: Group::Servos,
+            confirmed_meaning: "Recorded servo current".into(),
+            ..Default::default()
+        },
+    );
+    assert!(needs_remeasurement(&fleet, &target_only, &assigned));
+    let changed = scan_with(root, Scan::Incremental, &assigned);
+    assert_eq!(changed.read_count, 1);
+    assert_eq!(changed.flights[0].id, f.id);
+    assert!(changed.flights[0]
+        .summary
+        .observations
+        .iter()
+        .any(|a| a.id == o.id && a.role == Role::ServoCurrent));
+    let mut other_sensor = assigned.clone();
+    other_sensor.overrides.insert(
+        target,
+        Patch {
+            confirmed: Some(true),
+            ..Default::default()
+        },
+    );
+    assert!(!needs_remeasurement(&changed, &assigned, &other_sensor));
+    let warm = scan_with(root, Scan::Incremental, &other_sensor);
+    assert_eq!(warm.read_count, 0);
+    assert_eq!(warm.flights[0].summary, changed.flights[0].summary);
+    let mut local_sensor = assigned.clone();
+    local_sensor.overrides.insert(
+        o.id.clone(),
+        Patch {
+            confirmed: Some(true),
+            ..Default::default()
+        },
+    );
+    assert!(needs_remeasurement(&changed, &assigned, &local_sensor));
+    assert!(needs_remeasurement(&changed, &assigned, &target_only));
+    let undo = remeasure(
+        &changed,
+        root,
+        &root.join("books"),
+        &root.join("state.sqlite3"),
+        &assigned,
+        &target_only,
+    )
+    .unwrap();
+    assert_eq!(undo.flights[0].summary, f.summary);
+    let refreshed = scan_with(root, Scan::Incremental, &target_only);
+    assert_eq!(refreshed.read_count, 1);
+    assert_eq!(refreshed.flights[0].summary, undo.flights[0].summary);
+}
+
+#[test]
+fn alias_edits_remeasure_both_selected_and_alternate_recordings() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    fs::write(root.join("Swift-2026-08-01.csv"), synthetic()).unwrap();
+    fs::write(
+        root.join("Swift-2026-08-02.csv"),
+        synthetic().replace(";123;", ";125;"),
+    )
+    .unwrap();
+    fs::write(
+        root.join("Falcon-2026-08-03.csv"),
+        synthetic().replace("2026-08-01", "2026-08-03"),
+    )
+    .unwrap();
+    let original = scan(root);
+    let conflict = &original.conflicts[0];
+    let mut before = Settings::default();
+    before
+        .sources
+        .insert(conflict.id.clone(), conflict.options[0].id.clone());
+    before.overrides.insert(
+        receiver(&original.flights[0]).id.clone(),
+        Patch {
+            event_threshold: Some(99.),
+            ..Default::default()
+        },
+    );
+    let selected = project(scan_with(root, Scan::Incremental, &before), &before);
+    assert!(receiver(&selected.flights[1]).runs.is_empty());
+    let mut linked = before.clone();
+    linked.aliases.insert("Swift".into(), "Falcon".into());
+    let preview = remeasure(
+        &selected,
+        root,
+        &root.join("books"),
+        &root.join("state.sqlite3"),
+        &before,
+        &linked,
+    )
+    .unwrap();
+    assert_eq!(preview.flights[1].id, conflict.options[0].id);
+    assert!(!receiver(&preview.flights[1]).runs.is_empty());
+    assert!(preview.conflicts[0]
+        .options
+        .iter()
+        .all(|f| !receiver(f).runs.is_empty()));
+    linked
+        .sources
+        .insert(conflict.id.clone(), conflict.options[1].id.clone());
+    let switched = resolve_sources(&preview, &linked);
+    let refreshed = project(scan_with(root, Scan::Incremental, &linked), &linked);
+    assert_eq!(switched.flights[1].id, conflict.options[1].id);
+    assert_eq!(switched.flights[1].summary, refreshed.flights[1].summary);
+    assert!(!receiver(&switched.flights[1]).runs.is_empty());
 }
 
 #[test]
@@ -334,6 +810,7 @@ fn superseded_scan_does_not_publish_the_inventory() {
             &database,
             &mut decision_db(&database).unwrap(),
             "scope",
+            &Settings::default(),
             Scan::Incremental,
             || {
                 if superseded.get() {
@@ -353,7 +830,7 @@ fn superseded_scan_does_not_publish_the_inventory() {
     let db = decision_db(&database).unwrap();
     assert!(cache::inventory(&db, &root_key(root)).unwrap().is_empty());
     let cached: i64 = db
-        .query_row("SELECT COUNT(*) FROM trend_measurements", [], |row| {
+        .query_row("SELECT COUNT(*) FROM trend_measurements_v2", [], |row| {
             row.get(0)
         })
         .unwrap();
@@ -449,7 +926,7 @@ fn transient_lock_preserves_cached_summary_and_reuses_cache_after_unlock() {
             .unwrap();
         let measurements: i64 = db
             .query_row(
-                "SELECT COUNT(*) FROM trend_measurements WHERE digest=?1",
+                "SELECT COUNT(*) FROM trend_measurements_v2 WHERE digest=?1",
                 [&saved_digest],
                 |row| row.get(0),
             )
@@ -509,7 +986,7 @@ fn transient_lock_preserves_cached_summary_and_reuses_cache_after_unlock() {
     assert_eq!(summary, None);
     let old_measurements: i64 = db
         .query_row(
-            "SELECT COUNT(*) FROM trend_measurements WHERE digest=?1",
+            "SELECT COUNT(*) FROM trend_measurements_v2 WHERE digest=?1",
             [&saved_digest],
             |row| row.get(0),
         )
@@ -579,7 +1056,7 @@ fn non_retryable_corruption_still_updates_cache_and_invalidates_catalog() {
     assert_eq!(summary, None);
     let old_measurements: i64 = db
         .query_row(
-            "SELECT COUNT(*) FROM trend_measurements WHERE digest=?1",
+            "SELECT COUNT(*) FROM trend_measurements_v2 WHERE digest=?1",
             [&old_digest],
             |row| row.get(0),
         )
@@ -592,8 +1069,11 @@ fn recordings(root: &Path, count: usize) {
         let date = format!("2026-08-{day:02}");
         let mut text = synthetic().replace("2026-08-01", &date);
         if day > 5 {
-            // Five reference flights followed by a sustained drop in VFR.
-            text = text.replace(";80;35;", ";60;35;");
+            // Keep normal variation but put the full airborne interval below
+            // the absolute threshold. A single bad sample cannot open an event.
+            for vfr in 80..100 {
+                text = text.replace(&format!(";{vfr};35;"), &format!(";{};35;", vfr - 20));
+            }
         }
         fs::write(root.join(format!("Falcon-{date}.csv")), text).unwrap();
     }
@@ -609,7 +1089,10 @@ fn archive(root: &Path, db: &Connection, filename: &str) {
 
 #[test]
 fn serial_and_parallel_scans_agree_on_flights_alerts_and_persisted_cache() {
-    use super::super::{score, Status};
+    use super::super::{
+        health,
+        model::{Kind, Severity},
+    };
     use std::cell::Cell;
 
     let folder = tempfile::tempdir().unwrap();
@@ -635,6 +1118,7 @@ fn serial_and_parallel_scans_agree_on_flights_alerts_and_persisted_cache() {
                     database,
                     &mut decision_db(database).unwrap(),
                     "scope",
+                    &Settings::default(),
                     mode,
                     || Ok(()),
                     |done, total| {
@@ -650,14 +1134,19 @@ fn serial_and_parallel_scans_agree_on_flights_alerts_and_persisted_cache() {
                 assert!(!reads.contains(&root.join(archived)));
                 assert_eq!(reads.len(), fleet.read_count);
             });
-            let series = score::evaluate(&fleet, &mut Default::default());
-            // Fleet's wire format omits incomplete aircraft and raw intervals.
-            let intervals: Vec<_> = fleet.flights.iter().map(|f| &f.interval).collect();
-            let snapshot =
-                serde_json::to_value((&fleet, &fleet.incomplete, intervals, &series)).unwrap();
-            (fleet, series, snapshot)
+            let settings = Settings::default();
+            let fleet = project(fleet, &settings);
+            let health = health::evaluate(&fleet, &settings, "scope");
+            // The wire format omits native summaries and extrema.
+            let intervals: Vec<_> = fleet
+                .flights
+                .iter()
+                .map(|f| (&f.interval, &f.summary))
+                .collect();
+            let snapshot = serde_json::to_value((&fleet, intervals, &health)).unwrap();
+            (fleet, health, snapshot)
         };
-        let (parallel, series, actual) = run(8, &databases[1]);
+        let (parallel, health, actual) = run(8, &databases[1]);
         let (_, _, expected) = run(1, &databases[0]);
         assert_eq!(actual, expected);
         let db = decision_db(&databases[0]).unwrap();
@@ -666,7 +1155,7 @@ fn serial_and_parallel_scans_agree_on_flights_alerts_and_persisted_cache() {
             [databases[1].to_str().unwrap()],
         )
         .unwrap();
-        for table in ["trend_files", "trend_file_stamps", "trend_measurements"] {
+        for table in ["trend_files", "trend_file_stamps", "trend_measurements_v2"] {
             let sql = format!(
                 "SELECT EXISTS(SELECT * FROM main.{table} EXCEPT SELECT * FROM parallel.{table})
                  OR EXISTS(SELECT * FROM parallel.{table} EXCEPT SELECT * FROM main.{table})"
@@ -674,12 +1163,15 @@ fn serial_and_parallel_scans_agree_on_flights_alerts_and_persisted_cache() {
             let different: bool = db.query_row(&sql, [], |row| row.get(0)).unwrap();
             assert!(!different, "{table} differs");
         }
-        (parallel, series)
+        (parallel, health)
     };
 
-    let (cold, series) = compare(Scan::Full);
+    let (cold, health) = compare(Scan::Full);
     assert_eq!((cold.files, cold.analyzed, cold.errors.len()), (9, 8, 1));
-    assert!(series.iter().any(|s| s.status == Status::New));
+    assert!(health
+        .findings
+        .iter()
+        .any(|f| f.kind == Kind::Event && f.severity == Severity::Investigate));
     assert_eq!(compare(Scan::Incremental).0.read_count, 0);
     let (warm, _) = compare(Scan::Full);
     assert_eq!((warm.read_count, warm.analyzed), (9, 0));
@@ -700,7 +1192,7 @@ fn serial_and_parallel_scans_agree_on_flights_alerts_and_persisted_cache() {
     for database in &databases {
         decision_db(database)
             .unwrap()
-            .execute("DELETE FROM trend_measurements", [])
+            .execute("DELETE FROM trend_measurements_v2", [])
             .unwrap();
     }
     let (rebuilt, _) = compare(Scan::Full);
@@ -758,6 +1250,7 @@ fn parallel_scan_revalidates_inputs_before_publishing_inventory() {
                 &database,
                 &mut decision_db(&database).unwrap(),
                 "scope",
+                &Settings::default(),
                 Scan::Full,
                 || Ok(()),
                 |done, total| {
@@ -789,7 +1282,7 @@ fn parallel_scan_revalidates_inputs_before_publishing_inventory() {
         assert!(cache::inventory(&db, &root_key(root)).unwrap().is_empty());
         if mutation == "archive" {
             let count: i64 = db
-                .query_row("SELECT COUNT(*) FROM trend_measurements", [], |row| {
+                .query_row("SELECT COUNT(*) FROM trend_measurements_v2", [], |row| {
                     row.get(0)
                 })
                 .unwrap();

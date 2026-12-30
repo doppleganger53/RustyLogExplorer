@@ -7,9 +7,8 @@ use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
 
-use super::{cache, open_recording, signature, stamp, Scan};
+use super::{cache, measure, open_recording, signature, stamp, Scan};
 use crate::flight_detection::sha256;
-use crate::flight_logs::history::measure;
 
 const MAX_WORKERS: usize = 8;
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
@@ -237,9 +236,17 @@ impl Pool {
                 continue;
             }
             check()?;
-            let (aircraft, policy) = (analysis.aircraft, analysis.policy);
+            let (aircraft, policy, settings) =
+                (analysis.aircraft, analysis.policy, analysis.settings);
             let measured = self.map(misses, |job| {
-                let flights = measure(&paths[job.index], aircraft, policy, &job.bytes, &job.digest);
+                let flights = measure::recording(
+                    &paths[job.index],
+                    aircraft,
+                    policy,
+                    &job.bytes,
+                    &job.digest,
+                    settings,
+                );
                 (job.index, job.stamp, job.digest, job.copies, flights)
             });
             for (index, stamp, digest, copies, flights) in measured {

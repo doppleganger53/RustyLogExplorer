@@ -535,6 +535,7 @@ fn main() {
             flight_logs::trends::session::trend_cached,
             flight_logs::trends::session::trend_refresh,
             flight_logs::trends::session::trend_edit,
+            flight_logs::trends::session::trace::trend_trace,
             flight_logs::trends::session::trend_cancel,
             flight_logs::trends::session::trend_retry_ready,
             flight_logs::history::flight_log_trace,

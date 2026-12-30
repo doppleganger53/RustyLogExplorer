@@ -432,7 +432,7 @@ export function mountHistory(host: HTMLElement, actions: HistoryActions): Histor
   return {
     updateFleet(active) {
       names = [...new Set([...catalog.logs.map(l => l.aircraft), ...active.aircraft])];
-      accepted = active.flights;
+      accepted = active.originalFlights ?? active.flights;
       renderFleet();
       dirty = true;
       if (!host.closest("[hidden]")) show();
@@ -453,7 +453,7 @@ export function mountHistory(host: HTMLElement, actions: HistoryActions): Histor
       catalog = next;
       root = path;
       scope = "flight-history:" + JSON.stringify([root, catalog.outputDir]);
-      if (initialFleet || previous !== scope) accepted = initialFleet?.flights;
+      if (initialFleet || previous !== scope) accepted = initialFleet?.originalFlights ?? initialFleet?.flights;
       names = [...new Set([...catalog.logs.map(l => l.aircraft), ...catalog.aircraft, ...(initialFleet?.aircraft ?? [])])];
       const selected = [previous === scope ? aircraft : "", read("aircraft")].find(a => a && names.includes(a)) ?? names[0] ?? "";
       if (scope !== previous || selected !== aircraft) {
