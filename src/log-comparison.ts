@@ -3,7 +3,7 @@ import { channelQuantity, channelScale } from "./display-units.js";
 import { channelName } from "./telemetry-units.js";
 import type { Channel, PlotData } from "./flight-api";
 
-export type Alignment = "absolute" | "relative";
+export type Alignment = "absolute" | "relative" | "event";
 export type HorizontalAxis = "clockSeconds" | "elapsedSeconds" | "sampleIndex";
 
 type Values = PlotData["series"][number]["values"];
@@ -16,6 +16,9 @@ interface AxisWindow {
 export interface ComparisonInput {
   data: PlotData;
   matches: ReadonlyMap<number, number>;
+  /** A checked flight can have holes in the detector clock. */
+  gaps?: [number, number][];
+  anchorRow?: number;
 }
 
 interface ComparisonAxis {
@@ -199,7 +202,7 @@ export function createComparisonSet(
       const series = byId.get(compareId);
       if (series?.some(value => value !== null)) values.set(primaryId, series);
     }
-    return values.size ? [{ fileIndex, data, values, times: fillTimeline(data[timeKey]) }] : [];
+    return values.size ? [{ fileIndex, data, values, times: fillTimeline(data[timeKey]), input }] : [];
   });
   if (!usable.length) return null;
 
@@ -218,16 +221,17 @@ export function createComparisonSet(
   const shared: ComparisonAxis = {
     axis, primaryX, primaryOrder, primaryTimes: timed ? primary[timeKey] : undefined, plotX, primarySlots: slots[0],
   };
-  const files = usable.map(({ fileIndex, data, values }, i) => ({
+  const files = usable.map(({ fileIndex, data, values, input }, i) => ({
     ...shared, fileIndex, values, comparisonSlots: slots[i + 1],
     compareSourceRows: data.sourceRows, compareTimes: timed ? data[timeKey] : undefined,
-    ...pairSamples(shared, axes[i].x, axes[i].order, alignment),
+    ...pairSamples(shared, axes[i].x, axes[i].order, alignment, input),
   }));
   return { ...shared, files };
 }
 
 function pairSamples(
   { primaryX, primaryOrder, axis }: ComparisonAxis, compareX: number[], compareOrder: number[], alignment: Alignment,
+  { gaps, anchorRow, data }: ComparisonInput,
 ) {
   const timed = axis !== "sampleIndex";
   const cursorX = alignment === "relative" && timed ? compareX.map((value) => Math.max(0, value)) : compareX;
@@ -239,8 +243,16 @@ function pairSamples(
     cursorX.forEach((time, row) => { if (!firstAtTime.has(time)) firstAtTime.set(time, row); });
     cursorOrder = [...firstAtTime.values()].sort((left, right) => cursorX[left] - cursorX[right]);
   }
+  const anchor = anchorRow === undefined ? -1 : data.sourceRows.indexOf(anchorRow);
+  const gapStarts = gaps?.map(g => g[0]);
   const compareRows = primaryX.map((value, index) => {
     if (!timed) return Math.min(index, compareX.length - 1);
+    if (alignment === "event") {
+      // Unlike log-relative alignment, negative positions are real samples.
+      if (value === 0 && anchor >= 0) return anchor;
+      const gap = gaps && gapStarts && gaps[lowerBound(gapStarts, value) - 1];
+      if (gap && value < gap[1]) return null;
+    }
     const target = alignment === "relative" ? Math.max(0, value) : value;
     return nearestRow(cursorX, cursorOrder, target);
   });

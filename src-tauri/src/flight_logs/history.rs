@@ -66,7 +66,10 @@ const MAX_FILES: usize = 256;
 
 // Detector buckets are chronological but CSV rows need not be. Use the same
 // accepted stamps even when Telemetry picked a different clock for plotting.
-fn flight_times(clock: &[Option<Stamp>], flight: &Candidate) -> Result<Vec<Option<i64>>, String> {
+pub(super) fn flight_times(
+    clock: &[Option<Stamp>],
+    flight: &Candidate,
+) -> Result<Vec<Option<i64>>, String> {
     let invalid = "Cannot align flight timestamps with this recording.";
     let start = parse_timestamp(&flight.start).ok_or(invalid)?;
     let from = start.utc_nanos().ok_or(invalid)?.div_euclid(1000);

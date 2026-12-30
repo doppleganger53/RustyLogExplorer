@@ -8,6 +8,8 @@
   "include": [
     "src/trends/list-model.ts",
     "src/trends/chart-model.ts",
+    "src/trends/readings.ts",
+    "src/trends/trace.ts",
     "src/trends/forms.ts",
     "src/channel-grouping.ts",
     "src/channel-selection.ts",

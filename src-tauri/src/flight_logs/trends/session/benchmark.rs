@@ -92,7 +92,7 @@ fn trend_refresh_benchmark() {
     if workload == "rebuild" {
         let cleared = Connection::open(&db)
             .unwrap()
-            .execute("DELETE FROM trend_measurements", [])
+            .execute("DELETE FROM trend_measurements_v2", [])
             .unwrap();
         assert_eq!(cleared, files);
     }
@@ -106,7 +106,7 @@ fn trend_refresh_benchmark() {
     assert!(fleet.errors.is_empty(), "{:?}", fleet.errors);
     assert_eq!((fleet.files, fleet.flights.len()), (files, files));
     assert_eq!((fleet.read_count, fleet.analyzed), (reads, analyzed));
-    assert!(!snapshot.series.is_empty());
+    assert!(!snapshot.health.sensors.is_empty());
     let mut public = serde_json::to_value(&snapshot).unwrap();
     public.as_object_mut().unwrap().remove("checkedAt").unwrap();
     let digest = sha256(&serde_json::to_vec(&public).unwrap());
@@ -114,7 +114,7 @@ fn trend_refresh_benchmark() {
         "TREND_RESULT {}",
         serde_json::json!({
             "milliseconds": ms, "reads": reads, "analyzed": analyzed,
-            "series": snapshot.series.len(), "snapshot": digest,
+            "series": snapshot.health.sensors.len(), "snapshot": digest,
         })
     );
 }

@@ -1,80 +1,117 @@
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { defaults, setDisplayUnits } from '../test-results/js/display-units.js';
-import { coverageChange, equipmentOptions, equipmentPoints, limitText, qualitySummary, readLimit, ruleDirection, ruleScale, setupPoints } from '../test-results/js/trends/forms.js';
+import { assessmentReason } from '../test-results/js/trends/readings.js';
+import {
+  criticalLimit, diffPatch, emptyPatch, equipmentOptions, limitText, periodBound, qualityEdit, readLimit, ruleScale,
+} from '../test-results/js/trends/forms.js';
 
 beforeEach(() => setDisplayUnits(defaults));
 
-test('suspect readings count until omitted, independently of missing flights and excluded samples', () => {
-  const before = Array.from({ length: 31 }, (_, i) => ({
-    flightId: String(i), value: i < 2 ? null : i, suspect: i === 30 ? 'Large step' : null,
-  }));
-  const flights = new Map(before.map(({ flightId }) => [flightId, {
-    startSourceRow: 50, endSourceRow: 59, excludedRows: flightId === '30' ? 3 : 0,
-    reason: flightId === '0' ? 'Archived flight' : null,
-  }]));
-  const rows = { rows: 300, excluded: 3, affected: 1 };
-  assert.deepEqual(qualitySummary(before, flights, new Set()), {
-    ...rows, valid: 29, includedSuspects: 1, omitted: 0, missing: 2,
+test('ordinary qualified readings can be excluded, while flight-wide exceptions only include or reset', () => {
+  const sensor = { id: 'servo-2', aircraft: 'Trainer' };
+  const point = { flightId: 'F8', raw: { value: 0.65 }, qualified: true };
+  assert.deepEqual(qualityEdit(sensor, point, false, 'exclude', ' bad connection '), {
+    kind: 'quality', sensorId: 'servo-2', flightId: 'F8', decision: 'exclude', reason: 'bad connection',
   });
-  const after = before.map(p => p.suspect ? { ...p, value: null } : p);
-  assert.deepEqual(qualitySummary(after, flights, new Set(['30'])), {
-    ...rows, valid: 28, includedSuspects: 0, omitted: 1, missing: 2,
+  for (const decision of ['inherit', 'include']) {
+    assert.deepEqual(qualityEdit(sensor, point, true, decision, ''), {
+      kind: 'qualify', aircraftId: 'Trainer', flightId: 'F8', decision, reason: '',
+    });
+  }
+  assert.throws(() => qualityEdit(sensor, point, true, 'exclude', ''), /one sensor/);
+});
+
+test('explanations stay scoped to the reading and Automatic clears the previous reason', () => {
+  const sensor = { id: 'servo-2', aircraft: 'Trainer' };
+  const point = { id: 'point-8', flightId: 'F8', raw: { value: 1.8 }, qualified: true };
+  const note = ' Expected high load ';
+  const target = { kind: 'quality', sensorId: sensor.id, flightId: point.flightId };
+  assert.deepEqual(qualityEdit(sensor, point, false, 'explainable', note), {
+    ...target, decision: 'explainable', reason: note.trim(),
   });
-  assert.equal(coverageChange(before, after), '29/31 → 28/31 valid flights');
-  const setup = points => setupPoints({ points, markers: ['10', '20'] });
-  assert.equal(coverageChange(setup(before), setup(after)), '11/11 → 10/11 valid flights');
-  assert.deepEqual(setupPoints({ points: before, markers: ['unavailable'] }), []);
+  assert.deepEqual(qualityEdit(sensor, point, false, 'explainable', '  '), {
+    ...target, decision: 'explainable', reason: '',
+  });
+  assert.throws(() => qualityEdit(sensor, point, true, 'explainable', note), /one sensor/);
+  assert.deepEqual(qualityEdit(sensor, point, false, 'inherit', note), {
+    ...target, decision: 'inherit', reason: '',
+  });
 });
 
-test('equipment starts must follow the latest marker, even when an older marker is available', () => {
-  const points = ['a', 'b', 'c', 'd'].map(flightId => ({ flightId, value: 1 }));
-  assert.deepEqual(equipmentPoints({ points, markers: [] }), points);
-  assert.deepEqual(equipmentPoints({ points, markers: ['a', 'c'] }), [points[3]]);
-  assert.deepEqual(equipmentPoints({ points, markers: ['a', 'd'] }), []);
-  assert.deepEqual(equipmentPoints({ points, markers: ['a', 'missing'] }), []);
+test('explained readings show the pilot note alongside independent warnings', () => {
+  const point = { id: 'point-8', explained: true, reason: 'Equipment change flight unavailable' };
+  const settings = { quality: { 'point-8': { decision: 'explainable', reason: 'Expected high load' } } };
+  assert.equal(assessmentReason(point, settings), 'Explained · Expected high load · Equipment change flight unavailable');
+  assert.equal(assessmentReason({ ...point, reason: null }, { quality: {} }), 'Explained');
+  assert.equal(assessmentReason({ ...point, explained: false }, settings), point.reason);
 });
 
-test('only a rendered flight after the latest marker can replace the equipment chooser prompt', () => {
-  const points = ['before', 'marker', 'after', 'unavailable', 'gap'].map(flightId => ({
-    flightId, value: flightId === 'gap' ? null : 1,
+test('sparse patches distinguish blank, explicit zero and disabled without overwriting hidden fields', () => {
+  const saved = { ...emptyPatch(), absolute: 0.5, minimumDuration: 45, enabled: true, eventSeconds: 2 };
+  const patch = diffPatch(saved, { absolute: 0, minimumDuration: null, enabled: false });
+  assert.deepEqual(patch, { ...emptyPatch(), absolute: 0, enabled: false, reset: ['minimumDuration'] });
+  assert.equal(diffPatch(saved, { absolute: 0.5, enabled: true, minimumScale: null }), null);
+  assert.equal(diffPatch(undefined, { absolute: null, critical: null }), null);
+  assert.deepEqual(diffPatch(undefined, { absolute: 0, enabled: false }), {
+    ...emptyPatch(), absolute: 0, enabled: false,
+  });
+});
+
+test('equipment choices follow the latest boundary, retain sensor gaps and reject missing intervals', () => {
+  const points = ['before', 'marker', 'after', 'unavailable', 'gap', 'archived'].map(flightId => ({
+    flightId, raw: flightId === 'gap' ? null : { value: 1 },
   }));
-  const flights = new Map(['before', 'marker', 'after', 'gap'].map(id => [id, { id }]));
-  const options = id => equipmentOptions({ points, markers: ['marker'] }, flights, id);
-  const selection = id => options(id).filter(option => option.selected).map(option => option.flight.id);
-  assert.deepEqual(options(null).map(option => option.flight.id), ['after', 'gap']);
-  for (const id of [null, 'before', 'marker', 'unavailable', 'unknown']) {
-    assert.deepEqual(selection(id), []);
+  const flights = new Map(points.filter(p => p.flightId !== 'unavailable')
+    .map(({ flightId: id }) => [id, { id, reason: id === 'archived' ? 'Archived' : null }]));
+  const options = id => equipmentOptions({ points, markers: ['before', 'marker'] }, flights, id);
+  assert.deepEqual(options(null).map(o => [o.flight.id, o.gap]), [['after', false], ['gap', true]]);
+  for (const id of [null, 'before', 'marker', 'archived', 'unavailable', 'unknown']) {
+    assert.ok(options(id).every(option => !option.selected));
   }
-  assert.deepEqual(selection('after'), ['after']);
-  assert.deepEqual(selection('gap'), ['gap']);
+  assert.equal(options('gap').find(option => option.selected).flight.id, 'gap');
+  assert.deepEqual(equipmentOptions({ points, markers: ['marker', 'missing'] }, flights, 'after'), []);
 });
 
-test('rule edits convert temperature differences and preserve untouched precision', () => {
-  setDisplayUnits({ ...defaults, temperature: '°C' });
-  for (const metric of ['servoTemperature', 'escTemperature']) {
-    const { unit, factor } = ruleScale(metric, '°F');
-    assert.equal(unit, '°C');
-    assert.equal(limitText(18, factor), '10');
-    assert.equal(readLimit(10, 20, factor), 18);
-    for (const value of [20, 25, 17.12345678901234]) {
-      assert.equal(readLimit(Number(limitText(value, factor)), value, factor), value);
-    }
-  }
+test('hardware limits bind to the current sensor units, period and documented source', () => {
+  const sensor = { unit: '°C', points: [{ period: 'initial' }, { period: 'F8' }] };
+  const draft = { enabled: true, direction: 'above', threshold: 800, hardware: ' Turbine A ',
+    seconds: 0.5, provenance: 'pilot', note: '' };
+  const limit = criticalLimit(sensor, draft);
+  assert.deepEqual(limit, { ...draft, hardware: 'Turbine A', unit: '°C', period: 'F8' });
+  const reordered = Object.fromEntries(Object.entries(limit).reverse());
+  assert.equal(diffPatch({ ...emptyPatch(), critical: reordered }, { critical: criticalLimit(sensor, draft) }), null);
+  assert.deepEqual(diffPatch({ ...emptyPatch(), critical: limit }, { critical: null }).reset, ['critical']);
+  assert.equal(criticalLimit(sensor, { ...draft, enabled: false }).enabled, false);
+  assert.throws(() => criticalLimit(sensor, { ...draft, hardware: '' }), /hardware/);
+  assert.throws(() => criticalLimit(sensor, { ...draft, provenance: 'manufacturer' }), /reference/);
+  assert.throws(() => criticalLimit(sensor, { ...draft, seconds: 0 }), /exposure/);
+  assert.throws(() => criticalLimit(sensor, { ...draft, threshold: NaN }), /limit/);
 });
 
-test('recorded mode distinguishes a fleet temperature limit from a recorded Celsius channel', () => {
+test('turbine and generic single-path confirmation must be bound to a setup', () => {
+  assert.equal(periodBound({ role: 'turbineEgt' }), true);
+  assert.equal(periodBound({ role: 'pathVfr', device: 'Unspecified path 1' }), true);
+  assert.equal(periodBound({ role: 'pathVfr', device: '900 MHz' }), false);
+  assert.equal(periodBound({ role: 'receiverVfr' }), false);
+});
+
+test('hardware temperatures use offsets, trend differences use factors and precision survives unrelated edits', () => {
+  const sensor = { unit: '°C', originalUnit: '°F' };
+  const absolute = ruleScale(sensor, false);
+  const delta = ruleScale(sensor, true);
+  assert.equal(limitText(800, absolute), '1472');
+  assert.equal(readLimit(1472, null, absolute), 800);
+  assert.equal(limitText(10, delta), '18');
+  for (const scale of [absolute, delta]) {
+    const original = 17.12345678901234;
+    assert.equal(readLimit(Number(limitText(original, scale)), original, scale), original);
+  }
   setDisplayUnits({ ...defaults, temperature: 'recorded' });
-  assert.equal(ruleScale('servoTemperature').unit, '°F');
-  assert.equal(ruleScale('servoTemperature', '°C').factor, 5 / 9);
-  assert.equal(ruleScale('escTemperature', '°F').factor, 1);
-});
-
-test('fleet rule controls distinguish percentage points and relative percentages', () => {
-  assert.equal(ruleScale('vfr').unit, 'pp');
-  assert.equal(ruleScale('packVoltage').unit, '%');
-  assert.equal(ruleScale('cellVoltage').unit, 'V');
-  assert.equal(ruleDirection('servoCurrent'), 'Peak rises by');
-  assert.equal(ruleDirection('rpm'), 'Peak falls by');
-  assert.equal(ruleDirection('rssi'), 'Minimum falls by');
+  assert.equal(ruleScale(sensor, false).unit, '°F');
+  assert.equal(ruleScale({ ...sensor, originalUnit: '°C' }, false).unit, '°C');
+  setDisplayUnits({ ...defaults, temperature: '°C' });
+  assert.equal(ruleScale(sensor, false).offset, 0);
+  assert.equal(ruleScale({ unit: '%' }, true).unit, 'percentage points');
+  assert.equal(ruleScale({ unit: '%' }, false).unit, '%');
 });

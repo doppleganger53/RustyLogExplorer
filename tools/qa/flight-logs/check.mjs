@@ -840,8 +840,9 @@ try {
   evidence.fleet = await verifyFleet(browser, fleet);
   complete();
 
-  phase = 'reviewed fleet alert and reference survive restart';
+  phase = 'acknowledged fleet finding and reference survive restart';
   await restartSession('fleetRestart', fleetProfile);
+  assert.deepEqual(evidence.sessions.fleet.webviewExceptions, [], 'Fleet WebView exceptions');
   await verifyFleetRestart(browser, fleet, evidence.fleet);
   complete();
 } catch (error) {
@@ -858,6 +859,9 @@ try {
 } finally {
   try {
     await browser?.close();
+    if (evidence.sessions.fleetRestart) {
+      assert.deepEqual(evidence.sessions.fleetRestart.webviewExceptions, [], 'Fleet restart WebView exceptions');
+    }
   } catch (error) {
     evidence.cleanupError = String(error);
   }

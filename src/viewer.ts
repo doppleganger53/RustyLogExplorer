@@ -17,6 +17,8 @@ import { commonMetrics, exclusionNotice, type SampleTarget } from "./recording-m
 import type { ExtremaScope, TrackStyle } from "./telemetry-chart";
 import { describeError, icon, required } from "./ui";
 import "./log-comparison.css";
+import { tracePlot, type TraceView } from "./trends/trace";
+import "./trends/trace.css";
 
 const channelColors = ["#65dfca", "#f4bc72", "#91b8ff", "#f595a9", "#b3dc7c", "#c6a4f3", "#7dd5ef", "#ffa982"];
 
@@ -100,6 +102,8 @@ export class Viewer {
   private readonly extremaScope: HTMLSelectElement;
   private readonly extremaFlight: HTMLOptionElement;
   private readonly compareBar: HTMLElement;
+  private readonly traceTools: HTMLElement;
+  private readonly addRelated: HTMLButtonElement;
   private readonly loadCompare: HTMLButtonElement;
   private readonly compareToggle: HTMLInputElement;
   private readonly compareAlignment: HTMLSelectElement;
@@ -116,6 +120,7 @@ export class Viewer {
   private readonly nextSample: HTMLButtonElement;
 
   private log: FlightLog | null = null;
+  private trace: TraceView | null = null;
   private compareLogs: FlightLog[] = [];
   private compareEntries: HTMLElement[] = [];
   private comparison: ComparisonSet | null = null;
@@ -177,6 +182,11 @@ export class Viewer {
         <aside class="channel-panel" aria-label="Channels">
           <div class="channel-heading"><h2>${icon("layers")} Channels</h2><span data-channel-count>0</span></div>
           <label class="channel-filter">${icon("search")}<input type="search" aria-label="Filter channels" placeholder="Filter channels" disabled /></label>
+          <div data-trace-tools hidden>
+            <button type="button" class="group-action" data-trace-related>Add related channels</button>
+            <span data-trace-anchor></span>
+            <span data-trace-missing></span>
+          </div>
           <div class="grouping-toolbar" hidden>
             <button type="button" class="group-edit" data-edit-groups aria-controls="axis-group-tools" aria-expanded="false">Edit groups</button>
             <span data-group-count hidden></span>
@@ -226,6 +236,7 @@ export class Viewer {
                 <select class="chart-layout" data-compare-alignment disabled>
                   <option value="absolute">Absolute (clock)</option>
                   <option value="relative">Relative (elapsed)</option>
+                  <option value="event" hidden>Event (0 s)</option>
                 </select>
               </label>
               <span class="compare-file" data-compare-file>No compare log</span>
@@ -293,6 +304,13 @@ export class Viewer {
     this.extremaScope = required(host, "[data-extrema-scope]");
     this.extremaFlight = required(this.extremaScope, 'option[value="flight"]');
     this.compareBar = required(host, "[data-compare-bar]");
+    this.traceTools = required(host, "[data-trace-tools]");
+    this.addRelated = required(host, "[data-trace-related]");
+    this.addRelated.onclick = () => {
+      if (!this.trace) return;
+      for (const id of this.trace.related) this.selected.add(id);
+      this.selectionChanged();
+    };
     this.loadCompare = required(host, "[data-load-compare]");
     this.compareToggle = required(host, "[data-compare-toggle]");
     this.compareAlignment = required(host, "[data-compare-alignment]");
@@ -353,8 +371,30 @@ export class Viewer {
     if (button) button.disabled = busy;
   }
 
-  setLog(log: FlightLog, interval: FlightInterval | null = null, target?: SampleTarget, comparisons?: FlightLog[]): void {
+  setLog(log: FlightLog, interval: FlightInterval | null = null, target?: SampleTarget, comparisons?: FlightLog[], trace?: TraceView): void {
     this.disposeChart();
+    if (this.trace) {
+      this.compareLogs = [];
+      this.compareAlignment.value = "relative";
+    }
+    this.trace = trace ?? null;
+    this.traceTools.hidden = !trace;
+    this.loadCompare.hidden = !!trace;
+    this.compareToggle.parentElement!.hidden = this.compareAlignment.parentElement!.hidden = !!trace && !trace.baseline;
+    this.compareFile.hidden = !!trace && !trace.baseline;
+    required<HTMLOptionElement>(this.compareAlignment, 'option[value="event"]').hidden = !trace?.baseline;
+    required<HTMLOptionElement>(this.extremaScope, 'option[value="recording"]').hidden = !!trace;
+    required(this.summary, "h2").textContent = trace ? "Selected flight" : "Whole recording";
+    if (trace) {
+      log = trace.log;
+      this.compareLogs = trace.reference ? [trace.reference] : [];
+      this.compareAlignment.value = trace.reference ? "event" : "relative";
+      this.compareToggle.checked = !!trace.reference;
+      const anchor = trace.window ? "Shaded sustained window" : "Raw extreme";
+      required(this.traceTools, "[data-trace-anchor]").textContent = trace.reference
+        ? anchor + " · Each flight’s own event is at 0 s" : anchor + " · Time from flight start";
+      required(this.traceTools, "[data-trace-missing]").textContent = trace.missing.join("\n");
+    }
     this.pendingTarget = target ?? null;
     this.flightInterval = interval;
     this.showFlightOnPlot = interval !== null;
@@ -363,10 +403,10 @@ export class Viewer {
       this.compareLogs = comparisons;
       this.compareAlignment.value = "relative";
       this.compareToggle.checked = comparisons.length > 0;
-    } else {
+    } else if (!trace) {
       this.compareLogs = this.compareLogs.filter(file => !sameLogPath(file.sourcePath, log.sourcePath));
     }
-    if (interval || !this.compareLogs.length) this.compareToggle.checked = false;
+    if ((interval && !trace) || !this.compareLogs.length) this.compareToggle.checked = false;
     this.syncCompareControls();
     this.renderCompareFiles();
     this.compareBar.hidden = false;
@@ -385,8 +425,8 @@ export class Viewer {
     this.editGroups.parentElement!.hidden = log.channels.length === 0;
     this.setEditingGroups(false);
     this.renderedSelection = [];
-    // A focused inspection is temporary. Only manual choices update preferences.
-    this.selected = target?.onlyChannel ? new Set<number>() : this.channelSelection.initialChannels(log.channels);
+    // Trends is a temporary view. Normal manual choices update preferences.
+    this.selected = trace ? new Set(trace.selected) : target?.onlyChannel ? new Set<number>() : this.channelSelection.initialChannels(log.channels);
     if (comparisons) this.selected = comparisonChannels(this.selected, log.channels, comparisons.map(file => file.channels));
     if (target) this.selected.add(target.channelId);
     this.scales = telemetryUnits(log).scales;
@@ -477,6 +517,10 @@ export class Viewer {
     if (!flightInterval) return;
     this.showFlightOnPlot = !chart || !data;
     if (!chart || !data) return;
+    if (this.trace) {
+      chart.reset();
+      return;
+    }
 
     const first = data.sourceRows.indexOf(flightInterval.startSourceRow);
     const last = data.sourceRows.indexOf(flightInterval.endSourceRow);
@@ -504,6 +548,11 @@ export class Viewer {
     const axis = chart.viewState.axis;
     const x = this.comparison?.primaryX ?? data.x;
     const { min, max } = chart.visibleBounds;
+    if (this.trace) {
+      const start = Math.max(min, x[0]), end = Math.min(max, x[x.length - 1]);
+      const origin = this.trace.origin;
+      return { range: start <= end ? { min: start + origin, max: end + origin } : null, sourceRow };
+    }
 
     if (axis === "elapsedSeconds" && !this.comparison) {
       return { range: { min: Math.max(min, x[0]), max: Math.min(max, x[x.length - 1]) }, sourceRow };
@@ -540,7 +589,7 @@ export class Viewer {
   private syncCompareControls(): void {
     this.loadCompare.disabled = this.browsing || this.pickingCompare;
     this.compareToggle.disabled = this.compareLogs.length === 0;
-    this.compareAlignment.disabled = !this.compareToggle.checked;
+    this.compareAlignment.disabled = !!this.trace || !this.compareToggle.checked;
   }
 
   private async browseCompare(): Promise<void> {
@@ -552,8 +601,9 @@ export class Viewer {
     this.pickingCompare = true;
     this.syncCompareControls();
     try {
-      const log = await pickLog("compare", this.log?.sourcePath);
-      if (log) this.setComparison(log);
+      const primary = this.log;
+      const log = await pickLog("compare", primary?.sourcePath);
+      if (log && primary === this.log) this.setComparison(log);
     } catch (error) {
       this.onError("Could not open comparison log. " + describeError(error));
     } finally {
@@ -575,6 +625,13 @@ export class Viewer {
 
     const selected = new Set(pendingPlot?.selected ?? this.renderedSelection);
     const failed = new Set<number>();
+    if (this.trace?.baseline) {
+      const baseline = this.trace.baseline;
+      const matches = new Map([...baseline.matches].filter(([id]) => selected.has(id)));
+      this.loadedCompare = { primary: data, files: [{ ...baseline, matches }], failed };
+      this.applyCompare();
+      return;
+    }
     this.compareLoading = true;
     this.updateCompareStatus();
     const files = await Promise.all(compareLogs.map(async (file, index) => {
@@ -619,7 +676,8 @@ export class Viewer {
       style.scale = scale;
     }
     if (this.filter.value) this.filterChannels();
-    const next = data && files.length ? createComparisonSet(data, files, this.compareAlignment.value as Alignment) : null;
+    const compared = this.trace?.baseline && files[0] ? [{ ...this.trace.baseline, ...files[0] }] : files;
+    const next = data && compared.length ? createComparisonSet(data, compared, this.compareAlignment.value as Alignment) : null;
 
     const redraw = pendingPlot || next || this.comparison || unitsChanged;
     this.comparison = next;
@@ -676,7 +734,7 @@ export class Viewer {
     this.channelStyles.clear();
     this.channelRows = channels.map((channel, index) => {
       const label = channelName(channel);
-      const column = `Column ${channel.id + 1}`;
+      const column = channel.id < 0 ? "Baseline only" : `Column ${channel.id + 1}`;
       const duplicate = label && (duplicates.get(label.toLowerCase()) ?? 0) > 1;
       const name = duplicate ? `${label} · ${column}` : label || column;
       const scale = this.scales.get(channel.id)!;
@@ -748,6 +806,12 @@ export class Viewer {
   }
 
   private syncSelection(): void {
+    this.addRelated.disabled = !this.trace || this.trace.related.every(id => this.selected.has(id));
+    if (this.trace) {
+      const related = this.trace.related;
+      this.addRelated.title = this.trace.log.channels.filter(c => related.includes(c.id) && !this.selected.has(c.id))
+        .map(c => c.label).join(", ") || "No additional mapped channels";
+    }
     for (const { input, channel } of this.channelRows) input.checked = this.selected.has(channel.id);
     this.channelCount.textContent = `${formatCount(this.selected.size)} / ${formatCount(this.channelRows.length)}`;
     this.channelCount.title = "Selected channels / available channels";
@@ -806,7 +870,7 @@ export class Viewer {
   }
 
   private commitSelection(): void {
-    if (this.log) this.channelSelection.remember(this.log.channels, this.selected);
+    if (this.log && !this.trace) this.channelSelection.remember(this.log.channels, this.selected);
     this.selectionChanged();
   }
 
@@ -847,7 +911,7 @@ export class Viewer {
     if (!log || revision !== this.plotRevision) return;
 
     try {
-      const data = await plotChannels(log.logId, selected);
+      const data = this.trace ? await tracePlot(this.trace, selected, plotChannels) : await plotChannels(log.logId, selected);
       if (revision !== this.plotRevision) return;
       if (data.x.length === 0 || data.series.length === 0) {
         this.disposeChart();
@@ -917,9 +981,10 @@ export class Viewer {
       this.extremaScope.value as ExtremaScope,
       this.flightInterval,
       colors,
+      this.trace,
     );
     required(this.fileInfo, "[data-file-axis]").textContent =
-      axis === "clockSeconds" ? "Clock time" : axis === "elapsedSeconds" ? "Elapsed time" : "Sample index";
+      this.trace?.baseline ? "From event" : axis === "clockSeconds" ? "Clock time" : axis === "elapsedSeconds" ? "Elapsed time" : "Sample index";
     this.axisRanges.hidden = false;
     this.renderAxisRanges();
     const restore = row === undefined ? -1 : data.sourceRows.indexOf(row);
@@ -982,7 +1047,7 @@ export class Viewer {
     const x = this.comparison?.plotX ?? data.x;
     const start = formatAxisPosition(Math.max(min, x[0]), axis);
     const end = formatAxisPosition(Math.min(max, x[x.length - 1]), axis);
-    const suffix = axis === "elapsedSeconds" ? " elapsed" : axis === "sampleIndex" ? " index" : "";
+    const suffix = this.trace?.baseline ? " from event" : axis === "elapsedSeconds" ? " elapsed" : axis === "sampleIndex" ? " index" : "";
     this.range.textContent = `${start} – ${end}${suffix}`;
     this.range.title = this.range.textContent;
     this.range.classList.toggle("is-zoomed", !full);
@@ -1051,6 +1116,12 @@ export class Viewer {
     this.inspectorStatus.classList.toggle("is-pinned", pinned);
     this.inspectorStatus.removeAttribute("title");
     this.inspectorRow.textContent = `Source row ${formatCount(sourceRow)}`;
+    if (this.trace) {
+      // Already checked by the detector. A whole-file readback can use a
+      // different clock and would fill a deliberately blank detector row.
+      this.renderSample(index, log.axisKind, null);
+      return;
+    }
     const cached = this.lastSample?.sourceRow === sourceRow ? this.lastSample : null;
     this.renderSample(index, log.axisKind, cached);
     if (cached) return;
@@ -1125,8 +1196,9 @@ export class Viewer {
   private renderSample(index: number, axisKind: FlightLog["axisKind"], sample: Sample | null): void {
     if (!this.data) return;
     const x = exactNumber(sample?.x ?? this.data.x[index]);
-    const position = axisKind === "elapsedSeconds" ? `${x} s elapsed` : `Index ${x}`;
-    this.inspectorTime.textContent = sample?.timestamp ? `${sample.timestamp} · ${position}` : position;
+    const position = this.trace?.baseline ? `${x} s from event` : axisKind === "elapsedSeconds" ? `${x} s elapsed` : `Index ${x}`;
+    const timestamp = this.trace?.timestamps[index] ?? sample?.timestamp;
+    this.inspectorTime.textContent = timestamp ? `${timestamp} · ${position}` : position;
     if (sample?.hasExclusions) this.inspectorTime.textContent += " · Some readings excluded";
     this.renderComparisonSample(index);
     this.readingCells.forEach(({ element, comparisons, scale, values }, order) => {
@@ -1164,7 +1236,7 @@ export class Viewer {
     const multiple = this.compareLogs.length > 1;
     comparison.files.forEach((file, i) => {
       const span = detail.children[i];
-      const name = multiple ? `#${file.fileIndex + 1} ${this.compareLogs[file.fileIndex].fileName}` : "Compare sample";
+      const name = this.trace?.baseline ? "Baseline" : multiple ? `#${file.fileIndex + 1} ${this.compareLogs[file.fileIndex].fileName}` : "Compare sample";
       const paired = comparisonSample(file, index);
       detail.classList.toggle("is-distant", !multiple && !!paired?.distant);
       span.classList.toggle("is-distant", !!paired?.distant);
@@ -1173,7 +1245,9 @@ export class Viewer {
         return;
       }
       const value = formatAxisPosition(paired.position, axis);
-      const time = axis === "sampleIndex" ? `Index ${value}` : axis === "elapsedSeconds" ? `${value} elapsed` : value;
+      const timestamp = this.trace?.baselineTimes[file.compareRows[index]!];
+      const time = this.trace?.baseline ? `${timestamp ?? "Time missing"} · ${value} from event`
+        : axis === "sampleIndex" ? `Index ${value}` : axis === "elapsedSeconds" ? `${value} elapsed` : value;
       const estimated = paired.estimatedTime ? " · Estimated time" : "";
       const distance = paired.distant ? " · Distant match" : "";
       span.textContent = `${name} · Source row ${formatCount(paired.sourceRow)} · ${time} · Offset ${offsetFormat.format(paired.offset)} ${unit}${estimated}${distance}`;

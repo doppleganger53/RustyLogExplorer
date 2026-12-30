@@ -1,145 +1,185 @@
-//! Before display snapshots, only accepted flight identities and measurements
-//! survived a restart. Book numbers, gaps and decision counts need reconciliation.
+//! Import v1 choices only. Historical raw locks and review identities remain
+//! in the original tables and the revision-stamped import archive.
+use super::super::Rule;
 use super::*;
-use crate::flight_logs::{history::Measurements, trends::Flight};
-use crate::telemetry::time::parse_timestamp;
 
-pub(super) fn restore(
-    db: &Connection,
-    scope: &str,
-    library: &str,
-    stored: &Stored,
-) -> rusqlite::Result<Option<Fleet>> {
-    if stored.seen.is_empty() {
-        return Ok(None);
-    }
-    // Multiple active copies of a recording share a single measurement row.
-    let mut query = db.prepare(
-        "SELECT aircraft, digest, intervals FROM trend_measurements
-         WHERE scope=?1 AND version=?2 AND typeof(intervals)='blob'
-           AND digest IN (SELECT digest FROM trend_files WHERE library=?3)",
-    )?;
-    let mut rows = query.query(params![scope, feed::MEASUREMENT_VERSION, library])?;
-    let mut flights = BTreeMap::new();
-    let mut aircraft = BTreeSet::new();
-    let mut remaining = stored.seen.clone();
-    while let Some(row) = rows.next()? {
-        let name: String = row.get(0)?;
-        let digest: String = row.get(1)?;
-        let bytes: Vec<u8> = row.get(2)?;
-        let Ok(items) = serde_json::from_slice::<Measurements>(&bytes) else {
-            continue;
-        };
-        for (candidate, interval) in items {
-            let id = feed::flight_id(&candidate, &digest);
-            if remaining.get(&id) != Some(&name) {
-                continue;
-            }
-            if candidate.aircraft != name
-                || interval.timing.start_timestamp.as_ref() != Some(&candidate.start)
-                || interval.timing.end_timestamp.as_ref() != Some(&candidate.end)
-            {
-                return Ok(None);
-            }
-            let Some(start) = parse_timestamp(&candidate.start).and_then(|time| time.utc_nanos())
-            else {
-                return Ok(None);
-            };
-            remaining.remove(&id);
-            aircraft.insert(name.clone());
-            let flight = Flight {
-                id,
-                aircraft: candidate.aircraft,
-                display_start: candidate.display_start,
-                duration: candidate.duration,
-                digest: digest.clone(),
-                start_source_row: candidate.start_source_row,
-                end_source_row: candidate.end_source_row,
-                excluded_rows: interval.excluded_rows,
-                interval: Some(interval),
-                ..Flight::default()
-            };
-            if flights.insert((name.clone(), start), flight).is_some() {
-                return Ok(None);
-            }
-        }
-    }
-    // A partial replay could produce a different alert or reference.
-    Ok(remaining.is_empty().then(|| Fleet {
-        aircraft: aircraft.into_iter().collect(),
-        flights: flights.into_values().collect(),
-        ..Fleet::default()
-    }))
+#[derive(Default, Serialize, Deserialize)]
+pub(super) struct Original {
+    pub preferences: Preferences,
+    pub seen: BTreeMap<String, String>,
+    pub transitions: BTreeSet<Event>,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::flight_detection::MetricPolicy;
-    use crate::flight_logs::history::{measure, tests::synthetic};
-
-    fn fixture() -> (Connection, Stored) {
-        let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(
-            "CREATE TABLE trend_files(library, relative, digest);
-             CREATE TABLE trend_measurements(scope, aircraft, digest, version, policy, intervals);
-             INSERT INTO trend_files VALUES ('lib','one','b'), ('lib','copy','b'),
-                  ('lib','two','a'), ('lib','rejected','c'), ('other','two','a');",
-        )
-        .unwrap();
-        let mut stored = Stored::default();
-        for (digest, day) in [("a", "02"), ("b", "01"), ("c", "03")] {
-            let text = synthetic().replace("2026-08-01", &format!("2026-08-{day}"));
-            let items = measure(
-                Path::new("legacy.csv"),
-                "Falcon",
-                &MetricPolicy::default(),
-                text.as_bytes(),
-                digest,
-            )
-            .unwrap();
-            if digest != "c" {
-                stored
-                    .seen
-                    .insert(feed::flight_id(&items[0].0, digest), "Falcon".into());
-            }
-            db.execute(
-                "INSERT INTO trend_measurements VALUES ('scope','Falcon',?1,?2,'{}',?3)",
-                params![
-                    digest,
-                    feed::MEASUREMENT_VERSION,
-                    serde_json::to_vec(&items).unwrap()
-                ],
-            )
-            .unwrap();
-        }
-        (db, stored)
+pub(super) fn read(db: &Connection, scope: &str, revision: i64) -> Result<Original, String> {
+    let bytes: Vec<u8> = db.query_row(
+        "SELECT contents FROM trend_preferences WHERE scope=?1 AND schema_version=1 AND revision=?2",
+        params![scope,revision], |r| r.get(0)
+    ).map_err(|_| "Cannot verify the previous Trends settings version.")?;
+    let original: Original = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("Cannot read previous Trends settings: {e}"))?;
+    let rules = &original.preferences.rules;
+    if !(3..=5).contains(&rules.repeat)
+        || !rules.defaults.keys().eq(Rules::default().defaults.keys())
+        || rules
+            .defaults
+            .values()
+            .chain(rules.overrides.values())
+            .any(|r| !r.limit.is_finite() || r.limit <= 0.0)
+    {
+        return Err("Invalid previous Trends rules. The original settings were preserved.".into());
     }
+    Ok(original)
+}
 
-    #[test]
-    fn restores_only_accepted_intervals_in_order_without_book_numbers() {
-        let (db, stored) = fixture();
-        let fleet = restore(&db, "scope", "lib", &stored).unwrap().unwrap();
-        assert_eq!(fleet.aircraft, ["Falcon"]);
-        assert_eq!(fleet.flights.len(), 2);
-        assert_eq!(fleet.flights[0].digest, "b");
-        assert_eq!(fleet.flights[1].digest, "a");
-        assert!(fleet
+fn roles(metric: Metric) -> &'static [Role] {
+    use Role::*;
+    match metric {
+        Metric::ServoCurrent => &[ServoCurrent],
+        Metric::ServoTemperature => &[ServoTemperature],
+        Metric::EscTemperature => &[EscTemperature],
+        Metric::PackVoltage => &[PackVoltage],
+        Metric::Rpm => &[Rpm],
+        Metric::Vfr => &[ReceiverVfr, PathVfr],
+        Metric::ReceiverVoltage => &[Rail],
+        Metric::CellVoltage => &[CellVoltage],
+        Metric::Rssi => &[Rssi],
+    }
+}
+
+fn patch(metric: Metric, rule: &Rule) -> Patch {
+    let mut result = Patch {
+        enabled: Some(rule.enabled),
+        ..Default::default()
+    };
+    match metric {
+        Metric::ServoCurrent | Metric::Rpm | Metric::PackVoltage => {
+            result.fraction = Some(rule.limit / 100.0)
+        }
+        Metric::ServoTemperature | Metric::EscTemperature => {
+            result.absolute = Some(rule.limit * 5.0 / 9.0)
+        }
+        _ => result.absolute = Some(rule.limit),
+    }
+    result
+}
+
+impl Original {
+    pub(super) fn translate(&self, fleet: &Fleet, data: &mut Stored) {
+        let prefs = &self.preferences;
+        let defaults = Rules::default();
+        let settings = &mut data.settings;
+        data.notices.push("Previous readings and reviews are archived. References now use sustained measurements.".into());
+        if prefs.rules.repeat != defaults.repeat {
+            data.notices.push("Your previous repeat count is archived. Rolling and consecutive rules now have separate opening criteria.".into());
+        }
+        for (&metric, rule) in &prefs.rules.defaults {
+            if defaults.defaults.get(&metric) == Some(rule) {
+                continue;
+            }
+            for &role in roles(metric) {
+                settings
+                    .overrides
+                    .insert(scope_id(None, role), patch(metric, rule));
+            }
+        }
+        let active: BTreeSet<_> = fleet
             .flights
             .iter()
-            .all(|f| f.number.is_none() && f.interval.is_some()));
+            .flat_map(|f| f.summary.observations.iter().map(|o| &o.id))
+            .collect();
+        let mut ambiguous = 0;
+        for (id, series) in &prefs.periods {
+            let Some(info) = series.iter().rev().find(|p| p.metric.is_some()) else {
+                ambiguous += 1;
+                continue;
+            };
+            let metric = info.metric.unwrap();
+            if !roles(metric)
+                .iter()
+                .any(|&role| sensor_id(&info.aircraft, &info.label, &info.unit, role) == *id)
+            {
+                ambiguous += 1;
+                continue;
+            }
+            if let Some(rule) = prefs.rules.overrides.get(id) {
+                settings.overrides.insert(id.clone(), patch(metric, rule));
+            }
+            let mut prior = "initial";
+            for period in series {
+                let Some(first) = period.start.as_ref() else {
+                    continue;
+                };
+                let start = fleet
+                    .flights
+                    .iter()
+                    .find(|f| &f.id == first)
+                    .map(|f| f.display_start.clone())
+                    .or_else(|| period.start_date.clone())
+                    .unwrap_or_default();
+                settings.archived_limits.insert(
+                    period_key(id, prior),
+                    Patch {
+                        confirmed: Some(false),
+                        installation: Some(String::new()),
+                        ..Default::default()
+                    },
+                );
+                settings.equipment.push(Boundary {
+                    scope_id: id.clone(),
+                    first_flight_id: first.clone(),
+                    start,
+                    note: "Imported equipment change".into(),
+                });
+                prior = first;
+            }
+            if (!active.contains(id) || matches!(metric, Metric::Rssi | Metric::CellVoltage))
+                && (prefs.rules.overrides.contains_key(id)
+                    || series.len() > 1
+                    || prefs.omitted.contains_key(id))
+            {
+                ambiguous += 1;
+            }
+        }
+        for (id, omitted) in &prefs.omitted {
+            for flight in omitted {
+                settings.quality.insert(
+                    point_id(id, flight),
+                    Choice {
+                        decision: Decision::Exclude,
+                        reason: "Imported exclusion".into(),
+                    },
+                );
+            }
+        }
+        ambiguous += prefs
+            .rules
+            .overrides
+            .keys()
+            .filter(|id| !prefs.periods.contains_key(*id))
+            .count();
+        if ambiguous > 0 {
+            data.notices.push(format!("{ambiguous} previous channel settings need review. Their original identities and evidence are preserved."));
+        }
     }
 
-    #[test]
-    fn rejects_other_scopes_incomplete_membership_and_corrupt_measurements() {
-        let (db, stored) = fixture();
-        assert!(restore(&db, "other", "lib", &stored).unwrap().is_none());
-        assert!(restore(&db, "scope", "other", &stored).unwrap().is_none());
-        db.execute(
-            "UPDATE trend_measurements SET intervals=x'ff' WHERE digest='b'",
-            [],
-        )
-        .unwrap();
-        assert!(restore(&db, "scope", "lib", &stored).unwrap().is_none());
+    pub(super) fn suppress_duplicates(&self, health: &Health, changes: &mut Vec<Event>) {
+        // v1 transitions refer to a physical series, v2 to an episode. Only
+        // a matching trend transition can be a duplicate. A seen flight is
+        // neither a review of new evidence nor an acknowledgement.
+        let series: BTreeMap<_, _> = health
+            .findings
+            .iter()
+            .filter(|f| f.kind == Kind::Trend)
+            .map(|f| (&f.id, &f.sensor_id))
+            .collect();
+        changes.retain(|event| {
+            let Some(&sensor_id) = series.get(&event.series_id) else {
+                return true;
+            };
+            !self.transitions.contains(&Event {
+                series_id: sensor_id.clone(),
+                ..event.clone()
+            })
+        });
     }
 }

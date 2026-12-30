@@ -207,7 +207,7 @@ export function mountFlightLogs(
   let metricSettings: Settings | null = null;
   let busy = false;
   let refreshPending = false;
-  let reviewUpdatesPending = false;
+  let reviewUpdatesPending: [aircraft?: string, candidateId?: string] | null = null;
   let returnTarget: OpenedFlight | null = null;
   let confirmAction: (() => void) | null = null;
   const selected = new Set<string>();
@@ -215,7 +215,7 @@ export function mountFlightLogs(
   const manage = button("[data-history-manage]");
   const back = button("[data-history-home]");
   const pending = button("[data-log-pending]");
-  pending.onclick = reviewUpdates;
+  pending.onclick = () => reviewUpdates();
   let waitingFiles: string[] = [];
   let fleetKey = "";
   let queuedFleet: TrendSnapshot | null = null;
@@ -241,12 +241,14 @@ export function mountFlightLogs(
     await startReview(false, latest.aircraft, { catalog: latest, active, checked });
   }
 
-  function focusPending() {
+  function focusPending(aircraft?: string, candidateId?: string) {
     if (host.hidden || !review) return;
-    const index = review.candidates.findIndex(c => c.decision === "pending");
+    const index = review.candidates.findIndex(c => c.decision === "pending"
+      && (!aircraft || c.aircraft === aircraft) && (!candidateId || c.id === candidateId));
     if (index < 0) {
       find("[data-review-count]").focus();
-      notice("No pending flights in this review. Check Recording analysis for other issues.");
+      notice(aircraft || candidateId ? "The selected flight is no longer pending. Refresh Trends to check for updates."
+        : "No pending flights in this review. Check Recording analysis for other issues.");
       return;
     }
     if (refresh && refresh.active !== review.candidates[index].aircraft) {
@@ -256,26 +258,30 @@ export function mountFlightLogs(
     focusDecision(review, index);
   }
 
-  function reviewUpdates() {
+  function reviewUpdates(aircraft?: string, candidateId?: string) {
     // Entry from the global update panel can precede initial catalog discovery.
-    if (busy) { reviewUpdatesPending = true; return; }
+    if (busy) { reviewUpdatesPending = [aircraft, candidateId]; return; }
+    const focus = () => focusPending(aircraft, candidateId);
     if (review) {
       showHome(false);
       const known = new Set(review.candidates.filter(c => c.decision === "pending").map(c => c.relativePath));
-      if (waitingFiles.some(path => !known.has(path))) {
+      const missing = aircraft || candidateId
+        ? !review.candidates.some(c => (!aircraft || c.aircraft === aircraft) && (!candidateId || c.id === candidateId))
+        : waitingFiles.some(path => !known.has(path));
+      if (missing) {
         if (hasDraftNotes()) {
           notice("Save or cancel the draft pilot notes before refreshing this review.");
           pilotNotes.focus();
           return;
         }
         const keep = new Set(refresh?.checked ?? []);
-        const active = refresh?.active ?? "";
+        const active = aircraft ?? refresh?.active ?? "";
         ask("New recordings need review", "Review latest flights", element("p",
           "The open review does not cover all pending flights. Refreshing replaces this plan and keeps remembered decisions. Cancel to finish the current plan first."),
-          () => void handle(() => reviewBackups(active, keep), "Finding new flights…")?.then(focusPending));
+          () => void handle(() => reviewBackups(active, keep), "Finding new flights…")?.then(focus));
         return;
       }
-      focusPending();
+      focus();
       return;
     }
     if (hasDraftNotes()) {
@@ -284,7 +290,7 @@ export function mountFlightLogs(
       return;
     }
     if (!currentCatalog()) { notice("Choose a logbook folder and open a library to review updates."); return; }
-    void handle(() => reviewBackups("", new Set()), "Finding aircraft in your backups…")?.then(focusPending);
+    void handle(() => reviewBackups(aircraft ?? "", new Set()), "Finding aircraft in your backups…")?.then(focus);
   }
 
   function currentCatalog() {
@@ -417,8 +423,9 @@ export function mountFlightLogs(
       } else {
         restoreSourceFocus();
         if (reviewUpdatesPending) {
-          reviewUpdatesPending = false;
-          reviewUpdates();
+          const target = reviewUpdatesPending;
+          reviewUpdatesPending = null;
+          if (!host.hidden) reviewUpdates(...target);
         }
       }
     });
@@ -1133,7 +1140,7 @@ export function mountFlightLogs(
   });
   function invalidateContext(): void {
     contextRevision += 1;
-    reviewUpdatesPending = false;
+    reviewUpdatesPending = null;
     queuedFleet = null;
     pending.hidden = true;
     fleetKey = "";

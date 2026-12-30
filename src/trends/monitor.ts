@@ -1,8 +1,7 @@
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { describeError, icon, required } from "../ui";
-import type { TrendActions, TrendSnapshot } from "./api";
+import type { Preview, TrendActions, TrendSnapshot } from "./api";
 import { mountTrends } from "./inbox";
-import { statusLabel } from "./list-model";
 import "./monitor.css";
 
 interface Hooks {
@@ -10,7 +9,7 @@ interface Hooks {
   settled: (root: string) => Promise<boolean>;
   reconcile: (root: string) => void;
   publish: (snapshot: TrendSnapshot) => void;
-  review: () => void;
+  review: TrendActions["review"];
   error: (text: string) => void;
 }
 
@@ -31,7 +30,7 @@ function text<K extends keyof HTMLElementTagNameMap>(tag: K, content: string) {
   return el;
 }
 
-function summary(host: HTMLElement, data: TrendSnapshot, batch: TrendSnapshot) {
+function summary(host: HTMLElement, data: TrendSnapshot, batch: TrendSnapshot, refreshing: boolean) {
   const { fleet } = data;
   const ids = new Set(batch.added);
   const additions = batch.fleet.flights.filter(f => ids.has(f.id));
@@ -59,14 +58,37 @@ function summary(host: HTMLElement, data: TrendSnapshot, batch: TrendSnapshot) {
     text("h3", `Latest update · ${changed.length} new or changed file${changed.length === 1 ? "" : "s"} · ${additions.length} added flight${additions.length === 1 ? "" : "s"}`), counts,
   );
   const flights = new Map(batch.fleet.flights.map(f => [f.id, f]));
-  const labels = new Map(batch.series.map(s => [s.id, s.label]));
+  const sensors = new Map(batch.health.sensors.map(s => [s.id, s.label]));
+  const labels = new Map(batch.health.findings.map(f => [f.id, sensors.get(f.sensorId) ?? f.title]));
   const changes = text("ul", "");
   for (const step of batch.changes) {
     const flight = flights.get(step.flightId);
     if (flight) changes.append(text("li",
-      `${step.aircraft} · ${labels.get(step.seriesId)} · ${flight.displayStart} · ${statusLabel(step.recovered ? "recovered" : "new")}`));
+      `${step.aircraft} · ${labels.get(step.seriesId) ?? "Sensor"} · ${flight.displayStart} · ${step.recovered ? "Recovered" : "Opened"}`));
   }
   if (changes.childElementCount) host.append(text("h3", "Trend changes during this update"), changes);
+  if (fleet.pendingFlights.length) {
+    const list = text("ul", "");
+    for (const flight of fleet.pendingFlights) {
+      const button = text("button", `${flight.aircraft} · ${flight.displayStart} · ${flight.duration}`);
+      button.dataset.pendingId = flight.candidateId;
+      button.disabled = refreshing;
+      button.title = "Review in Flight Logs · " + flight.path;
+      const item = text("li", "");
+      item.append(button);
+      list.append(item);
+    }
+    host.append(text("h3", "Review pending flights in Flight Logs"), list);
+  }
+  if (fleet.conflicts.length) {
+    const list = text("ul", "");
+    for (const item of fleet.conflicts) {
+      list.append(text("li", `${item.aircraft} · ${item.displayStart} · ${item.selected ? "Source selected" : item.reason}`));
+    }
+    host.append(text("h3", "Conflicting recordings"), list);
+  }
+  if (fleet.incomplete.length) host.append(text("h3", "Incomplete aircraft"), text("p", fleet.incomplete.join(" · ")));
+  for (const message of data.notices) host.append(text("p", message));
   if (fleet.errors.length) {
     const errors = text("ul", "");
     for (const problem of fleet.errors) errors.append(text("li", problem));
@@ -105,6 +127,7 @@ export function monitorFleet(app: HTMLElement, hooks: Hooks) {
   const updates = required<HTMLButtonElement>(app, "[data-trend-updates]");
   const report = required<HTMLDialogElement>(app, "[data-trend-report]");
   const body = required<HTMLElement>(report, "[data-report-body]");
+  const sources = required<HTMLButtonElement>(report, "[data-review-sources]");
   let root: string | null = null, output = readOutput();
   let epoch = 0, cacheEpoch = 0, timer = 0, retries = 0;
   let opening = false, fullRequested = false;
@@ -115,31 +138,56 @@ export function monitorFleet(app: HTMLElement, hooks: Hooks) {
   let scanning = -1, cancelled = -1;
   let verifying = false, deferredSignal = false;
 
+  function waitingForUpgrade() {
+    return snapshot?.revision === 0 && !snapshot.checkedAt && snapshot.notices.length > 0;
+  }
+
   function message() {
     if (snapshot?.revision !== 0) return status;
-    const cached = snapshot.checkedAt ? "Cached Trends" : "Cached readings · Verifying previous library";
-    return cached + " · Read-only · " + status;
+    const state = waitingForUpgrade() ? "Settings upgrade waiting for all aircraft to be readable" :
+      snapshot.checkedAt ? "Cached Trends" : "Cached readings · Verifying previous library";
+    return [state, "Read-only", status].filter(Boolean).join(" · ");
   }
 
   function showReport() {
-    if (snapshot?.revision) summary(body, snapshot, batch ?? snapshot);
-    else body.replaceChildren();
+    const focus = (document.activeElement as HTMLElement | null)?.dataset.pendingId;
+    if (snapshot?.revision) summary(body, snapshot, batch ?? snapshot, running);
+    else {
+      body.replaceChildren();
+      if (snapshot?.fleet.incomplete.length) {
+        body.append(text("h3", "Incomplete aircraft"), text("p", snapshot.fleet.incomplete.join(" · ")));
+      }
+      for (const notice of snapshot?.notices ?? []) body.append(text("p", notice));
+    }
     if (snapshot && lastTrigger) body.prepend(text("p", lastTrigger));
     if (message()) body.prepend(text("p", message()));
-    required<HTMLButtonElement>(report, "[data-trend-review]").disabled = !snapshot?.revision;
+    required<HTMLButtonElement>(report, "[data-trend-review]").disabled = !snapshot?.revision || running;
+    sources.hidden = !snapshot?.revision || !snapshot.fleet.conflicts.length;
+    sources.disabled = running;
     required<HTMLButtonElement>(report, "[data-report-retry]").disabled = opening;
     if (!report.open) report.showModal();
+    if (focus) ([...body.querySelectorAll<HTMLButtonElement>("[data-pending-id]")]
+      .find(button => button.dataset.pendingId === focus) ?? required<HTMLButtonElement>(report, "form button"))
+      .focus({ preventScroll: true });
+  }
+  function check(base: TrendSnapshot) {
+    if (!base.revision || snapshot !== base) throw new Error("Flight history changed. Reopen the panel to try again.");
   }
   const actions: TrendActions = {
     openReading: hooks.openReading,
+    review: hooks.review,
+    async preview(base, edit) {
+      check(base);
+      const diff = await invoke<Preview>("trend_edit", { revision: base.revision, edit, preview: true });
+      check(base);
+      return diff;
+    },
     async edit(base, edit, preview) {
-      if (!base.revision || snapshot?.revision !== base.revision) throw new Error("Flight history changed. Reopen the panel to try again.");
+      check(base);
       const result = await invoke<TrendSnapshot>("trend_edit", { revision: base.revision, edit, preview });
-      if (snapshot?.revision !== base.revision) throw new Error("Flight history changed. Reopen the panel to try again.");
-      if (!preview) {
-        snapshot = result;
-        paint();
-      }
+      check(base);
+      snapshot = result;
+      paint();
       return result;
     },
     updates: showReport,
@@ -160,37 +208,61 @@ export function monitorFleet(app: HTMLElement, hooks: Hooks) {
     required<HTMLButtonElement>(host, "[data-refresh]").focus();
   };
   updates.onclick = showReport;
+  sources.onclick = () => {
+    report.close();
+    inbox.reviewSources();
+  };
+  function review(id?: string) {
+    if (running || !snapshot?.revision) return;
+    const target = snapshot.fleet.pendingFlights.find(item => !id || item.candidateId === id);
+    if (id && !target) return;
+    report.close();
+    hooks.review(target?.aircraft, target?.candidateId);
+  }
+  body.onclick = event => {
+    const id = (event.target as Element).closest<HTMLButtonElement>("[data-pending-id]")?.dataset.pendingId;
+    if (id) review(id);
+  };
   required<HTMLAnchorElement>(report, "a").onclick = () => report.close();
   required<HTMLButtonElement>(report, "[data-report-retry]").onclick = () => {
     report.close();
     actions.retry();
   };
-  required<HTMLButtonElement>(report, "[data-trend-review]").onclick = () => {
-    report.close();
-    hooks.review();
-  };
+  required<HTMLButtonElement>(report, "[data-trend-review]").onclick = () => review();
 
+  let counted: TrendSnapshot | null = null;
+  let refreshing: TrendSnapshot | null = null;
   function paint() {
-    const series = snapshot?.series ?? [];
-    const unread = series.filter(s => s.unread).length;
+    // A logbook save can finish before its new Trends revision arrives.
+    // Keep browsing and selection live, but don't open a draft or trace
+    // against a snapshot that is already being superseded. Reuse this
+    // read-only view across progress ticks so focus and scrolling stay put.
+    if (snapshot?.revision && running) {
+      if (!refreshing || counted !== snapshot) refreshing = { ...snapshot, revision: 0 };
+    } else refreshing = null;
+    inbox.setSnapshot(refreshing ?? snapshot, refreshing ? message() + " · Read-only" : message());
+    const unread = snapshot?.health.unread ?? 0;
     badge.hidden = !unread;
     badge.textContent = String(unread);
-    const count = (state: string) => series.filter(s => s.status === state).length;
+    badge.title = `${unread} unread Critical or Investigate incident${unread === 1 ? "" : "s"}`;
     const counts = required<HTMLElement>(shortcut, "small");
-    if (snapshot) {
+    if (snapshot && counted !== snapshot) {
+      const totals = inbox.activeCounts();
       counts.replaceChildren(
-        text("span", count("new") + " new"), text("span", count("ongoing") + " ongoing"),
-        text("span", count("recovered") + " back in range"),
+        text("span", totals.critical + " Critical"), text("span", totals.investigate + " Investigate"),
+        text("span", totals.watch + " Watch"),
       );
-    } else counts.textContent = message();
-    updates.dataset.cached = String(snapshot?.revision === 0);
+    } else if (!snapshot) counts.textContent = message();
+    counted = snapshot;
+    updates.dataset.cached = String(snapshot?.revision === 0 && !waitingForUpgrade());
     updates.dataset.ready = String(!!snapshot?.revision && !running);
     updates.classList.toggle("is-busy", running);
-    updates.classList.toggle("has-issues", !running && !!(snapshot?.fleet.errors.length || snapshot?.fleet.pending || (root && status)));
+    const conflicts = snapshot?.fleet.conflicts.filter(item => !item.selected).length ?? 0;
+    updates.classList.toggle("has-issues", !running && !!(snapshot?.fleet.errors.length || snapshot?.fleet.pending ||
+      conflicts || snapshot?.fleet.incomplete.length || snapshot?.notices.length || (root && status)));
     const issues = snapshot?.fleet.errors.length ?? 0;
-    updates.title = message() || `Library updates · ${snapshot?.fleet.pending || 0} pending · ${issues} issue${issues === 1 ? "" : "s"}`;
+    updates.title = message() || `Library updates · ${snapshot?.fleet.pending || 0} pending · ${conflicts} unresolved · ${issues} issue${issues === 1 ? "" : "s"}`;
     updates.setAttribute("aria-label", updates.title);
-    inbox.setSnapshot(snapshot, message());
     cancel.hidden = !running || scanning !== epoch;
     required<HTMLButtonElement>(host, "[data-refresh]").disabled = opening;
     if (report.open) showReport();
@@ -214,20 +286,20 @@ export function monitorFleet(app: HTMLElement, hooks: Hooks) {
       });
       if (request !== epoch) return;
       fullRequested = false;
-      if (verifying && snapshot?.revision === next.revision) {
+      if (verifying && next.revision && snapshot?.revision === next.revision) {
         // An unrelated write caused a native notification. No changed
         // recording, so do not flash progress or redraw the pilot's view.
         if (next.fleet.updates.some(file => file.retryable)) retryLater(path, "recording");
         return;
       }
-      if (!batch || next.fleet.libraryChanged || next.added.length || next.changes.length) batch = next;
+      if (next.revision && (!batch || next.fleet.libraryChanged || next.added.length || next.changes.length)) batch = next;
       snapshot = next;
       output = next.output;
       running = false;
       lastTrigger = full && trigger !== "retry" ? triggers.refresh : triggers[trigger];
       status = "";
       paint();
-      hooks.publish(next);
+      if (next.revision) hooks.publish(next);
       if (trigger === "files" || next.fleet.libraryChanged) hooks.reconcile(path);
       if (next.fleet.updates.some(file => file.retryable)) retryLater(path, "recording");
       else retries = 0;
@@ -260,6 +332,8 @@ export function monitorFleet(app: HTMLElement, hooks: Hooks) {
     timer = window.setTimeout(async () => {
       if (request !== epoch) return;
       if (probe) {
+        // Revision zero probes the in-memory scan during a deferred upgrade.
+        // Only a blocked logbook uses a null revision.
         const revision = probe === "book" ? null : snapshot?.revision;
         const ready = await invoke<boolean>("trend_retry_ready", { revision }).catch(() => false);
         if (request !== epoch) return;
@@ -383,6 +457,7 @@ export const reportMarkup = `<dialog class="trend-report" data-trend-report aria
   <div data-report-body></div>
   <p>Accepted flights count immediately in the app. Save explicitly in Flight Logs to update Markdown logbooks.</p>
   <div class="trend-report-actions"><button class="open-button" data-report-retry>Full refresh</button>
+  <button class="open-button" data-review-sources hidden>Review sources</button>
   <button class="open-button" data-trend-review>Review flights</button>
   <a class="open-button" href="#trends">Trends</a></div>
 </dialog>`;
