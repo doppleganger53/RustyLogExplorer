@@ -45,9 +45,11 @@ export function equipmentOptions(sensor: Sensor, flights: Map<string, TrendFligh
 
 export function qualityEdit(sensor: Sensor, point: Assessment, wholeFlight: boolean,
   decision: Decision, reason: string): Edit {
-  const choice = { decision, reason: reason.trim(), flightId: point.flightId };
+  const choice = { decision, reason: decision === "inherit" ? "" : reason.trim(), flightId: point.flightId };
   if (wholeFlight) {
-    if (decision === "exclude") throw new Error("Exclude readings one sensor at a time.");
+    if (decision !== "include" && decision !== "inherit") {
+      throw new Error("Explain or exclude readings one sensor at a time.");
+    }
     return { kind: "qualify", aircraftId: sensor.aircraft, ...choice };
   }
   return { kind: "quality", sensorId: sensor.id, ...choice };

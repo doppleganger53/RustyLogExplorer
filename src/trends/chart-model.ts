@@ -1,5 +1,5 @@
 import { channelScale, displayScale } from "../display-units.js";
-import type { Assessment, ChartRange, ContextValue, ReadingRequest, Sensor, TrendFlight } from "./api";
+import type { Assessment, ChartRange, ContextValue, DriftLine, Finding, ReadingRequest, Sensor, TrendFlight } from "./api";
 import { ruleScale } from "./forms.js";
 
 export type Anchor = ReadingRequest["anchor"];
@@ -17,27 +17,37 @@ export function flightLabel(flight: TrendFlight) {
   return flight.number === null ? "In app · " + flight.displayStart : "Flight #" + flight.number;
 }
 
-export const numeric = (value: number) => String(Number(value.toPrecision(8)));
+export const numeric = (value: number, digits = 8) => String(Number(value.toPrecision(digits)));
 
 // Rounding must not turn insufficient support into a qualifying or complete reading.
 export function coveragePercent(fraction: number) {
   return Math.floor(fraction * 1000) / 10 + "%";
 }
 
-export function formatReading(sensor: Sensor, value: number | null, difference = false) {
+export function formatReading(sensor: Sensor, value: number | null, difference = false, digits = 8) {
   if (value === null) return "—";
   if (sensor.unit === "°C") {
     const scale = ruleScale(sensor, difference);
-    return numeric(value * scale.factor + scale.offset) + " " + scale.unit;
+    return numeric(value * scale.factor + scale.offset, digits) + " " + scale.unit;
   }
   const scale = channelScale(sensor);
-  return (numeric(scale.convert(value)) + " " + scale.unit).trim();
+  return (numeric(scale.convert(value), digits) + " " + scale.unit).trim();
 }
 
-export function formatDelta(sensor: Sensor, value: number | null) {
+export function formatDelta(sensor: Sensor, value: number | null, digits = 8) {
   if (value === null) return "—";
   return (value > 0 ? "+" : value < 0 ? "−" : "")
-    + formatReading(sensor, Math.abs(value), true).replace(/ %$/, " pp");
+    + formatReading(sensor, Math.abs(value), true, digits).replace(/ %$/, " pp");
+}
+
+export function findingSummary(sensor: Sensor, finding: Finding) {
+  const fit = finding.drift;
+  if (!fit) return finding.explanation;
+  const end = sensor.points[fit.indices.at(-1)!];
+  if (end?.margin == null) return finding.explanation;
+  const change = formatDelta(sensor, fit.slope * (fit.indices.length - 1), 4);
+  const threshold = formatDelta(sensor, end.margin).replace(/^\+/, "");
+  return `Fitted change across ${fit.indices.length} comparable flights was ${change}. The drift threshold was ${threshold}.`;
 }
 
 export function contextValue(item: ContextValue) {
@@ -77,8 +87,31 @@ export function zoom(total: number, span: Span, inward: boolean, anchor: number)
   return pan(total, count, anchor - ratio * (count - 1));
 }
 
+export function driftWindow(total: number, { indices }: DriftLine): Span {
+  const first = indices[0], last = indices.at(-1)!;
+  const count = Math.max(20, last - first + 1);
+  return pan(total, count, (first + last + 1 - count) / 2);
+}
+
+// The scorer fits qualified ordinals, while the chart preserves every flight.
+// Clip the connecting segments at the viewport edges, even inside a long gap.
+function driftVertices({ indices, intercept, slope }: DriftLine, first: number, count: number) {
+  const vertices: { index: number; value: number }[] = [];
+  for (let i = 1; i < indices.length; i++) {
+    const a = indices[i - 1], b = indices[i];
+    const left = Math.max(first, a), right = Math.min(first + count - 1, b);
+    if (left >= right) continue;
+    const vertex = (x: number) => ({
+      index: x - first, value: intercept + slope * (i - 1 + (x - a) / (b - a)),
+    });
+    if (!vertices.length) vertices.push(vertex(left));
+    vertices.push(vertex(right));
+  }
+  return vertices;
+}
+
 // An absolute-only temperature must never land on a rise axis.
-export function chartGeometry(points: Assessment[], rise: boolean) {
+export function chartGeometry(points: Assessment[], rise: boolean, drift?: DriftLine | null, first = 0) {
   const raw = points.map(p => rise && p.absoluteRaw === null ? null : p.raw?.value ?? null);
   const sustained = points.map(p => rise && p.absoluteSustained === null ? null : p.sustained?.value ?? null);
   let lo = Infinity, hi = -Infinity;
@@ -89,6 +122,11 @@ export function chartGeometry(points: Assessment[], rise: boolean) {
       hi = Math.max(hi, value);
     }
   });
+  const fit = drift ? driftVertices(drift, first, points.length) : [];
+  for (const { value } of fit) {
+    lo = Math.min(lo, value);
+    hi = Math.max(hi, value);
+  }
   const empty = lo === Infinity;
   if (empty) lo = hi = 0;
   const margin = (hi - lo) * .12 || Math.abs(lo) * .05 || 1;
@@ -96,6 +134,7 @@ export function chartGeometry(points: Assessment[], rise: boolean) {
   hi += margin;
   const x = (i: number) => points.length <= 1 ? 50 : 100 * i / (points.length - 1);
   const y = (value: number) => 100 * (hi - value) / (hi - lo);
+  const driftPath = fit.map(({ index, value }, i) => (i ? "L" : "M") + x(index) + " " + y(value)).join("");
   // Each reference and trigger belongs only to its own assessment.
   const guide = (key: "threshold" | "median") => points.map((p, i) => {
     if (p[key] === null) return "";
@@ -116,10 +155,11 @@ export function chartGeometry(points: Assessment[], rise: boolean) {
       result.push({ top: y(sustained[i]), kind: p.hit ? "te-hit" : p.qualified ? "" : "te-skip" });
     }
     if (!result.length) result.push({ top: 95, kind: "te-missing" });
+    if (p.explained) result.push({ top: result.at(-1)!.top, kind: "te-explained" });
     if (selected) result.push({ top: result.at(-1)!.top, kind: "te-picked" });
     if (member) result.push({ top: 100, kind: "te-member" });
     if (p.runs.length) result.push({ top: 0, kind: "te-event" });
     return result;
   }
-  return { x, y, path, guide, marks, raw, sustained, lo, hi, empty };
+  return { x, y, path, driftPath, guide, marks, raw, sustained, lo, hi, empty };
 }

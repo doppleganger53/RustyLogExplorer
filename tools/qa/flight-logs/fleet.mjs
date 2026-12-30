@@ -16,6 +16,8 @@ const ready = '[data-trend-updates][data-ready=true]';
 const apply = control + ' [data-trend-apply]:enabled';
 const cancel = control + ' [data-trend-cancel]';
 const absolute = control + ' [name=absolute]';
+const matrixSize = 'select[data-matrix-size]';
+const matrixSeverity = 'select[data-matrix-severity]';
 
 // Keep the detector-confirmed motion. The first six files plus the first
 // interval in day7.csv seed a 1 A reference. The next three flights each
@@ -94,7 +96,8 @@ async function checkLayout({ cdp, dom, screenshot }, { waitUi, compactMetrics, d
     await waitUi('fleet viewport ' + screen.width, ({ width, height, deviceScaleFactor }) =>
       innerWidth === width && innerHeight === height && devicePixelRatio === deviceScaleFactor, screen);
     for (const selector of ['[data-trend-chooser]', '[data-trend-range=last20]', chart, '.te-context',
-      '.trend-evidence [data-trend-inspect]', '[data-trend-compare]', '[data-trend-rule]', '[data-trend-equip]']) {
+      '.trend-evidence [data-trend-inspect]', '[data-trend-compare]', '[data-trend-explain]',
+      '[data-trend-rule]', '[data-trend-equip]']) {
       await waitUi(selector + ' reachable at ' + screen.width, reachable, selector, screen === compactMetrics);
     }
     assert(await dom(() => document.scrollingElement.scrollWidth <= innerWidth + 1),
@@ -165,22 +168,38 @@ async function checkTrendSource(browser, waitUi, { trigger, flight, row, interva
   assert(await dom(oneUnread), 'Opening evidence does not acknowledge it');
 }
 
-async function checkMatrix({ click, dom, screenshot }, waitUi) {
+function cellMetrics(selector) {
+  const cell = document.querySelector(selector);
+  return { font: parseFloat(getComputedStyle(cell).fontSize), height: cell.closest('tr').getBoundingClientRect().height };
+}
+
+async function checkMatrix({ click, dom, select, screenshot }, waitUi) {
   await click('[data-matrix]');
   const cell = '[data-cell=servos][data-aircraft=Kestrel]';
   await waitUi('matrix has five groups for Kestrel', showing, cell);
   assert.deepEqual(await dom(() => [...document.querySelectorAll('[data-cell][data-aircraft=Kestrel]')]
     .map(button => button.dataset.cell)), ['rf', 'pack', 'receiver', 'servos', 'propulsion']);
+  const regular = await dom(cellMetrics, cell);
+  await select(matrixSize, 'compact');
+  const compact = await dom(cellMetrics, cell);
+  assert(compact.font < regular.font && compact.height < regular.height, 'Compact text fits more aircraft on screen');
+  await select(matrixSeverity, 'critical');
+  await waitUi('no critical findings', () => !document.querySelector('[data-cell]'));
+  await select(matrixSeverity, 'investigate');
+  await waitUi('matching servo finding', showing, cell + '[data-match=investigate]');
   await dom(enter, '[data-matrix-search]', 'absent');
   await waitUi('matrix no match', () => !document.querySelector('[data-cell]'));
   await dom(enter, '[data-matrix-search]', 'Kest');
   await click(cell);
   await waitUi('servos opened from matrix', showing, '[data-trend-group=servos]');
   await click('[data-matrix]');
-  await waitUi('matrix search and focus restored', s =>
-    document.querySelector('[data-matrix-search]')?.value === 'Kest' && document.activeElement.matches(s), cell);
+  await waitUi('matrix search, severity and focus restored', s =>
+    document.querySelector('[data-matrix-search]')?.value === 'Kest' &&
+    document.querySelector('[data-matrix-severity]')?.value === 'investigate' && document.activeElement.matches(s), cell);
   await screenshot('fleet-matrix');
+  await select(matrixSeverity, 'all');
   await click('[data-matrix-back]');
+  return { regular, compact };
 }
 
 async function checkInbox(browser, options, last) {
@@ -215,7 +234,7 @@ async function checkInbox(browser, options, last) {
   const finding = await dom(s => document.querySelector(s).innerText, current);
   assert.match(finding, /Investigate/i);
   await select('select[data-grouping]', 'aircraft');
-  await checkMatrix(browser, waitUi);
+  const matrix = await checkMatrix(browser, waitUi);
   await dom(enter, search, 'absent');
   await waitUi('queue no match', s => !document.querySelector(s), kestrel);
   await dom(enter, search, 'ELE L');
@@ -285,7 +304,7 @@ async function checkInbox(browser, options, last) {
   await click(cancel);
   await cdp('Emulation.setDeviceMetricsOverride', desktopMetrics);
   await waitUi('cancel retained selected flight', selected, 10, 10);
-  return { finding, screens, sameFileComparison: { primaryRow: 420, referenceRow: 120 } };
+  return { finding, screens, matrix, sameFileComparison: { primaryRow: 420, referenceRow: 120 } };
 }
 
 // Gate a real command without fabricating its result. Hold refresh before
@@ -813,6 +832,85 @@ async function checkCachedReopen(browser, { root, waitUi, ground, pressKey, hash
   return { midScan, cachedFlights, addedReads };
 }
 
+async function checkDriftAndExplanation(browser, { root, waitUi, hashTree }, template) {
+  const { click, dom, select, pick, screenshot } = browser;
+  // Keep these flights out of the cache and read-count checks. Seven seeds
+  // give a 1.30 A median and 1.95 A trigger. Flights 11–13 hit it. Both
+  // twelve-flight windows rise by 1.10 A, opening a separate Watch on #13.
+  const library = join(root, '..', 'Drift Fleet');
+  await mkdir(join(library, 'Kite'), { recursive: true });
+  for (let day = 1; day <= 13; day++) {
+    await writeFile(join(library, 'Kite', 'day' + day + '.csv'), recording(template, day, 1 + (day - 1) / 10));
+  }
+  const original = await hashTree(library);
+  await click('[data-nav=library]');
+  await pick('Open library', library);
+  await waitUi('drift library ready', (path, s) =>
+    document.querySelector('[data-library-path]')?.textContent === path && !!document.querySelector(s) &&
+    !!document.querySelector('[data-aircraft-fold=Kite]'), library, ready);
+  await click('[data-nav=trends]');
+  await select('select[data-grouping]', 'flat');
+  const kite = '.trend-row[data-aircraft=Kite]';
+  await waitUi('Kite repeated change and drift', s => document.querySelectorAll(s).length === 2, kite);
+  await click('[data-matrix]');
+  await select(matrixSeverity, 'watch');
+  // The same sensor has a higher-severity finding. Watch must still find
+  // this aircraft and open the drift evidence, not the repeated change.
+  const match = '[data-cell=servos][data-aircraft=Kite][data-state=investigate][data-match=watch]';
+  await waitUi('Watch behind Investigate in the same group', showing, match);
+  await screenshot('fleet-matrix-watch');
+  await click(match);
+  await waitUi('drift selected at the latest flight', selected, 13, 13);
+  const fit = chart + ' path[data-trend-drift]';
+  await waitUi('rising drift line over flights 2–13', s => {
+    const path = document.querySelector(s);
+    if (!path?.getClientRects().length || getComputedStyle(path).stroke === 'none') return false;
+    const start = path.getPointAtLength(0);
+    const end = path.getPointAtLength(path.getTotalLength());
+    return Math.abs(start.x - 100 / 12) < 0.1 && Math.abs(end.x - 100) < 0.1 && start.y > end.y;
+  }, fit);
+  const label = await dom(() => document.querySelector('[data-trend-drift-label]').innerText);
+  assert.match(label, /Drift fit.*\+0\.10* A/);
+  await screenshot('fleet-drift');
+
+  await click('[data-trend-explain]');
+  await waitUi('explain pinned reading', s =>
+    document.querySelector(s + '[data-kind=explain] [name=decision]')?.value === 'explainable', control);
+  const reason = 'Elevator load test';
+  await dom(enter, control + ' [name=reason]', reason);
+  await waitUi('explanation preview', showing, apply);
+  const preview = await dom(s => document.querySelector(s + ' [data-trend-preview]').innerText, control);
+  assert.match(preview, /13 → 12/);
+  assert.match(preview, /3 → 2/);
+  await commitDrawer(browser, waitUi);
+  await waitUi('explained flight still pinned', selected, 13, 13);
+  assert(await dom(showing, chart + ' .te-dot.te-explained'));
+  assert(await dom((s, note) => document.querySelector(s).getAttribute('aria-valuetext').includes(note), chart, reason),
+    'The pinned chart reading announces the explanation');
+  assert(!await dom(showing, fit), 'Twelve comparable flights cannot open drift');
+  assert.equal(await dom(() => document.querySelectorAll('[data-trend-chart] .te-hit').length), 2);
+  assert.deepEqual(await dom(s => [...document.querySelectorAll(s + ' .trend-badge')].map(b => b.dataset.state), kite),
+    ['watch'], 'Only the two-hit Watch remains');
+  await screenshot('fleet-explained');
+  await click('[data-trend-readings]');
+  const row = 'dialog[data-trend-flights][open] tr[aria-current=true][data-trend-hit=false]';
+  await waitUi('explanation in flight list', (s, note) => {
+    const status = document.querySelector(s)?.cells[3].innerText;
+    return status?.includes('Explained') && status.includes(note);
+  }, row, reason);
+  assert.deepEqual(await dom(s => [...document.querySelector(s).cells].slice(1, 3).map(td => td.textContent), row),
+    ['2.2 A', '2.6 A'], 'Explaining a reading preserves both sustained and raw values');
+  assert(await dom(showing, row + ' [data-trend-inspect]:enabled'));
+  await click('dialog[data-trend-flights][open] [data-trend-close]');
+  await click('.trend-inbox [data-undo]');
+  await waitUi('undo restored three hits and both findings', s =>
+    document.querySelectorAll('[data-trend-chart] .te-hit').length === 3 &&
+    !document.querySelector('[data-trend-chart] .te-explained') && document.querySelectorAll(s).length === 2, kite);
+  assert(await dom(selected, 13, 13));
+  assert.deepEqual(await hashTree(library), original, 'Explaining and undoing left the recordings unchanged');
+  return { label, explainedFlight: 13, preview };
+}
+
 export async function verifyFleetRestart(browser, options, evidence) {
   const { root, waitUi, hashTree, flight } = options;
   const { click, dom } = browser;
@@ -820,6 +918,11 @@ export async function verifyFleetRestart(browser, options, evidence) {
   evidence.restartReads = await checkReadCount(browser, 0);
   await options.pressKey('Escape', 27);
   await click('[data-nav=trends]');
+  await click('[data-matrix]');
+  await waitUi('compact matrix restored after restart', s => document.querySelector(s)?.value === 'compact', matrixSize);
+  assert.equal((await dom(cellMetrics, '[data-cell=servos][data-aircraft=Kestrel]')).font,
+    evidence.inbox.matrix.compact.font);
+  await click('[data-matrix-back]');
   await click(kestrel + '[aria-expanded=false]');
   await waitUi('acknowledged after restart', showing, acknowledged);
   assert(!await dom(showing, '[data-trend-badge]'));
@@ -844,5 +947,6 @@ export async function verifyFleetRestart(browser, options, evidence) {
   await browser.screenshot('fleet-recovered');
   await click('[data-tab=active]');
   await checkScrolling(browser, options, template);
+  evidence.drift = await checkDriftAndExplanation(browser, options, template);
   assert.deepEqual(await hashTree(books), evidence.saved, 'recovery left the saved book unchanged');
 }

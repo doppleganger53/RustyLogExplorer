@@ -98,11 +98,13 @@ export function mountTrends(host: HTMLElement, actions: TrendActions): Inbox {
     else if (window.matchMedia("(max-width: 840px)").matches) detail.focus();
   }
 
-  function inspect(name: string, group?: Group) {
+  function inspect(name: string, group?: Group, findingId?: string) {
     const aircraft = model?.aircraft.get(name);
     if (!model || !aircraft) return;
-    const leader = groupLeader(aircraft.sensors.filter(s => !group || s.group === group));
-    selection = leader ? selectSensor(model, leader, selection) :
+    const match = aircraft.open.find(f => f.id === findingId);
+    const leader = match ? model.sensors.get(match.sensorId)
+      : groupLeader(aircraft.sensors.filter(s => !group || s.group === group));
+    selection = leader ? selectSensor(model, leader, selection, match) :
       { aircraft: name, group: group ?? "rf", sensor: null, finding: null,
         flight: selection?.aircraft === name ? selection.flight : null, range: "last20" };
     matrix.hide();

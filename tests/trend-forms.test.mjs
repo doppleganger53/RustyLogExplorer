@@ -1,6 +1,7 @@
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { defaults, setDisplayUnits } from '../test-results/js/display-units.js';
+import { assessmentReason } from '../test-results/js/trends/readings.js';
 import {
   criticalLimit, diffPatch, emptyPatch, equipmentOptions, limitText, periodBound, qualityEdit, readLimit, ruleScale,
 } from '../test-results/js/trends/forms.js';
@@ -19,6 +20,31 @@ test('ordinary qualified readings can be excluded, while flight-wide exceptions 
     });
   }
   assert.throws(() => qualityEdit(sensor, point, true, 'exclude', ''), /one sensor/);
+});
+
+test('explanations stay scoped to the reading and Automatic clears the previous reason', () => {
+  const sensor = { id: 'servo-2', aircraft: 'Trainer' };
+  const point = { id: 'point-8', flightId: 'F8', raw: { value: 1.8 }, qualified: true };
+  const note = ' Expected high load ';
+  const target = { kind: 'quality', sensorId: sensor.id, flightId: point.flightId };
+  assert.deepEqual(qualityEdit(sensor, point, false, 'explainable', note), {
+    ...target, decision: 'explainable', reason: note.trim(),
+  });
+  assert.deepEqual(qualityEdit(sensor, point, false, 'explainable', '  '), {
+    ...target, decision: 'explainable', reason: '',
+  });
+  assert.throws(() => qualityEdit(sensor, point, true, 'explainable', note), /one sensor/);
+  assert.deepEqual(qualityEdit(sensor, point, false, 'inherit', note), {
+    ...target, decision: 'inherit', reason: '',
+  });
+});
+
+test('explained readings show the pilot note alongside independent warnings', () => {
+  const point = { id: 'point-8', explained: true, reason: 'Equipment change flight unavailable' };
+  const settings = { quality: { 'point-8': { decision: 'explainable', reason: 'Expected high load' } } };
+  assert.equal(assessmentReason(point, settings), 'Explained · Expected high load · Equipment change flight unavailable');
+  assert.equal(assessmentReason({ ...point, reason: null }, { quality: {} }), 'Explained');
+  assert.equal(assessmentReason({ ...point, explained: false }, settings), point.reason);
 });
 
 test('sparse patches distinguish blank, explicit zero and disabled without overwriting hidden fields', () => {

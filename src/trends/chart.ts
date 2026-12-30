@@ -1,26 +1,29 @@
 import { esc } from "../flight-history/workspace-views";
 import { icon, required } from "../ui";
-import type { Assessment, ChartRange, EvidenceContext, Sensor, TrendFlight } from "./api";
-import { chartGeometry, chartWindow, exposureLabel, flightLabel, formatReading, pan, reading, zoom, type Span } from "./chart-model";
+import type { Assessment, ChartRange, DriftLine, EvidenceContext, Sensor, TrendFlight } from "./api";
+import {
+  chartGeometry, chartWindow, driftWindow, exposureLabel, flightLabel, formatDelta, formatReading, pan, reading, zoom, type Span,
+} from "./chart-model";
+import { assessmentReason } from "./readings";
 
 const ranges: Record<ChartRange, string> = { last20: "Last 20", since: "Since change", all: "All flights" };
-const views = new WeakMap<HTMLElement, { key: string; span: Span }>();
+const views = new WeakMap<HTMLElement, { key: string; span: Span; preset: ReturnType<typeof chartWindow> }>();
 
-function describe(s: Sensor, point: Assessment, flight: TrendFlight | undefined) {
+function describe({ sensor: s, snapshot }: EvidenceContext, point: Assessment, flight: TrendFlight | undefined) {
   return [
     flight && flightLabel(flight), flight?.number != null && flight.displayStart,
     point.sustained && "Sustained " + reading(s, point, "sustained"),
     point.raw && "Raw " + reading(s, point, "raw"),
-    !point.raw && "Gap", point.reason, point.hit && "Trend hit",
+    !point.raw && "Gap", assessmentReason(point, snapshot.settings), point.hit && "Trend hit",
     exposureLabel(point),
     s.markers.includes(point.flightId) && "Equipment change",
   ].filter(Boolean).join(" · ");
 }
 
 function draw(plot: HTMLElement, s: Sensor, flights: Map<string, TrendFlight>, selected: Assessment,
-  { first, count }: Span, rise: boolean) {
+  { first, count }: Span, rise: boolean, drift?: DriftLine | null) {
   const points = s.points.slice(first, first + count);
-  const { x, path, marks, guide, lo, hi, empty } = chartGeometry(points, rise);
+  const { x, path, driftPath, marks, guide, lo, hi, empty } = chartGeometry(points, rise, drift, first);
   const labels = empty ? [] : [0, 25, 50, 75, 100].map(top => {
     const value = formatReading(s, hi - (hi - lo) * top / 100, rise).split(" ")[0];
     return { top, value };
@@ -36,6 +39,7 @@ function draw(plot: HTMLElement, s: Sensor, flights: Map<string, TrendFlight>, s
       <path class="te-fixed" d="${guide("median")}"/>
       <path class="te-limit" d="${guide("threshold")}"/>
       <path d="${path}"/>
+      ${driftPath ? `<path class="te-drift" data-trend-drift d="${driftPath}"/>` : ""}
     </svg>
     ${points.map((p, i) => {
       const left = `style="left:${x(i)}%"`;
@@ -51,6 +55,7 @@ function draw(plot: HTMLElement, s: Sensor, flights: Map<string, TrendFlight>, s
       return `<span class="te-tick" style="left:${x(i)}%">${esc(label)}</span>`;
     }).join("")}
     <span class="te-hover" hidden></span>`;
+  return !!driftPath;
 }
 
 function stepButton(action: string, label: string, symbol: Parameters<typeof icon>[0], value = "") {
@@ -64,14 +69,23 @@ export function mountChart(host: HTMLElement, ctx: EvidenceContext, selected: As
   const index = s.points.indexOf(selected);
   const rise = s.points.some(p => p.absoluteRaw !== null || p.absoluteSustained !== null);
   const preset = chartWindow(s, ctx.range);
-  const key = JSON.stringify([snapshot.root, snapshot.output, s.aircraft, ctx.range, preset.first, total]);
+  const drift = ctx.finding?.kind === "drift" ? ctx.finding.drift : null;
+  const fit = drift && driftWindow(total, drift);
+  const key = JSON.stringify([snapshot.root, snapshot.output, s.aircraft, total, drift && ctx.finding?.id, drift?.indices]);
   const prior = views.get(host);
-  let span: Span = prior?.key === key ? prior.span : preset;
+  // Reveal a sparse or historical window once. Subsequent range changes and
+  // pinning must respect the pilot's view, even when the fit is off screen.
+  let span: Span = preset;
+  if (prior?.key === key) {
+    if (prior.preset.range === preset.range && prior.preset.first === preset.first) span = prior.span;
+  } else if (drift && fit && drift.indices[0] < preset.first) {
+    span = fit;
+  }
   const pane = required<HTMLElement>(host, ".te-plot");
   pane.innerHTML = `<div class="te-chart" data-trend-chart data-trend-focus="chart"
       role="slider" tabindex="0" aria-valuemin="1" aria-valuemax="${total}" aria-valuenow="${index + 1}"
       aria-label="${esc(s.label)}. Arrows select a flight, plus and minus zoom, Enter opens Telemetry."
-      aria-valuetext="${esc(describe(s, selected, flights.get(selected.flightId)))}"></div>
+      aria-valuetext="${esc(describe(ctx, selected, flights.get(selected.flightId)))}"></div>
     <div class="te-range">
       <div class="te-seg" role="group" aria-label="Chart range">
         ${(Object.keys(ranges) as ChartRange[]).map(mode => {
@@ -79,6 +93,7 @@ export function mountChart(host: HTMLElement, ctx: EvidenceContext, selected: As
           return `<button data-trend-range="${mode}" data-trend-focus="range-${mode}"
             ${unavailable ? 'disabled title="No equipment change recorded for this sensor"' : ""}>${ranges[mode]}</button>`;
         }).join("")}
+        ${fit ? '<button data-trend-show-drift data-trend-focus="show-drift" title="Show the drift fit">Show drift</button>' : ""}
       </div>
       ${stepButton("earlier", "Pan earlier", "chevronLeft")}
       <input type="range" data-trend-pan data-trend-focus="chart-pan" aria-label="Pan flight history" min="0">
@@ -96,10 +111,19 @@ export function mountChart(host: HTMLElement, ctx: EvidenceContext, selected: As
   const zoomOut = required<HTMLButtonElement>(pane, "[data-trend-zoom=out]");
   const locate = required<HTMLButtonElement>(host, "[data-trend-locate]");
   const modes = pane.querySelectorAll<HTMLButtonElement>("[data-trend-range]");
+  const showDrift = pane.querySelector<HTMLButtonElement>("[data-trend-show-drift]");
+  const driftLabel = host.querySelector<HTMLElement>("[data-trend-drift-label]");
   const outside = (i: number) => i < span.first || i >= span.first + span.count;
   function redraw() {
+    views.set(host, { key, span, preset });
     const last = span.first + span.count;
-    draw(plot, s, flights, selected, span, rise);
+    const visible = draw(plot, s, flights, selected, span, rise, drift);
+    if (drift && driftLabel) {
+      const label = `Drift fit · ${formatDelta(s, drift.slope, 3)} per qualified flight${visible ? "" : " · outside view"}`;
+      driftLabel.textContent = label;
+      driftLabel.title = `Latest adverse window of ${drift.indices.length} qualified flights. Dashes connect the fit across skipped flights.`;
+      plot.setAttribute("aria-description", label + ". " + driftLabel.title);
+    }
     required(pane, "[data-trend-bounds]").textContent = `${span.first + 1}–${last} of ${total}`;
     slider.max = String(total - span.count);
     slider.value = String(span.first);
@@ -113,7 +137,6 @@ export function mountChart(host: HTMLElement, ctx: EvidenceContext, selected: As
   }
   function move(next: Span) {
     span = next;
-    views.set(host, { key, span });
     redraw();
   }
   function select(i: number) {
@@ -122,11 +145,11 @@ export function mountChart(host: HTMLElement, ctx: EvidenceContext, selected: As
     ctx.selectFlight(s.points[i].flightId);
   }
   redraw();
+  if (showDrift && fit) showDrift.onclick = () => move(fit);
   for (const mode of modes) mode.onclick = () => {
-    views.delete(host);
     const requested = mode.dataset.trendRange as ChartRange;
     if (ctx.range !== requested) ctx.setRange(requested);
-    else { span = preset; redraw(); }
+    else move(preset);
   };
   slider.oninput = () => move(pan(total, span.count, slider.valueAsNumber));
   earlier.onclick = () => move(pan(total, span.count, span.first - 1));
@@ -161,7 +184,7 @@ export function mountChart(host: HTMLElement, ctx: EvidenceContext, selected: As
     const p = s.points[at(event)];
     const tip = required<HTMLElement>(plot, ".te-hover");
     tip.hidden = false;
-    tip.textContent = describe(s, p, flights.get(p.flightId));
+    tip.textContent = describe(ctx, p, flights.get(p.flightId));
     tip.style.left = Math.max(0, Math.min(plot.clientWidth - tip.offsetWidth,
       event.clientX - plot.getBoundingClientRect().left + 10)) + "px";
   };

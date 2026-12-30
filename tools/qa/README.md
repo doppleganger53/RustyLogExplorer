@@ -42,6 +42,8 @@ Two intervals in one recording exercise raw anchors at rows 120 and 420, sustain
 
 The suite checks 1366×768, 1920×1080 and a compact viewport at 150% scaling. It exercises a locked book, recovery flights, a second aircraft with many findings, cancellation on a library switch and a read-only cached view during restart. The report distinguishes file reads from analyses. Full refresh reads the active recordings, reopening reuses them and adding one file reads only the new recording.
 
+The matrix check combines search and severity and verifies that Compact text persists after restart. A separate 13-flight series rises by 0.10 A per flight. Selecting Watch opens the drift line even though the sensor also has an Investigate finding. Marking the last reading explained removes its trend vote while preserving the original readings and pin. Undo restores both findings.
+
 Check a changed expectation against the synthetic input. When investigating compatibility with SloppyLogExplorer, run both apps with the same inputs and starting state, then record both revisions and the observed difference. The [completed rewrite record](../../ROADMAP.md#compatibility-records) links the original comparisons.
 
 For a performance question, use the [benchmark guide](benchmarks/README.md) to select a workload and a verified package.

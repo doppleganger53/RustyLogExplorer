@@ -84,13 +84,13 @@
 .trend-tabs button[aria-pressed=true] { background: #1c3c3c; color: var(--accent); }
 .trend-filters {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: stretch;
   margin-top: 10px;
   gap: 8px;
 }
-.trend-filters label { display: flex; min-width: 0; align-items: center; gap: 6px; color: #acc1cf; }
-.trend-filters :is(label, select), .trend-matrix input {
+.trend-filters label { grid-column: 1 / -1; display: flex; min-width: 0; align-items: center; gap: 6px; color: #acc1cf; }
+.trend-filters :is(label, select), .trend-matrix :is(input, select) {
   font: inherit;
   color: var(--ink);
   background: var(--background);
@@ -98,7 +98,7 @@
   border-radius: 6px;
   padding: 6px 8px;
 }
-.trend-filters label:focus-within, .trend-filters select:focus-visible { outline: 2px solid var(--accent); }
+.trend-filters label:focus-within, :is(.trend-filters, .trend-matrix) select:focus-visible { outline: 2px solid var(--accent); }
 .trend-filters input { min-width: 0; padding: 0; width: 100%; outline: none; background: none; border: 0; }
 .trend-filters input::placeholder, .trend-matrix input::placeholder { color: var(--muted); }
 .trend-queue [data-exception] { color: #b8c7d1; margin-top: 6px; font-size: var(--trend-small); overflow-wrap: anywhere; }

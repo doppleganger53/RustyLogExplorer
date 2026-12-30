@@ -297,11 +297,22 @@ impl Trend {
                 }
             }
             self.prior_slope_hit = Some(hit);
-            if let Some(id) = self.drift {
+            // A miss can lead to recovery, but it must not replace the
+            // adverse window that explains this episode.
+            if let Some(id) = self.drift.filter(|_| hit) {
                 let finding = &mut out.findings[id];
-                if hit {
-                    finding.latest.clone_from(&out.flight.id);
-                }
+                finding.latest.clone_from(&out.flight.id);
+                finding.drift = Some(DriftLine {
+                    indices: self.history.iter().map(|m| m.index).collect(),
+                    slope,
+                    intercept: median(
+                        self.history
+                            .iter()
+                            .enumerate()
+                            .map(|(i, m)| m.value - slope * i as f64)
+                            .collect(),
+                    ),
+                });
                 finding.explanation = format!("The median of 66 slopes across 12 comparable flights was {slope:.3} {} per flight. The trigger for the full span was {:.3} {}.", out.sensor.unit, baseline.margin, out.sensor.unit);
             }
         }

@@ -78,6 +78,49 @@ fn scored(role: Role, seed: f64, follow: &[f64]) -> Fleet {
     fleet(role, &[&[seed; 7][..], follow].concat())
 }
 
+fn explain(f: &Fleet, settings: &mut Settings, index: usize) {
+    let flight = &f.flights[index];
+    settings.quality.insert(
+        point_id(&flight.summary.observations[0].id, &flight.id),
+        Choice {
+            decision: Decision::Explainable,
+            ..Default::default()
+        },
+    );
+}
+
+#[test]
+fn explained_readings_do_not_seed_advance_admission_or_vote_for_setup_and_recovery() {
+    let f = fleet(Role::ReceiverVfr, &[99.; 16]);
+    let mut settings = Settings::default();
+    explain(&f, &mut settings, 1);
+    explain(&f, &mut settings, 10);
+    let h = replay_at(&f, &settings);
+    let p = &h.sensors[0].points;
+    assert_eq!(p[14].reference, [0, 2, 3, 4, 5, 6, 7]);
+    assert_eq!(p[15].reference, [0, 2, 3, 4, 5, 6, 7, 8]);
+
+    let f = scored(Role::ReceiverVfr, 99., &[75., 76., 75., 99., 99., 99., 99.]);
+    let mut settings = Settings::default();
+    settings.qualified.insert(
+        "F8".into(),
+        Choice {
+            decision: Decision::Include,
+            ..Default::default()
+        },
+    );
+    explain(&f, &mut settings, 8);
+    explain(&f, &mut settings, 10);
+    let h = replay_at(&f, &settings);
+    let p = &h.sensors[0].points;
+    assert!(p[8].explained && !p[8].qualified && !p[8].hit);
+    assert_eq!((p[8].hits, p[8].denominator), (1, 1));
+    assert!(h.findings.iter().all(|f| f.kind != Kind::Setup));
+    let trend = finding(&h, Kind::Trend);
+    assert_eq!(trend.opened, "F9");
+    assert_eq!(trend.recovered.as_deref(), Some("F13"));
+}
+
 #[test]
 fn eighth_votes_then_escalates_and_requires_clean_latest_and_median() {
     let mut f = scored(
@@ -195,12 +238,47 @@ fn consecutive_miss_breaks_but_skip_and_other_context_do_not() {
 fn drift_requires_two_comparable_evaluations_and_clears_independently() {
     let mut values: Vec<_> = (0..13).map(|i| 100. - i as f64).collect();
     values.extend([88.; 12]);
-    let f = fleet(Role::ReceiverVfr, &values);
+    let mut f = fleet(Role::ReceiverVfr, &values);
     let h = replay_at(&f, &Settings::default());
     let drift = finding(&h, Kind::Drift);
     assert_eq!(drift.opened, "F12");
     assert_eq!(drift.queue, Queue::History);
     assert_eq!(drift.severity, Severity::Watch);
+    let last_hit = f.flights.iter().position(|f| f.id == drift.latest).unwrap();
+    for n in [last_hit + 2, last_hit + 1] {
+        f.flights.truncate(n);
+        let active = replay_at(&f, &Settings::default());
+        let prior = finding(&active, Kind::Drift);
+        assert_eq!(prior.queue, Queue::Active);
+        assert_eq!(prior.drift, drift.drift);
+        assert_eq!(prior.explanation, drift.explanation);
+    }
+}
+
+#[test]
+fn drift_fit_uses_qualified_ordinals_and_the_latest_adverse_window_in_one_context() {
+    let mut values: Vec<_> = (0..14).map(|i| 100. - i as f64).collect();
+    values[2] = 77.; // Outlying first point on the final line.
+    for i in [4, 6, 10, 12] {
+        values.insert(i, 50.);
+    }
+    let mut f = fleet(Role::ReceiverVfr, &values);
+    f.flights[6].summary.observations.clear();
+    obs(&mut f, 10).context_key = "different power".into();
+    obs(&mut f, 12).time_coverage = 0.74;
+    let mut settings = Settings::default();
+    explain(&f, &mut settings, 4);
+    let h = replay_at(&f, &settings);
+    let drift = finding(&h, Kind::Drift);
+    assert_eq!(drift.opened, "F16");
+    assert_eq!(drift.latest, "F17");
+    let line = drift.drift.as_ref().unwrap();
+    assert_eq!(line.indices, [2, 3, 5, 7, 8, 9, 11, 13, 14, 15, 16, 17]);
+    assert_eq!((line.slope, line.intercept), (-1., 98.));
+    assert!(h
+        .findings
+        .iter()
+        .all(|f| f.kind == Kind::Drift || f.drift.is_none()));
 }
 
 #[test]
@@ -408,6 +486,17 @@ fn critical_requires_period_binding_and_new_evidence_breaks_snooze() {
     );
     let h = replay_at(&f, &settings);
     let event = finding(&h, Kind::Event);
+    explain(&f, &mut settings, 0);
+    let explained = replay_at(&f, &settings);
+    assert_eq!(finding(&explained, Kind::Event), event);
+    let p = &explained.sensors[0].points[0];
+    assert!(p.explained && !p.qualified);
+    assert_eq!(p.runs, [critical.clone()]);
+    assert_eq!(p.row_coverage, 0.75);
+    assert_eq!(p.time_coverage, 0.75);
+    settings.quality.get_mut(&p.id).unwrap().decision = Decision::Exclude;
+    assert!(replay_at(&f, &settings).findings.is_empty());
+    settings.quality.clear();
     settings.attention.insert(
         event.id.clone(),
         Attention {
@@ -940,4 +1029,9 @@ fn verified_path_exposure_can_vote_when_sustained_extreme_is_unverified() {
         .points
         .iter()
         .all(|p| !p.qualified && p.reference.is_empty()));
+    let mut settings = Settings::default();
+    explain(&f, &mut settings, 0);
+    let explained = replay_at(&f, &settings);
+    assert!(explained.findings.is_empty());
+    assert_eq!(explained.sensors[0].points[0].runs.len(), 1);
 }

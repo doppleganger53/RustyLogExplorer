@@ -1,5 +1,5 @@
 import { groups } from "./api";
-import { coveragePercent, reading } from "./chart-model";
+import { coveragePercent, findingSummary, reading } from "./chart-model";
 import type { Action, ControlContext, Decision, Group, Sensor, TrendFlight } from "./api";
 import { emptyPatch, equipmentOptions, limitText, qualityEdit, readLimit, ruleScale } from "./forms";
 import { box, check, field, flightName, input, node, numberValue, pair, row, select, sensorName } from "./settings-fields";
@@ -7,16 +7,28 @@ import type { ReadEdit } from "./settings-fields";
 
 type Flights = Map<string, TrendFlight>;
 
+const decisionLabels: Record<Decision, string> = {
+  inherit: "Automatic", include: "Included", exclude: "Excluded", explainable: "Explained",
+};
+const decisionHelp: Record<Decision, string> = {
+  inherit: "Automatic removes the exception and uses the usual qualification rules.",
+  include: "Include a short or bench reading. Trends still skips invalid data.",
+  exclude: "Skip this reading in both trends and event checks. Use Mark explained to keep independent event checks active.",
+  explainable: "Keep this reading visible and skip it in trends. Independent event checks, including Critical limits, still apply. Choose Automatic to remove the explanation.",
+};
+
 export function quality(body: HTMLElement, ctx: ControlContext, sensor: Sensor, flights: Flights): ReadEdit {
   const { settings } = ctx.snapshot;
-  const points = sensor.points.filter(p => flights.has(p.flightId)).reverse();
+  const pinned = ctx.kind === "explain";
+  const points = sensor.points.filter(p => flights.has(p.flightId) && (!pinned || p.flightId === ctx.selectedId)).reverse();
   if (!points.length) {
     body.append(node("p", "No recorded flights for this sensor."));
     return () => null;
   }
   const flight = select("flightId", points.map(p => {
     const choice = settings.quality[p.id];
-    const flag = choice?.decision === "exclude" ? "Excluded" : p.reason || (p.qualified ? "Qualified" : "Evidence only");
+    const flag = choice?.decision === "exclude" || choice?.decision === "explainable"
+      ? decisionLabels[choice.decision] : p.reason || (p.qualified ? "Qualified" : "Evidence only");
     return [p.flightId, flightName(flights.get(p.flightId)) + " · " + flag];
   }), points.some(p => p.flightId === ctx.selectedId) ? ctx.selectedId! : points[0].flightId);
   const scope = select("scope", [["reading", "This sensor"], ["flight", "All sensors on this flight"]]);
@@ -26,6 +38,12 @@ export function quality(body: HTMLElement, ctx: ControlContext, sensor: Sensor, 
   const help = node("p");
   const current = () => points[flight.selectedIndex];
   const saved = () => scope.value === "flight" ? settings.qualified[flight.value] : settings.quality[current().id];
+  function describeDecision() {
+    reason.disabled = decision.disabled || decision.value === "inherit";
+    help.textContent = scope.value === "flight" && decision.value === "include"
+      ? "Include a short or bench flight across sensors. Individual explanations, exclusions and invalid data still apply."
+      : decisionHelp[decision.value as Decision];
+  }
   function fill() {
     const point = current();
     const whole = scope.value === "flight";
@@ -38,23 +56,33 @@ export function quality(body: HTMLElement, ctx: ControlContext, sensor: Sensor, 
       pair("Coverage · rows / time", coveragePercent(point.rowCoverage) + " / " + coveragePercent(point.timeCoverage)),
       node("p", point.reason || (point.qualified ? "Qualified" : "Evidence only")),
     );
-    if (choice) summary.append(pair("Current exception", (choice.decision === "include" ? "Included" : "Excluded") +
+    if (choice) summary.append(pair("Current exception", decisionLabels[choice.decision] +
       (choice.reason ? " · " + choice.reason : "")));
-    decision.replaceChildren(new Option("Automatic", "inherit"), new Option("Include", "include"));
-    if (!whole) decision.add(new Option("Exclude", "exclude"));
+    decision.replaceChildren(new Option("Automatic", "inherit"));
+    if (!pinned) decision.add(new Option("Include", "include"));
+    if (!whole) {
+      decision.add(new Option("Mark explained", "explainable"));
+      if (!pinned) decision.add(new Option("Exclude", "exclude"));
+    }
     decision.disabled = !!selected.reason || (!whole && !point.raw && !point.sustained && !choice);
-    decision.value = choice?.decision ?? "inherit";
-    reason.value = choice?.reason ?? "";
-    reason.disabled = decision.disabled;
-    help.textContent = whole
-      ? "Include a short or bench flight across sensors. Individual exclusions and invalid data still apply."
-      : "Exclude any reading or include a short or bench reading here. Automatic removes the exception. Original evidence stays intact.";
+    decision.value = pinned ? "explainable" : choice?.decision ?? "inherit";
+    reason.value = choice?.decision === decision.value ? choice.reason : "";
+    describeDecision();
   }
+  decision.oninput = describeDecision;
   flight.oninput = scope.oninput = fill;
   fill();
-  body.append(field("Flight", flight), summary, field("Apply to", scope), field("Decision", decision), help,
-    field("Reason (optional)", reason));
+  if (pinned) {
+    summary.prepend(node("h3", flightName(flights.get(flight.value))));
+    // Keep the flight and sensor visible when a short drawer first opens.
+    reason.autofocus = window.matchMedia("(min-height: 720px)").matches;
+    body.append(summary, field("Decision", decision));
+  } else {
+    body.append(field("Flight", flight), summary, row(field("Apply to", scope), field("Decision", decision)));
+  }
+  body.append(help, field("Reason (optional)", reason));
   return () => {
+    if (decision.disabled) return null;
     const previous = saved();
     if (decision.value === (previous?.decision ?? "inherit") &&
         (decision.value === "inherit" || reason.value.trim() === previous?.reason)) return null;
@@ -95,7 +123,7 @@ export function attention(body: HTMLElement, ctx: ControlContext, sensor: Sensor
   const paused = settings.pauses.some(p => p.sensorId === sensor.id && !p.end);
   const choices: [string, string, string][] = [];
   if (finding && finding.queue !== "history") {
-    body.append(box(finding.title, node("p", finding.explanation)));
+    body.append(box(finding.title, node("p", findingSummary(sensor, finding))));
     if (finding.kind === "event" && finding.evidence.length) {
       choices.push(["reviewEvent", "Mark reviewed", "Close only the runs listed below. Later evidence opens a new review."]);
     }

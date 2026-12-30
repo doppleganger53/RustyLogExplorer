@@ -2,6 +2,7 @@ import { groups, type ChartRange, type Condition, type Finding, type Group, type
   type Severity, type TrendSnapshot } from "./api.js";
 
 export const queues = { active: "Active", later: "Later", history: "History" };
+export type SeverityFilter = "all" | Severity;
 export const statusOrder: Condition[] = [
   "critical", "investigate", "watch", "incomplete", "stale", "paused", "learning", "inRange", "unmapped", "unavailable", "contextOnly",
 ];
@@ -34,6 +35,7 @@ export interface Aircraft {
   conflicts: number;
   incomplete: boolean;
   sensors: Sensor[];
+  open: Finding[];
 }
 
 export interface Incident {
@@ -62,7 +64,7 @@ export function fleetModel(snapshot: TrendSnapshot) {
     const name = Object.hasOwn(settings.aliases, source) ? settings.aliases[source] : source;
     let value = aircraft.get(name);
     if (!value) {
-      value = { name, flights: 0, last: "", pending: 0, conflicts: 0, incomplete: false, sensors: [] };
+      value = { name, flights: 0, last: "", pending: 0, conflicts: 0, incomplete: false, sensors: [], open: [] };
       aircraft.set(name, value);
     }
     return value;
@@ -91,6 +93,8 @@ export function fleetModel(snapshot: TrendSnapshot) {
   const search = new Map<Finding, string>();
   for (const f of findings) {
     const sensor = sensors.get(f.sensorId);
+    // Match the native condition calculation, including muted and snoozed alerts.
+    if (sensor && f.queue !== "history" && !f.paused) row(sensor.aircraft).open.push(f);
     search.set(f, [f.aircraft, groups[f.group], f.title, f.kind, f.severity, disposition(f, settings.reviewed),
       sensor?.label, sensor?.device, sensor?.originalUnit].join(" ").toLowerCase());
     const tab = tabs[f.queue];
@@ -105,14 +109,26 @@ export function fleetModel(snapshot: TrendSnapshot) {
 }
 export type FleetModel = ReturnType<typeof fleetModel>;
 
-export function queueRows(model: FleetModel, tab: Queue, query: string) {
+export function matrixRows(model: FleetModel, query: string, level: SeverityFilter) {
+  const text = query.trim().toLowerCase();
+  return [...model.aircraft.values()]
+    .filter(item => item.name.toLowerCase().includes(text))
+    // Unfiltered cells browse the group and keep the current pin. A filtered
+    // match opens the specific episode even if a peer has a higher severity.
+    .map(item => ({ item, matches: level === "all" ? [] : item.open.filter(f => f.severity === level) }))
+    .filter(row => level === "all" || row.matches.length)
+    .sort((a, b) => a.item.name.localeCompare(b.item.name, undefined, { numeric: true }));
+}
+
+export function queueRows(model: FleetModel, tab: Queue, query: string, level: SeverityFilter = "all") {
   const tokens = query.trim().toLowerCase().split(/\s+/);
   const rows: Incident[] = [];
   const byAircraft = new Map<string, Incident[]>();
   for (const incident of model.tabs[tab].values()) {
     // Filter members independently. Keep the incident's original severity and
     // peer links, but open the highest-priority member that actually matched.
-    const matches = tokens[0] ? incident.members.filter(f => tokens.every(t => model.search.get(f)!.includes(t))) : incident.members;
+    const matches = tokens[0] || level !== "all" ? incident.members.filter(f =>
+      (level === "all" || f.severity === level) && tokens.every(t => model.search.get(f)!.includes(t))) : incident.members;
     if (!matches.length) continue;
     const item = matches === incident.members ? incident : { ...incident, matches, lead: matches[0] };
     rows.push(item);

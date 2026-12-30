@@ -9,7 +9,7 @@ import "./controls.css";
 const titles: Record<ControlKind, string> = {
   settings: "Fleet defaults", rule: "Sensor rule", equipment: "Equipment change", quality: "Data quality",
   attention: "Review and attention", assign: "Calculated sensors", link: "Link aircraft history",
-  sources: "Review sources", flights: "Flight readings",
+  sources: "Review sources", flights: "Flight readings", explain: "Reading explanation",
 };
 
 function editForm(body: HTMLElement, ctx: ControlContext, flights: Map<string, TrendFlight>): ReadEdit {

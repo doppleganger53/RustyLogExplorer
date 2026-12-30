@@ -144,6 +144,92 @@ fn preview_is_read_only_and_undo_survives_restart_without_replacing_audit() {
 }
 
 #[test]
+fn explain_replays_cached_measurements_and_undo_restores_the_drift_fit_after_restart() {
+    let library = Library::new();
+    for day in 1..=13 {
+        let date = format!("2026-08-{day:02}");
+        // Retain the original swings as RSSI for automatic flight detection.
+        // Each day's VFR window is one point lower, with live variation.
+        let csv = synthetic()
+            .replace("2026-08-01", &date)
+            .replace("Rx VFR(%)", "RSSI(dB)")
+            .lines()
+            .enumerate()
+            .map(|(i, line)| match i {
+                0 => format!("{line};Rx VFR(%)"),
+                _ => format!("{line};{}", 97 - day + i % 4),
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(library.root.join(format!("Swift-{date}.csv")), csv).unwrap();
+    }
+    let source = library.root.join("Swift-2026-08-13.csv");
+    let original = std::fs::read(&source).unwrap();
+    let session = TrendSession::default();
+    let first = library.scan(&session);
+    let sensor = vfr(&first);
+    let point = &sensor.points[12];
+    let drift = first
+        .health
+        .findings
+        .iter()
+        .find(|f| f.sensor_id == sensor.id && f.kind == Kind::Drift)
+        .unwrap();
+    assert_eq!(
+        drift.drift.as_ref().unwrap().indices,
+        (1..13).collect::<Vec<_>>()
+    );
+    assert!(library.cached().unwrap().health.findings.contains(drift));
+    let edit: Edit = serde_json::from_value(serde_json::json!({
+        "kind": "quality", "sensorId": sensor.id, "flightId": point.flight_id,
+        "decision": "explainable", "reason": "  Range test  "
+    }))
+    .unwrap();
+    let EditResult::Preview(diff) = session
+        .edit(&library.db, first.revision, edit.clone(), true)
+        .unwrap()
+    else {
+        panic!("expected preview")
+    };
+    assert_eq!(diff.impacts.len(), 1);
+    assert_eq!(diff.impacts[0].after_qualified, 12);
+    assert!(library.cached().unwrap().settings.quality.is_empty());
+    let edited = library.apply(&session, &first, edit.clone());
+    assert!(Arc::ptr_eq(&edited.fleet, &first.fleet));
+    assert!(session
+        .edit(&library.db, first.revision, edit, true)
+        .is_err());
+    let display = library.cached().unwrap();
+    assert_eq!(display.settings.quality[&point.id].reason, "Range test");
+    let marked = &vfr(&display).points[12];
+    assert!(marked.explained && !marked.qualified);
+    assert_eq!(marked.id, point.id);
+    assert_eq!(marked.raw, point.raw);
+    assert_eq!(marked.sustained, point.sustained);
+    assert!(display
+        .health
+        .findings
+        .iter()
+        .all(|f| f.kind != Kind::Drift));
+
+    let restart = TrendSession::default();
+    let warm = library.scan(&restart);
+    assert_eq!(warm.fleet.read_count, 0);
+    assert_eq!(warm.health, edited.health);
+    let restored = library.apply(
+        &restart,
+        &warm,
+        Edit::Undo {
+            change_id: warm.undo.as_ref().unwrap().id.clone(),
+        },
+    );
+    assert_eq!(restored.health, first.health);
+    assert_eq!(restored.settings, first.settings);
+    assert_eq!(std::fs::read(source).unwrap(), original);
+    assert!(!library.output.exists());
+}
+
+#[test]
 fn cache_is_scoped_versioned_and_repaired_only_by_reconciliation() {
     let library = Library::new();
     let session = TrendSession::default();
@@ -157,7 +243,7 @@ fn cache_is_scoped_versioned_and_repaired_only_by_reconciliation() {
         .is_none());
     let db = decision_db(&library.db).unwrap();
     for mutation in [
-        "display_version=0",
+        "display_version=2",
         "measurement_version=0",
         "preference_revision=0",
         "contents=x'00'",
@@ -228,6 +314,7 @@ fn upgrades_preferences_but_never_raw_locks_and_keeps_rollback_edits_separate() 
         imported.settings.quality[&sensor.points[0].id].decision,
         Decision::Exclude
     );
+    assert!(!vfr(&imported).points[0].explained);
     assert_eq!(vfr(&imported).markers, [flight.clone()]);
     assert!(vfr(&imported).points.iter().all(|p| p.median.is_none()));
     assert!(vfr(&imported).rule.critical.is_none());
@@ -768,6 +855,18 @@ fn native_intents_check_scope_evidence_and_incomplete_aircraft() {
         reason: "Flight test".into(),
     };
     assert!(check(qualify(Decision::Exclude)).is_err());
+    assert!(check(qualify(Decision::Explainable)).is_err());
+    let quality = |id: &str| {
+        serde_json::from_value::<Edit>(serde_json::json!({
+            "kind": "quality", "sensorId": sensor.id, "flightId": id, "decision": "explainable"
+        }))
+        .unwrap()
+    };
+    assert!(check(quality("not a flight")).is_err());
+    assert_eq!(
+        check(quality(&sensor.points[0].flight_id)).unwrap().quality[&sensor.points[0].id].reason,
+        ""
+    );
     assert_eq!(
         check(qualify(Decision::Include)).unwrap().qualified[&first.id].decision,
         Decision::Include

@@ -106,6 +106,7 @@ pub(crate) enum Decision {
     Inherit,
     Include,
     Exclude,
+    Explainable,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -343,6 +344,7 @@ pub(crate) struct Assessment {
     pub time_coverage: f64,
     pub reason: Option<String>,
     pub qualified: bool,
+    pub explained: bool,
     pub hit: bool,
     pub hits: usize,
     pub denominator: usize,
@@ -388,6 +390,16 @@ pub(crate) struct Evidence {
     pub run: Run,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DriftLine {
+    // Indices locate the measurements on the full timeline. The regression's
+    // x coordinates are their zero-based ordinals in this list.
+    pub indices: Vec<usize>,
+    pub slope: f64,
+    pub intercept: f64,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct Finding {
@@ -409,6 +421,7 @@ pub(crate) struct Finding {
     pub paused: bool,
     pub snoozed: bool,
     pub evidence: Vec<Evidence>,
+    pub drift: Option<DriftLine>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -472,6 +485,7 @@ pub(crate) enum Edit {
         sensor_id: String,
         flight_id: String,
         decision: Decision,
+        #[serde(default)]
         reason: String,
     },
     Qualify {

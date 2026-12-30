@@ -2,10 +2,10 @@ import { esc } from "../flight-history/workspace-views";
 import { icon, required } from "../ui";
 import { groups, type Assessment, type EvidenceContext, type Group, type Sensor } from "./api";
 import { mountChart } from "./chart";
-import { contextValue, coveragePercent, flightLabel, formatReading, reading, type Anchor } from "./chart-model";
+import { contextValue, coveragePercent, findingSummary, flightLabel, formatReading, reading, type Anchor } from "./chart-model";
 import { conditionLabel, groupKeys, groupLeader, statusOrder } from "./list-model";
 import {
-  cancelInspection, contributorChoice, drawer, fresh, inspect, ruleSummary, selectedContext, showDetails, showReadings,
+  assessmentReason, cancelInspection, contributorChoice, drawer, fresh, inspect, ruleSummary, selectedContext, showDetails, showReadings,
 } from "./readings";
 import { baselineFor } from "./trace";
 import "./evidence.css";
@@ -123,7 +123,8 @@ export function renderEvidence(host: HTMLElement, ctx: EvidenceContext) {
   const setup = finding?.kind === "setup" && finding.queue !== "history";
   const review = finding?.kind === "event" && finding.queue !== "history";
   const rise = s.points.some(item => item.absoluteRaw !== null || item.absoluteSustained !== null);
-  const summary = [p.reason, s.warnings.at(0), finding?.explanation || ruleSummary(s, p)].filter(Boolean).join(" · ");
+  const summary = [assessmentReason(p, snapshot.settings), s.warnings.at(0), finding ? findingSummary(s, finding) : ruleSummary(s, p)]
+    .filter(Boolean).join(" · ");
   const accepted = s.points.filter(item => flights.get(item.flightId)?.reason === null).length;
   const preferred = preferredAnchor.get(s) ?? "sustained";
   let anchor: Anchor = p[preferred] ? preferred : p.raw ? "raw" : "sustained";
@@ -162,10 +163,12 @@ export function renderEvidence(host: HTMLElement, ctx: EvidenceContext) {
       </div>
       <div class="te-legend">
         <span>Sustained${rise ? " ΔT" : ""}</span><span class="te-raw">Raw${rise ? " ΔT" : ""}</span>
+        ${s.points.some(item => item.explained) ? '<span class="te-explained">Explained</span>' : ""}
+        ${finding?.kind === "drift" && finding.drift ? '<span class="te-drift" data-trend-drift-label></span>' : ""}
         ${s.rule.trend ? '<span class="te-fixed">Reference</span><span class="te-limit">Trigger</span>' : ""}
         ${s.markers.length ? '<span class="te-equip">Equipment</span>' : ""}
         ${s.points.some(item => item.runs.length) ? '<span class="te-event">Exposure</span>' : ""}
-        ${action("quality", "Quality · " + s.points.filter(item => !item.qualified).length + " excluded / gaps", locked)}
+        ${action("quality", "Quality · " + s.points.filter(item => !item.qualified && !item.explained).length + " excluded / gaps", locked)}
       </div>
       <div class="te-plot"></div>
       <div class="te-context">
@@ -181,6 +184,7 @@ export function renderEvidence(host: HTMLElement, ctx: EvidenceContext) {
         <div class="te-actions">
           <button data-trend-locate data-trend-focus="locate" hidden>Show pinned flight</button>
           ${contributorChoice(s, p)}
+          ${action("explain", p.explained ? "Edit explanation" : "Mark explained", locked || missing)}
           ${action("compare", "Compare vs. Baseline", missing || (!baseline ? "No comparable reference flight" : ""), "compare")}
           ${action("inspect", "Open In Telemetry", missing, "activity")}
         </div>
@@ -204,6 +208,7 @@ export function renderEvidence(host: HTMLElement, ctx: EvidenceContext) {
   bind("details", details);
   bind("more", details);
   bind("readings", () => showReadings(ctx, flights, p, anchor));
+  bind("explain", () => ctx.control("explain", p.flightId));
   bind("inspect", open);
   bind("compare", button => open(button, true));
   bind("profile", () => ctx.control("settings"));

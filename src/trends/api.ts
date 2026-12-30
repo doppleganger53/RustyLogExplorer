@@ -68,7 +68,7 @@ export type Queue = "active" | "later" | "history";
 
 export type Direction = "above" | "below";
 
-export type Decision = "inherit" | "include" | "exclude";
+export type Decision = "inherit" | "include" | "exclude" | "explainable";
 
 export type Action = "acknowledge" | "unacknowledge" | "snooze" | "mute" | "unmute" | "pause" | "resume" | "wake";
 
@@ -219,6 +219,7 @@ export interface ContextValue {
 export interface Assessment {
   id: string;
   flightId: string;
+  explained: boolean;
   period: string;
   raw: Window | null;
   sustained: Window | null;
@@ -269,6 +270,14 @@ export interface Evidence {
   run: Run;
 }
 
+/** Native fit over comparable flights, indexed into the complete sensor history.
+ * The x coordinate for the fit is the ordinal within indices, including zero. */
+export interface DriftLine {
+  indices: number[];
+  slope: number;
+  intercept: number;
+}
+
 export interface Finding {
   id: string;
   incidentId: string;
@@ -288,6 +297,7 @@ export interface Finding {
   paused: boolean;
   snoozed: boolean;
   evidence: Evidence[];
+  drift?: DriftLine | null;
 }
 
 export interface Health {
@@ -361,7 +371,7 @@ export interface TrendsView {
   refreshUnits(): void;
 }
 export type ChartRange = "all" | "last20" | "since";
-export type ControlKind = "settings" | "rule" | "equipment" | "quality" | "attention" | "assign" | "link" | "sources" | "flights";
+export type ControlKind = "settings" | "rule" | "equipment" | "quality" | "explain" | "attention" | "assign" | "link" | "sources" | "flights";
 export interface ControlContext {
   snapshot: TrendSnapshot;
   sensor: Sensor | null;

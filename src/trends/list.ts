@@ -2,9 +2,11 @@ import { esc } from "../flight-history/workspace-views";
 import { icon, required } from "../ui";
 import { groups, type Finding, type Queue, type Severity } from "./api";
 import { breakdown, conditionLabel, disposition, queueRows, queues, type FleetModel,
-  type Incident, type Selection } from "./list-model";
+  type Incident, type Selection, type SeverityFilter } from "./list-model";
 
 const tabs = Object.keys(queues) as Queue[];
+export const severityOptions = `<option value="all">All severities</option>
+  <option value="critical">Critical</option><option value="investigate">Investigate</option><option value="watch">Watch</option>`;
 
 function badges(items: Incident[]) {
   const counts = breakdown(items);
@@ -21,7 +23,8 @@ function row(item: Incident, model: FleetModel, selected: Selection | null, flat
   const target = active ?? f;
   const id = esc(target.id);
   const name = esc(f.aircraft);
-  const subtitle = [model.sensors.get(f.sensorId)?.label, f.title, disposition(f, model.reviewed)].filter(Boolean).join(" · ");
+  const subtitle = [f.severity !== item.severity && conditionLabel(f.severity),
+    model.sensors.get(f.sensorId)?.label, f.title, disposition(f, model.reviewed)].filter(Boolean).join(" · ");
   const memberLinks = item.members.length < 2 ? "" : item.members.map(member => {
     const label = model.sensors.get(member.sensorId)?.label ?? groups[member.group];
     const title = member.kind === "setup" ? "Setup?" : label + " · " + member.title;
@@ -62,12 +65,14 @@ export function mountQueue(host: HTMLElement, hooks: QueueHooks) {
       <select data-grouping aria-label="Group findings">
         <option value="aircraft">By aircraft</option><option value="flat">All findings</option>
       </select>
+      <select data-queue-severity aria-label="Finding severity">${severityOptions}</select>
     </div>
     <div data-exception hidden><span></span><button data-reveal>Show</button></div>
   </header>
   <div class="trend-groups"></div>`;
   const search = required<HTMLInputElement>(host, "input");
-  const grouping = required<HTMLSelectElement>(host, "select");
+  const grouping = required<HTMLSelectElement>(host, "[data-grouping]");
+  const severity = required<HTMLSelectElement>(host, "[data-queue-severity]");
   const rail = required<HTMLElement>(host, ".trend-groups");
   const exception = required<HTMLElement>(host, "[data-exception]");
   const expanded = { active: new Set<string>(), later: new Set<string>(), history: new Set<string>() };
@@ -78,7 +83,7 @@ export function mountQueue(host: HTMLElement, hooks: QueueHooks) {
     rail.scrollTop = 0;
     hooks.update();
   }
-  search.oninput = grouping.onchange = changed;
+  search.oninput = grouping.onchange = severity.onchange = changed;
   for (const key of tabs) {
     required<HTMLButtonElement>(host, `[data-tab="${key}"]`).onclick = () => { tab = key; changed(); };
   }
@@ -87,6 +92,7 @@ export function mountQueue(host: HTMLElement, hooks: QueueHooks) {
     if (!finding) return hooks.matrix();
     tab = finding.queue;
     search.value = "";
+    severity.value = "all";
     expanded[tab].add(finding.aircraft);
     hooks.update();
     rail.querySelector<HTMLElement>('.trend-row[aria-pressed="true"]')?.focus();
@@ -97,7 +103,8 @@ export function mountQueue(host: HTMLElement, hooks: QueueHooks) {
     const first = header.dataset.first!;
     const opening = !expanded[tab].delete(name);
     if (opening) expanded[tab].add(name);
-    if (opening && (name !== selection?.aircraft || (search.value.trim() && !exception.hidden))) hooks.select(first);
+    const filtered = search.value.trim() || severity.value !== "all";
+    if (opening && (name !== selection?.aircraft || (filtered && !exception.hidden))) hooks.select(first);
     else hooks.update();
     const replacement = Array.from(rail.querySelectorAll<HTMLButtonElement>("[data-aircraft-fold]"))
       .find(el => el.dataset.aircraftFold === name);
@@ -130,7 +137,8 @@ export function mountQueue(host: HTMLElement, hooks: QueueHooks) {
     selection = current;
     finding = model?.findings.find(f => f.id === current?.finding);
     const flat = grouping.value === "flat";
-    const { rows, byAircraft } = model ? queueRows(model, tab, search.value) : { rows: [], byAircraft: new Map<string, Incident[]>() };
+    const { rows, byAircraft } = model ? queueRows(model, tab, search.value, severity.value as SeverityFilter)
+      : { rows: [], byAircraft: new Map<string, Incident[]>() };
     for (const key of tabs) {
       const button = required<HTMLButtonElement>(host, `[data-tab="${key}"]`);
       required(button, "b").textContent = String(model?.tabs[key].size ?? 0);
@@ -158,14 +166,15 @@ export function mountQueue(host: HTMLElement, hooks: QueueHooks) {
           <span class="trend-breakdown">${badges(items)}</span>
         </button><div id="${id}" ${open ? "" : "hidden"}>${open ? items.map(draw).join("") : ""}</div>
       </section>`;
-    }).join("")) || `<div class="trend-empty">${!model ? "Waiting for library data" : search.value.trim()
+    }).join("")) || `<div class="trend-empty">${!model ? "Waiting for library data" : search.value.trim() || severity.value !== "all"
       ? "No matching findings." : `No findings in ${queues[tab]}.`}
-      ${model ? "<button data-browse>Show all aircraft</button>" : ""}</div>`;
+      ${model ? "<button data-browse>Open fleet matrix</button>" : ""}</div>`;
     rail.scrollTop = top;
   }
   function reset() {
     tab = "active";
     search.value = "";
+    severity.value = "all";
     grouping.value = "aircraft";
     for (const key of tabs) expanded[key].clear();
     rail.scrollTop = 0;

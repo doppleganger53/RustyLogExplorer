@@ -337,6 +337,7 @@ impl History<'_> {
                 copy_evidence(&mut point, obs);
                 let choice = self.settings.quality.get(&point.id);
                 let excluded = choice.is_some_and(|q| q.decision == Decision::Exclude);
+                point.explained = choice.is_some_and(|q| q.decision == Decision::Explainable);
                 let mut out = Episodes {
                     scope: self.scope,
                     sensor: &sensor,
@@ -379,6 +380,9 @@ impl History<'_> {
                     } else {
                         self.skip(&out, obs, choice, exposure_only)
                     };
+                }
+                if point.explained && point.reason.is_none() {
+                    point.reason = Some("Skipped for trend analysis.".into());
                 }
                 if point.reason.is_none() {
                     trend.path_streak(&point, &mut out);

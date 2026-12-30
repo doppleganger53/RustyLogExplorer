@@ -1,6 +1,8 @@
 .trend-evidence {
   --pad: clamp(13px, 1.3vw, 24px);
   --space: 14px;
+  --drift: #f3a7fa;
+  --explained: #c9e9ff;
   display: flex;
   flex-direction: column;
   gap: var(--space);
@@ -145,6 +147,14 @@
 }
 .te-legend .te-fixed::before { border-top: 2px dashed var(--trend-watch); }
 .te-legend .te-limit::before { border-top: 2px dashed var(--trend-critical); }
+.te-legend .te-drift::before { width: 24px; border-top: 3px dashed var(--drift); }
+.te-legend .te-explained::before, .te-dot.te-explained {
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--explained);
+  border-radius: 1px;
+  background: transparent;
+}
 .te-legend .te-equip::before { width: 0; height: 12px; border: 0; border-left: 2px solid var(--trend-setup); }
 .te-legend .te-raw::before { height: 9px; width: 9px; border: 2px solid var(--trend-investigate); border-radius: 50%; }
 .te-legend .te-event::before { height: 7px; width: 7px; border: 0; background: var(--trend-investigate); transform: rotate(45deg); }
@@ -162,6 +172,7 @@
 .te-chart path { stroke: var(--accent); stroke-width: 2px; vector-effect: non-scaling-stroke; fill: none; }
 .te-chart .te-fixed, .te-chart .te-limit { stroke: var(--trend-watch); stroke-width: 1.5px; stroke-dasharray: 5 4; }
 .te-chart .te-limit { stroke: var(--trend-critical); }
+.te-chart .te-drift { stroke: var(--drift); stroke-width: 3px; stroke-dasharray: 10 5; }
 .te-chart .te-grid { position: absolute; width: 100%; border-top: 1px solid var(--border); }
 .te-chart .te-axis, .te-chart .te-tick {
   position: absolute;
@@ -189,6 +200,7 @@
 .te-dot.te-missing, .te-dot.te-event { border-radius: 0; background: var(--trend-investigate); transform: translate(-50%, -50%) rotate(45deg); }
 .te-dot.te-missing { border: 1px solid #a0b8c7; background: var(--panel); }
 .te-dot.te-picked { z-index: 1; background: transparent; outline: 2px solid #eafffb; outline-offset: 4px; }
+.te-dot.te-explained + .te-picked { outline-offset: 6px; }
 .te-chart .te-hover {
   position: absolute;
   z-index: 2;
@@ -202,7 +214,7 @@
   padding: 8px 12px;
   font-size: var(--trend-small);
 }
-.te-range { padding: 7px var(--pad) var(--space); color: #b6c9d5; font-size: var(--trend-small); }
+.te-range { padding: 7px var(--pad) var(--space); color: #b6c9d5; font-size: var(--trend-small); flex-wrap: wrap; }
 .te-range button, .te-nav button { padding: 4px 6px; border-color: transparent; min-height: 27px; }
 .te-range button:disabled { border-color: transparent; opacity: .65; }
 .te-seg { gap: 1px; background: var(--background); border: 1px solid var(--border); border-radius: 8px; padding: 2px; }

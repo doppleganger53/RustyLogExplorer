@@ -3,10 +3,17 @@ import test from "node:test";
 import { defaults, setDisplayUnits } from "../test-results/js/display-units.js";
 import { cancelInspection, inspect, ruleSummary, selectedContext } from "../test-results/js/trends/readings.js";
 import {
-  chartGeometry, chartWindow, contextValue, coveragePercent, exposureLabel, flightLabel, formatDelta, formatReading, pan, reading, zoom,
+  chartGeometry, chartWindow, contextValue, coveragePercent, driftWindow, exposureLabel, findingSummary, flightLabel, formatDelta,
+  formatReading, pan, reading, zoom,
 } from "../test-results/js/trends/chart-model.js";
 
 const current = { label: "ELE L curr(A)", unit: "A", originalUnit: "A" };
+test("drift evidence shows the fitted span and margin in the pilot's display units", () => {
+  const points = Array.from({length: 15}, () => ({margin: 5}));
+  const drift = {indices: [0, 1, 3, 4, 5, 6, 7, 8, 10, 12, 13, 14], slope: 0.5, intercept: 20};
+  assert.match(findingSummary({...temperature, points}, {drift}), /12 comparable flights was \+9\.9 °F.*9 °F/);
+  assert.match(findingSummary({label: "VFR(%)", unit: "%", points}, {drift}), /\+5\.5 pp.*5 pp/);
+});
 test("coverage labels distinguish the qualification and complete-coverage boundaries", () => {
   assert.deepEqual([0, .74999, .75, .99999, 1].map(coveragePercent), ["0%", "74.9%", "75%", "99.9%", "100%"]);
 });
@@ -63,6 +70,48 @@ test("gaps and period boundaries break the line, raw extremes and per-flight gui
   assert.equal(zero.x(0), 50);
   assert.equal(zero.y(0), 50);
   assert.equal(chartGeometry([point(null)], false).empty, true);
+});
+
+test("the drift fit follows native qualified ordinals across gaps, skipped flights and a distant history window", () => {
+  const indices = [3, 4, 6, 8, 9, 10, 12, 24, 25, 26, 27, 28];
+  const drift = { indices, intercept: 30, slope: -.5 };
+  const points = Array.from({ length: 100 }, (_, i) => point(indices.includes(i) ? 27 : null));
+  points[7] = point(28, { explained: true });
+  const { first, count } = driftWindow(points.length, drift);
+  assert.equal(first, 3);
+  assert.equal(count, 26);
+  const plot = chartGeometry(points.slice(first, first + count), false, drift, first);
+  assert.equal(plot.driftPath, indices.map((index, i) =>
+    (i ? "L" : "M") + plot.x(index - first) + " " + plot.y(30 - .5 * i)).join(""));
+  assert.ok(plot.hi > 30 && plot.lo < 24.5);
+  assert.equal(plot.sustained[4], 28);
+  assert.equal(plot.sustained[2], null);
+  assert.equal(chartGeometry(points.slice(-20), false, drift, 80).driftPath, "");
+  assert.equal(chartGeometry(points, false).driftPath, "");
+  assert.equal(formatDelta(temperature, drift.slope), "−0.9 °F");
+});
+
+test("zoom clips the fit inside a gap without inventing readings or extrapolating past the final flight", () => {
+  const drift = { indices: [3, 13, 14], intercept: 1, slope: 10 };
+  const gap = chartGeometry(Array.from({ length: 5 }, () => point(null)), false, drift, 5);
+  assert.equal(gap.driftPath, `M0 ${gap.y(3)}L100 ${gap.y(7)}`);
+  assert.equal(gap.path, "");
+  assert.ok(gap.raw.every(v => v === null));
+  const end = chartGeometry([point(11), point(21), point(22)], false, drift, 13);
+  assert.equal(end.driftPath, `M0 ${end.y(11)}L50 ${end.y(21)}`);
+});
+
+test("explained readings retain raw, sustained, event and pin evidence, including raw-only flights", () => {
+  const p = point(4, { raw: { value: 9 }, explained: true, qualified: false, runs: [{}] });
+  const plot = chartGeometry([p, { ...p, sustained: null }, point(4, { qualified: false })], false);
+  for (const i of [0, 1]) {
+    const marks = plot.marks(i, false, true);
+    assert.equal(marks.find(m => m.kind === "te-raw").top, plot.y(9));
+    assert.equal(marks.find(m => m.kind === "te-event").top, 0);
+    assert.equal(marks.find(m => m.kind === "te-explained").top, plot.y(i ? 9 : 4));
+    assert.equal(marks.find(m => m.kind === "te-picked").top, plot.y(i ? 9 : 4));
+  }
+  assert.ok(!plot.marks(2, false, false).some(m => m.kind === "te-explained"));
 });
 
 test("reference, exposure and missing markers stay inside even a narrow voltage axis", () => {

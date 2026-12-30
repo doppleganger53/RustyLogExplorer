@@ -164,7 +164,11 @@ impl<'a> Draft<'a> {
                     return Err("Select a flight with a recorded reading.".into());
                 }
                 choice(&mut self.settings.quality, &point.id, *decision, reason);
-                Ok("Reading quality")
+                Ok(if *decision == Decision::Explainable {
+                    "Mark explained"
+                } else {
+                    "Reading quality"
+                })
             }
             Edit::Qualify {
                 aircraft_id,
@@ -175,7 +179,7 @@ impl<'a> Draft<'a> {
                 let flight = self.flight(flight_id)?;
                 let name = canonical(&self.settings, &flight.aircraft);
                 if (aircraft_id != &flight.aircraft && aircraft_id != name)
-                    || *decision == Decision::Exclude
+                    || !matches!(decision, Decision::Inherit | Decision::Include)
                 {
                     return Err(
                         "Select the flight's aircraft and choose Include or Inherit.".into(),

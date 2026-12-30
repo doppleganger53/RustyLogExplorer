@@ -1,7 +1,7 @@
 import { esc } from "../flight-history/workspace-views.js";
 import { describeError, icon, required } from "../ui.js";
-import type { Assessment, EvidenceContext, Run, Sensor, TrendFlight } from "./api";
-import { contextValue, coveragePercent, exposureLabel, flightLabel, formatDelta, formatReading, numeric, reading, type Anchor } from "./chart-model.js";
+import type { Assessment, EvidenceContext, Run, Sensor, Settings, TrendFlight } from "./api";
+import { contextValue, coveragePercent, exposureLabel, findingSummary, flightLabel, formatDelta, formatReading, numeric, reading, type Anchor } from "./chart-model.js";
 import { conditionLabel, disposition } from "./list-model.js";
 
 type Flights = Map<string, TrendFlight>;
@@ -82,6 +82,11 @@ export function contributorChoice(sensor: Sensor, point: Assessment) {
 const coverage = (point: Assessment) =>
   `${coveragePercent(point.rowCoverage)} valid rows · ${coveragePercent(point.timeCoverage)} observed time`;
 
+export function assessmentReason(point: Assessment, settings: Settings) {
+  if (!point.explained) return point.reason;
+  return ["Explained", settings.quality[point.id]?.reason, point.reason].filter(Boolean).join(" · ");
+}
+
 export function showReadings(ctx: EvidenceContext, flights: Flights, selected: Assessment, anchor: Anchor) {
   const { sensor: s, snapshot } = ctx;
   const rows = [...s.points].reverse();
@@ -92,7 +97,7 @@ export function showReadings(ctx: EvidenceContext, flights: Flights, selected: A
       const f = flights.get(p.flightId);
       if (!f) return "";
       const member = selected.reference.includes(rows.length - i - 1);
-      const status = p.reason ?? (p.hit ? "Trend hit" : p.qualified ? "Qualified" : "Evidence only");
+      const status = assessmentReason(p, snapshot.settings) ?? (p.hit ? "Trend hit" : p.qualified ? "Qualified" : "Evidence only");
       const target = p[anchor] ? anchor : p.raw ? "raw" : "sustained";
       return `<tr data-trend-hit="${p.hit}" aria-current="${selected === p}" data-index="${i}">
         <td><button data-pick>${esc(flightLabel(f))}</button>
@@ -195,7 +200,7 @@ export function showDetails(ctx: EvidenceContext, flights: Flights, point: Asses
   const choice = snapshot.settings.quality[point.id] ?? snapshot.settings.qualified[point.flightId];
   const dialog = drawer("evidence-details", "Evidence and rules", s.aircraft + " · " + s.label, `
     ${finding ? `<article><h3>${esc(finding.title)} · ${conditionLabel(finding.severity)}</h3>
-      <p>${esc(finding.explanation)}</p>
+      <p>${esc(findingSummary(s, finding))}</p>
       <p>Opened ${select(finding.opened)} · Latest ${select(finding.latest)}
         ${finding.recovered ? " · Closed " + select(finding.recovered) : ""} ${esc(disposition(finding, snapshot.settings.reviewed))}</p>
       ${finding.evidence.map(e => `<p>${select(e.flightId)} ${esc(runText(s, e.run))}</p>`).join("")}
@@ -205,8 +210,9 @@ export function showDetails(ctx: EvidenceContext, flights: Flights, point: Asses
       <p>Sustained · ${window("sustained")}</p><p>Raw extreme · ${window("raw")}</p>
       ${point.contributors.length ? "<p>Contributors · " + esc(point.contributors.join(", ")) + "</p>" : ""}
       <p>${coverage(point)}. Each must reach 75% with a full contiguous window.</p>
-      <p>${esc(point.reason ?? (point.hit ? "Trend hit" : point.qualified ? "Qualified" : "Evidence only"))}</p>
-      ${choice ? `<p>Pilot decision · ${esc(choice.decision)} · ${esc(choice.reason)}</p>` : ""}
+      <p>${esc(assessmentReason(point, snapshot.settings) ?? (point.hit ? "Trend hit" : point.qualified ? "Qualified" : "Evidence only"))}</p>
+      ${point.explained ? "<p>Independent event checks still apply.</p>" :
+        choice ? `<p>Pilot decision · ${esc(choice.decision)} · ${esc(choice.reason)}</p>` : ""}
       ${point.runs.some(r => r.rule.endsWith(" (unverified)")) ?
         "<p>Some radio samples lack evidence of fresh updates. Only independently verified portions count toward alerts.</p>" : ""}
       ${point.runs.map(r => `<p>${esc(runText(s, r))}</p>`).join("")}

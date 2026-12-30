@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  breakdown, conditionLabel, disposition, fleetModel, groupKeys, groupLeader, queueRows, refreshedSelection, selectSensor,
+  breakdown, conditionLabel, disposition, fleetModel, groupKeys, groupLeader, matrixRows, queueRows, refreshedSelection, selectSensor,
 } from "../test-results/js/trends/list-model.js";
 
 const dates = ["2026-02-07 12:30:00", "2026-02-08 09:30:00", "2026-02-09 12:30:00"];
@@ -26,9 +26,9 @@ const findings = [
   { ...finding, id: "h", incidentId: "one", queue: "history", kind: "event", evidence: [{id: "run"}] },
   { ...finding, id: "s", incidentId: "four", queue: "later", snoozed: true, acknowledged: false },
 ];
-function makeModel() {
+function makeModel(episodes = findings) {
   return fleetModel({
-    health: { sensors: [sensor, peer, other], findings },
+    health: { sensors: [sensor, peer, other], findings: episodes },
     settings: { aliases: { Old: "Trainer" }, reviewed: ["run"] },
     fleet: {
       aircraft: ["Trainer", "Old", "Jet", "Quiet"], incomplete: ["Old", "Missing"],
@@ -79,6 +79,18 @@ test("flat and grouped searches open the matching peer while preserving incident
   assert.equal(model.tabs.active.get("one").lead.id, "b");
 });
 
+test("queue severity and search must match the same member without suppressing a higher incident badge", () => {
+  const model = makeModel();
+  assert.deepEqual(queueRows(model, "active", "temperature", "watch").rows, []);
+  const { rows, byAircraft } = queueRows(model, "active", "current", "watch");
+  assert.deepEqual(rows, byAircraft.get("Trainer"));
+  assert.deepEqual(rows.map(item => item.lead.id), ["a"]);
+  assert.equal(rows[0].severity, "investigate");
+  assert.deepEqual(rows[0].members.map(f => f.id), ["b", "a", "c"]);
+  assert.equal(queueRows(model, "later", "", "watch").rows[0].lead.id, "s");
+  assert.equal(queueRows(model, "history", "", "watch").rows[0].lead.id, "h");
+});
+
 test("Later and History remain separate from Active, even for members sharing one incident", () => {
   const model = makeModel();
   assert.equal(disposition(queueRows(model, "later", "").rows[0].lead), "Snoozed");
@@ -104,6 +116,42 @@ test("matrix includes quiet and incomplete aircraft, folds aliases and excludes 
   assert.equal(aircraft.get("Quiet").flights, 0);
   assert.equal(aircraft.get("Quiet").conflicts, 1);
   assert.deepEqual(groupKeys, ["rf", "pack", "receiver", "servos", "propulsion"]);
+});
+
+test("matrix matches exact open severity and aircraft together, including less severe members", () => {
+  const model = makeModel();
+  const names = (query, level) => matrixRows(model, query, level).map(row => row.item.name);
+  assert.deepEqual(names("", "all"), ["Jet", "Missing", "Quiet", "Trainer"]);
+  assert.deepEqual(names("", "critical"), ["Jet"]);
+  assert.deepEqual(names(" JET ", "investigate"), []);
+  assert.deepEqual(names(" rai ", "watch"), ["Trainer"]);
+  const [row] = matrixRows(model, "", "watch");
+  assert.equal(row.item.incomplete, true);
+  assert.equal(groupLeader(row.item.sensors), peer);
+  assert.deepEqual(row.matches.map(f => f.id), ["a", "c", "s"]);
+  assert.equal(row.matches[0].sensorId, sensor.id);
+  assert.deepEqual(matrixRows(model, "", "investigate")[0].matches.map(f => f.id), ["d", "b"]);
+});
+
+test("matrix distinguishes open alerts from paused and historic ones, even for a single channel", () => {
+  for (const fields of [{ acknowledged: true }, { queue: "later", snoozed: true }, { queue: "later", muted: true }]) {
+    const model = makeModel([{ ...finding, ...fields }]);
+    assert.equal(matrixRows(model, "", "watch")[0].matches[0].id, finding.id);
+  }
+  const model = makeModel([findings[5], { ...finding, queue: "later", paused: true }]);
+  assert.deepEqual(matrixRows(model, "", "watch"), []);
+  assert.equal(matrixRows(model, "Trainer", "all").length, 1);
+});
+
+test("filtered matrix targets the matching drift and its flight despite a more severe finding on the same sensor", () => {
+  const drift = { ...finding, kind: "drift", queue: "later", muted: true };
+  const model = makeModel([drift, findings[3]]);
+  const previous = selectSensor(model, sensor, null);
+  assert.equal(previous.finding, "d");
+  const match = matrixRows(model, "", "watch")[0].matches.find(f => f.group === "servos");
+  const selected = selectSensor(model, model.sensors.get(match.sensorId), previous, match);
+  assert.equal(selected.finding, drift.id);
+  assert.equal(selected.flight, drift.latest);
 });
 
 test("group lead ranks conditions without classifying missing channels as in range", () => {
