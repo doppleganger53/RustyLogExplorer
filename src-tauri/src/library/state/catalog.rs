@@ -8,8 +8,8 @@ use std::path::Component;
 use super::*;
 use crate::library::analysis::{InspectedRecording, RecordingSummary};
 use crate::library::inventory;
-use crate::recording_batch::{MAX_BYTES, MAX_FILES};
-use crate::telemetry::read_recording_bytes;
+use crate::recording_load::Pass;
+use crate::telemetry::read_recording_snapshot;
 
 // Bump when parsing, flight detection or summary semantics change.
 const VERSION: i64 = 1;
@@ -441,7 +441,6 @@ fn unchanged(path: &Path, before: &fs::Metadata) -> bool {
 struct PendingSummary {
     index: usize,
     path: PathBuf,
-    bytes: Vec<u8>,
     before: fs::Metadata,
     key: String,
     size: i64,
@@ -467,9 +466,21 @@ pub(in crate::library) fn recording_summaries(
             )
             .map_err(database_error)?;
         let mut paths = VecDeque::from(paths);
+        let pass = Pass::start();
         while !paths.is_empty() {
-            let mut batch = Vec::with_capacity(MAX_FILES);
-            let mut remaining = MAX_BYTES;
+            let budget = pass.budget();
+            let mut batch = Vec::new();
+            let mut remaining = budget.bytes;
+            // Recheck queued requests under the read lease before opening
+            // payloads. Archive and restore can proceed during decoding.
+            let lease = read_library(database)?;
+            let generation = db
+                .pragma_query_value(None, "data_version", |r| r.get::<_, i64>(0))
+                .map_err(database_error)?;
+            if last_version != Some(generation) {
+                policy = archive_policy_for_db(root, &db)?;
+                last_version = Some(generation);
+            }
             while let Some(path) = paths.pop_front() {
                 let Ok(relative) = path.strip_prefix(root) else {
                     continue;
@@ -479,16 +490,6 @@ pub(in crate::library) fn recording_summaries(
                     continue;
                 }
                 let key = path_key(relative);
-                // A queued request may predate an archive action. Read membership
-                // again before opening each file. Release this lease between files.
-                let _lease = lock_library(database)?;
-                let generation = db
-                    .pragma_query_value(None, "data_version", |r| r.get::<_, i64>(0))
-                    .map_err(database_error)?;
-                if last_version != Some(generation) {
-                    policy = archive_policy_for_db(root, &db)?;
-                    last_version = Some(generation);
-                }
                 if policy.archived(root, &path) {
                     continue;
                 }
@@ -528,48 +529,47 @@ pub(in crate::library) fn recording_summaries(
                     paths.push_front(path);
                     break;
                 }
-                let bytes = match read_recording_bytes(&path) {
-                    Ok(bytes) => bytes,
-                    Err(error) => {
-                        // Retry transient file access failures on the next refresh.
-                        results.push(Some(RecordingSummary::unreadable(path, error)));
-                        continue;
-                    }
-                };
-                // A writer can grow a file between metadata and the read.
-                if !batch.is_empty() && bytes.len() as u64 > remaining {
-                    paths.push_front(path);
-                    break;
-                }
-                remaining = remaining.saturating_sub(bytes.len() as u64);
+                remaining = remaining.saturating_sub(before.len());
                 batch.push(PendingSummary {
                     index: results.len(),
                     path,
-                    bytes,
                     before,
                     key,
                     size,
                     stamp,
                 });
                 results.push(None);
-                if batch.len() == MAX_FILES || remaining == 0 {
+                if batch.len() == budget.workers || remaining == 0 {
                     break;
                 }
             }
-            // The lease ends with each read. Workers only parse owned bytes.
-            let parsed = batch
+            let reads = batch
                 .into_par_iter()
                 .map(|job| {
-                    let summary = match InspectedRecording::from_bytes(root, &job.path, &job.bytes)
+                    let bytes = read_recording_snapshot(&job.path, job.before.len());
+                    (job, bytes)
+                })
+                .collect::<Vec<_>>();
+            drop(lease);
+            let parsed = reads
+                .into_par_iter()
+                .map(|(job, bytes)| {
+                    // File access failures are transient. Only cache a parse
+                    // result when we actually read the expected payload.
+                    let read = bytes.is_ok();
+                    let summary = match bytes
+                        .and_then(|bytes| InspectedRecording::from_bytes(root, &job.path, &bytes))
                     {
                         Ok(inspected) => inspected.summary(job.path),
                         Err(error) => RecordingSummary::unreadable(job.path, error),
                     };
-                    (job.index, summary, job.before, job.key, job.size, job.stamp)
+                    (
+                        job.index, summary, job.before, job.key, job.size, job.stamp, read,
+                    )
                 })
                 .collect::<Vec<_>>();
-            for (index, summary, before, key, size, stamp) in parsed {
-                if size == before.len() as i64 && stamp == modified_ns(&before) {
+            for (index, summary, before, key, size, stamp, read) in parsed {
+                if read && size == before.len() as i64 && stamp == modified_ns(&before) {
                     updates.push((
                         index,
                         before,

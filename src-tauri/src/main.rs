@@ -12,6 +12,7 @@ mod library;
 mod logbook;
 mod models;
 mod recording_batch;
+mod recording_load;
 mod site_aggregate;
 mod site_data;
 mod site_index;

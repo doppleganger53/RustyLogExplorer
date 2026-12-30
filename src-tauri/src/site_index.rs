@@ -14,10 +14,13 @@ use std::{
 };
 
 use chrono::NaiveDate;
+use rayon::prelude::*;
 use rc_zip_sync::ArchiveHandle;
 use serde::{Deserialize, Serialize};
 
-use crate::library::state::{archive_policy, archive_policy_for_db, lock_library, ArchivePolicy};
+use crate::library::state::{
+    archive_policy, archive_policy_for_db, lock_library, read_library, ArchivePolicy,
+};
 use crate::site_data::{path_key, root_key, SiteData};
 use source::{Format, Source};
 
@@ -208,7 +211,7 @@ pub(crate) fn scan(
     root: &Path,
     db: &Path,
     retry_errors: bool,
-    cancel: &dyn Fn() -> bool,
+    cancel: &(dyn Fn() -> bool + Sync),
 ) -> Result<IndexSnapshot, String> {
     check_cancel(cancel).map_err(Failure::message)?;
     let root = root
@@ -223,10 +226,10 @@ pub(crate) fn scan(
     };
     let mut observed_version = version()?;
     let policy = archive_policy_for_db(&root, &database)?;
-    // Only lease a single payload read at a time. Recheck archive membership
-    // on other connections' commits, not on every cached recording.
+    // Recheck archive membership under each read lease when another
+    // connection has committed since the previous batch.
     let mut begin_read = || -> Result<fs::File, String> {
-        let lease = lock_library(db)?;
+        let lease = read_library(db)?;
         let current = version()?;
         if current != observed_version {
             if archive_policy_for_db(&root, &database)? != policy {
@@ -266,7 +269,42 @@ pub(crate) fn scan(
     let mut records = Vec::with_capacity(inventory.sources.len());
     let mut counts = BTreeMap::new();
     let (mut cached, mut scanned) = (0, 0);
-    for group in inventory.sources.chunk_by(|left, right| {
+    // New loose logs of unique size cannot participate in duplicate
+    // resolution. Keep ties, archives and cached entries on the ordered path.
+    let (independent, ordered): (Vec<_>, Vec<_>) = inventory.sources.iter().partition(|source| {
+        source.ordinal.is_none()
+            && source.format == Format::Text
+            && !source.unavailable()
+            && by_size[&source.fingerprint.size] == 1
+            && !previous.contains_key(&source.key)
+    });
+    {
+        let pass = crate::recording_load::Pass::start();
+        let mut pending = independent.as_slice();
+        while !pending.is_empty() {
+            check_cancel(cancel).map_err(Failure::message)?;
+            let n = pass
+                .budget()
+                .batch_len(pending.iter().map(|s| s.fingerprint.size));
+            let (batch, rest) = pending.split_at(n);
+            let lease = begin_read()?;
+            let summaries = batch
+                .par_iter()
+                .map(|&source| {
+                    let date = source.fallback_date(&[]);
+                    inspect_or_skip(source, None, date, cancel)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            drop(lease);
+            for (&source, summary) in batch.iter().zip(summaries) {
+                *counts.entry(summary.status.name()).or_default() += 1;
+                records.push((source, summary));
+                scanned += 1;
+            }
+            pending = rest;
+        }
+    }
+    for group in ordered.chunk_by(|left, right| {
         left.ordinal.is_some() && right.ordinal.is_some() && left.path == right.path
     }) {
         let file = group[0]
@@ -274,7 +312,7 @@ pub(crate) fn scan(
             .and_then(|_| source::open_zip(&group[0].path).ok());
         let zip = file.as_ref().and_then(|file| source::directory(file).ok());
         let mut member_dates = None;
-        for source in group {
+        for &source in group {
             check_cancel(cancel).map_err(Failure::message)?;
             let previous = previous.get(&source.key).filter(|entry| {
                 entry.version == store::INDEX_VERSION
@@ -306,11 +344,7 @@ pub(crate) fn scan(
                 if duplicate {
                     Summary::skipped(source, Status::Duplicate, fallback_date)
                 } else {
-                    match accept_read_failure(inspect(source, zip.as_ref(), fallback_date, cancel))?
-                    {
-                        Ok(summary) => summary,
-                        Err(status) => Summary::skipped(source, status, fallback_date),
-                    }
+                    inspect_or_skip(source, zip.as_ref(), fallback_date, cancel)?
                 }
             };
             if source.format == Format::Tlm && hidden_model(&source.key, &summary.model) {
@@ -375,6 +409,18 @@ fn accept_read_failure<T>(result: Result<T, Failure>) -> Result<Result<T, Status
         Err(failure @ (Failure::Changed | Failure::Cancelled)) => Err(failure.message()),
         Err(failure) => Ok(Err(failure.status())),
     }
+}
+
+fn inspect_or_skip(
+    source: &Source,
+    zip: Option<&ArchiveHandle<'_, fs::File>>,
+    fallback_date: NaiveDate,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Summary, String> {
+    Ok(
+        accept_read_failure(inspect(source, zip, fallback_date, cancel))?
+            .unwrap_or_else(|status| Summary::skipped(source, status, fallback_date)),
+    )
 }
 
 fn inspect(
