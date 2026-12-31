@@ -2,7 +2,7 @@
 
 [Guiding principles](FLEET_GUIDING_PRINCIPLES.md) · [Domain glossary](DOMAIN_GLOSSARY.md) · [Scope and use cases](PHASE_0_SCENARIOS.md) · [Discovery matrix](PHASE_0_DISCOVERY.md)
 
-**Phase 0 is in progress.** The pilot has approved the scope, use cases and domain glossary. Continue with the first open decision in the [discovery matrix](PHASE_0_DISCOVERY.md).
+**Phase 0 is approved.** The [discovery matrix](PHASE_0_DISCOVERY.md) records the decisions and deferred details. Use the [Phase 1 continuation prompt](PHASE_1_CONTINUATION.md) to start the domain model and analytical rules.
 
 ## 0. Discover needs and agree on scope
 
@@ -27,7 +27,7 @@ Use the following questions to define analytical behavior before choosing a stor
 | --- | --- |
 | Grain | Which channel, statistic and recorded flight or period does each data point represent? How are data points ordered in a series? |
 | Dimensions | How can pilots select, group and compare data by aircraft, flight, time, sensor, channel and equipment period? |
-| Statistics | Which statistic answers each approved question? Define its inputs, calculation, units and analysis window or comparison period. |
+| Statistics | Which statistic answers each approved question? Define its inputs, calculation, units and applicable analysis window or trend history. |
 | Aggregation | Does the statistic operate on samples or data points? How does the choice affect the weight of longer flights? |
 | Comparability | Which series share a reference? How do equipment periods and analysis windows affect the comparison? |
 | Coverage | How do elapsed time, recorded flights, samples and data points support a conclusion? Define how to present sparse, missing and stale evidence. |
@@ -35,7 +35,7 @@ Use the following questions to define analytical behavior before choosing a stor
 
 Define how references are formed, when findings appear or clear, which settings take precedence and which results an edit recomputes. Distinguish temporary exploration filters from saved monitoring rules. Specify which data each export uses.
 
-Keep selection, eligibility and coverage distinct. Windows and periods select the data under analysis. Only a pilot’s anomaly mark excludes an individual sample. Limited coverage may prevent a conclusion without changing sample eligibility.
+Keep selection, eligibility and coverage distinct. An analysis window selects samples within a flight. Only an applicable equipment change restarts a trend. Only a pilot’s anomaly mark excludes an individual sample. Report every calculable conclusion with its coverage and identify missing inputs that prevent evaluation.
 
 ### Exit Criteria:
 
@@ -52,7 +52,7 @@ Evaluate the prototype with an informed pilot.
 
 - **Information density.** Can the pilot scan aircraft, values, units, changes and coverage together at the intended screen sizes?
 - **Exploration.** Can the pilot filter, sort, group and compare data points and series efficiently without changing monitoring rules?
-- **Context.** Do the selected aircraft, channel, statistic, flight, comparison period and filters survive a trip to the underlying evidence and back?
+- **Context.** Do the selected aircraft, channel, statistic, flight and filters survive a trip to the underlying evidence and back?
 - **Progressive disclosure.** Are the comparison and its limits clear at a glance, with rules, calculations and contributing samples accessible on demand?
 - **Responsiveness.** Exercise representative large selections and identify interactions to time against real queries in Phase 3.
 
@@ -67,7 +67,7 @@ Evaluate the prototype with an informed pilot.
 - Define component responsibilities and dependencies. Record consequential design decisions with the alternatives considered and the trade-offs that drove the choice.
 - Map the domain to a relational schema with keys, constraints and transaction boundaries. Keep data points, anomaly marks and settings queryable. Define the shared calculation and query contracts that support findings, interactive comparisons and drill-down to CSV samples.
 - Define contracts for Library flight data, Fleet Management edits and exports. Trace a new recording and a settings change through the system, including refresh, interruption and retry.
-- Set measurable targets for first load, incremental refresh, filtering, grouping and drill-down. Test representative queries against typical and large histories before committing to indexing or caching strategies.
+- Measure the [response-time targets](PHASE_0_DISCOVERY.md#response-time-targets) on typical and large histories before committing to indexing or caching strategies. Document gaps and trade-offs. The targets guide performance work without imposing pass/fail limits.
 - Link each use case to its business rules, expected results and planned tests. Use synthetic fixtures in the repository and keep personal telemetry local.
 
 ### Exit Criteria:
@@ -84,7 +84,7 @@ Evaluate the prototype with an informed pilot.
 | --- | --- | --- |
 | Shared analytics | UC1, UC2, UC3 | Trace a channel’s samples through a statistic to a data point in a series and back. Reprocessing unchanged input produces the same result. |
 | Monitoring and investigation | UC1, UC2 | Distinguish findings from insufficient evidence. Inspect the supporting rule, reference and flight in Telemetry, then return to the investigation. |
-| Exploratory analysis | UC3 | Compare two periods without a finding. Verify values and coverage against the worked example. Returning from Telemetry restores the selection and monitoring stays unchanged. |
+| Exploratory analysis | UC3 | Explore a trend without a finding. Verify that only affected trends restart at an equipment change and earlier values remain visible. Check values and coverage against the worked example. Returning from Telemetry restores the selection and monitoring stays unchanged. |
 | Fleet Management | UC4, UC5 | Exercise Identify, Resolve and Configure. Verify that marking one sample as an anomaly preserves the original reading and leaves all other samples’ eligibility unchanged. Check that edits affect only their intended scope and settings survive restart. |
 | Logbook exports | UC6 | Excel, Google Sheets and Markdown agree on selected columns, rows, values and units. A failed export leaves analysis unchanged. |
 
