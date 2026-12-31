@@ -18,7 +18,9 @@ import { describeError, required } from "./ui";
 import "./library.css";
 
 const storageKey = "rusty-log-explorer.library-root";
-const metadataBatchSize = 16;
+// Keep progress and preview prioritization between requests. Native code
+// schedules the actual reads and decodes using live resource availability.
+const metadataBatchSize = Math.max(16, navigator.hardwareConcurrency || 1);
 
 type LibraryView = "active" | "archive";
 

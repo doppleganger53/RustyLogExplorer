@@ -372,10 +372,10 @@ pub(super) fn collect(
         }
         Ok::<_, String>(())
     };
-    let pool = parallel::Pool::new(fleet.files)?;
+    let pool = parallel::Pool::new();
     let lease = || {
         check()?;
-        let lease = state::lock_library(database)?;
+        let lease = state::read_library(database)?;
         verify(db)?;
         Ok(lease)
     };
@@ -427,7 +427,7 @@ pub(super) fn collect(
         paths.sort_by_cached_key(|path| {
             !previous.contains_key(&path_key(path.strip_prefix(root).unwrap_or(path)))
         });
-        for batch in paths.chunks(pool.width()) {
+        for batch in pool.batches(&paths) {
             check()?;
             let keys = batch
                 .iter()
@@ -519,7 +519,7 @@ pub(super) fn collect(
     if active.len() != fleet.files {
         return Err(stale.into());
     }
-    for batch in active.chunks(pool.width()) {
+    for batch in pool.batches(&active) {
         check()?;
         let valid = pool.map(batch.iter().collect(), |path| {
             let Ok(relative) = path.strip_prefix(root) else {

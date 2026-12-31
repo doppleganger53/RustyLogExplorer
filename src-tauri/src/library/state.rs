@@ -121,14 +121,27 @@ fn library_lock_path(database: &Path) -> PathBuf {
     database.with_extension("library.lock")
 }
 
-pub(crate) fn lock_library(database: &Path) -> Result<File, String> {
-    let lock = OpenOptions::new()
+fn library_lock_file(database: &Path) -> Result<File, String> {
+    OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
         .open(library_lock_path(database))
-        .map_err(|error| format!("Could not open the Library state lock: {error}"))?;
+        .map_err(|error| format!("Could not open the Library state lock: {error}"))
+}
+
+// Independent readers may overlap. Archive, restore and publication still
+// take the exclusive lock, including when another app instance is reading.
+pub(crate) fn read_library(database: &Path) -> Result<File, String> {
+    let lock = library_lock_file(database)?;
+    lock.lock_shared()
+        .map_err(|error| format!("Could not lock Library state: {error}"))?;
+    Ok(lock)
+}
+
+pub(crate) fn lock_library(database: &Path) -> Result<File, String> {
+    let lock = library_lock_file(database)?;
     lock.lock()
         .map_err(|error| format!("Could not lock Library state: {error}"))?;
     Ok(lock)

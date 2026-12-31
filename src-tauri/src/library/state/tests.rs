@@ -145,6 +145,19 @@ fn active_catalog_persists_boundaries_and_rejects_stale_or_corrupt_rows() {
 }
 
 #[test]
+fn summary_read_rejects_growth_and_truncation_before_parsing() {
+    let fixture = Fixture::new();
+    let path = fixture.write("Trainer/log.csv", b"abc");
+    assert_eq!(
+        crate::telemetry::read_recording_snapshot(&path, 3).unwrap(),
+        b"abc"
+    );
+    for size in [0, 2, 4, u64::MAX] {
+        assert!(crate::telemetry::read_recording_snapshot(&path, size).is_err());
+    }
+}
+
+#[test]
 fn summary_batches_keep_request_order_and_retry_missing_files() {
     let f = Fixture::new();
     let cold: Vec<_> = (0..6)
@@ -751,6 +764,27 @@ fn rescan_recovers_database_intent_after_verified_file_effects() {
     .unwrap();
     drop(store);
     assert!(!fixture.files()["bench.csv"].archived);
+}
+
+#[test]
+fn parallel_readers_exclude_archive_and_publication() {
+    let fixture = Fixture::new();
+    let first = read_library(&fixture.database).unwrap();
+    let second = library_lock_file(&fixture.database).unwrap();
+    second.try_lock_shared().unwrap();
+    let writer = library_lock_file(&fixture.database).unwrap();
+    drop(first);
+    assert!(matches!(
+        writer.try_lock(),
+        Err(std::fs::TryLockError::WouldBlock)
+    ));
+    drop(second);
+    writer.try_lock().unwrap();
+    let reader = library_lock_file(&fixture.database).unwrap();
+    assert!(matches!(
+        reader.try_lock_shared(),
+        Err(std::fs::TryLockError::WouldBlock)
+    ));
 }
 
 #[test]

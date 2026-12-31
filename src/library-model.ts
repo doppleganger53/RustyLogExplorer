@@ -83,16 +83,20 @@ export const branches: { id: LibraryBranch; name: string }[] = [
 ];
 
 export function libraryScanPlan(groups: readonly LibraryGroup[]) {
-  const pending = new Map<string, LibraryFile>();
+  const misses: LibraryFile[] = [];
   let cached = 0;
   let archived = 0;
   for (const group of groups) {
     for (const file of group.files) {
       if (file.archived) archived++;
       if (file.metadata) cached++;
-      else if (!file.archived) pending.set(file.path, file);
+      else if (!file.archived) misses.push(file);
     }
   }
+  // Group similar decode costs so one long recording stalls fewer workers.
+  // Only schedule the misses. Display order and preview priority stay separate.
+  misses.sort((a, b) => a.sizeBytes - b.sizeBytes);
+  const pending = new Map(misses.map(file => [file.path, file] as const));
   return { cached, archived, pending };
 }
 

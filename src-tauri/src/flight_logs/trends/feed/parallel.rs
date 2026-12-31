@@ -4,14 +4,13 @@ use std::collections::VecDeque;
 use std::fs::{File, Metadata};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use rayon::prelude::*;
 
 use super::{cache, measure, open_recording, signature, stamp, Scan};
 use crate::flight_detection::sha256;
-
-const MAX_WORKERS: usize = 8;
-const MAX_BYTES: u64 = 64 * 1024 * 1024;
+use crate::recording_load::{Budget, Pass};
 
 #[cfg(test)]
 thread_local! {
@@ -30,23 +29,13 @@ pub(super) fn with_workers<T>(n: usize, f: impl FnOnce() -> T) -> T {
     f()
 }
 
-fn width(cpus: usize, files: usize) -> usize {
-    cpus.min(files).clamp(1, MAX_WORKERS)
-}
+// A Rayon worker waiting for its join can pick up a long Library decode
+// and delay a completed Trends batch. Keep its queue separate. Pass still
+// divides the live CPU and memory budget across all active readers.
+static TREND_WORKERS: LazyLock<Option<rayon::ThreadPool>> =
+    LazyLock::new(|| rayon::ThreadPoolBuilder::new().build().ok());
 
-// A single larger file can still be processed, with no concurrent buffers.
-fn batch_len(sizes: impl Iterator<Item = u64>) -> usize {
-    let mut remaining = MAX_BYTES;
-    sizes
-        .map_while(|len| {
-            remaining = remaining.checked_sub(len)?;
-            Some(())
-        })
-        .count()
-        .max(1)
-}
-
-pub(super) struct Pool(Option<rayon::ThreadPool>);
+pub(super) struct Pool(Pass);
 
 pub(super) struct Resolved {
     pub stamp: Option<String>,
@@ -100,28 +89,34 @@ impl Recording {
 }
 
 impl Pool {
-    pub(super) fn new(files: usize) -> Result<Self, String> {
-        let cpus = std::thread::available_parallelism().map_or(1, usize::from);
-        #[cfg(test)]
-        let cpus = WORKERS.get().unwrap_or(cpus);
-        let n = width(cpus, files);
-        let pool = if n > 1 {
-            Some(
-                rayon::ThreadPoolBuilder::new()
-                    .num_threads(n)
-                    .build()
-                    .map_err(|e| e.to_string())?,
-            )
-        } else {
-            None
-        };
-        Ok(Self(pool))
+    pub(super) fn new() -> Self {
+        Self(Pass::start())
     }
 
-    pub(super) fn width(&self) -> usize {
-        self.0
-            .as_ref()
-            .map_or(1, rayon::ThreadPool::current_num_threads)
+    fn budget(&self) -> Budget {
+        let budget = self.0.budget();
+        #[cfg(test)]
+        if let Some(workers) = WORKERS.get() {
+            return Budget {
+                workers: workers.max(1),
+                ..budget
+            };
+        }
+        budget
+    }
+
+    pub(super) fn batches<'a, T>(
+        &'a self,
+        mut items: &'a [T],
+    ) -> impl Iterator<Item = &'a [T]> + 'a {
+        std::iter::from_fn(move || {
+            if items.is_empty() {
+                return None;
+            }
+            let (batch, rest) = items.split_at(self.budget().workers.min(items.len()));
+            items = rest;
+            Some(batch)
+        })
     }
 
     pub(super) fn map<T: Send, R: Send>(
@@ -129,13 +124,12 @@ impl Pool {
         items: Vec<T>,
         f: impl Fn(T) -> R + Sync + Send,
     ) -> Vec<R> {
-        debug_assert!(items.len() <= self.width());
-        match &self.0 {
-            Some(pool) if items.len() > 1 => {
-                pool.install(|| items.into_par_iter().map(f).collect())
+        if items.len() > 1 {
+            if let Some(pool) = TREND_WORKERS.as_ref() {
+                return pool.install(|| items.into_par_iter().map(f).collect());
             }
-            _ => items.into_iter().map(f).collect(),
         }
+        items.into_iter().map(f).collect()
     }
 
     pub(super) fn resolve(
@@ -182,7 +176,9 @@ impl Pool {
         }
 
         while !pending.is_empty() {
-            let n = batch_len(pending.iter().map(|r| r.before.len()));
+            let n = self
+                .budget()
+                .batch_len(pending.iter().map(|r| r.before.len()));
             let reads = {
                 let _lease = lease()?;
                 self.map(pending.drain(..n).collect(), |mut source| {
@@ -249,6 +245,12 @@ impl Pool {
                 );
                 (job.index, job.stamp, job.digest, job.copies, flights)
             });
+            // Keep file I/O and measurement outside the write transaction.
+            // One commit per batch amortizes SQLite journal syncs.
+            let tx = analysis
+                .db
+                .unchecked_transaction()
+                .map_err(|e| e.to_string())?;
             for (index, stamp, digest, copies, flights) in measured {
                 check()?;
                 let summary = analysis.save(digest, flights)?;
@@ -269,6 +271,8 @@ impl Pool {
                     result: Ok(summary),
                 });
             }
+            check()?;
+            tx.commit().map_err(|e| e.to_string())?;
         }
         results
             .into_iter()
@@ -282,25 +286,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn jobs_scale_down_to_cpu_and_file_counts() {
-        assert_eq!(width(1, 100), 1);
-        assert_eq!(width(64, 2), 2);
-        assert_eq!(width(64, 100), MAX_WORKERS);
-        assert_eq!(width(0, 0), 1);
-        with_workers(1, || assert!(Pool::new(100).unwrap().0.is_none()));
-    }
-
-    #[test]
-    fn recording_buffers_fit_budget_or_run_alone() {
-        for (sizes, expected) in [
-            ([MAX_BYTES / 2, MAX_BYTES / 2, 1], 2),
-            ([1, MAX_BYTES, 1], 1),
-            ([MAX_BYTES + 1, 0, 1], 1),
-            ([u64::MAX, 1, 2], 1),
-            ([0, 1, 2], 3),
-        ] {
-            assert_eq!(batch_len(sizes.into_iter()), expected);
-        }
+    fn batches_recheck_width_and_keep_the_tail() {
+        let pool = Pool::new();
+        let input = [0; 33];
+        let lengths = || pool.batches(&input).map(<[_]>::len).collect::<Vec<_>>();
+        assert_eq!(with_workers(16, lengths), [16, 16, 1]);
+        assert_eq!(with_workers(1, lengths), [1; 33]);
     }
 
     #[test]

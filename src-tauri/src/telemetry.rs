@@ -531,7 +531,7 @@ impl Channel {
     }
 }
 
-pub(crate) fn read_recording_bytes(path: &Path) -> Result<Vec<u8>, String> {
+fn check_recording_path(path: &Path) -> Result<(), String> {
     let supported = path
         .extension()
         .and_then(|extension| extension.to_str())
@@ -541,7 +541,31 @@ pub(crate) fn read_recording_bytes(path: &Path) -> Result<Vec<u8>, String> {
     if !supported {
         return Err("Choose a .csv or text .log telemetry recording.".into());
     }
+    Ok(())
+}
+
+pub(crate) fn read_recording_bytes(path: &Path) -> Result<Vec<u8>, String> {
+    check_recording_path(path)?;
     fs::read(path).map_err(|error| format!("Could not read the telemetry text: {error}"))
+}
+
+/// A file still being copied must not grow past its batch reservation.
+pub(crate) fn read_recording_snapshot(path: &Path, expected: u64) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    check_recording_path(path)?;
+    let limit = expected.saturating_add(1);
+    let mut bytes = Vec::new();
+    let capacity = usize::try_from(limit).map_err(|e| e.to_string())?;
+    bytes
+        .try_reserve_exact(capacity)
+        .map_err(|e| e.to_string())?;
+    fs::File::open(path)
+        .and_then(|file| file.take(limit).read_to_end(&mut bytes))
+        .map_err(|error| format!("Could not read the telemetry text: {error}"))?;
+    if bytes.len() as u64 != expected {
+        return Err("Recording changed during read. Refresh to retry.".into());
+    }
+    Ok(bytes)
 }
 
 pub(crate) fn decode_text(bytes: &[u8]) -> Cow<'_, str> {

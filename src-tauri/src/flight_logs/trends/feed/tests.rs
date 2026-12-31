@@ -797,6 +797,48 @@ fn multiple_intervals_are_ordered_and_archived_files_are_not_read() {
 }
 
 #[test]
+fn cancellation_before_batch_commit_rolls_back_measurements() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    let path = root.join("Falcon-2026-08-01.csv");
+    fs::write(&path, synthetic()).unwrap();
+    let database = root.join("state.sqlite3");
+    let db = decision_db(&database).unwrap();
+    cache::prepare(&db).unwrap();
+    let analysis = cache::Analysis {
+        db: &db,
+        scope: "scope",
+        aircraft: "Falcon",
+        policy: &MetricPolicy::default(),
+        policy_json: "{}".into(),
+        settings: &Settings::default(),
+    };
+    let count = || {
+        db.query_row("SELECT COUNT(*) FROM trend_measurements_v2", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .unwrap()
+    };
+    let result = parallel::Pool::new().resolve(
+        &[path],
+        &[None],
+        Scan::Incremental,
+        &analysis,
+        &|| state::read_library(&database),
+        &|| {
+            if count() > 0 {
+                Err("cancelled".into())
+            } else {
+                Ok(())
+            }
+        },
+    );
+    assert_eq!(result.err().as_deref(), Some("cancelled"));
+    assert!(db.is_autocommit());
+    assert_eq!(count(), 0);
+}
+
+#[test]
 fn superseded_scan_does_not_publish_the_inventory() {
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path();

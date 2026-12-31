@@ -405,6 +405,35 @@ fn undated_zip_member_uses_the_central_dos_calendar() {
 }
 
 #[test]
+fn independent_logs_and_duplicates_keep_the_same_order_on_reopen() {
+    let fixture = Fixture::new();
+    let db = fixture.0.join("state.sqlite3");
+    let root = fixture.0.join("library");
+    fs::create_dir(&root).unwrap();
+    let log = flight(39.0);
+    for (name, extra) in [("a.csv", 1), ("b.log", 0), ("c.csv", 2), ("d.csv", 0)] {
+        fs::write(root.join(name), format!("{log}{}", "\n".repeat(extra))).unwrap();
+    }
+    let fresh = scan(&root, &db, false, &|| false).unwrap();
+    assert_eq!((fresh.scanned, fresh.cached), (4, 0));
+    assert_eq!(fresh.status_counts["duplicate"], 1);
+    assert_eq!(
+        fresh.sites[0]
+            .records
+            .iter()
+            .map(|r| r.key.as_str())
+            .collect::<Vec<_>>(),
+        ["a.csv", "b.log", "c.csv"]
+    );
+    let warm = scan(&root, &db, false, &|| false).unwrap();
+    assert_eq!((warm.scanned, warm.cached), (0, 4));
+    assert_eq!(
+        serde_json::to_value(fresh.sites).unwrap(),
+        serde_json::to_value(warm.sites).unwrap()
+    );
+}
+
+#[test]
 fn refresh_promotes_duplicates_and_retains_the_saved_site() {
     let fixture = Fixture::new();
     let db = fixture.0.join("state.sqlite3");
@@ -481,10 +510,11 @@ fn archive_change_during_scan_prevents_stale_publication() {
             other.execute("DELETE FROM library_aircraft", []).unwrap();
             assert_eq!(scan(&root, &db, false, &|| false).unwrap().scanned, 1);
         }
-        let calls = std::cell::Cell::new(0);
+        let calls = std::sync::atomic::AtomicUsize::new(0);
         let result = scan(&root, &db, false, &|| {
-            if calls.replace(calls.get() + 1) == 1 {
-                other
+            if calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 1 {
+                store::open(&db)
+                    .unwrap()
                     .execute(
                         "INSERT INTO library_aircraft VALUES (?1,'Falcon',1)",
                         [root_key(&root)],
