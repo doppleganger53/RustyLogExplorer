@@ -1,4 +1,4 @@
-//! Library summaries, site indexing and Trends share Rayon's workers. Split
+//! Library summaries, site indexing and Trends share a resource budget. Split
 //! current headroom between active passes and resample at batch boundaries.
 use std::sync::atomic::{AtomicUsize, Ordering};
 

@@ -134,5 +134,15 @@ test("Library queues only active metadata misses and keeps uncached archive entr
   assert.equal(classificationLabel(cold), "Not indexed");
   assert.equal(classificationLabel(missing), "Checking…");
   cold.archived = false;
-  assert.deepEqual([...libraryScanPlan(files).pending.keys()], [missing.path, cold.path]);
+  assert.deepEqual([...libraryScanPlan(files).pending.keys()], [cold.path, missing.path]);
+});
+
+test("Library schedules similar sizes together without reordering rows or breaking ties", () => {
+  const files = [900, 42, 300, 42].map((sizeBytes, i) => ({
+    ...recording("Cedar", i + ".csv"), sizeBytes, metadata: null,
+  }));
+  const before = files.slice();
+  const plan = libraryScanPlan([{ files }]);
+  assert.deepEqual([...plan.pending.values()], [before[1], before[3], before[2], before[0]]);
+  assert.deepEqual(files, before);
 });

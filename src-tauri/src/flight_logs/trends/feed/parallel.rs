@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 use std::fs::{File, Metadata};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use rayon::prelude::*;
 
@@ -27,6 +28,12 @@ pub(super) fn with_workers<T>(n: usize, f: impl FnOnce() -> T) -> T {
     let _restore = Restore(WORKERS.replace(Some(n)));
     f()
 }
+
+// A Rayon worker waiting for its join can pick up a long Library decode
+// and delay a completed Trends batch. Keep its queue separate. Pass still
+// divides the live CPU and memory budget across all active readers.
+static TREND_WORKERS: LazyLock<Option<rayon::ThreadPool>> =
+    LazyLock::new(|| rayon::ThreadPoolBuilder::new().build().ok());
 
 pub(super) struct Pool(Pass);
 
@@ -118,10 +125,11 @@ impl Pool {
         f: impl Fn(T) -> R + Sync + Send,
     ) -> Vec<R> {
         if items.len() > 1 {
-            items.into_par_iter().map(f).collect()
-        } else {
-            items.into_iter().map(f).collect()
+            if let Some(pool) = TREND_WORKERS.as_ref() {
+                return pool.install(|| items.into_par_iter().map(f).collect());
+            }
         }
+        items.into_iter().map(f).collect()
     }
 
     pub(super) fn resolve(
@@ -237,6 +245,12 @@ impl Pool {
                 );
                 (job.index, job.stamp, job.digest, job.copies, flights)
             });
+            // Keep file I/O and measurement outside the write transaction.
+            // One commit per batch amortizes SQLite journal syncs.
+            let tx = analysis
+                .db
+                .unchecked_transaction()
+                .map_err(|e| e.to_string())?;
             for (index, stamp, digest, copies, flights) in measured {
                 check()?;
                 let summary = analysis.save(digest, flights)?;
@@ -257,6 +271,8 @@ impl Pool {
                     result: Ok(summary),
                 });
             }
+            check()?;
+            tx.commit().map_err(|e| e.to_string())?;
         }
         results
             .into_iter()
