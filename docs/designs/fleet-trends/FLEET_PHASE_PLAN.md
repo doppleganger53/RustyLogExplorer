@@ -18,7 +18,7 @@ The sequence below is proposed. Each phase ends with evidence for a decision abo
 
 - Draw the relationships and constraints for aircraft, recordings, flight intervals, sensor installations, mappings, configuration, measurements and findings. Define how a saved decision survives rescans, renames and corrections.
 - Specify which facts determine flight acceptance, eligibility for a particular analysis and inclusion in an export. Describe how to migrate existing records without depending on a logbook folder.
-- Investigate [optional model assistance in #178](https://github.com/doppleganger53/RustyLogExplorer/issues/178). Compare telemetry alone with the same cases using Model Explorer's [aircraft links and backup history](../../src-tauri/src/models/library.rs). Check [decoder coverage](../models/COMPATIBILITY.md) before relying on any field.
+- Investigate [optional model assistance in #178](https://github.com/doppleganger53/RustyLogExplorer/issues/178). Compare telemetry alone with the same cases using Model Explorer's [aircraft links and backup history](../../../src-tauri/src/models/library.rs). Check [decoder coverage](../../models/COMPATIBILITY.md) before relying on any field.
 
 **Review** the proposed relationships and a worked example from recording to finding. Decide which model evidence can save a step, which requires confirmation and which is too uncertain to use. An inconclusive result must leave the telemetry-only plan viable.
 
