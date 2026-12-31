@@ -8,6 +8,8 @@ The sequence below is proposed. Each phase ends with evidence for a decision abo
 
 ## 0. Inventory decisions and real workflows
 
+[Scenario inventory and proposed workflow decisions](PHASE_0_SCENARIOS.md) · Ready for pilot review.
+
 - Trace how the Library, Flight Logs, Trends and Model Explorer currently identify aircraft, flights and sensors. Locate saved decisions, overrides, notes and records that exist only in old logbooks.
 - Walk through routine imports and exceptions. For each case, record what the app can infer, what only the pilot can decide and which views need the result.
 - Check which Flight Logs tasks the Library already covers. Identify any gaps in opening the correct flight interval or comparing flights from one recording.
